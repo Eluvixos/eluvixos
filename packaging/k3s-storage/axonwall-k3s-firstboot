@@ -775,7 +775,7 @@ metadata:
   namespace: kube-system
 spec:
   chart: oci://ghcr.io/axonwall/charts/axonwall-analytics
-  version: "0.19.2"
+  version: "0.19.3"
   targetNamespace: axonwall-analytics
   createNamespace: true
   valuesContent: |-
