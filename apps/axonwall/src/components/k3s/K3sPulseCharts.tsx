@@ -38,12 +38,15 @@ import {
   formatBytes,
   formatCpuMillis,
   type K3sClusterPulse,
+  type K3sEventItem,
+  type K3sPodHotspot,
 } from './types';
 import { K3sCapacityRings } from './K3sCapacityRings';
 import {
   buildEventReasonBreakdown,
   buildPodResourceHotspots,
   computeClusterCapacitySummary,
+  getNodePressureConditions,
   type K3sPulseHistoryPoint,
 } from '@/lib/k3s-visuals';
 
@@ -95,12 +98,15 @@ export function K3sPulseCharts({
   const [nodeMetricMode, setNodeMetricMode] = useState<'cpu' | 'mem'>('cpu');
   const [showNodeLimits, setShowNodeLimits] = useState<boolean>(false);
   const [hotspotMode, setHotspotMode] = useState<'scatter' | 'cpu' | 'mem'>('scatter');
+  const [podTriageMode, setPodTriageMode] = useState<'all' | 'unhealthy' | 'restarts'>('all');
   const [eventFilter, setEventFilter] = useState<'all' | 'Warning' | 'Normal'>('all');
+  const [warningsFirst, setWarningsFirst] = useState<boolean>(true);
   const [reasonFilter, setReasonFilter] = useState<string | null>(null);
 
   const c = pulse.counts;
   const storageClasses = pulse.storageByClass || [];
   const topRestartingPods = pulse.topRestartingPods || [];
+  const unhealthyPodItems = pulse.unhealthyPods || [];
   const recentEvents = pulse.recentEvents || [];
   const nodes = pulse.nodes || [];
 
@@ -185,19 +191,92 @@ export function K3sPulseCharts({
     [pulse.topResourcePods, pulse.topRestartingPods]
   );
 
+  const warningEventsList = useMemo<K3sEventItem[]>(() => {
+    if (pulse.warningEvents && pulse.warningEvents.length > 0) {
+      return pulse.warningEvents;
+    }
+    return recentEvents.filter((e) => e.type === 'Warning');
+  }, [pulse.warningEvents, recentEvents]);
+
+  const allCombinedEvents = useMemo<K3sEventItem[]>(() => {
+    const seen = new Set<string>();
+    const combined: K3sEventItem[] = [];
+    const pushUnique = (ev: K3sEventItem) => {
+      const key = `${ev.type}|${ev.namespace}|${ev.involvedKind}|${ev.involvedName}|${ev.reason}|${ev.message}|${ev.lastTimestamp}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      combined.push(ev);
+    };
+    for (const ev of warningEventsList) pushUnique(ev);
+    for (const ev of recentEvents) pushUnique(ev);
+    return combined;
+  }, [warningEventsList, recentEvents]);
+
+  const normalEventsCount = useMemo(
+    () => allCombinedEvents.filter((e) => e.type !== 'Warning').length,
+    [allCombinedEvents]
+  );
+
+  const warningBadgeCount = Math.max(c.warningEventsCount || 0, warningEventsList.length);
+
   const reasonBreakdown = useMemo(
-    () => buildEventReasonBreakdown(recentEvents, 10),
-    [recentEvents]
+    () => buildEventReasonBreakdown(allCombinedEvents, 10),
+    [allCombinedEvents]
   );
 
   const filteredEvents = useMemo(() => {
-    return recentEvents
-      .filter((e) => (eventFilter === 'all' ? true : e.type === eventFilter))
+    const base =
+      eventFilter === 'Warning'
+        ? warningEventsList
+        : eventFilter === 'Normal'
+          ? allCombinedEvents.filter((e) => e.type !== 'Warning')
+          : warningsFirst
+            ? [
+                ...allCombinedEvents.filter((e) => e.type === 'Warning'),
+                ...allCombinedEvents.filter((e) => e.type !== 'Warning'),
+              ]
+            : allCombinedEvents;
+
+    return base
       .filter((e) => (reasonFilter ? e.reason === reasonFilter : true))
       .slice(0, 40);
-  }, [recentEvents, eventFilter, reasonFilter]);
+  }, [allCombinedEvents, warningEventsList, eventFilter, warningsFirst, reasonFilter]);
 
-  const unhealthyPods = c.podsPending + c.podsFailed + c.podsUnknown;
+  const unifiedTriagePods = useMemo<Array<K3sPodHotspot & { _isUnhealthy: boolean }>>(() => {
+    const seen = new Set<string>();
+    const items: Array<K3sPodHotspot & { _isUnhealthy: boolean }> = [];
+    for (const p of unhealthyPodItems) {
+      const key = `${p.namespace}/${p.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ ...p, _isUnhealthy: true });
+    }
+    for (const p of topRestartingPods) {
+      const key = `${p.namespace}/${p.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ ...p, _isUnhealthy: false });
+    }
+    return items;
+  }, [unhealthyPodItems, topRestartingPods]);
+
+  const displayedTriagePods = useMemo(() => {
+    if (podTriageMode === 'unhealthy') {
+      return unhealthyPodItems.map((p) => ({ ...p, _isUnhealthy: true }));
+    }
+    if (podTriageMode === 'restarts') {
+      const unhealthyKeys = new Set(unhealthyPodItems.map((p) => `${p.namespace}/${p.name}`));
+      return topRestartingPods.map((p) => ({
+        ...p,
+        _isUnhealthy: unhealthyKeys.has(`${p.namespace}/${p.name}`),
+      }));
+    }
+    return unifiedTriagePods;
+  }, [podTriageMode, unhealthyPodItems, topRestartingPods, unifiedTriagePods]);
+
+  const unhealthyPods = capacitySummary.podsUnhealthy;
+  const hasAnyUnhealthyPods =
+    unhealthyPodItems.length > 0 || unhealthyPods > 0 || capacitySummary.podsNotReady > 0;
 
   return (
     <div className="space-y-6">
@@ -236,8 +315,12 @@ export function K3sPulseCharts({
             {c.podsRunning}/{c.podsTotal}
           </div>
           <div className="text-[11px] font-mono tabular-nums mt-1 flex items-center gap-2">
-            <span className={unhealthyPods > 0 ? 'text-amber-300' : 'text-emerald-400'}>
-              {unhealthyPods > 0 ? `${unhealthyPods} non-running` : 'Healthy'}
+            <span className={hasAnyUnhealthyPods ? 'text-amber-300' : 'text-emerald-400'}>
+              {unhealthyPods > 0
+                ? `${unhealthyPods} unhealthy`
+                : capacitySummary.podsNotReady > 0
+                  ? `${capacitySummary.podsNotReady} not ready`
+                  : 'Healthy'}
             </span>
             <span className="text-slate-400">• ↻ {c.totalRestarts}</span>
           </div>
@@ -950,27 +1033,98 @@ export function K3sPulseCharts({
               const podPct =
                 n.podCapacity > 0 ? Math.min(100, Math.round((n.podCount / n.podCapacity) * 100)) : 0;
 
+              const pressureConditions = getNodePressureConditions(n);
+              const hasDiskPressure = pressureConditions.includes('DiskPressure');
+              const etcdCond = (n.conditions || []).find((cond) => cond.type === 'EtcdIsVoter');
+              const hasEtcdRole =
+                (n.roles || '').toLowerCase().includes('etcd') || Boolean(etcdCond);
+              const etcdOk = etcdCond ? etcdCond.status === 'True' : n.status === 'Ready';
+              const taints = n.taints || [];
+              const hasEphemeral =
+                (n.ephemeralStorageCapacityBytes ?? 0) > 0 ||
+                (n.ephemeralStorageAllocatableBytes ?? 0) > 0;
+              const ephCap = n.ephemeralStorageCapacityBytes || 0;
+              const ephAlloc = n.ephemeralStorageAllocatableBytes ?? ephCap;
+              const ephAllocPct =
+                ephCap > 0 ? Math.min(100, Math.round((ephAlloc / ephCap) * 100)) : 0;
+
+              const nodeBorder =
+                n.status !== 'Ready' || pressureConditions.length > 0
+                  ? 'border-rose-500/40 hover:border-rose-400/70'
+                  : n.unschedulable
+                    ? 'border-amber-500/40 hover:border-amber-400/70'
+                    : 'border-slate-800 hover:border-emerald-500/40';
+
               return (
                 <button
                   key={n.name}
                   type="button"
                   onClick={() => onInspectResource({ resource: 'nodes', name: n.name })}
-                  className="w-full text-left p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/40 space-y-2 transition"
+                  className={`w-full text-left p-3 rounded-xl bg-slate-950 border ${nodeBorder} space-y-2 transition`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-mono font-bold text-white truncate">{n.name}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono font-bold text-white truncate">{n.name}</span>
+                      {hasEtcdRole && (
+                        <span
+                          title={
+                            etcdCond
+                              ? `EtcdIsVoter: ${etcdCond.status}${etcdCond.reason ? ` (${etcdCond.reason})` : ''}`
+                              : 'Etcd control-plane voter'
+                          }
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-mono border shrink-0 ${
+                            etcdOk
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                              : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                          }`}
+                        >
+                          Etcd
+                        </span>
+                      )}
+                    </div>
                     <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono border shrink-0 ${
                         n.status === 'Ready' && !n.unschedulable
                           ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                          : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                          : n.status !== 'Ready'
+                            ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                            : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
                       }`}
                     >
                       {n.status}
                       {n.unschedulable ? ' • Cordoned' : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-[10px] font-mono tabular-nums text-slate-300">
+
+                  {(pressureConditions.length > 0 || taints.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1 text-[9.5px] font-mono">
+                      {pressureConditions.map((cond) => (
+                        <span
+                          key={cond}
+                          title={`Active node pressure condition: ${cond}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300"
+                        >
+                          <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                          {cond}
+                        </span>
+                      ))}
+                      {taints.map((t, i) => (
+                        <span
+                          key={`${t.key}-${i}`}
+                          title={`${t.key}${t.value ? `=${t.value}` : ''}:${t.effect}`}
+                          className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 truncate max-w-[150px]"
+                        >
+                          taint:{t.key.split('/').pop()}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div
+                    className={`grid ${
+                      hasEphemeral ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                    } gap-2 text-[10px] font-mono tabular-nums text-slate-300`}
+                  >
                     <div>
                       <div className="flex justify-between">
                         <span>CPU {n.cpuUsageMillis != null ? 'Use' : 'Req'}</span>
@@ -1000,6 +1154,29 @@ export function K3sPulseCharts({
                         <div className="h-full bg-amber-500" style={{ width: `${podPct}%` }} />
                       </div>
                     </div>
+                    {hasEphemeral && (
+                      <div
+                        title={`Ephemeral storage allocatable ${formatBytes(ephAlloc)} / capacity ${formatBytes(ephCap)}`}
+                      >
+                        <div className="flex justify-between gap-1">
+                          <span>Disk</span>
+                          <span
+                            className={`truncate ${
+                              hasDiskPressure ? 'text-rose-300' : 'text-slate-200'
+                            }`}
+                          >
+                            {formatBytes(ephAlloc)}
+                            {ephCap > 0 && ephCap !== ephAlloc ? `/${formatBytes(ephCap)}` : ''}
+                          </span>
+                        </div>
+                        <div className="h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+                          <div
+                            className={`h-full ${hasDiskPressure ? 'bg-rose-500' : 'bg-violet-500'}`}
+                            style={{ width: `${ephAllocPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </button>
               );
@@ -1061,53 +1238,176 @@ export function K3sPulseCharts({
           )}
         </div>
 
-        {/* Top Restarting / Resource Hotspot Pods */}
+        {/* Unhealthy & Restarting Pods Triage */}
         <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <RotateCcw className="w-4 h-4 text-rose-400" /> Pod Restarts &amp; Hotspots
+              {hasAnyUnhealthyPods ? (
+                <AlertTriangle className="w-4 h-4 text-rose-400" />
+              ) : (
+                <RotateCcw className="w-4 h-4 text-rose-400" />
+              )}
+              <span>Unhealthy &amp; Restarting Pods</span>
             </h3>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400">Top {topRestartingPods.length}</span>
-          </div>
-          {topRestartingPods.length === 0 ? (
-            <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Zero container restarts across all pods.</span>
+            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[10px] font-mono">
+              <button
+                type="button"
+                onClick={() => setPodTriageMode('all')}
+                className={`px-2 py-0.5 rounded transition ${
+                  podTriageMode === 'all' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All ({unifiedTriagePods.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPodTriageMode('unhealthy')}
+                className={`px-2 py-0.5 rounded transition ${
+                  podTriageMode === 'unhealthy'
+                    ? 'bg-rose-600 text-white'
+                    : unhealthyPodItems.length > 0
+                      ? 'text-rose-300 hover:text-white'
+                      : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Unhealthy ({unhealthyPodItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPodTriageMode('restarts')}
+                className={`px-2 py-0.5 rounded transition ${
+                  podTriageMode === 'restarts'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Restarts ({topRestartingPods.length})
+              </button>
             </div>
+          </div>
+          {displayedTriagePods.length === 0 ? (
+            hasAnyUnhealthyPods ? (
+              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    {podTriageMode === 'restarts' && unhealthyPodItems.length > 0
+                      ? `${unhealthyPodItems.length} unhealthy ${unhealthyPodItems.length === 1 ? 'pod' : 'pods'} have 0 restarts — switch to Unhealthy tab to triage.`
+                      : `${Math.max(unhealthyPods, capacitySummary.podsNotReady, unhealthyPodItems.length)} unhealthy/not-ready pods detected in cluster.`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    podTriageMode === 'restarts' && unhealthyPodItems.length > 0
+                      ? setPodTriageMode('unhealthy')
+                      : onSelectFilter({ resource: 'pods' })
+                  }
+                  className="px-2 py-1 rounded bg-slate-900 border border-amber-500/40 text-[10px] font-mono text-amber-300 shrink-0 hover:bg-slate-800"
+                >
+                  {podTriageMode === 'restarts' && unhealthyPodItems.length > 0 ? 'View Unhealthy' : 'Inspect Pods'}
+                </button>
+              </div>
+            ) : podTriageMode === 'unhealthy' && topRestartingPods.length > 0 ? (
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>No unhealthy pods right now ({topRestartingPods.length} restarting pods in Restarts tab).</span>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>All pods healthy with zero container restarts.</span>
+              </div>
+            )
           ) : (
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {topRestartingPods.map((p) => (
-                <div
-                  key={`${p.namespace}/${p.name}`}
-                  className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-mono font-semibold text-white truncate">{p.name}</div>
-                    <div className="text-[10px] font-mono text-slate-400 truncate">
-                      {p.namespace} • {p.status} • {p.nodeName || 'unscheduled'}
+              {displayedTriagePods.map((p) => {
+                const statusLower = (p.status || '').toLowerCase();
+                const isErr =
+                  statusLower.includes('fail') ||
+                  statusLower.includes('crash') ||
+                  statusLower.includes('backoff') ||
+                  statusLower.includes('err') ||
+                  statusLower.includes('oom');
+                const badgeCls = isErr
+                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                  : p._isUnhealthy
+                    ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                    : 'bg-slate-800 border-slate-700 text-slate-300';
+
+                return (
+                  <div
+                    key={`${p.namespace}/${p.name}`}
+                    className={`p-2.5 rounded-xl bg-slate-950 border ${
+                      p._isUnhealthy
+                        ? isErr
+                          ? 'border-rose-500/35'
+                          : 'border-amber-500/35'
+                        : 'border-slate-800'
+                    } space-y-1.5 text-xs`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono font-semibold text-white truncate">{p.name}</div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                          {p.namespace} • {p.nodeName || 'unscheduled'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className={`px-1.5 py-0.5 rounded border font-mono text-[10px] ${badgeCls}`}>
+                          {p.status}
+                        </span>
+                        {p.restarts > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono tabular-nums text-[10px]">
+                            ↻ {p.restarts}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(p.reason || p.message) && (
+                      <div
+                        title={p.message || p.reason}
+                        className="text-[10px] font-mono text-amber-200/90 bg-slate-900/80 border border-slate-800 rounded px-2 py-1 truncate"
+                      >
+                        {p.reason && p.reason !== p.status ? `${p.reason}: ` : ''}
+                        {p.message || p.reason}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectResource({
+                            resource: 'pods',
+                            namespace: p.namespace,
+                            name: p.name,
+                            tab: 'logs',
+                          })
+                        }
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-300 font-mono"
+                      >
+                        Logs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectResource({
+                            resource: 'pods',
+                            namespace: p.namespace,
+                            name: p.name,
+                            tab: 'describe',
+                          })
+                        }
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-emerald-300 font-mono"
+                      >
+                        Describe
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono tabular-nums text-[10px]">
-                      ↻ {p.restarts}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspectResource({
-                          resource: 'pods',
-                          namespace: p.namespace,
-                          name: p.name,
-                          tab: 'logs',
-                        })
-                      }
-                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-300 font-mono"
-                    >
-                      Logs
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1116,9 +1416,19 @@ export function K3sPulseCharts({
       {/* Row 4: Event Reason Breakdown + Live Cluster Events Stream */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
         <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Activity className="w-4 h-4 text-sky-400" />
             <h3 className="text-sm font-bold text-white">Event Reasons &amp; Live Events Stream</h3>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-mono tabular-nums text-[11px] ${
+                warningBadgeCount > 0
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              {warningBadgeCount} {warningBadgeCount === 1 ? 'Warning' : 'Warnings'}
+            </span>
             <span className="text-[11px] font-mono text-slate-400">
               Click any reason bar or event row to filter / inspect
             </span>
@@ -1133,19 +1443,38 @@ export function K3sPulseCharts({
                 Reason: {reasonFilter} ✕
               </button>
             )}
+            {eventFilter === 'all' && (
+              <button
+                type="button"
+                onClick={() => setWarningsFirst((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg border font-mono text-[11px] transition ${
+                  warningsFirst
+                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                Warnings First
+              </button>
+            )}
             <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
-              {(['all', 'Warning', 'Normal'] as const).map((t) => (
+              {(['Warning', 'all', 'Normal'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setEventFilter(t)}
                   className={`px-2.5 py-1 rounded-md font-mono text-[11px] transition ${
                     eventFilter === t
-                      ? 'bg-emerald-600 text-white'
+                      ? t === 'Warning'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-emerald-600 text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {t === 'all' ? `All (${recentEvents.length})` : t}
+                  {t === 'all'
+                    ? `All (${allCombinedEvents.length})`
+                    : t === 'Warning'
+                      ? `Warnings (${warningEventsList.length})`
+                      : `Normal (${normalEventsCount})`}
                 </button>
               ))}
             </div>

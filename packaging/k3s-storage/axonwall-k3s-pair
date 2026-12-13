@@ -1,0 +1,802 @@
+#!/bin/sh
+# axonwall-k3s-pair -- Zero-trust LAN pairing client for Axonwall K3s + ZFS Storage Host.
+#
+# Modes:
+#   1. Live mode (default: --target-root /):
+#      Connects to an Axonwall control-plane appliance over TLS, verifies the
+#      leaf certificate SHA-256 / 8-char SAS (XXXX-XXXX), redeems a 6-digit
+#      single-use pairing code, downloads & verifies the pinned k3s binary if
+#      missing/invalid, stages k3s-storage.env / registries.yaml / server-ca.crt
+#      / SSH keys, and triggers axonwall-k3s-firstboot + k3s/k3s-agent + verify.
+#   2. Staged bundle mode (--bundle <path> --target-root <dir>):
+#      Applies an already-redeemed JSON bundle during OS installation without
+#      re-redeeming the single-use 6-digit code, downloading the k3s binary
+#      over TLS (pinned leaf cert + Bearer ticket) when missing/invalid.
+#   3. Verify-only mode (--verify-only):
+#      Connects via TLS, prints leaf SHA-256 and 8-char SAS (XXXX-XXXX), and
+#      optionally verifies against --tls-sha256.
+set -u
+
+PINNED_K3S_SHA256="b19216803650b567bf980888dec39035edaf664339c55bc4462f7a003edbef83"
+
+TARGET_ROOT="/"
+SERVER_ARG="${K3S_PAIR_SERVER:-}"
+CODE_ARG=""
+CODE_FILE=""
+TLS_SHA256_ARG="${K3S_PAIR_TLS_SHA256:-}"
+BUNDLE_ARG=""
+BUNDLE_OUT=""
+VERIFY_ONLY=0
+REDEEM_ONLY=0
+STAGE_ONLY=0
+ASSUME_YES=0
+
+log() { echo "[axonwall-k3s-pair] $*"; }
+die() { echo "[axonwall-k3s-pair] ERROR: $*" >&2; exit 1; }
+
+usage() {
+    cat << 'USAGE_EOF'
+Usage: axonwall-k3s-pair [OPTIONS]
+  --server <host-or-ip>    Axonwall control-plane host/IP (auto-discovers gateway if omitted)
+  --code <NNN-NNN>         6-digit pairing code (prefer --code-file to avoid argv exposure)
+  --code-file <path>       Read 6-digit pairing code from file
+  --tls-sha256 <hex>       Expected 64-hex TLS leaf certificate SHA-256 fingerprint
+  --bundle <path>          Apply already-redeemed pairing JSON bundle (no re-redeem)
+  --bundle-out <path>      Save redeemed pairing JSON bundle to mode-0600 file
+  --target-root <dir>      Target root directory (default: /)
+  --verify-only            Inspect and print TLS SHA-256 + 8-char SAS (XXXX-XXXX) only
+  --redeem-only            Verify TLS and redeem code into --bundle-out without staging
+  --stage-only             Stage files only without running firstboot/services on /
+  --yes, -y                Non-interactive confirmation
+  --help, -h               Show this help message
+USAGE_EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --target-root)
+            [ $# -ge 2 ] || die "--target-root requires an argument"
+            TARGET_ROOT="$2"
+            shift 2
+            ;;
+        --server)
+            [ $# -ge 2 ] || die "--server requires an argument"
+            SERVER_ARG="$2"
+            shift 2
+            ;;
+        --code)
+            [ $# -ge 2 ] || die "--code requires an argument"
+            CODE_ARG="$2"
+            shift 2
+            ;;
+        --code-file)
+            [ $# -ge 2 ] || die "--code-file requires an argument"
+            CODE_FILE="$2"
+            shift 2
+            ;;
+        --tls-sha256)
+            [ $# -ge 2 ] || die "--tls-sha256 requires an argument"
+            TLS_SHA256_ARG="$2"
+            shift 2
+            ;;
+        --bundle)
+            [ $# -ge 2 ] || die "--bundle requires an argument"
+            BUNDLE_ARG="$2"
+            shift 2
+            ;;
+        --bundle-out)
+            [ $# -ge 2 ] || die "--bundle-out requires an argument"
+            BUNDLE_OUT="$2"
+            shift 2
+            ;;
+        --verify-only)
+            VERIFY_ONLY=1
+            shift
+            ;;
+        --redeem-only)
+            REDEEM_ONLY=1
+            shift
+            ;;
+        --stage-only)
+            STAGE_ONLY=1
+            shift
+            ;;
+        --yes|-y)
+            ASSUME_YES=1
+            shift
+            ;;
+        --help|-h)
+            usage
+            exit 0
+            ;;
+        *)
+            die "unknown option: $1"
+            ;;
+    esac
+done
+
+case "$TARGET_ROOT" in
+    ""|/) TARGET_ROOT="/" ;;
+    */) TARGET_ROOT="${TARGET_ROOT%/}" ;;
+esac
+
+target_path() {
+    if [ "$TARGET_ROOT" = "/" ]; then
+        printf '%s' "$1"
+    else
+        printf '%s%s' "$TARGET_ROOT" "$1"
+    fi
+}
+
+TMP_DIR="$(umask 077 && mktemp -d /tmp/axonwall-k3s-pair.XXXXXX)" || die "failed to create temp directory"
+cleanup() {
+    if [ -n "${TMP_DIR:-}" ] && [ -d "${TMP_DIR:-}" ]; then
+        rm -rf "$TMP_DIR" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM
+
+for _req_cmd in openssl curl jq sha256sum; do
+    command -v "$_req_cmd" >/dev/null 2>&1 || die "required command '$_req_cmd' not found"
+done
+
+normalize_sha256_hex() {
+    printf '%s' "$1" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]'
+}
+
+validate_sha256_hex() {
+    [ "${#1}" -eq 64 ] || return 1
+    case "$1" in
+        ''|*[!0-9a-f]*)
+            return 1
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+}
+
+format_sas_8() {
+    _upper="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+    printf '%s-%s' "$(printf '%s' "$_upper" | cut -c1-4)" "$(printf '%s' "$_upper" | cut -c5-8)"
+}
+
+discover_default_gateway() {
+    ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}'
+}
+
+discover_node_ip() {
+    _gw_dev="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')"
+    _ip=""
+    if [ -n "$_gw_dev" ]; then
+        _ip="$(ip -4 -o addr show dev "$_gw_dev" scope global 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
+    fi
+    if [ -z "$_ip" ]; then
+        _ip="$(ip -4 -o addr show scope global 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
+    fi
+    printf '%s' "$_ip"
+}
+
+detect_arch() {
+    case "$(uname -m 2>/dev/null || echo unknown)" in
+        x86_64|amd64) printf 'amd64' ;;
+        aarch64|arm64) printf 'arm64' ;;
+        *) uname -m 2>/dev/null || printf 'amd64' ;;
+    esac
+}
+
+has_zfs_pool() {
+    if command -v zpool >/dev/null 2>&1; then
+        if zpool list -H tank >/dev/null 2>&1 || zpool list -H zroot >/dev/null 2>&1; then
+            printf 'true'
+            return 0
+        fi
+    fi
+    printf 'false'
+}
+
+# Parse server string into SERVER_HOST and SERVER_PORT (optional).
+parse_server_target() {
+    _raw="$(printf '%s' "$1" | tr -d ' \t\r\n')"
+    [ -n "$_raw" ] || return 1
+    case "$_raw" in
+        http://*)
+            die "plaintext http:// is forbidden for pairing; use https:// or bare host/IP"
+            ;;
+        https://*)
+            _raw="${_raw#https://}"
+            ;;
+    esac
+    _raw="${_raw%%/*}"
+    [ -n "$_raw" ] || return 1
+    case "$_raw" in
+        *[!A-Za-z0-9.:_\[\]-]*)
+            die "invalid characters in server target: $_raw"
+            ;;
+    esac
+    SERVER_HOST=""
+    SERVER_PORT=""
+    case "$_raw" in
+        \[*\]:*)
+            SERVER_HOST="${_raw#\[}"
+            SERVER_HOST="${SERVER_HOST%%\]:*}"
+            SERVER_PORT="${_raw##*\]:}"
+            ;;
+        \[*\])
+            SERVER_HOST="${_raw#\[}"
+            SERVER_HOST="${SERVER_HOST%\]}"
+            ;;
+        *:*)
+            # Distinguish IPv4/hostname:port from bare IPv6 (multiple colons)
+            _colons="$(printf '%s' "$_raw" | tr -cd ':' | wc -c | tr -d ' ')"
+            if [ "$_colons" = "1" ]; then
+                SERVER_HOST="${_raw%%:*}"
+                SERVER_PORT="${_raw##*:}"
+            else
+                SERVER_HOST="$_raw"
+            fi
+            ;;
+        *)
+            SERVER_HOST="$_raw"
+            ;;
+    esac
+    [ -n "$SERVER_HOST" ] || return 1
+    if [ -n "$SERVER_PORT" ]; then
+        case "$SERVER_PORT" in
+            ''|*[!0-9]*) die "invalid port '$SERVER_PORT' in server target" ;;
+        esac
+        if [ "$SERVER_PORT" -lt 1 ] || [ "$SERVER_PORT" -gt 65535 ]; then
+            die "port out of range: $SERVER_PORT"
+        fi
+    fi
+    return 0
+}
+
+is_ip_literal() {
+    case "$1" in
+        *:*) return 0 ;;
+        [0-9]*.[0-9]*.[0-9]*.[0-9]*)
+            case "$1" in
+                *[!0-9.]*) return 1 ;;
+                *) return 0 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Fetch leaf cert PEM from host:port and compute OBSERVED_SHA256 + OBSERVED_SAS.
+fetch_leaf_cert() {
+    _fc_host="$1"
+    _fc_port="$2"
+    _fc_out="$3"
+    _fc_connect="$_fc_host"
+    case "$_fc_host" in
+        *:*) _fc_connect="[${_fc_host}]" ;;
+    esac
+
+    _sclient_out="$TMP_DIR/sclient-${_fc_port}.raw"
+    if is_ip_literal "$_fc_host"; then
+        timeout 4 openssl s_client -connect "${_fc_connect}:${_fc_port}" </dev/null >"$_sclient_out" 2>/dev/null || true
+    else
+        timeout 4 openssl s_client -connect "${_fc_connect}:${_fc_port}" -servername "$_fc_host" </dev/null >"$_sclient_out" 2>/dev/null || true
+    fi
+
+    if ! openssl x509 -in "$_sclient_out" -outform PEM >"$_fc_out" 2>/dev/null || [ ! -s "$_fc_out" ]; then
+        return 1
+    fi
+
+    OBSERVED_SHA256="$(openssl x509 -in "$_fc_out" -outform DER 2>/dev/null | sha256sum | awk '{print tolower($1)}')"
+    if ! validate_sha256_hex "$OBSERVED_SHA256"; then
+        return 1
+    fi
+    OBSERVED_SAS="$(format_sas_8 "$OBSERVED_SHA256")"
+    return 0
+}
+
+connect_and_pin_tls() {
+    _srv="$1"
+    _expected_sha="${2:-}"
+    _leaf_pem="$TMP_DIR/pinned-leaf.pem"
+
+    parse_server_target "$_srv" || die "invalid --server '$_srv'"
+    if [ -n "$SERVER_PORT" ]; then
+        _probe_ports="$SERVER_PORT"
+    else
+        _probe_ports="443 3000 2966"
+    fi
+
+    RESOLVED_PORT=""
+    for _p in $_probe_ports; do
+        if fetch_leaf_cert "$SERVER_HOST" "$_p" "$_leaf_pem"; then
+            RESOLVED_PORT="$_p"
+            break
+        fi
+    done
+    [ -n "$RESOLVED_PORT" ] || die "unable to establish TLS handshake with ${SERVER_HOST} on port(s): ${_probe_ports}"
+
+    if [ -n "$_expected_sha" ]; then
+        _norm_exp="$(normalize_sha256_hex "$_expected_sha")"
+        validate_sha256_hex "$_norm_exp" || die "invalid --tls-sha256 value (expected 64 hex chars)"
+        if [ "$OBSERVED_SHA256" != "$_norm_exp" ]; then
+            die "TLS certificate fingerprint mismatch on ${SERVER_HOST}:${RESOLVED_PORT}! expected=${_norm_exp} observed=${OBSERVED_SHA256} (SAS=${OBSERVED_SAS})"
+        fi
+    fi
+
+    case "$SERVER_HOST" in
+        *:*) RESOLVED_BASE_URL="https://[${SERVER_HOST}]:${RESOLVED_PORT}" ;;
+        *) RESOLVED_BASE_URL="https://${SERVER_HOST}:${RESOLVED_PORT}" ;;
+    esac
+    PINNED_LEAF_PEM="$_leaf_pem"
+}
+
+normalize_pairing_code() {
+    _raw_c="$(printf '%s' "$1" | tr -d ' \t\r\n-')"
+    case "$_raw_c" in
+        [0-9][0-9][0-9][0-9][0-9][0-9])
+            printf '%s-%s' "$(printf '%s' "$_raw_c" | cut -c1-3)" "$(printf '%s' "$_raw_c" | cut -c4-6)"
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+esc_sq() {
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
+write_k3s_storage_env() {
+    _env_dest="$1"
+    _role="$2"
+    _srv_url="$3"
+    _tok="$4"
+    _en_lb="$5"
+    _labels="$6"
+    _taints="$7"
+    _cidrs="$8"
+    _arc_mb="$9"
+
+    mkdir -p "$(dirname "$_env_dest")"
+    (
+        umask 077
+        {
+            printf "K3S_ROLE='%s'\n" "$(esc_sq "$_role")"
+            printf "K3S_SERVER_URL='%s'\n" "$(esc_sq "$_srv_url")"
+            printf "K3S_JOIN_TOKEN='%s'\n" "$(esc_sq "$_tok")"
+            printf "K3S_ENABLE_LB='%s'\n" "$(esc_sq "$_en_lb")"
+            printf "K3S_NODE_LABELS='%s'\n" "$(esc_sq "$_labels")"
+            printf "K3S_NODE_TAINTS='%s'\n" "$(esc_sq "$_taints")"
+            printf "K3S_CLUSTER_CIDRS='%s'\n" "$(esc_sq "$_cidrs")"
+            printf "ZFS_ARC_MAX_MB='%s'\n" "$(esc_sq "$_arc_mb")"
+        } > "${_env_dest}.tmp.$$"
+        chmod 0600 "${_env_dest}.tmp.$$"
+        mv -f "${_env_dest}.tmp.$$" "$_env_dest"
+    )
+}
+
+sanitize_and_append_ssh_keys() {
+    _auth_file="$1"
+    _keys_file="$2"
+    [ -s "$_keys_file" ] || return 0
+
+    mkdir -p "$(dirname "$_auth_file")"
+    chmod 0700 "$(dirname "$_auth_file")"
+    if [ ! -f "$_auth_file" ]; then
+        ( umask 077 && : > "$_auth_file" )
+    fi
+    chmod 0600 "$_auth_file"
+
+    _added=0
+    while IFS= read -r _kline || [ -n "$_kline" ]; do
+        _kline="$(printf '%s' "$_kline" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -z "$_kline" ] && continue
+        # Reject any ASCII control characters
+        if [ -n "$(printf '%s' "$_kline" | LC_ALL=C tr -d ' -~')" ]; then
+            log "WARNING: skipping SSH key containing control characters"
+            continue
+        fi
+        # Validate OpenSSH public key prefix and base64 body
+        if ! printf '%s\n' "$_kline" | grep -qE '^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)[[:space:]]+[A-Za-z0-9+/]+={0,2}([[:space:]].*)?$'; then
+            log "WARNING: skipping non-OpenSSH key entry"
+            continue
+        fi
+        if ! grep -qxF "$_kline" "$_auth_file" 2>/dev/null; then
+            printf '%s\n' "$_kline" >> "$_auth_file"
+            _added=$(( _added + 1 ))
+        fi
+    done < "$_keys_file"
+    chmod 0600 "$_auth_file"
+    [ "$_added" -gt 0 ] && log "staged ${_added} admin SSH authorized key(s) into ${_auth_file}"
+    return 0
+}
+
+unlock_existing_admin_users() {
+    _passwd_f="$(target_path /etc/passwd)"
+    _shadow_f="$(target_path /etc/shadow)"
+    _group_f="$(target_path /etc/group)"
+    [ -r "$_passwd_f" ] || return 0
+
+    # Collect existing non-root sudo/admin users (admin + sudo/wheel group members)
+    _cand_users="admin"
+    if [ -r "$_group_f" ]; then
+        _grp_members="$(awk -F: '$1 == "sudo" || $1 == "wheel" {print $4}' "$_group_f" 2>/dev/null | tr ',' ' ')"
+        _cand_users="${_cand_users} ${_grp_members}"
+    fi
+
+    _seen=" "
+    for _u in $_cand_users; do
+        [ -n "$_u" ] || continue
+        [ "$_u" = "root" ] && continue
+        case "$_seen" in
+            *" ${_u} "*) continue ;;
+        esac
+        _seen="${_seen}${_u} "
+
+        _pw_line="$(awk -F: -v u="$_u" '$1 == u {print; exit}' "$_passwd_f" 2>/dev/null || true)"
+        [ -n "$_pw_line" ] || continue
+        _uid="$(printf '%s' "$_pw_line" | cut -d: -f3)"
+        [ "$_uid" = "0" ] && continue
+        _shell="$(printf '%s' "$_pw_line" | cut -d: -f7)"
+
+        # Unlock '!' / '!!' shadow entries to '*' (disables password login while permitting SSH pubkey)
+        if [ -r "$_shadow_f" ]; then
+            _sh_pw="$(awk -F: -v u="$_u" '$1 == u {print $2; exit}' "$_shadow_f" 2>/dev/null || true)"
+            if [ "$_sh_pw" = "!" ] || [ "$_sh_pw" = "!!" ] || [ "$_sh_pw" = "!*" ]; then
+                if [ "$TARGET_ROOT" = "/" ] && command -v usermod >/dev/null 2>&1; then
+                    usermod -p '*' "$_u" 2>/dev/null || true
+                elif [ "$TARGET_ROOT" != "/" ] && [ -x "${TARGET_ROOT}/usr/sbin/usermod" ]; then
+                    chroot "$TARGET_ROOT" /usr/sbin/usermod -p '*' "$_u" 2>/dev/null || true
+                else
+                    _sh_tmp="${_shadow_f}.tmp.$$"
+                    awk -F: -v OFS=: -v u="$_u" '$1 == u && ($2 == "!" || $2 == "!!" || $2 == "!*") {$2 = "*"} {print}' "$_shadow_f" > "$_sh_tmp" \
+                        && chmod 0640 "$_sh_tmp" 2>/dev/null \
+                        && mv -f "$_sh_tmp" "$_shadow_f" \
+                        || rm -f "$_sh_tmp"
+                fi
+            fi
+        fi
+
+        # Fix non-executable interactive shell (e.g. /usr/bin/zsh on stripped images) -> /bin/bash
+        if [ -n "$_shell" ] && [ "$_shell" != "/usr/sbin/nologin" ] && [ "$_shell" != "/sbin/nologin" ] && [ "$_shell" != "/bin/false" ]; then
+            _target_shell="$(target_path "$_shell")"
+            if [ ! -x "$_target_shell" ]; then
+                _fallback_shell="/bin/sh"
+                [ -x "$(target_path /bin/bash)" ] && _fallback_shell="/bin/bash"
+                if [ "$TARGET_ROOT" = "/" ] && command -v usermod >/dev/null 2>&1; then
+                    usermod -s "$_fallback_shell" "$_u" 2>/dev/null || true
+                elif [ "$TARGET_ROOT" != "/" ] && [ -x "${TARGET_ROOT}/usr/sbin/usermod" ]; then
+                    chroot "$TARGET_ROOT" /usr/sbin/usermod -s "$_fallback_shell" "$_u" 2>/dev/null || true
+                else
+                    _pw_tmp="${_passwd_f}.tmp.$$"
+                    awk -F: -v OFS=: -v u="$_u" -v s="$_fallback_shell" '$1 == u {$7 = s} {print}' "$_passwd_f" > "$_pw_tmp" \
+                        && chmod 0644 "$_pw_tmp" 2>/dev/null \
+                        && mv -f "$_pw_tmp" "$_passwd_f" \
+                        || rm -f "$_pw_tmp"
+                fi
+            fi
+        fi
+    done
+}
+
+verify_installed_k3s_binary() {
+    _bin="$1"
+    _exp_bundle_sha="${2:-}"
+    [ -x "$_bin" ] || return 1
+    _actual="$(sha256sum "$_bin" 2>/dev/null | awk '{print tolower($1)}')"
+    [ "$_actual" = "$PINNED_K3S_SHA256" ] || return 1
+    if [ -n "$_exp_bundle_sha" ]; then
+        _norm_b="$(normalize_sha256_hex "$_exp_bundle_sha")"
+        [ "$_actual" = "$_norm_b" ] || return 1
+    fi
+    return 0
+}
+
+install_k3s_binary_via_relay() {
+    _bundle_file="$1"
+    _dest_bin="$(target_path /var/lib/axonwall/core-k3s/bin/k3s)"
+    _dest_dir="$(dirname "$_dest_bin")"
+
+    _bundle_sha="$(jq -r '.k3sBinarySha256 // empty' "$_bundle_file" 2>/dev/null || true)"
+    if [ -n "$_bundle_sha" ]; then
+        _bundle_sha="$(normalize_sha256_hex "$_bundle_sha")"
+        validate_sha256_hex "$_bundle_sha" || die "invalid k3sBinarySha256 in pairing bundle"
+        if [ "$_bundle_sha" != "$PINNED_K3S_SHA256" ]; then
+            die "control-plane k3sBinarySha256 ($_bundle_sha) does not match pinned digest ($PINNED_K3S_SHA256); refusing relay"
+        fi
+    fi
+
+    if verify_installed_k3s_binary "$_dest_bin" "$_bundle_sha"; then
+        log "verified existing k3s binary at ${_dest_bin} (${PINNED_K3S_SHA256})"
+    else
+        _ticket="$(jq -r '.binaryTicket // .binaryDownloadTicket // .downloadTicket // .ticket // empty' "$_bundle_file" 2>/dev/null || true)"
+        [ -n "$_ticket" ] || die "k3s binary missing at ${_dest_bin} and no binaryTicket present in pairing bundle"
+        if [ -n "$(printf '%s' "$_ticket" | LC_ALL=C tr -d 'A-Za-z0-9._~+/-')" ]; then
+            die "binaryTicket contains invalid characters"
+        fi
+
+        _srv_for_dl="${SERVER_ARG:-}"
+        if [ -z "$_srv_for_dl" ]; then
+            _srv_for_dl="$(jq -r '.pairServer // .pair_server // empty' "$_bundle_file" 2>/dev/null || true)"
+        fi
+        [ -n "$_srv_for_dl" ] || die "cannot determine pairing server for k3s binary relay (pass --server or set pairServer in bundle)"
+
+        _tls_for_dl="${TLS_SHA256_ARG:-}"
+        if [ -z "$_tls_for_dl" ]; then
+            _tls_for_dl="$(jq -r '.observedTlsCertSha256 // .tlsCertSha256 // empty' "$_bundle_file" 2>/dev/null || true)"
+        fi
+        [ -n "$_tls_for_dl" ] || die "refusing unpinned k3s binary relay without observedTlsCertSha256"
+
+        connect_and_pin_tls "$_srv_for_dl" "$_tls_for_dl"
+
+        _arch="$(detect_arch)"
+        _dl_url="${RESOLVED_BASE_URL}/api/v1/k3s/pair/binary?arch=${_arch}"
+        _curl_cfg="$TMP_DIR/curl-binary.cfg"
+        (
+            umask 077
+            printf 'header = "Authorization: Bearer %s"\n' "$_ticket" > "$_curl_cfg"
+            chmod 0600 "$_curl_cfg"
+        )
+
+        mkdir -p "$_dest_dir"
+        _tmp_bin="${_dest_dir}/.k3s.download.$$"
+        log "downloading pinned k3s binary from ${RESOLVED_BASE_URL}/api/v1/k3s/pair/binary ..."
+        if ! curl -fsSL --noproxy '*' --cacert "$PINNED_LEAF_PEM" --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 300 -K "$_curl_cfg" -o "$_tmp_bin" "$_dl_url"; then
+            rm -f "$_tmp_bin" "$_curl_cfg"
+            die "failed to download k3s binary from ${_dl_url}"
+        fi
+        rm -f "$_curl_cfg"
+
+        _dl_sha="$(sha256sum "$_tmp_bin" 2>/dev/null | awk '{print tolower($1)}')"
+        if [ "$_dl_sha" != "$PINNED_K3S_SHA256" ]; then
+            rm -f "$_tmp_bin"
+            die "downloaded k3s binary SHA-256 mismatch! expected=${PINNED_K3S_SHA256} actual=${_dl_sha}"
+        fi
+        if [ -n "$_bundle_sha" ] && [ "$_dl_sha" != "$_bundle_sha" ]; then
+            rm -f "$_tmp_bin"
+            die "downloaded k3s binary SHA-256 mismatch against bundle k3sBinarySha256 (${_bundle_sha} != ${_dl_sha})"
+        fi
+
+        chmod 0755 "$_tmp_bin"
+        mv -f "$_tmp_bin" "$_dest_bin"
+        log "verified and installed k3s binary at ${_dest_bin} (sha256=${_dl_sha})"
+    fi
+
+    for _klink in kubectl crictl ctr; do
+        if [ ! -e "${_dest_dir}/${_klink}" ]; then
+            ln -sf k3s "${_dest_dir}/${_klink}"
+        fi
+    done
+}
+
+# --- Main Execution ----------------------------------------------------------
+BUNDLE_JSON="$TMP_DIR/bundle.json"
+
+if [ -n "$BUNDLE_ARG" ]; then
+    [ -s "$BUNDLE_ARG" ] || die "bundle file not found or empty: $BUNDLE_ARG"
+    jq -e 'type == "object"' "$BUNDLE_ARG" >/dev/null 2>&1 || die "invalid JSON in bundle file: $BUNDLE_ARG"
+    cp -f "$BUNDLE_ARG" "$BUNDLE_JSON"
+    chmod 0600 "$BUNDLE_JSON"
+else
+    if [ -z "$SERVER_ARG" ]; then
+        _gw="$(discover_default_gateway)"
+        if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
+            printf "Enter Axonwall control-plane IP or hostname [%s]: " "${_gw:-192.168.1.1}"
+            read -r _srv_in || _srv_in=""
+            SERVER_ARG="${_srv_in:-${_gw:-192.168.1.1}}"
+        else
+            [ -n "$_gw" ] || die "could not auto-discover default IPv4 gateway; specify --server"
+            SERVER_ARG="$_gw"
+        fi
+    fi
+
+    connect_and_pin_tls "$SERVER_ARG" "$TLS_SHA256_ARG"
+    log "TLS endpoint verified: ${RESOLVED_BASE_URL} | SAS: ${OBSERVED_SAS} | SHA-256: ${OBSERVED_SHA256}"
+
+    if [ "$VERIFY_ONLY" -eq 1 ]; then
+        printf 'SERVER=%s\nTLS_SHA256=%s\nTLS_SAS=%s\n' "$RESOLVED_BASE_URL" "$OBSERVED_SHA256" "$OBSERVED_SAS"
+        exit 0
+    fi
+
+    if [ -z "$TLS_SHA256_ARG" ] && [ "$ASSUME_YES" -eq 0 ]; then
+        [ -t 0 ] || die "non-interactive pairing without --tls-sha256 requires --yes"
+        printf "\n  Control Plane : %s\n" "$RESOLVED_BASE_URL"
+        printf "  TLS SAS       : %s\n" "$OBSERVED_SAS"
+        printf "  TLS SHA-256   : %s\n\n" "$OBSERVED_SHA256"
+        printf "Confirm TLS SAS (%s) matches Axonwall Web UI [y/N]: " "$OBSERVED_SAS"
+        read -r _confirm || _confirm=""
+        case "$_confirm" in
+            y|Y|yes|YES) ;;
+            *) die "TLS SAS confirmation declined by operator" ;;
+        esac
+    fi
+
+    _raw_code=""
+    if [ -n "$CODE_FILE" ]; then
+        [ -r "$CODE_FILE" ] || die "cannot read --code-file: $CODE_FILE"
+        _raw_code="$(cat "$CODE_FILE" 2>/dev/null || true)"
+    elif [ -n "$CODE_ARG" ]; then
+        _raw_code="$CODE_ARG"
+    else
+        [ -t 0 ] || die "pairing code required (pass --code-file or --code)"
+        printf "Enter 6-digit pairing code (NNN-NNN): "
+        read -r _raw_code || _raw_code=""
+    fi
+
+    _norm_code="$(normalize_pairing_code "$_raw_code")" || die "invalid 6-digit pairing code format (expected NNN-NNN)"
+    unset _raw_code
+
+    _hn="$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo axonwall-storage)"
+    _node_ip="$(discover_node_ip)"
+    _arch="$(detect_arch)"
+    _has_zfs="$(has_zfs_pool)"
+
+    _req_json="$TMP_DIR/redeem-req.json"
+    jq -n \
+        --arg code "$_norm_code" \
+        --arg sha "$OBSERVED_SHA256" \
+        --arg hn "$_hn" \
+        --arg nip "$_node_ip" \
+        --arg arch "$_arch" \
+        --argjson zfs "$_has_zfs" \
+        '{code: $code, observedTlsCertSha256: $sha, hostname: $hn, nodeIp: $nip, arch: $arch, hasZfsPool: $zfs}' > "$_req_json"
+    unset _norm_code
+
+    _resp_raw="$TMP_DIR/redeem-resp.raw"
+    _http_code="$(curl -sS --noproxy '*' --cacert "$PINNED_LEAF_PEM" --proto '=https' --tlsv1.2 \
+        --connect-timeout 10 --max-time 20 \
+        -H 'Content-Type: application/json' \
+        -o "$_resp_raw" -w '%{http_code}' \
+        -X POST -d @"$_req_json" \
+        "${RESOLVED_BASE_URL}/api/v1/k3s/pair/redeem" 2>"$TMP_DIR/curl.err" || true)"
+    [ -z "$_http_code" ] && _http_code="000"
+    rm -f "$_req_json"
+
+    if [ "$_http_code" -lt 200 ] || [ "$_http_code" -ge 300 ]; then
+        _err_msg="$(jq -r '.error // .message // empty' "$_resp_raw" 2>/dev/null || true)"
+        [ -z "$_err_msg" ] && _err_msg="$(cat "$TMP_DIR/curl.err" 2>/dev/null || true)"
+        die "pairing redeem failed (HTTP ${_http_code}): ${_err_msg:-request error}"
+    fi
+
+    _pair_srv_meta="${SERVER_HOST}:${RESOLVED_PORT}"
+    jq --arg ps "$_pair_srv_meta" --arg sha "$OBSERVED_SHA256" \
+        '. + {pairServer: (.pairServer // $ps), observedTlsCertSha256: (.observedTlsCertSha256 // $sha)}' \
+        "$_resp_raw" > "$BUNDLE_JSON" || die "invalid JSON returned by /api/v1/k3s/pair/redeem"
+    chmod 0600 "$BUNDLE_JSON"
+fi
+
+if [ -n "$BUNDLE_OUT" ]; then
+    mkdir -p "$(dirname "$BUNDLE_OUT")"
+    (
+        umask 077
+        cp -f "$BUNDLE_JSON" "${BUNDLE_OUT}.tmp.$$"
+        chmod 0600 "${BUNDLE_OUT}.tmp.$$"
+        mv -f "${BUNDLE_OUT}.tmp.$$" "$BUNDLE_OUT"
+    )
+    log "saved redeemed pairing bundle to ${BUNDLE_OUT}"
+fi
+
+if [ "$REDEEM_ONLY" -eq 1 ]; then
+    exit 0
+fi
+
+# Extract pairing bundle fields
+_role="$(jq -r '.role // .k3sRole // "agent"' "$BUNDLE_JSON")"
+case "$_role" in
+    agent|worker) _role="agent" ;;
+    server|control-plane) _role="server" ;;
+    *) die "invalid role in pairing bundle: $_role" ;;
+esac
+_server_url="$(jq -r '.serverUrl // .k3sServerUrl // empty' "$BUNDLE_JSON")"
+_join_token="$(jq -r '.joinToken // .k3sJoinToken // empty' "$BUNDLE_JSON")"
+[ -n "$_server_url" ] && [ -n "$_join_token" ] || die "pairing bundle missing serverUrl or joinToken"
+
+_enable_lb="$(jq -r 'if (.enableServiceLb // .enableLb // false) then "true" else "false" end' "$BUNDLE_JSON")"
+_node_labels="$(jq -r '(.nodeLabels // []) | if type=="array" then join(",") else tostring end' "$BUNDLE_JSON")"
+_node_taints="$(jq -r '(.nodeTaints // []) | if type=="array" then join(",") else tostring end' "$BUNDLE_JSON")"
+_cluster_cidrs="$(jq -r '(.clusterCidrs // []) | if type=="array" then join(",") else tostring end' "$BUNDLE_JSON")"
+
+# Preserve existing ZFS_ARC_MAX_MB if already configured in target env
+_arc_mb="0"
+_target_env="$(target_path /etc/axonwall/k3s-storage.env)"
+if [ -f "$_target_env" ]; then
+    _existing_arc="$(sed -nE "s/^ZFS_ARC_MAX_MB='?([0-9]+)'?.*/\1/p" "$_target_env" 2>/dev/null | head -n1 || true)"
+    [ -n "$_existing_arc" ] && _arc_mb="$_existing_arc"
+fi
+
+# 1. Ensure pinned k3s binary + symlinks exist in target_root (binary relay on gap)
+install_k3s_binary_via_relay "$BUNDLE_JSON"
+
+# 2. Stage mode-0600 k3s-storage.env (primary + persistent A/B copy)
+write_k3s_storage_env "$_target_env" "$_role" "$_server_url" "$_join_token" "$_enable_lb" "$_node_labels" "$_node_taints" "$_cluster_cidrs" "$_arc_mb"
+write_k3s_storage_env "$(target_path /var/lib/axonwall/etc-axonwall/k3s-storage.env)" "$_role" "$_server_url" "$_join_token" "$_enable_lb" "$_node_labels" "$_node_taints" "$_cluster_cidrs" "$_arc_mb"
+log "staged mode-0600 k3s-storage.env (role=${_role}, server=${_server_url})"
+
+# 3. Stage registries.yaml (0600)
+_reg_yaml="$(jq -r '.registriesYaml // .registries_yaml // empty' "$BUNDLE_JSON")"
+if [ -n "$_reg_yaml" ]; then
+    _reg_path="$(target_path /etc/rancher/k3s/registries.yaml)"
+    mkdir -p "$(dirname "$_reg_path")"
+    chmod 0700 "$(dirname "$_reg_path")"
+    (
+        umask 077
+        printf '%s\n' "$_reg_yaml" > "${_reg_path}.tmp.$$"
+        chmod 0600 "${_reg_path}.tmp.$$"
+        mv -f "${_reg_path}.tmp.$$" "$_reg_path"
+    )
+    log "staged ${_reg_path} (mode 0600)"
+fi
+
+# 4. Stage server-ca.crt (0644)
+_ca_pem="$(jq -r '.serverCaPem // .serverCaCrt // .serverCa // .caCrt // empty' "$BUNDLE_JSON")"
+if [ -n "$_ca_pem" ]; then
+    case "$_ca_pem" in
+        *"-----BEGIN CERTIFICATE-----"*)
+            _ca_path="$(target_path /var/lib/rancher/k3s/agent/server-ca.crt)"
+            mkdir -p "$(dirname "$_ca_path")"
+            chmod 0755 "$(dirname "$_ca_path")"
+            printf '%s\n' "$_ca_pem" > "${_ca_path}.tmp.$$"
+            chmod 0644 "${_ca_path}.tmp.$$"
+            mv -f "${_ca_path}.tmp.$$" "$_ca_path"
+            log "staged ${_ca_path} (mode 0644)"
+            ;;
+        *)
+            die "serverCaPem in pairing bundle is not a valid PEM certificate"
+            ;;
+    esac
+fi
+
+# 5. Stage sanitized adminSshAuthorizedKeys and unlock existing sudo/admin users
+_keys_tmp="$TMP_DIR/ssh-keys.txt"
+jq -r '(.adminSshAuthorizedKeys // .sshAuthorizedKeys // []) | if type=="array" then .[] else . end' "$BUNDLE_JSON" 2>/dev/null > "$_keys_tmp" || true
+if [ -s "$_keys_tmp" ]; then
+    sanitize_and_append_ssh_keys "$(target_path /root/.ssh/authorized_keys)" "$_keys_tmp"
+fi
+unlock_existing_admin_users
+
+# 6. Live-host activation (when --target-root / and not --stage-only)
+if [ "$TARGET_ROOT" = "/" ] && [ "$STAGE_ONLY" -eq 0 ]; then
+    mkdir -p /etc/axonwall
+    touch /etc/axonwall/.k3s-firstboot
+    if command -v axonwall-k3s-firstboot >/dev/null 2>&1; then
+        axonwall-k3s-firstboot || die "axonwall-k3s-firstboot failed"
+    elif [ -x /usr/local/bin/axonwall-k3s-firstboot ]; then
+        /usr/local/bin/axonwall-k3s-firstboot || die "/usr/local/bin/axonwall-k3s-firstboot failed"
+    fi
+
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        if [ "$_role" = "agent" ]; then
+            systemctl stop k3s 2>/dev/null || true
+            systemctl disable k3s 2>/dev/null || true
+            systemctl enable k3s-agent 2>/dev/null || true
+            systemctl restart k3s-agent || die "failed to restart k3s-agent.service"
+        else
+            systemctl stop k3s-agent 2>/dev/null || true
+            systemctl disable k3s-agent 2>/dev/null || true
+            systemctl enable k3s 2>/dev/null || true
+            systemctl restart k3s || die "failed to restart k3s.service"
+        fi
+    elif command -v rc-service >/dev/null 2>&1; then
+        if [ "$_role" = "agent" ]; then
+            rc-service k3s stop 2>/dev/null || true
+            rc-update del k3s default 2>/dev/null || true
+            rc-update add k3s-agent default 2>/dev/null || true
+            rc-service k3s-agent restart || die "failed to restart k3s-agent (OpenRC)"
+        else
+            rc-service k3s-agent stop 2>/dev/null || true
+            rc-update del k3s-agent default 2>/dev/null || true
+            rc-update add k3s default 2>/dev/null || true
+            rc-service k3s restart || die "failed to restart k3s (OpenRC)"
+        fi
+    fi
+
+    if command -v axonwall-k3s-verify >/dev/null 2>&1; then
+        axonwall-k3s-verify || die "axonwall-k3s-verify failed"
+    elif [ -x /usr/local/bin/axonwall-k3s-verify ]; then
+        /usr/local/bin/axonwall-k3s-verify || die "/usr/local/bin/axonwall-k3s-verify failed"
+    fi
+fi
+
+log "pairing staging complete (target_root=${TARGET_ROOT}, role=${_role})"
+exit 0

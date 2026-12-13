@@ -1,4 +1,5 @@
 import type { HighAvailabilityConfig, HostedEdgeConfig, DesiredState, HaSyncSections } from '../../schemas/index.js';
+import { vrrpInstancesForSite } from './sync-scope.js';
 import { resolveKeaHaHookPathPure as resolveKeaHaHookPath, type OsFamily } from '../../os/pure.js';
 import { haEffectiveRole, haLocalAddress, haLocalNode, haPeerAddresses, haPrimaryPeerAddress } from './topology.js';
 
@@ -52,6 +53,7 @@ export function compileKeepalived(
   ha: HighAvailabilityConfig,
   hostname: string = 'axonwall',
   hostedEdge?: HostedEdgeConfig,
+  options?: { k3sEnabled?: boolean },
 ): string {
   const effectiveHa = withHostedEdgeVrrpTracking(ha, hostedEdge);
   const lines: string[] = [];
@@ -75,7 +77,18 @@ export function compileKeepalived(
   lines.push('}');
   lines.push('');
 
-  for (const vrrp of effectiveHa.vrrpInstances) {
+  if (options?.k3sEnabled) {
+    lines.push('vrrp_script chk_k3s_api {');
+    lines.push('    script "/usr/bin/curl -ksSf --max-time 2 https://127.0.0.1:6443/readyz -o /dev/null"');
+    lines.push('    interval 3');
+    lines.push('    fall 2');
+    lines.push('    rise 2');
+    lines.push('    weight -30');
+    lines.push('}');
+    lines.push('');
+  }
+
+  for (const vrrp of vrrpInstancesForSite(effectiveHa.vrrpInstances, effectiveHa.site)) {
     const safeName = vrrp.name.split(/[\r\n]/)[0].trim().replace(/[^a-zA-Z0-9_.-]/g, '');
     const safeInterface = vrrp.interface.split(/[\r\n]/)[0].trim().replace(/[^a-zA-Z0-9_.-]/g, '');
     if (!safeName || !safeInterface) continue;
@@ -149,14 +162,19 @@ export function compileKeepalived(
 
     lines.push('    track_script {');
     lines.push('        chk_axonwalld');
+    if (options?.k3sEnabled) {
+      lines.push('        chk_k3s_api');
+    }
     if (safeTrackIp) {
       lines.push(`        chk_edge_down_${safeName}`);
     }
     lines.push('    }');
 
-    lines.push('    notify_master "/usr/local/bin/axonwall-ha-notify MASTER"');
-    lines.push('    notify_backup "/usr/local/bin/axonwall-ha-notify BACKUP"');
-    lines.push('    notify_fault  "/usr/local/bin/axonwall-ha-notify FAULT"');
+    if (!vrrp.independentSync) {
+      lines.push('    notify_master "/usr/local/bin/axonwall-ha-notify MASTER"');
+      lines.push('    notify_backup "/usr/local/bin/axonwall-ha-notify BACKUP"');
+      lines.push('    notify_fault  "/usr/local/bin/axonwall-ha-notify FAULT"');
+    }
     lines.push('}');
     lines.push('');
   }
@@ -500,3 +518,5 @@ export function compileSqliteSyncConfig(ha: HighAvailabilityConfig, localIp: str
     checkpointOnSync: true,
   };
 }
+
+export * from './sync-scope.js';

@@ -177,14 +177,23 @@ const (
 	nftaBitwiseXor  = 5
 
 	// nft_ct_attributes & keys
-	nftaCtDreg = 1
-	nftaCtKey  = 2
-	nftCtState = 0
+	nftaCtDreg  = 1
+	nftaCtKey   = 2
+	nftCtState  = 0
+	nftCtStatus = 2
 	// nf_conntrack state bitmask values:
 	// IP_CT_ESTABLISHED=0 (bit 1 -> 2), IP_CT_RELATED=1 (bit 2 -> 4), IP_CT_NEW=2 (bit 3 -> 8), INVALID=bit 0 -> 1
 	nfCtStateInvalidBit     = 1 << 0
 	nfCtStateEstablishedBit = (1 << 1) | (1 << 2) // ESTABLISHED | RELATED
 	nfCtStateNewBit         = 1 << 3
+	// nf_conntrack status bitmask values (<linux/netfilter/nf_conntrack_common.h>)
+	ipConntrackStatusExpected  = 1 << 0
+	ipConntrackStatusSeenReply = 1 << 1
+	ipConntrackStatusAssured   = 1 << 2
+	ipConntrackStatusConfirmed = 1 << 3
+	ipConntrackStatusSrcNat    = 1 << 4
+	ipConntrackStatusDstNat    = 1 << 5
+	ipConntrackStatusDying     = 1 << 9
 
 	// nft_limit_attributes
 	nftaLimitRate  = 1
@@ -1023,11 +1032,11 @@ func expandableSetGroup(tokens []string, openIdx, closeIdx int) ([]string, bool)
 			return nil, false
 		}
 	case "type":
-		// icmpv6 type set: expand to one rule per type. Skipping
+		// icmp / icmpv6 type set: expand to one rule per type. Skipping
 		// the set (as the token compiler does for an unexpanded
-		// group) would accept ALL icmpv6 types — fail-open — which
+		// group) would accept ALL icmp types — fail-open — which
 		// is what the pre-batch-8 compiler did.
-		if openIdx < 2 || tokens[openIdx-2] != "icmpv6" {
+		if openIdx < 2 || (tokens[openIdx-2] != "icmpv6" && tokens[openIdx-2] != "icmp") {
 			return nil, false
 		}
 	default:
@@ -1124,6 +1133,20 @@ func compileRuleTokens(chainName, line string, spec NftRuleSpec, tokens []string
 				i = valIdx + 1
 				continue
 			}
+			if field == "protocol" {
+				protoByte, ok := parseL4ProtoByte(target)
+				if !ok {
+					return spec, fmt.Errorf("unsupported ip protocol %q", target)
+				}
+				exprs = append(exprs,
+					buildExprMetaLoad(nftMetaNFProto, nftReg1),
+					buildExprCmpEq(nftReg1, []byte{nfprotoIPv4}),
+					buildExprPayloadLoad(nftPayloadNetworkHeader, 9, 1, nftReg1),
+					buildExprCmpOp(nftReg1, op, []byte{protoByte}),
+				)
+				i = valIdx + 1
+				continue
+			}
 			var offset uint32
 			switch field {
 			case "saddr":
@@ -1131,7 +1154,7 @@ func compileRuleTokens(chainName, line string, spec NftRuleSpec, tokens []string
 			case "daddr":
 				offset = 16 // IPv4 daddr offset
 			default:
-				return spec, fmt.Errorf("unsupported ip field %q (want saddr, daddr, or ttl)", field)
+				return spec, fmt.Errorf("unsupported ip field %q (want saddr, daddr, ttl, or protocol)", field)
 			}
 			exprs = append(exprs,
 				buildExprMetaLoad(nftMetaNFProto, nftReg1),
@@ -1309,17 +1332,8 @@ func compileRuleTokens(chainName, line string, spec NftRuleSpec, tokens []string
 				}
 				continue
 			}
-			var protoNum byte = 58 // ipv6-icmp default
-			switch protoTok {
-			case "tcp":
-				protoNum = syscall.IPPROTO_TCP
-			case "udp":
-				protoNum = syscall.IPPROTO_UDP
-			case "icmp":
-				protoNum = syscall.IPPROTO_ICMP
-			case "ipv6-icmp":
-				protoNum = syscall.IPPROTO_ICMPV6
-			default:
+			protoNum, ok := parseL4ProtoByte(protoTok)
+			if !ok {
 				return spec, fmt.Errorf("unsupported meta l4proto %q", protoTok)
 			}
 			exprs = append(exprs,
@@ -1327,6 +1341,30 @@ func compileRuleTokens(chainName, line string, spec NftRuleSpec, tokens []string
 				buildExprCmpOp(nftReg1, op, []byte{protoNum}),
 			)
 			i = valIdx + 1
+
+		case "icmp":
+			exprs = append(exprs,
+				buildExprMetaLoad(nftMetaNFProto, nftReg1),
+				buildExprCmpEq(nftReg1, []byte{nfprotoIPv4}),
+				buildExprMetaLoad(nftMetaL4Proto, nftReg1),
+				buildExprCmpEq(nftReg1, []byte{syscall.IPPROTO_ICMP}),
+			)
+			i++
+			if i < len(tokens) && tokens[i] == "type" {
+				i++
+				if i >= len(tokens) {
+					return spec, fmt.Errorf("incomplete icmp type match")
+				}
+				icmpTypeByte, ok := parseICMPv4TypeByte(tokens[i])
+				if !ok {
+					return spec, fmt.Errorf("unsupported icmp type %q (requires nft binary fallback)", tokens[i])
+				}
+				exprs = append(exprs,
+					buildExprPayloadLoad(nftPayloadTransportHeader, 0, 1, nftReg1),
+					buildExprCmpEq(nftReg1, []byte{icmpTypeByte}),
+				)
+				i++
+			}
 
 		case "icmpv6":
 			exprs = append(exprs,
@@ -1396,8 +1434,15 @@ func compileRuleTokens(chainName, line string, spec NftRuleSpec, tokens []string
 			i = valIdx + 1
 
 		case "ct":
-			if i+2 >= len(tokens) || tokens[i+1] != "state" {
+			if i+2 >= len(tokens) || (tokens[i+1] != "state" && tokens[i+1] != "status") {
 				return spec, fmt.Errorf("unsupported ct expression")
+			}
+			ctField := tokens[i+1]
+			ctKey := uint32(nftCtState)
+			bitLookup := ctStateBit
+			if ctField == "status" {
+				ctKey = nftCtStatus
+				bitLookup = ctStatusBit
 			}
 			// A-H8 (round 2): the mask used to be built by starting from
 			// ESTABLISHED|RELATED and only switching to INVALID, so
@@ -1408,35 +1453,35 @@ func compileRuleTokens(chainName, line string, spec NftRuleSpec, tokens []string
 			var mask uint32
 			consumed := 3
 			if tokens[i+2] == "{" {
-				// `ct state { established, new }`
+				// `ct state { established, new }` / `ct status { snat, dnat }`
 				j := i + 3
 				for j < len(tokens) && tokens[j] != "}" {
-					bit, ok := ctStateBit(strings.TrimSuffix(tokens[j], ","))
+					bit, ok := bitLookup(strings.TrimSuffix(tokens[j], ","))
 					if !ok {
-						return spec, fmt.Errorf("unsupported ct state %q", tokens[j])
+						return spec, fmt.Errorf("unsupported ct %s %q", ctField, tokens[j])
 					}
 					mask |= bit
 					j++
 				}
 				if j >= len(tokens) {
-					return spec, fmt.Errorf("unterminated ct state set")
+					return spec, fmt.Errorf("unterminated ct %s set", ctField)
 				}
 				consumed = j - i + 1
 			} else {
-				// `ct state new` or `ct state established,related,new`
+				// `ct state new`, `ct state established,related,new`, or `ct status dnat`
 				for _, name := range strings.Split(tokens[i+2], ",") {
-					bit, ok := ctStateBit(name)
+					bit, ok := bitLookup(name)
 					if !ok {
-						return spec, fmt.Errorf("unsupported ct state %q", name)
+						return spec, fmt.Errorf("unsupported ct %s %q", ctField, name)
 					}
 					mask |= bit
 				}
 			}
 			if mask == 0 {
-				return spec, fmt.Errorf("empty ct state match")
+				return spec, fmt.Errorf("empty ct %s match", ctField)
 			}
 			exprs = append(exprs,
-				buildExprCtLoad(nftCtState, nftReg1),
+				buildExprCtLoad(ctKey, nftReg1),
 				buildExprBitwiseMask(nftReg1, nftReg1, mask),
 				buildExprCmpNeqZero(nftReg1),
 			)
@@ -1689,6 +1734,99 @@ func ctStateBit(name string) (uint32, bool) {
 		return 1 << 2, true
 	case "new":
 		return nfCtStateNewBit, true
+	default:
+		return 0, false
+	}
+}
+
+func ctStatusBit(name string) (uint32, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "expected":
+		return ipConntrackStatusExpected, true
+	case "seen-reply":
+		return ipConntrackStatusSeenReply, true
+	case "assured":
+		return ipConntrackStatusAssured, true
+	case "confirmed":
+		return ipConntrackStatusConfirmed, true
+	case "snat":
+		return ipConntrackStatusSrcNat, true
+	case "dnat":
+		return ipConntrackStatusDstNat, true
+	case "dying":
+		return ipConntrackStatusDying, true
+	default:
+		return 0, false
+	}
+}
+
+func parseL4ProtoByte(tok string) (byte, bool) {
+	tok = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(tok), ","))
+	if n, err := strconv.Atoi(tok); err == nil && n >= 0 && n <= 255 {
+		return byte(n), true
+	}
+	switch tok {
+	case "tcp":
+		return syscall.IPPROTO_TCP, true
+	case "udp":
+		return syscall.IPPROTO_UDP, true
+	case "icmp":
+		return syscall.IPPROTO_ICMP, true
+	case "igmp":
+		return syscall.IPPROTO_IGMP, true
+	case "gre":
+		return syscall.IPPROTO_GRE, true
+	case "esp":
+		return syscall.IPPROTO_ESP, true
+	case "ah":
+		return syscall.IPPROTO_AH, true
+	case "ipv6-icmp", "icmpv6":
+		return syscall.IPPROTO_ICMPV6, true
+	case "vrrp":
+		return 112, true
+	case "sctp":
+		return 132, true
+	default:
+		return 0, false
+	}
+}
+
+func parseICMPv4TypeByte(name string) (byte, bool) {
+	name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), ","))
+	if n, err := strconv.Atoi(name); err == nil && n >= 0 && n <= 255 {
+		return byte(n), true
+	}
+	switch name {
+	case "echo-reply":
+		return 0, true
+	case "destination-unreachable":
+		return 3, true
+	case "source-quench":
+		return 4, true
+	case "redirect":
+		return 5, true
+	case "echo-request":
+		return 8, true
+	case "router-advertisement":
+		return 9, true
+	case "router-solicitation":
+		return 10, true
+	case "time-exceeded":
+		return 11, true
+	case "parameter-problem":
+		return 12, true
+	case "timestamp-request":
+		return 13, true
+	case "timestamp-reply":
+		return 14, true
+	case "info-request":
+		return 15, true
+	case "info-reply":
+		return 16, true
+	case "address-mask-request":
+		return 17, true
+	case "address-mask-reply":
+		return 18, true
 	default:
 		return 0, false
 	}

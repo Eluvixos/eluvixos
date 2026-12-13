@@ -266,3 +266,64 @@ func TestAllowStaticBootDefaultRouteWithDelegatedWan(t *testing.T) {
 		t.Fatal("expected static lan gateway not to override explicit host role=wan default route")
 	}
 }
+
+func TestGenerateKeepalivedIndependentSyncDecouplesVG1(t *testing.T) {
+	origPath := keepalivedConfPath
+	defer func() { keepalivedConfPath = origPath }()
+
+	tmpDir := t.TempDir()
+	confPath := filepath.Join(tmpDir, "keepalived.conf")
+	keepalivedConfPath = confPath
+
+	e := NewHAEngine(nil)
+	cfg := HAConfig{
+		Enabled:       true,
+		Role:          "master",
+		SyncInterface: "eth2",
+		Vrid:          51,
+		VRRPInstances: []VRRPInstanceConfig{
+			{
+				Name:            "VI_WAN",
+				Vrid:            51,
+				Interface:       "eth1",
+				Priority:        150,
+				IndependentSync: true,
+				VirtualIps:      []string{"148.135.193.200/27"},
+				AuthPassword:    "secret12",
+			},
+			{
+				Name:         "VI_LAN",
+				Vrid:         52,
+				Interface:    "eth0",
+				Priority:     150,
+				VirtualIps:   []string{"10.80.0.200/24"},
+				AuthPassword: "secret12",
+			},
+		},
+	}
+
+	if err := e.generateKeepalived(cfg); err != nil {
+		t.Fatalf("generateKeepalived failed: %v", err)
+	}
+	data, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatalf("read keepalived.conf: %v", err)
+	}
+	content := string(data)
+	if strings.Contains(content, "vrrp_sync_group VG1") {
+		t.Fatalf("expected VI_WAN independentSync to omit VG1 sync group, got:\n%s", content)
+	}
+	wanIdx := strings.Index(content, "vrrp_instance VI_WAN")
+	lanIdx := strings.Index(content, "vrrp_instance VI_LAN")
+	if wanIdx < 0 || lanIdx < 0 {
+		t.Fatalf("expected both VI_WAN and VI_LAN in keepalived.conf:\n%s", content)
+	}
+	wanBlock := content[wanIdx:lanIdx]
+	lanBlock := content[lanIdx:]
+	if strings.Contains(wanBlock, "axonwall-ha-notify") {
+		t.Errorf("expected independent VI_WAN not to trigger axonwall-ha-notify, got:\n%s", wanBlock)
+	}
+	if !strings.Contains(lanBlock, "axonwall-ha-notify MASTER") {
+		t.Errorf("expected VI_LAN to keep axonwall-ha-notify hooks, got:\n%s", lanBlock)
+	}
+}

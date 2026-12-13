@@ -34,6 +34,7 @@ import {
   liveMigrateVmAction,
   getVmQgaInterfacesAction,
   exportVmLibvirtXmlAction,
+  importProxmoxVmAction,
   type VMStatusItem,
   type IsoItem,
 } from '@/server/virt';
@@ -89,6 +90,17 @@ export default function VirtualMachinesPage() {
   const [ciPassword, setCiPassword] = useState('');
   const [ciSshKey, setCiSshKey] = useState('');
   const [ciIpConfig, setCiIpConfig] = useState('dhcp');
+  const [haRestartPolicy, setHaRestartPolicy] = useState<'none' | 'on-failure' | 'always'>('none');
+
+  // Proxmox Import modal state
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importVmid, setImportVmid] = useState(210);
+  const [importName, setImportName] = useState('');
+  const [importPool, setImportPool] = useState('tank');
+  const [importDiskPath, setImportDiskPath] = useState('');
+  const [importQmConf, setImportQmConf] = useState('');
+  const [importPreview, setImportPreview] = useState<string | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const loadData = React.useCallback(async () => {
     try {
@@ -257,7 +269,8 @@ export default function VirtualMachinesPage() {
       balloonMinMb: 0,
       agent: true,
       autostart: false,
-      haManaged: false,
+      haManaged: haRestartPolicy !== 'none',
+      haRestartPolicy,
       enabled: true,
       ...(virtioFsTag.trim() && virtioFsHostPath.trim()
         ? {
@@ -367,6 +380,13 @@ export default function VirtualMachinesPage() {
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
+          </button>
+          <button
+            onClick={() => setShowImportModal(true)}
+            className="flex items-center gap-2 px-3 py-2 text-sm font-medium bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 rounded-lg text-indigo-300 transition-colors"
+          >
+            <HardDrive className="w-4 h-4" />
+            Import Proxmox VM
           </button>
           <button
             onClick={() => setShowCreateModal(true)}
@@ -910,6 +930,21 @@ export default function VirtualMachinesPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">VM HA Watchdog Auto-Restart</label>
+                  <select
+                    value={haRestartPolicy}
+                    onChange={(e) => setHaRestartPolicy(e.target.value as 'none' | 'on-failure' | 'always')}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+                  >
+                    <option value="none">Disabled (Manual Start/Stop)</option>
+                    <option value="on-failure">On Failure (Auto-restart crashed QEMU)</option>
+                    <option value="always">Always Keep Running</option>
+                  </select>
+                </div>
+              </div>
+
               {/* Cloud Init Section */}
               <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
@@ -978,6 +1013,134 @@ export default function VirtualMachinesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-white">
+                Import Proxmox VE VM (<span className="font-mono text-indigo-300">qm.conf</span> / <span className="font-mono text-indigo-300">.qcow2</span> / <span className="font-mono text-indigo-300">.vma.zst</span>)
+              </h3>
+              <button onClick={() => setShowImportModal(false)} className="text-slate-400 hover:text-white">
+                &times;
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Target VMID</label>
+                <input
+                  type="number"
+                  min={100}
+                  max={99999}
+                  value={importVmid}
+                  onChange={(e) => setImportVmid(Number(e.target.value) || 210)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Override Name (optional)</label>
+                <input
+                  type="text"
+                  placeholder="From qm.conf"
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Target ZFS Pool</label>
+                <input
+                  type="text"
+                  value={importPool}
+                  onChange={(e) => setImportPool(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-400 mb-1">Source Disk Image Path (optional, under /mnt, /var/lib/axonwall/backups, or /var/lib/axonwall/isos)</label>
+              <input
+                type="text"
+                placeholder="/mnt/tank/backups/vm-210-disk-0.qcow2"
+                value={importDiskPath}
+                onChange={(e) => setImportDiskPath(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-400 mb-1">Paste /etc/pve/qemu-server/&lt;id&gt;.conf</label>
+              <textarea
+                rows={7}
+                placeholder={'name: web-prod-01\ncores: 4\nmemory: 8192\nbios: ovmf\nnet0: virtio=BC:24:11:AA:BB:CC,bridge=vmbr0,tag=20\nscsi0: local-zfs:vm-210-disk-0,size=64G'}
+                value={importQmConf}
+                onChange={(e) => setImportQmConf(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+              />
+            </div>
+            {importPreview && (
+              <pre className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-48">
+                {importPreview}
+              </pre>
+            )}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                disabled={importBusy}
+                onClick={async () => {
+                  setImportBusy(true);
+                  try {
+                    const res = await importProxmoxVmAction({
+                      vmid: importVmid,
+                      name: importName || undefined,
+                      pool: importPool || 'tank',
+                      qmConf: importQmConf,
+                      diskPath: importDiskPath || undefined,
+                      dryRun: true,
+                    });
+                    setImportPreview(JSON.stringify(res.spec || res, null, 2));
+                    if (!res.success) setStatusBanner({ type: 'error', message: res.message });
+                  } catch (err: any) {
+                    setStatusBanner({ type: 'error', message: err?.message || 'Dry-run parse failed' });
+                  } finally {
+                    setImportBusy(false);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                Dry-Run Preview
+              </button>
+              <button
+                type="button"
+                disabled={importBusy}
+                onClick={async () => {
+                  setImportBusy(true);
+                  try {
+                    const res = await importProxmoxVmAction({
+                      vmid: importVmid,
+                      name: importName || undefined,
+                      pool: importPool || 'tank',
+                      qmConf: importQmConf,
+                      diskPath: importDiskPath || undefined,
+                      dryRun: false,
+                    });
+                    setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
+                    if (res.success) {
+                      setShowImportModal(false);
+                      await loadData();
+                    }
+                  } catch (err: any) {
+                    setStatusBanner({ type: 'error', message: err?.message || 'Proxmox import failed' });
+                  } finally {
+                    setImportBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                {importBusy ? 'Importing...' : 'Import & Register VM'}
+              </button>
+            </div>
           </div>
         </div>
       )}

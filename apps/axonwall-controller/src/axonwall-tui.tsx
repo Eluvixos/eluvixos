@@ -29,6 +29,13 @@ import { writeFileAtomicSync } from './atomic-config.js';
 import { readAgentToken, resolveControllerDirs, resolveHostedEdgeCompileOptions } from './dev-paths.js';
 import { DesiredStateSchema, type DesiredState } from '@axonwall/lib/schemas';
 import { App as NastyMapApp } from './tui/nastymap/App.js';
+import {
+  K3sClusterView,
+  computeK3sClusterMetrics,
+  type K3sPulseData,
+  type K3sStatusData,
+  type K3sSubPanel,
+} from './tui/K3sClusterView.js';
 
 const CONTROLLER_DIRS = resolveControllerDirs();
 const ETC_CONFIG_DIR = CONTROLLER_DIRS.etcDir;
@@ -536,7 +543,8 @@ export function AxonwallTuiApp({
   const [fwSubView, setFwSubView] = useState<'rules' | 'nat' | 'aliases' | 'shaper' | 'security'>('rules');
   const [rtSubView, setRtSubView] = useState<'routes' | 'gateways' | 'frr'>('routes');
   const [stSubView, setStSubView] = useState<'pools' | 'datasets' | 'snapshots' | 'shares'>('pools');
-  const [cmpSubView, setCmpSubView] = useState<'roles' | 'vms' | 'containers' | 'soc'>('roles');
+  const [cmpSubView, setCmpSubView] = useState<'roles' | 'k3s' | 'vms' | 'containers' | 'soc'>('roles');
+  const [k3sSubPanel, setK3sSubPanel] = useState<K3sSubPanel>('nodes');
   const [updSubView, setUpdSubView] = useState<'be' | 'snapshots' | 'checks'>('be');
   const [opsSubView, setOpsSubView] = useState<'toolkit' | 'users' | 'gitops' | 'power'>('toolkit');
 
@@ -557,6 +565,14 @@ export function AxonwallTuiApp({
   const [liveNasDisks, setLiveNasDisks] = useState<any[]>([]);
   const [liveVms, setLiveVms] = useState<any[]>([]);
   const [liveContainers, setLiveContainers] = useState<any[]>([]);
+  const [k3sStatus, setK3sStatus] = useState<K3sStatusData | null>(null);
+  const [k3sPulse, setK3sPulse] = useState<K3sPulseData | null>(null);
+  const [k3sLastUpdated, setK3sLastUpdated] = useState<string | null>(null);
+  const [k3sError, setK3sError] = useState<string | null>(null);
+  const [k3sCpuHistory, setK3sCpuHistory] = useState<number[]>([]);
+  const [k3sMemHistory, setK3sMemHistory] = useState<number[]>([]);
+  const [k3sPodHistory, setK3sPodHistory] = useState<number[]>([]);
+  const [k3sWorkloadHistory, setK3sWorkloadHistory] = useState<number[]>([]);
   const [soarBlockedIps, setSoarBlockedIps] = useState<any[]>([]);
   const [rootkitStatus, setRootkitStatus] = useState<any>(null);
   const [directoryUsers, setDirectoryUsers] = useState<any[]>([]);
@@ -641,15 +657,33 @@ export function AxonwallTuiApp({
       if (Array.isArray(snapsRes?.snapshots)) setLiveNasSnapshots(snapsRes.snapshots);
       if (Array.isArray(disksRes?.disks)) setLiveNasDisks(disksRes.disks);
     } else if (activeTab === 'compute') {
-      const [vmsRes, ctsRes, soarRes, rkRes] = await Promise.all([
+      const [vmsRes, ctsRes, soarRes, rkRes, k3sStatusRes, k3sPulseRes] = await Promise.all([
         callDaemon('/v1/virt/vms', 'GET'),
         callDaemon('/v1/virt/containers', 'GET'),
         callDaemon('/v1/vigilante/soar/blocked-ips', 'GET'),
         callDaemon('/v1/security/rootkit/status', 'GET'),
+        callDaemon('/v1/k3s/status', 'GET'),
+        callDaemon('/v1/k3s/pulse', 'GET'),
       ]);
       if (Array.isArray(vmsRes?.vms)) setLiveVms(vmsRes.vms);
       if (Array.isArray(ctsRes?.containers)) setLiveContainers(ctsRes.containers);
       if (Array.isArray(soarRes?.blockedIPs)) setSoarBlockedIps(soarRes.blockedIPs);
+      if (k3sStatusRes && !k3sStatusRes.error) {
+        setK3sStatus(k3sStatusRes as K3sStatusData);
+      }
+      if (k3sPulseRes && !k3sPulseRes.error) {
+        const pulseData = k3sPulseRes as K3sPulseData;
+        setK3sPulse(pulseData);
+        setK3sLastUpdated(new Date().toISOString());
+        setK3sError(null);
+        const sample = computeK3sClusterMetrics(pulseData);
+        setK3sCpuHistory((prev) => [...prev.slice(-19), sample.cpuPct]);
+        setK3sMemHistory((prev) => [...prev.slice(-19), sample.memPct]);
+        setK3sPodHistory((prev) => [...prev.slice(-19), sample.podPct]);
+        setK3sWorkloadHistory((prev) => [...prev.slice(-19), sample.workloadPct]);
+      } else if (k3sPulseRes?.error) {
+        setK3sError(String(k3sPulseRes.error));
+      }
       // R4-B-L3: same stale-verdict rule as partition status above.
       if (rkRes && !rkRes.error) {
         setRootkitStatus({ ...rkRes, lastUpdated: new Date().toISOString() });
@@ -1266,6 +1300,41 @@ export function AxonwallTuiApp({
       switchTab(nextTab.id);
       return;
     }
+    if (activeTab === 'compute' && cmpSubView === 'k3s') {
+      const k3sPanels: K3sSubPanel[] = ['nodes', 'pods', 'storage'];
+      if (input === '1') {
+        setK3sSubPanel('nodes');
+        setCursorIdx(0);
+        setStatusMessage('K3s Cluster panel -> NODES.');
+        return;
+      }
+      if (input === '2') {
+        setK3sSubPanel('pods');
+        setCursorIdx(0);
+        setStatusMessage('K3s Cluster panel -> PODS & NAMESPACES.');
+        return;
+      }
+      if (input === '3') {
+        setK3sSubPanel('storage');
+        setCursorIdx(0);
+        setStatusMessage('K3s Cluster panel -> STORAGE & EVENTS.');
+        return;
+      }
+      if (key.leftArrow) {
+        const nextPanel = k3sPanels[(k3sPanels.indexOf(k3sSubPanel) - 1 + k3sPanels.length) % k3sPanels.length]!;
+        setK3sSubPanel(nextPanel);
+        setCursorIdx(0);
+        setStatusMessage(`K3s Cluster panel -> ${nextPanel.toUpperCase()}.`);
+        return;
+      }
+      if (key.rightArrow) {
+        const nextPanel = k3sPanels[(k3sPanels.indexOf(k3sSubPanel) + 1) % k3sPanels.length]!;
+        setK3sSubPanel(nextPanel);
+        setCursorIdx(0);
+        setStatusMessage(`K3s Cluster panel -> ${nextPanel.toUpperCase()}.`);
+        return;
+      }
+    }
     if (input === '1') {
       switchTab('dashboard');
       return;
@@ -1372,7 +1441,7 @@ export function AxonwallTuiApp({
         return;
       }
       if (activeTab === 'compute') {
-        const order: Array<'roles' | 'vms' | 'containers' | 'soc'> = ['roles', 'vms', 'containers', 'soc'];
+        const order: Array<'roles' | 'k3s' | 'vms' | 'containers' | 'soc'> = ['roles', 'k3s', 'vms', 'containers', 'soc'];
         const nextSub = order[(order.indexOf(cmpSubView) + 1) % order.length]!;
         setCmpSubView(nextSub);
         setCursorIdx(0);
@@ -1561,15 +1630,22 @@ export function AxonwallTuiApp({
 
     if (activeTab === 'compute') {
       if (input === 'k') {
-        const ko =
-          execSafe('kubectl', ['get', 'nodes,pods', '-A', '-o', 'wide']) ||
-          execSafe('k3s', ['kubectl', 'get', 'nodes,pods', '-A']) ||
-          'k3s server not currently running.';
-        setComputeOutput(ko);
-        setStatusMessage('Queried live Kubernetes (k3s) cluster status.');
+        setCmpSubView('k3s');
+        setCursorIdx(0);
+        setComputeOutput('');
+        void refreshAll();
+        setStatusMessage('Live K3s Cluster Visualization — polling /v1/k3s/status & /v1/k3s/pulse.');
         return;
       }
       if (input === 'v') {
+        if (cmpSubView === 'k3s') {
+          const order: K3sSubPanel[] = ['nodes', 'pods', 'storage'];
+          const nextPanel = order[(order.indexOf(k3sSubPanel) + 1) % order.length]!;
+          setK3sSubPanel(nextPanel);
+          setCursorIdx(0);
+          setStatusMessage(`K3s Cluster panel -> ${nextPanel.toUpperCase()}.`);
+          return;
+        }
         const vo =
           execSafe('virsh', ['list', '--all']) ||
           execSafe('lxc-ls', ['--fancy']) ||
@@ -2818,9 +2894,27 @@ export function AxonwallTuiApp({
       {activeTab === 'compute' && (
         <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1} gap={0}>
           <Text bold color="cyan" wrap="truncate-end">
-            K3s + OpenEBS, KVM/LXC Hypervisor & Vigilante SOC [{cmpSubView.toUpperCase()}]{' '}
-            <Text color="gray" bold={false}>— [n] View · [↑/↓] Select · [Space] Toggle · [k] kubectl · [v] virsh</Text>
+            K3s + OpenEBS, KVM/LXC Hypervisor &amp; Vigilante SOC [{cmpSubView.toUpperCase()}]{' '}
+            <Text color="gray" bold={false}>
+              {cmpSubView === 'k3s'
+                ? '— [1/2/3 · ←/→ · v] K3s Panel · [n] Compute View · [k] Refresh · [d] Reload'
+                : '— [n] View · [k] K3s Cluster · [↑/↓] Select · [Space] Toggle · [v] virsh'}
+            </Text>
           </Text>
+          {cmpSubView === 'k3s' && (
+            <K3sClusterView
+              status={k3sStatus}
+              pulse={k3sPulse}
+              subPanel={k3sSubPanel}
+              cpuHistory={k3sCpuHistory}
+              memHistory={k3sMemHistory}
+              podHistory={k3sPodHistory}
+              workloadHistory={k3sWorkloadHistory}
+              lastUpdated={k3sLastUpdated}
+              error={k3sError}
+              cursorIdx={cursorIdx}
+            />
+          )}
           {cmpSubView === 'roles' &&
             [
               {

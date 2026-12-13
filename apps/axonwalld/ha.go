@@ -169,9 +169,28 @@ type VRRPInstanceConfig struct {
 	Vrid              int      `json:"vrid"`
 	Interface         string   `json:"interface"`
 	Priority          int      `json:"priority"`
+	IndependentSync   bool     `json:"independentSync,omitempty"`
 	VirtualIps        []string `json:"virtualIps"`
 	AuthPassword      string   `json:"authPassword"`
 	TrackHostedEdgeIP string   `json:"trackHostedEdgeIp,omitempty"`
+	// Site restricts which HA Config Masters bind these VIPs (e.g. "kaus").
+	// Config syncs everywhere; only masters whose HAConfig.Site matches bind it.
+	Site string `json:"site,omitempty"`
+}
+
+// filterVRRPInstancesForSite drops VRRP instances pinned to another site so a
+// site-bound floating VIP (e.g. kaus's public 148.135.193.200) is only ever
+// bound by HA Config Masters on that site's L2 segment.
+func filterVRRPInstancesForSite(instances []VRRPInstanceConfig, localSite string) []VRRPInstanceConfig {
+	site := strings.TrimSpace(localSite)
+	out := make([]VRRPInstanceConfig, 0, len(instances))
+	for _, inst := range instances {
+		s := strings.TrimSpace(inst.Site)
+		if s == "" || (site != "" && strings.EqualFold(s, site)) {
+			out = append(out, inst)
+		}
+	}
+	return out
 }
 
 func hasTrackHostedEdgeIP(cfg HAConfig) bool {
@@ -215,6 +234,7 @@ type HAConfig struct {
 	PeerIp        string                  `json:"peerIp"`
 	PeerAddress   string                  `json:"peerAddress"`
 	SyncPassword  string                  `json:"syncPassword"`
+	Site          string                  `json:"site,omitempty"`
 	VRRPInstances []VRRPInstanceConfig    `json:"vrrpInstances"`
 	ConntrackSync ConntrackSyncConfig     `json:"conntrackSync"`
 	SqliteSync    engine.SqliteSyncConfig `json:"sqliteSync"`
@@ -265,8 +285,12 @@ func (e *HAEngine) SetDirectoryManager(dm *engine.DirectoryManager) {
 
 func (e *HAEngine) SetPluginManager(pm *engine.PluginManager) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.pluginManager = pm
+	syncMgr := e.sqliteSync
+	e.mu.Unlock()
+	if syncMgr != nil {
+		syncMgr.SetPluginManager(pm)
+	}
 }
 
 func formatLdapsPeerURI(peerIP string) string {
@@ -910,8 +934,8 @@ func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 		defaultPriority = topology.Local.VrrpPriority
 	}
 
-	instances := cfg.VRRPInstances
-	if len(instances) == 0 {
+	instances := filterVRRPInstancesForSite(cfg.VRRPInstances, cfg.Site)
+	if len(instances) == 0 && len(cfg.VRRPInstances) == 0 {
 		vrid := cfg.Vrid
 		if vrid == 0 {
 			vrid = 1
@@ -1021,17 +1045,25 @@ func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 `, scriptName, edgeCheckScriptPath, parsedTrack.String()))
 	}
 
-	conf.WriteString("vrrp_sync_group VG1 {\n    group {\n")
-	for _, name := range groupInstances {
-		conf.WriteString(fmt.Sprintf("        %s\n", name))
+	var syncGroupInstances []string
+	for i, inst := range instances {
+		if !inst.IndependentSync {
+			syncGroupInstances = append(syncGroupInstances, groupInstances[i])
+		}
 	}
-	conf.WriteString(`    }
+	if len(syncGroupInstances) >= 2 {
+		conf.WriteString("vrrp_sync_group VG1 {\n    group {\n")
+		for _, name := range syncGroupInstances {
+			conf.WriteString(fmt.Sprintf("        %s\n", name))
+		}
+		conf.WriteString(`    }
     notify_master "/usr/local/bin/axonwall-ha-notify MASTER"
     notify_backup "/usr/local/bin/axonwall-ha-notify BACKUP"
     notify_fault  "/usr/local/bin/axonwall-ha-notify FAULT"
 }
 
 `)
+	}
 
 	validKeepalivedDevRe := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,14}$`)
 	for i, inst := range instances {
@@ -1105,13 +1137,17 @@ func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 			unicastBlock = ub.String()
 		}
 
+		instState := state
+		if inst.IndependentSync {
+			instState = "BACKUP"
+		}
 		conf.WriteString(fmt.Sprintf(`vrrp_instance %s {
     state %s
     interface %s
     virtual_router_id %d
     priority %d
     advert_int 1
-%s%s`, instName, state, iface, vrid, prio, unicastBlock, authBlock))
+%s%s`, instName, instState, iface, vrid, prio, unicastBlock, authBlock))
 
 		var vipLines []string
 		for _, vip := range vips {
@@ -1144,6 +1180,12 @@ func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 		}
 		if scriptNames[i] != "" {
 			conf.WriteString(fmt.Sprintf("\n    track_script {\n        %s\n    }\n", scriptNames[i]))
+		}
+		if len(syncGroupInstances) < 2 && !inst.IndependentSync {
+			conf.WriteString(`    notify_master "/usr/local/bin/axonwall-ha-notify MASTER"
+    notify_backup "/usr/local/bin/axonwall-ha-notify BACKUP"
+    notify_fault  "/usr/local/bin/axonwall-ha-notify FAULT"
+`)
 		}
 
 		conf.WriteString("}\n\n")

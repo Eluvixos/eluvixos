@@ -49,6 +49,12 @@
 
 #define HARVESTER_WATCH_TTL_NS       300000000000ULL /* 300s */
 
+/* Runtime feature-bypass flags encoded inside existing harvester_runtime_cfg.pad0
+ * (preserves 16-byte struct layout and default 0 == full scan behavior). */
+#define HARVESTER_OPT_SKIP_DARK_PORTS (1U << 0)
+#define HARVESTER_OPT_SKIP_WATCHLIST  (1U << 1)
+#define HARVESTER_OPT_SKIP_EXEC_TP    (1U << 2)
+
 struct harvester_runtime_cfg {
 	__u8  enabled;
 	__u8  firehose_mode;
@@ -311,7 +317,7 @@ static __always_inline struct harvester_ring_event *reserve_harvester_event(stru
 	struct harvester_ring_event *ev = bpf_ringbuf_reserve(&harvester_events, sizeof(*ev), 0);
 	if (!ev) {
 		if (cnt)
-			__sync_fetch_and_add(&cnt->ringbuf_drops, 1);
+			cnt->ringbuf_drops += 1;
 		return NULL;
 	}
 	return ev;
@@ -368,7 +374,7 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 
 	struct harvester_counters_val *cnt = bpf_map_lookup_elem(&harvester_counters, &zero);
 	if (cnt)
-		__sync_fetch_and_add(&cnt->packets_seen, 1);
+		cnt->packets_seen += 1;
 
 	struct ethhdr eth = {};
 	if (bpf_skb_load_bytes(skb, 0, &eth, sizeof(eth)) != 0)
@@ -532,13 +538,13 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 	}
 
 	/* Dark-port / honeypot trigger check (skip non-initial IPv4 fragments to avoid spoofed ports) */
-	if (!is_noninitial_frag4 && dst_port != 0) {
+	if (!(cfg->pad0 & HARVESTER_OPT_SKIP_DARK_PORTS) && !is_noninitial_frag4 && dst_port != 0) {
 		__u8 *is_dark = bpf_map_lookup_elem(&harvester_dark_ports, &dst_port);
 		if (is_dark) {
 			anom |= HARVESTER_ANOM_DARK_PORT;
 			fval->tier1_escalated = 1;
 			if (cnt)
-				__sync_fetch_and_add(&cnt->dark_port_hits, 1);
+				cnt->dark_port_hits += 1;
 
 			struct harvester_watch_entry w = {};
 			w.expires_ns = now_ns + HARVESTER_WATCH_TTL_NS;
@@ -547,15 +553,17 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 		}
 	}
 
-	/* Watchlist match on src or dst IP */
-	__u32 watch_src = iph.saddr;
-	__u32 watch_dst = iph.daddr;
-	struct harvester_watch_entry *ws = bpf_map_lookup_elem(&harvester_watchlist_v4, &watch_src);
-	if (!ws)
-		ws = bpf_map_lookup_elem(&harvester_watchlist_v4, &watch_dst);
-	if (ws && (ws->expires_ns == 0 || ws->expires_ns >= now_ns)) {
-		anom |= HARVESTER_ANOM_WATCHLIST_HIT;
-		fval->tier1_escalated = 1;
+	/* Watchlist match on src or dst IP (skipped in O(1) when watchlist is empty) */
+	if (!(cfg->pad0 & HARVESTER_OPT_SKIP_WATCHLIST)) {
+		__u32 watch_src = iph.saddr;
+		__u32 watch_dst = iph.daddr;
+		struct harvester_watch_entry *ws = bpf_map_lookup_elem(&harvester_watchlist_v4, &watch_src);
+		if (!ws)
+			ws = bpf_map_lookup_elem(&harvester_watchlist_v4, &watch_dst);
+		if (ws && (ws->expires_ns == 0 || ws->expires_ns >= now_ns)) {
+			anom |= HARVESTER_ANOM_WATCHLIST_HIT;
+			fval->tier1_escalated = 1;
+		}
 	}
 
 	__u32 l7_avail = (!is_noninitial_frag4 && skb->len > l7_off) ? (skb->len - l7_off) : 0;
@@ -654,11 +662,11 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 			}
 		}
 		if (cnt)
-			__sync_fetch_and_add(&cnt->tier1_payload_events, 1);
+			cnt->tier1_payload_events += 1;
 	} else {
 		ev->event_type = HARVESTER_EVT_NET_SKETCH;
 		if (cnt)
-			__sync_fetch_and_add(&cnt->tier0_events, 1);
+			cnt->tier0_events += 1;
 	}
 
 	bpf_ringbuf_submit(ev, 0);
@@ -682,7 +690,7 @@ int tp_harvester_exec(void *ctx)
 {
 	__u32 zero = 0;
 	struct harvester_runtime_cfg *cfg = bpf_map_lookup_elem(&harvester_cfg_map, &zero);
-	if (!cfg || !cfg->enabled)
+	if (!cfg || !cfg->enabled || (cfg->pad0 & HARVESTER_OPT_SKIP_EXEC_TP))
 		return 0;
 
 	struct harvester_counters_val *cnt = bpf_map_lookup_elem(&harvester_counters, &zero);
@@ -731,7 +739,7 @@ int tp_harvester_memfd(void *ctx)
 {
 	__u32 zero = 0;
 	struct harvester_runtime_cfg *cfg = bpf_map_lookup_elem(&harvester_cfg_map, &zero);
-	if (!cfg || !cfg->enabled)
+	if (!cfg || !cfg->enabled || (cfg->pad0 & HARVESTER_OPT_SKIP_EXEC_TP))
 		return 0;
 
 	__u64 now_ns = bpf_ktime_get_ns();
@@ -742,7 +750,7 @@ int tp_harvester_memfd(void *ctx)
 
 	struct harvester_counters_val *cnt = bpf_map_lookup_elem(&harvester_counters, &zero);
 	if (cnt)
-		__sync_fetch_and_add(&cnt->memfd_alerts, 1);
+		cnt->memfd_alerts += 1;
 
 	struct harvester_ring_event *ev = reserve_harvester_event(cnt);
 	if (!ev)
@@ -795,7 +803,7 @@ int uprobe_harvester_ssl_write(struct harvester_pt_regs *ctx)
 
 	struct harvester_counters_val *cnt = bpf_map_lookup_elem(&harvester_counters, &zero);
 	if (cnt)
-		__sync_fetch_and_add(&cnt->tls_uprobe_events, 1);
+		cnt->tls_uprobe_events += 1;
 
 	const void *buf_ptr = NULL;
 	__u32 write_len = 0;

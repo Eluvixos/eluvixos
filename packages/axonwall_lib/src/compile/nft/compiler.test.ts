@@ -343,6 +343,33 @@ describe('Axonwall nftables Compiler', () => {
     expect(edgeEnterprise.nftScript).toContain('iifname "eth1.20" oifname "eth0" accept comment "zone-trusted-to-wan"');
   });
 
+  it('compiles satellite nftables with destinationIp, snat return masquerade, enabled filter, syncInterface, and VRRP allow', () => {
+    const edgeHa = compileSatelliteNftables({
+      id: 'suzuki',
+      role: 'edge-ngfw',
+      wanInterface: 'eth1',
+      lanInterface: 'eth0',
+      syncInterface: 'eth2',
+      vrrp: {
+        enabled: true,
+        vrid: 51,
+        interface: 'eth1',
+        priority: 200,
+        virtualIps: ['148.135.193.200/27'],
+      },
+      portForwards: [
+        { proto: 'tcp', wanPort: 443, targetIp: '10.80.0.200', targetPort: 443, destinationIp: '148.135.193.200', snat: true, comment: 'https-vip' },
+        { proto: 'tcp', wanPort: 22, targetIp: '10.80.0.200', targetPort: 22, enabled: false, comment: 'disabled-ssh' },
+      ],
+    });
+
+    expect(edgeHa.nftScript).toContain('iifname "eth1" ip daddr 148.135.193.200 tcp dport 443 dnat ip to 10.80.0.200:443 comment "https-vip"');
+    expect(edgeHa.nftScript).not.toContain('disabled-ssh');
+    expect(edgeHa.nftScript).toContain('iifname "eth2" accept comment "allow-ha-heartbeat-plane"');
+    expect(edgeHa.nftScript).toContain('iifname "eth1" ip protocol 112 accept comment "allow-edge-vrrp"');
+    expect(edgeHa.nftScript).toContain('meta nfproto ipv4 oifname "eth0" ip daddr 10.80.0.200 tcp dport 443 ct status dnat masquerade comment "edge-dnat-return-snat-443"');
+  });
+
   it('detects shadowed rules and unused aliases via linter', () => {
     const issues = lintRuleset(sampleState);
     const shadowed = issues.find((i) => i.type === 'shadowed_rule');

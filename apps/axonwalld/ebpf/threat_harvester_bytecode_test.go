@@ -160,6 +160,7 @@ func TestNoVariableOffsetStackAccess(t *testing.T) {
 		"threatharvester_arm64_bpfel.o",
 		"flowtracker_bpfel.o",
 		"lsmguard_bpfel.o",
+		"l7guard_bpfel.o",
 	}
 	for _, elfFile := range elfFiles {
 		spec, err := ebpf.LoadCollectionSpec(elfFile)

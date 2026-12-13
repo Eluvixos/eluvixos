@@ -4353,6 +4353,7 @@ func main() {
 	packetStreamMgr := engine.NewPacketStreamManager(pcapManager)
 	hardwareMgr := engine.NewHardwareManager()
 	kernelStudioMgr := engine.NewKernelStudioManager()
+	ukiStudioMgr := engine.NewUkiStudioManager()
 	terminalMgr := engine.NewTerminalManager()
 	taskManager := engine.NewTaskManager()
 	virtManager := engine.NewVirtManager(taskManager, nasManager)
@@ -4367,6 +4368,16 @@ func main() {
 	}
 	stateDir := axonwallStateDir()
 	etcDir := axonwallEtcDir()
+	fleetPairMgr := engine.NewFleetPairingManager(ukiStudioMgr, func(in engine.FleetPairingUpsertNodeInput) error {
+		stateCandidates := []string{
+			filepath.Join(stateDir, "state.json"),
+			filepath.Join(etcDir, "state.json"),
+			filepath.Join(stateDir, "etc-axonwall", "state.json"),
+		}
+		return engine.UpsertPairedSatelliteIntoStateFiles(stateCandidates, in, func(p string) {
+			ensureSharedConfigPerm(p, 0660)
+		})
+	})
 	vigilanteManager := engine.NewVigilanteManager(filepath.Join(stateDir, "vigilante"))
 	etckeeperManager := engine.NewEtckeeperManager("/etc")
 	userManager := engine.NewUserManager(etckeeperManager)
@@ -4377,6 +4388,8 @@ func main() {
 	pluginManager.SetDirectoryManager(directoryManager)
 	virtManager.SetPluginManager(pluginManager)
 	if runtimeMode != engine.ModeCollector {
+		virtManager.StartHAWatchdog(15 * time.Second)
+		virtManager.StartBackupScheduler(60 * time.Second)
 		go func() {
 			virtManager.AutostartAll()
 			if *bootApply && runtimeMode == engine.ModeAppliance {
@@ -5718,6 +5731,8 @@ func main() {
 				"message": fmt.Sprintf("Auto-joined K3s cluster at %s", net.JoinHostPort(req.PeerIp, "6443")),
 			})
 		})
+		registerK3sPairingRoutes(mux, k3sManager)
+		registerFleetPairingAndUkiRoutes(mux, fleetPairMgr, ukiStudioMgr, taskManager, requirePluginEnabled)
 		mux.HandleFunc("/v1/k3s/pulse", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			if r.Method != http.MethodGet {
@@ -6148,6 +6163,63 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"backups": virtManager.ListBackups(pool),
 			})
+		})
+
+		mux.HandleFunc("/v1/virt/backup-schedules", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.Method {
+			case http.MethodGet:
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"schedules": virtManager.ListBackupSchedules(),
+				})
+			case http.MethodPost:
+				var sched engine.VirtBackupSchedule
+				if err := json.NewDecoder(r.Body).Decode(&sched); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				saved, err := virtManager.UpsertBackupSchedule(sched)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "schedule": saved})
+			case http.MethodDelete:
+				id := strings.TrimSpace(r.URL.Query().Get("id"))
+				if id == "" {
+					var req struct {
+						ID string `json:"id"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					id = strings.TrimSpace(req.ID)
+				}
+				if err := virtManager.DeleteBackupSchedule(id); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+			default:
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
+		})
+
+		mux.HandleFunc("/v1/virt/import/proxmox", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.ProxmoxImportRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			res, err := virtManager.ImportProxmoxVM(req, "root@axonwall")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(res)
 		})
 
 		mux.HandleFunc("/v1/virt/qga", func(w http.ResponseWriter, r *http.Request) {
@@ -8245,11 +8317,20 @@ func main() {
 			if limit <= 0 {
 				limit = 100
 			}
+			cacheAge := 3 * time.Second
+			capsAge := 30 * time.Second
+			if r.URL.Query().Get("fresh") == "1" {
+				cacheAge = 0
+				capsAge = 0
+				ebpfManager.InvalidateSnapshotCache()
+			}
 			lsmAttached, lsmHooks, lsmAllowlist, lsmEvents := lsmGuardManager.Snapshot()
 			tokMgr := engine.GetDefaultBpfTokenManager()
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"dataplane": ebpfManager.GetDataplaneSnapshot(limit),
+				"fastPath":  ebpfManager.GetFastPathSummary(),
+				"rustL7":    ebpfManager.GetL7GuardSnapshot(),
 				"lsm": map[string]any{
 					"attached":      lsmAttached,
 					"attachedHooks": lsmHooks,
@@ -8257,19 +8338,121 @@ func main() {
 					"recentEvents":  lsmEvents,
 				},
 				"bpfTokens": map[string]any{
-					"capabilities": engine.ProbeBpfTokenCapabilities(),
+					"capabilities": engine.ProbeBpfTokenCapabilitiesCached(capsAge),
 					"presets":      engine.GetBpfTokenPresets(),
 					"profiles":     tokMgr.ListProfiles(),
 					"activeMounts": engine.DiscoverDelegatedBpffsMounts(),
 				},
-				"bpfInventory":    engine.CollectKernelBpfInventory(),
+				"bpfInventory":    engine.CollectKernelBpfInventoryCached(cacheAge),
 				"kernelRca":       engine.CollectKernelRcaTelemetry(),
 				"softnet":         engine.CollectSoftnetTelemetry(),
-				"sockets":         engine.CollectKernelSocketTelemetry(),
+				"sockets":         engine.CollectKernelSocketTelemetryCached(cacheAge),
 				"virt":            virtManager.GetEbpfTelemetry(),
 				"k3s":             k3sManager.GetEbpfTelemetry(),
 				"nas":             nasManager.GetDeepTelemetry(),
 				"threatHarvester": threatHarvesterManager.GetCompactSummary(),
+			})
+		})
+
+		mux.HandleFunc("/v1/ebpf/l7/policy", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.RustL7PolicyConfig
+			if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
+				http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+				return
+			}
+			if err := ebpfManager.SetL7GuardPolicy(req); err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": err.Error()})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"rustL7":  ebpfManager.GetL7GuardSnapshot(),
+			})
+		})
+
+		mux.HandleFunc("/v1/ebpf/l7/domain-block", func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				snap := ebpfManager.GetL7GuardSnapshot()
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"blockedDomains": snap.BlockedDomains,
+					"stats":          snap.Stats,
+				})
+			case http.MethodPost:
+				var req struct {
+					Domain     string `json:"domain"`
+					TTLSeconds int    `json:"ttlSeconds"`
+					Reason     string `json:"reason"`
+				}
+				if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
+					http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+					return
+				}
+				if err := ebpfManager.AddL7DomainBlock(req.Domain, req.TTLSeconds, req.Reason); err != nil {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": err.Error()})
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success":        true,
+					"blockedDomains": ebpfManager.GetL7GuardSnapshot().BlockedDomains,
+				})
+			case http.MethodDelete:
+				dom := strings.TrimSpace(r.URL.Query().Get("domain"))
+				if dom == "" {
+					var req struct {
+						Domain string `json:"domain"`
+					}
+					_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+					dom = strings.TrimSpace(req.Domain)
+				}
+				if err := ebpfManager.RemoveL7DomainBlock(dom); err != nil {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": err.Error()})
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": true,
+					"domain":  dom,
+				})
+			default:
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
+		})
+
+		mux.HandleFunc("/v1/ebpf/test-run", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.XdpPacketSimRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
+				http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+				return
+			}
+			res, err := ebpfManager.RunXdpPacketSimulation(req)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": err.Error()})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result":  res,
 			})
 		})
 
@@ -8539,11 +8722,11 @@ func main() {
 		mux.HandleFunc("/v1/ebpf/xdp/syn-limit", func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodGet:
-				snap := ebpfManager.GetDataplaneSnapshot(10)
+				synLimit, stats := ebpfManager.GetSynFloodLimitAndStats()
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"synFloodLimitPps": snap.SynFloodLimitPps,
-					"stats":            snap.Stats,
+					"synFloodLimitPps": synLimit,
+					"stats":            stats,
 				})
 			case http.MethodPost:
 				var req struct {
@@ -8831,6 +9014,7 @@ func main() {
 			_ = os.Remove(apiSocketPath)
 		}
 		watchdog.Stop()
+		k3sManager.StopPairingReconciler()
 		iapManager.Stop()
 		haEngine.Stop()
 		sdwanProber.stop()
@@ -8853,4 +9037,413 @@ func main() {
 	if err := grpcServer.Serve(listener); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
 	}
+}
+
+func extractPairingClientIP(r *http.Request) string {
+	remote := strings.TrimSpace(r.RemoteAddr)
+	isTrustedLocalCaller := remote == "" || remote == "@"
+	if !isTrustedLocalCaller {
+		host := remote
+		if h, _, err := net.SplitHostPort(remote); err == nil {
+			host = h
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			isTrustedLocalCaller = true
+		} else if host != "" {
+			return host
+		}
+	}
+	if isTrustedLocalCaller {
+		if hdr := strings.TrimSpace(r.Header.Get("X-Axonwall-Client-IP")); hdr != "" {
+			return hdr
+		}
+	}
+	return "127.0.0.1"
+}
+
+func writeK3sPairingError(w http.ResponseWriter, err error) {
+	statusCode := http.StatusInternalServerError
+	var pairErr *engine.K3sPairingError
+	if errors.As(err, &pairErr) && pairErr.StatusCode >= 400 {
+		statusCode = pairErr.StatusCode
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": false,
+		"error":   err.Error(),
+	})
+}
+
+func registerK3sPairingRoutes(mux *http.ServeMux, k3sManager *engine.K3sManager) {
+	mux.HandleFunc("/v1/k3s/pair/sessions", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+				view, err := k3sManager.GetPairingSession(id)
+				if err != nil {
+					writeK3sPairingError(w, err)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"session": view,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sessions": k3sManager.ListPairingSessions(),
+			})
+		case http.MethodPost:
+			var req engine.K3sPairCreateRequest
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
+			if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": false,
+					"error":   fmt.Sprintf("Invalid JSON request body: %v", err),
+				})
+				return
+			}
+			view, err := k3sManager.CreatePairingSession(req)
+			if err != nil {
+				writeK3sPairingError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"session": view,
+			})
+		case http.MethodDelete:
+			id := strings.TrimSpace(r.URL.Query().Get("id"))
+			if id == "" {
+				var req struct {
+					ID string `json:"id"`
+				}
+				if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err == nil {
+					id = strings.TrimSpace(req.ID)
+				}
+			}
+			view, err := k3sManager.RevokePairingSession(id)
+			if err != nil {
+				writeK3sPairingError(w, err)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"session": view,
+			})
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": false,
+				"error":   "Method not allowed: expected GET, POST, or DELETE",
+			})
+		}
+	})
+
+	mux.HandleFunc("/v1/k3s/pair/redeem", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": false,
+				"error":   "Method not allowed: expected POST",
+			})
+			return
+		}
+		var req engine.K3sPairRedeemRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
+		if err := dec.Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": false,
+				"error":   fmt.Sprintf("Invalid JSON request body: %v", err),
+			})
+			return
+		}
+		resp, err := k3sManager.RedeemPairingSession(req, extractPairingClientIP(r))
+		if err != nil {
+			writeK3sPairingError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	mux.HandleFunc("/v1/k3s/pair/binary", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": false,
+				"error":   "Method not allowed: expected GET",
+			})
+			return
+		}
+		auth := strings.TrimSpace(r.Header.Get("Authorization"))
+		var ticket string
+		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			ticket = strings.TrimSpace(auth[7:])
+		}
+		binPath, sha256Hex, err := k3sManager.ConsumeBinaryTicket(ticket, extractPairingClientIP(r))
+		if err != nil {
+			writeK3sPairingError(w, err)
+			return
+		}
+		f, err := os.Open(binPath)
+		if err != nil {
+			writeK3sPairingError(w, fmt.Errorf("failed to open bundled k3s binary: %w", err))
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			writeK3sPairingError(w, fmt.Errorf("failed to stat bundled k3s binary: %w", err))
+			return
+		}
+		w.Header().Set("X-Axonwall-K3s-SHA256", sha256Hex)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="k3s"`)
+		http.ServeContent(w, r, "k3s", info.ModTime(), f)
+	})
+}
+
+func writeFleetPairingError(w http.ResponseWriter, err error) {
+	statusCode := http.StatusInternalServerError
+	if fErr, ok := err.(*engine.FleetPairingError); ok && fErr.StatusCode > 0 {
+		statusCode = fErr.StatusCode
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": false,
+		"error":   err.Error(),
+	})
+}
+
+func registerFleetPairingAndUkiRoutes(
+	mux *http.ServeMux,
+	fleetPairMgr *engine.FleetPairingManager,
+	ukiStudioMgr *engine.UkiStudioManager,
+	taskManager *engine.TaskManager,
+	requirePluginEnabled func(http.ResponseWriter, string) bool,
+) {
+	mux.HandleFunc("/v1/fleet/pair/sessions", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+				view, err := fleetPairMgr.GetPairingSession(id)
+				if err != nil {
+					writeFleetPairingError(w, err)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"session": view})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": fleetPairMgr.ListPairingSessions()})
+		case http.MethodPost:
+			var req engine.FleetPairCreateRequest
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
+			if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": fmt.Sprintf("Invalid JSON body: %v", err)})
+				return
+			}
+			view, err := fleetPairMgr.CreatePairingSession(req)
+			if err != nil {
+				writeFleetPairingError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "session": view})
+		case http.MethodDelete:
+			id := strings.TrimSpace(r.URL.Query().Get("id"))
+			view, err := fleetPairMgr.RevokePairingSession(id)
+			if err != nil {
+				writeFleetPairingError(w, err)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "session": view})
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": "Method not allowed"})
+		}
+	})
+
+	mux.HandleFunc("/v1/fleet/pair/redeem", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": "Method not allowed: expected POST"})
+			return
+		}
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		var req engine.FleetPairRedeemRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
+		if err := dec.Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": fmt.Sprintf("Invalid JSON body: %v", err)})
+			return
+		}
+		resp, err := fleetPairMgr.RedeemPairingSession(req, extractPairingClientIP(r))
+		if err != nil {
+			writeFleetPairingError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	mux.HandleFunc("/v1/fleet/pair/uki", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": "Method not allowed: expected GET"})
+			return
+		}
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		auth := strings.TrimSpace(r.Header.Get("Authorization"))
+		var ticket string
+		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			ticket = strings.TrimSpace(auth[7:])
+		}
+		efiPath, shaHex, fname, err := fleetPairMgr.ConsumeUkiBinaryTicket(ticket, extractPairingClientIP(r))
+		if err != nil {
+			writeFleetPairingError(w, err)
+			return
+		}
+		f, err := os.Open(efiPath)
+		if err != nil {
+			writeFleetPairingError(w, fmt.Errorf("failed opening UKI binary: %w", err))
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			writeFleetPairingError(w, fmt.Errorf("failed stating UKI binary: %w", err))
+			return
+		}
+		if fname == "" {
+			fname = "axonwall-edge.efi"
+		}
+		w.Header().Set("X-Axonwall-UKI-SHA256", shaHex)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(fname)))
+		http.ServeContent(w, r, fname, info.ModTime(), f)
+	})
+
+	mux.HandleFunc("/v1/fleet/uki/studio", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		upid := strings.TrimSpace(r.URL.Query().Get("upid"))
+		state := ukiStudioMgr.InspectCatalog(taskManager, upid)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(state)
+	})
+
+	mux.HandleFunc("/v1/fleet/uki/preview", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		var req engine.UkiBuildRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&req); err != nil {
+			http.Error(w, fmt.Sprintf("invalid json: %v", err), http.StatusBadRequest)
+			return
+		}
+		_, preview, err := ukiStudioMgr.CompileRecipe(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(preview)
+	})
+
+	mux.HandleFunc("/v1/fleet/uki/build", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		if r.Method == http.MethodDelete {
+			id := strings.TrimSpace(r.URL.Query().Get("id"))
+			if err := ukiStudioMgr.DeleteArtifact(id); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req engine.UkiBuildRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&req); err != nil {
+			http.Error(w, fmt.Sprintf("invalid json: %v", err), http.StatusBadRequest)
+			return
+		}
+		upid, buildID, err := ukiStudioMgr.StartBuild(taskManager, req, "api@axonwall")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"upid":    upid,
+			"buildId": buildID,
+			"message": "Edge UKI build started",
+		})
+	})
+
+	mux.HandleFunc("/v1/fleet/uki/download", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requirePluginEnabled(w, "fleet-controller") {
+			return
+		}
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		efiPath, shaHex, fname, err := ukiStudioMgr.ResolveEfiArtifact(id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		f, err := os.Open(efiPath)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("X-Axonwall-UKI-SHA256", shaHex)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(fname)))
+		http.ServeContent(w, r, fname, info.ModTime(), f)
+	})
 }

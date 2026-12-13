@@ -19,6 +19,9 @@ import {
   Save,
   Check,
   BookOpen,
+  Plus,
+  Trash2,
+  Globe,
 } from 'lucide-react';
 import { getCurrentDesiredState, getHASyncTrustStatus, getSystemServicesStatus, type HASyncTrustStatus, type SystemServiceInfo } from '@/server/agent';
 import { useDesiredStateApply } from '@/lib/use-desired-state-apply';
@@ -64,6 +67,14 @@ function HighAvailabilityPageContent() {
   const [syncInterval, setSyncInterval] = useState(5);
   const [syncTransport, setSyncTransport] = useState<'token-http' | 'mtls'>('mtls');
   const [requireSigned, setRequireSigned] = useState(false);
+  const [hostSite, setHostSite] = useState('');
+  const [vrrpSite, setVrrpSite] = useState('');
+  const [haPeers, setHaPeers] = useState<Array<{ name?: string; address: string; port?: number }>>([]);
+  const [newPeerName, setNewPeerName] = useState('');
+  const [newPeerAddr, setNewPeerAddr] = useState('');
+  const [newPeerPort, setNewPeerPort] = useState('9876');
+  const [liveApply, setLiveApply] = useState(true);
+  const [syncPlugins, setSyncPlugins] = useState(true);
   const [trustStatus, setTrustStatus] = useState<HASyncTrustStatus | null>(null);
   // N-node topology (4.13): declared nodes + quorum/degraded
   // assessment, read-only here. The pair form below edits the
@@ -109,8 +120,10 @@ function HighAvailabilityPageContent() {
         setRole(haRole === 'backup' ? 'secondary' : 'primary');
         const firstVrrp = state.ha.vrrpInstances?.[0];
         setHasExistingVrrp(Boolean(firstVrrp));
+        setHostSite(state.ha.site || '');
         if (firstVrrp) {
           setVrid(firstVrrp.vrid);
+          setVrrpSite(firstVrrp.site || '');
           if (firstVrrp.interface) setVrrpInterface(firstVrrp.interface);
           if (firstVrrp.authPassword) setSyncPassword(firstVrrp.authPassword);
           if (firstVrrp.virtualIps?.[0]) setVirtualIp(firstVrrp.virtualIps[0]);
@@ -127,6 +140,9 @@ function HighAvailabilityPageContent() {
           setSyncInterval(state.ha.sqliteSync.syncIntervalSeconds);
           setSyncTransport(state.ha.sqliteSync.transport || 'mtls');
           setRequireSigned(Boolean(state.ha.sqliteSync.requireSignedPayloads));
+          setHaPeers(Array.isArray(state.ha.sqliteSync.peers) ? state.ha.sqliteSync.peers : []);
+          setLiveApply(state.ha.sqliteSync.liveApply !== false);
+          setSyncPlugins(state.ha.sqliteSync.syncPlugins !== false);
           if (!firstVrrp?.authPassword && state.ha.sqliteSync.authToken) {
             setSyncPassword(state.ha.sqliteSync.authToken);
           }
@@ -259,6 +275,7 @@ function HighAvailabilityPageContent() {
                     vrid,
                     authPassword: syncPassword,
                     primaryVip: isValidCidr(virtualIp) ? virtualIp.trim() : undefined,
+                    site: vrrpSite,
                   })
                 : v
             )
@@ -271,6 +288,7 @@ function HighAvailabilityPageContent() {
                   priority: mappedRole === 'master' ? 150 : 100,
                   virtualIps: [virtualIp.trim()],
                   authPassword: syncPassword,
+                  ...(vrrpSite.trim() ? { site: vrrpSite.trim() } : {}),
                 },
               ]
             : [];
@@ -281,6 +299,7 @@ function HighAvailabilityPageContent() {
           enabled,
           nodeRole: mappedRole,
           role: mappedRole,
+          site: hostSite.trim() || undefined,
           syncInterface,
           peerAddress: peerIp,
           peerIp,
@@ -308,6 +327,9 @@ function HighAvailabilityPageContent() {
             listenPort: state.ha?.sqliteSync?.listenPort || 9876,
             peerAddress: peerIp || state.ha?.sqliteSync?.peerAddress,
             peerPort: state.ha?.sqliteSync?.peerPort || state.ha?.sqliteSync?.listenPort || 9876,
+            peers: haPeers,
+            liveApply,
+            syncPlugins,
             authToken: syncPassword || state.ha?.sqliteSync?.authToken,
             transport: syncTransport,
             requireSignedPayloads: requireSigned,
@@ -403,6 +425,13 @@ function HighAvailabilityPageContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/fleet/exposure-matrix"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-emerald-300 text-sm font-medium hover:bg-slate-800 transition"
+          >
+            <Network className="w-4 h-4" />
+            UKI Exposure Matrix
+          </Link>
           <PluginAwareLink
             pluginId="docs-portal"
             href="/docs/high-availability#two-host-setup"
@@ -631,21 +660,51 @@ function HighAvailabilityPageContent() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                    Virtual IP (first VRRP instance, CIDR)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="192.168.1.254/24"
-                    value={virtualIp}
-                    onChange={(e) => setVirtualIp(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200 px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 transition font-mono"
-                  />
-                  <p className="text-xs text-slate-500 mt-1.5">
-                    Required when no VRRP instance exists yet. No default VIP is used — an invented
-                    VIP could collide with the real LAN gateway.
-                  </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                      Virtual IP (first VRRP instance, CIDR)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="148.135.193.200/32"
+                      value={virtualIp}
+                      onChange={(e) => setVirtualIp(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200 px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 transition font-mono"
+                    />
+                    <p className="text-xs text-slate-500 mt-1.5">
+                      Required when no VRRP instance exists yet. No default VIP is used — an invented
+                      VIP could collide with the real LAN gateway.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                        Host Site &amp; VIP Site Binding
+                      </span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Host site (e.g. kaus)"
+                        value={hostSite}
+                        onChange={(e) => setHostSite(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200 px-3 py-2.5 focus:outline-none focus:border-emerald-500 transition font-mono"
+                      />
+                      <input
+                        type="text"
+                        placeholder="VIP site (e.g. kaus)"
+                        value={vrrpSite}
+                        onChange={(e) => setVrrpSite(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200 px-3 py-2.5 focus:outline-none focus:border-emerald-500 transition font-mono"
+                      />
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1.5">
+                      VIP config syncs to every HA Config Master globally, but Keepalived only binds a site-scoped VIP (like <code className="font-mono text-slate-300">148.135.193.200/32</code> at <code className="font-mono text-slate-300">kaus</code>) on masters matching that site.
+                    </p>
+                  </div>
                 </div>
 
                 {!hasExistingVrrp && (
@@ -769,6 +828,99 @@ function HighAvailabilityPageContent() {
                     </div>
                   </div>
 
+                  <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-white">N-Peer HA Config Masters &amp; Live Sync Scope</div>
+                      <div className="flex items-center gap-4">
+                        <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={liveApply}
+                            onChange={() => setLiveApply(!liveApply)}
+                            className="w-4 h-4 accent-indigo-500"
+                          />
+                          <span>Live-apply cluster config on backups</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={syncPlugins}
+                            onChange={() => setSyncPlugins(!syncPlugins)}
+                            className="w-4 h-4 accent-indigo-500"
+                          />
+                          <span>Sync cluster plugins</span>
+                        </label>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Backups probe every peer below and follow whichever Config Master currently holds <code className="font-mono text-indigo-300">nodeRole=master</code>. Host-local identity (hostname, physical NIC IPs, Edge UKI <code className="font-mono text-slate-300">hostedEdge</code>, <code className="font-mono text-slate-300">virt</code> VMs, <code className="font-mono text-slate-300">k3s</code>, <code className="font-mono text-slate-300">nas</code>, <code className="font-mono text-slate-300">ups</code>, and host plugins) always stays local.
+                    </p>
+                    <div className="space-y-1.5">
+                      {haPeers.map((p, idx) => (
+                        <div key={`${p.address}-${idx}`} className="flex items-center justify-between gap-2 bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800 font-mono text-[11px]">
+                          <span className="text-slate-200">
+                            {p.name ? `${p.name} — ` : ''}
+                            {p.address}:{p.port || 9876}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setHaPeers(haPeers.filter((_, i) => i !== idx))}
+                            className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                            title="Remove HA Config Master peer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Label (e.g. klaxon)"
+                        value={newPeerName}
+                        onChange={(e) => setNewPeerName(e.target.value)}
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Peer IP (e.g. 10.0.99.202)"
+                        value={newPeerAddr}
+                        onChange={(e) => setNewPeerAddr(e.target.value)}
+                        className="sm:col-span-2 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono"
+                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          placeholder="9876"
+                          value={newPeerPort}
+                          onChange={(e) => setNewPeerPort(e.target.value)}
+                          className="w-20 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-200 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!newPeerAddr.trim()) return;
+                            const port = Number(newPeerPort) || 9876;
+                            setHaPeers([
+                              ...haPeers,
+                              {
+                                ...(newPeerName.trim() ? { name: newPeerName.trim() } : {}),
+                                address: newPeerAddr.trim(),
+                                port,
+                              },
+                            ]);
+                            setNewPeerName('');
+                            setNewPeerAddr('');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 space-y-2">
                     <div className="font-semibold text-white flex items-center gap-2">
                       <Database className="w-4 h-4 text-indigo-400" />
@@ -813,6 +965,28 @@ function HighAvailabilityPageContent() {
                             Signed payloads required:{' '}
                             <span className="text-slate-200">{trustStatus.requireSignedPayloads ? 'yes' : 'no'}</span>
                           </span>
+                          {trustStatus.activeWriterPeer && (
+                            <span>
+                              Active writer master:{' '}
+                              <span className="font-mono text-emerald-300">{trustStatus.activeWriterPeer}</span>
+                            </span>
+                          )}
+                          {trustStatus.replicaAt && (
+                            <span>
+                              Last state sync:{' '}
+                              <span className="font-mono text-slate-200">
+                                {new Date(trustStatus.replicaAt).toLocaleTimeString()}
+                              </span>
+                            </span>
+                          )}
+                          {trustStatus.pluginSyncAt && (
+                            <span>
+                              Last plugin sync:{' '}
+                              <span className="font-mono text-slate-200">
+                                {new Date(trustStatus.pluginSyncAt).toLocaleTimeString()}
+                              </span>
+                            </span>
+                          )}
                         </div>
                         {trustStatus.pkiEnrolled ? (
                           <>

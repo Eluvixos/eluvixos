@@ -1558,3 +1558,105 @@ export async function getTaskListAction(): Promise<TaskItem[]> {
   }
   return daemonResp.tasks;
 }
+
+export interface VirtBackupScheduleItem {
+  id: string;
+  name: string;
+  enabled: boolean;
+  targetType: 'vm' | 'lxc' | 'all';
+  targetIds: number[];
+  pool: string;
+  destType: 'local' | 's3' | 'nfs';
+  intervalHours: number;
+  keepLast: number;
+  lastRunUnix?: number;
+  lastStatus?: string;
+  lastError?: string;
+}
+
+export async function getBackupSchedulesAction(): Promise<VirtBackupScheduleItem[]> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  await assertPluginEnabled('core-virt');
+  const daemonResp = await callAgentApi<{ schedules?: VirtBackupScheduleItem[] }>('/v1/virt/backup-schedules');
+  return Array.isArray(daemonResp?.schedules) ? daemonResp.schedules : [];
+}
+
+export async function upsertBackupScheduleAction(
+  schedule: Partial<VirtBackupScheduleItem>
+): Promise<{ success: boolean; schedule?: VirtBackupScheduleItem; message: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('core-virt');
+  const daemonResp = await callAgentApiResponse<{
+    success?: boolean;
+    schedule?: VirtBackupScheduleItem;
+    error?: string;
+  }>('/v1/virt/backup-schedules', 'POST', schedule, 30_000);
+  if (!daemonResp) {
+    return { success: false, message: 'Daemon unavailable: backup schedule not saved.' };
+  }
+  return {
+    success: Boolean(daemonResp.success),
+    schedule: daemonResp.schedule,
+    message: daemonResp.error || `Saved backup schedule ${daemonResp.schedule?.name || ''}.`,
+  };
+}
+
+export async function deleteBackupScheduleAction(
+  id: string
+): Promise<{ success: boolean; message: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('core-virt');
+  const daemonResp = await callAgentApiResponse<{ success?: boolean; error?: string }>(
+    `/v1/virt/backup-schedules?id=${encodeURIComponent(id)}`,
+    'DELETE',
+    undefined,
+    15_000
+  );
+  if (!daemonResp) {
+    return { success: false, message: 'Daemon unavailable: schedule not deleted.' };
+  }
+  return {
+    success: Boolean(daemonResp.success),
+    message: daemonResp.error || `Deleted backup schedule ${id}.`,
+  };
+}
+
+export async function importProxmoxVmAction(req: {
+  vmid: number;
+  name?: string;
+  pool?: string;
+  qmConf: string;
+  diskPath?: string;
+  dryRun?: boolean;
+}): Promise<{ success: boolean; dryRun?: boolean; message: string; spec?: any; plan?: any }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('core-virt');
+  if (!Number.isInteger(req.vmid) || req.vmid < 100 || req.vmid > 99999) {
+    throw new Error('VMID must be an integer between 100 and 99999');
+  }
+  if (!req.qmConf?.trim()) {
+    throw new Error('Proxmox qm.conf content is required');
+  }
+  const daemonResp = await callAgentApiResponse<{
+    success?: boolean;
+    dryRun?: boolean;
+    message?: string;
+    error?: string;
+    spec?: any;
+    plan?: any;
+  }>('/v1/virt/import/proxmox', 'POST', req, 300_000);
+  if (!daemonResp) {
+    return { success: false, message: 'Daemon unavailable: Proxmox VM import did not run.' };
+  }
+  return {
+    success: Boolean(daemonResp.success),
+    dryRun: daemonResp.dryRun,
+    spec: daemonResp.spec,
+    plan: daemonResp.plan,
+    message: daemonResp.message || daemonResp.error || `Processed Proxmox import for VM ${req.vmid}.`,
+  };
+}

@@ -35,17 +35,26 @@ INSTALL_EDITION="axonwall"
 K3S_ROLE="server"
 K3S_SERVER_URL=""
 K3S_JOIN_TOKEN=""
+K3S_PAIR_SERVER=""
+K3S_PAIR_TLS_SHA256=""
+K3S_PAIR_CODE=""
+K3S_PAIR_BUNDLE_PATH=""
+K3S_ENABLE_LB=""
+K3S_NODE_LABELS=""
+K3S_NODE_TAINTS=""
+K3S_CLUSTER_CIDRS=""
 ZFS_ARC_MAX_MB=0
 
 cleanup_secrets() {
-  shred -u /var/lib/partman/axonwall-luks.pass /var/lib/partman/axonwall-k3s.token 2>/dev/null || rm -f /var/lib/partman/axonwall-luks.pass /var/lib/partman/axonwall-k3s.token 2>/dev/null || true
+  shred -u /var/lib/partman/axonwall-luks.pass /var/lib/partman/axonwall-k3s.token /var/lib/partman/axonwall-k3s.paircode /var/lib/partman/axonwall-k3s-pair.code 2>/dev/null || rm -f /var/lib/partman/axonwall-luks.pass /var/lib/partman/axonwall-k3s.token /var/lib/partman/axonwall-k3s.paircode /var/lib/partman/axonwall-k3s-pair.code 2>/dev/null || true
   if [ -n "${TEMP_KEY:-}" ] && [ -f "${TEMP_KEY:-}" ]; then
     shred -u "$TEMP_KEY" 2>/dev/null || rm -f "$TEMP_KEY" 2>/dev/null || true
   fi
-  rm -f /tmp/axonwall-luks* /tmp/axonwall-k3s* /run/axonwall-luks* /target/run/axonwall-luks* /target/tmp/axonwall-luks* 2>/dev/null || true
+  rm -f /tmp/axonwall-luks* /tmp/axonwall-k3s* /run/axonwall-luks* /run/axonwall/k3s-pair* /target/run/axonwall-luks* /target/run/axonwall-k3s-pair* /target/tmp/axonwall-luks* 2>/dev/null || true
   K3S_JOIN_TOKEN=""
+  K3S_PAIR_CODE=""
   LUKS_PASSPHRASE=""
-  unset K3S_JOIN_TOKEN LUKS_PASSPHRASE
+  unset K3S_JOIN_TOKEN K3S_PAIR_CODE LUKS_PASSPHRASE
 }
 trap cleanup_secrets EXIT INT TERM
 
@@ -56,6 +65,12 @@ fi
 if [ -f /var/lib/partman/axonwall-k3s.token ]; then
   K3S_JOIN_TOKEN="$(cat /var/lib/partman/axonwall-k3s.token 2>/dev/null || true)"
 fi
+for _pc_cand in /var/lib/partman/axonwall-k3s.paircode /var/lib/partman/axonwall-k3s-pair.code; do
+  if [ -f "$_pc_cand" ]; then
+    K3S_PAIR_CODE="$(cat "$_pc_cand" 2>/dev/null || true)"
+    break
+  fi
+done
 # D-M9 (marker): the canonical edition file is read first, then the
 # legacy markers — same order as axonwall-update. A non-empty value
 # that is not a known edition fails the install loudly. INSTALL_EDITION
@@ -676,12 +691,29 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
     [ -f "${KSTAGE}/k3s-storage.modules.conf" ] && cp -f "${KSTAGE}/k3s-storage.modules.conf" /target/etc/modules-load.d/k3s-storage.conf
     [ -f "${KSTAGE}/nftables.conf" ] && cp -f "${KSTAGE}/nftables.conf" /target/etc/nftables.conf
     [ -f "${KSTAGE}/zfs-operator.yaml" ] && cp -f "${KSTAGE}/zfs-operator.yaml" /target/usr/share/axonwall/k3s/zfs-operator.yaml
-    for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged; do
+    for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged axonwall-k3s-pair; do
       if [ -f "${KSTAGE}/${kbin}" ]; then
         cp -f "${KSTAGE}/${kbin}" "/target/usr/local/bin/${kbin}"
         chmod 0755 "/target/usr/local/bin/${kbin}"
       fi
     done
+  fi
+
+  # Execute pairing (if staged bundle or server+paircode was configured) before the R4-D-L3 binary check
+  if [ -x /target/usr/local/bin/axonwall-k3s-pair ]; then
+    if [ -n "${K3S_PAIR_BUNDLE_PATH:-}" ] && [ -s "${K3S_PAIR_BUNDLE_PATH}" ]; then
+      echo "[+] Applying staged K3s pairing bundle into /target..."
+      mkdir -p /target/run
+      ( umask 077 && cp -f "$K3S_PAIR_BUNDLE_PATH" /target/run/axonwall-k3s-pair.bundle.json && chmod 0600 /target/run/axonwall-k3s-pair.bundle.json )
+      in-target /usr/local/bin/axonwall-k3s-pair --bundle /run/axonwall-k3s-pair.bundle.json ${K3S_PAIR_SERVER:+--server "$K3S_PAIR_SERVER"} ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root / --stage-only --yes
+      shred -u /target/run/axonwall-k3s-pair.bundle.json 2>/dev/null || rm -f /target/run/axonwall-k3s-pair.bundle.json
+    elif [ -n "${K3S_PAIR_SERVER:-}" ] && [ -n "${K3S_PAIR_CODE:-}" ]; then
+      echo "[+] Pairing /target with Axonwall cluster (${K3S_PAIR_SERVER})..."
+      mkdir -p /target/run
+      ( umask 077 && printf '%s\n' "$K3S_PAIR_CODE" > /target/run/axonwall-k3s-pair.code && chmod 0600 /target/run/axonwall-k3s-pair.code )
+      in-target /usr/local/bin/axonwall-k3s-pair --server "$K3S_PAIR_SERVER" --code-file /run/axonwall-k3s-pair.code ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root / --stage-only --yes
+      shred -u /target/run/axonwall-k3s-pair.code 2>/dev/null || rm -f /target/run/axonwall-k3s-pair.code
+    fi
   fi
 
   # R4-D-L3: verify the edition payload actually landed in /target (same
@@ -694,7 +726,7 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   for kunit in k3s.service k3s-agent.service axonwall-k3s-firstboot.service axonwall-k3s-verify.service; do
     [ -f "/target/etc/systemd/system/${kunit}" ] || _k3s_missing="${_k3s_missing} /target/etc/systemd/system/${kunit}"
   done
-  for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged; do
+  for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged axonwall-k3s-pair; do
     [ -x "/target/usr/local/bin/${kbin}" ] || _k3s_missing="${_k3s_missing} /target/usr/local/bin/${kbin}"
   done
   if [ -n "$_k3s_missing" ]; then
@@ -710,6 +742,9 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
     done
   fi
 
+  if [ -s /target/etc/axonwall/k3s-storage.env ]; then
+    . /target/etc/axonwall/k3s-storage.env
+  fi
   _esc_sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
   (
     umask 077
@@ -717,6 +752,10 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       printf "K3S_ROLE='%s'\n" "$(_esc_sq "${K3S_ROLE:-server}")"
       printf "K3S_SERVER_URL='%s'\n" "$(_esc_sq "${K3S_SERVER_URL:-}")"
       printf "K3S_JOIN_TOKEN='%s'\n" "$(_esc_sq "${K3S_JOIN_TOKEN:-}")"
+      printf "K3S_ENABLE_LB='%s'\n" "$(_esc_sq "${K3S_ENABLE_LB:-}")"
+      printf "K3S_NODE_LABELS='%s'\n" "$(_esc_sq "${K3S_NODE_LABELS:-}")"
+      printf "K3S_NODE_TAINTS='%s'\n" "$(_esc_sq "${K3S_NODE_TAINTS:-}")"
+      printf "K3S_CLUSTER_CIDRS='%s'\n" "$(_esc_sq "${K3S_CLUSTER_CIDRS:-}")"
       printf "ZFS_ARC_MAX_MB='%s'\n" "$(_esc_sq "${ZFS_ARC_MAX_MB:-0}")"
     } > /target/etc/axonwall/k3s-storage.env
     chmod 0600 /target/etc/axonwall/k3s-storage.env

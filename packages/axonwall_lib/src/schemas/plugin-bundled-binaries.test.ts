@@ -7,6 +7,7 @@ import {
   PluginBinDirSchema,
   PluginEnvSchema,
   PluginManifestSchema,
+  UkiCustomBuildSpecSchema,
 } from './index.js';
 
 // Plugin-bundled binaries: schema-level proofs for the manifest
@@ -328,5 +329,49 @@ describe('PluginManifestSchema with bundled binaries', () => {
     expect(() =>
       PluginManifestSchema.parse({ ...baseManifest, env: { 'BAD-KEY': 'x' } }),
     ).toThrow(/env keys must be valid environment variable names/);
+  });
+
+  it('parses edgeUki plugin contributions and enforces zero-shell/kconfig invariants', () => {
+    const parsed = PluginManifestSchema.parse({
+      id: 'edge-companion',
+      name: 'Edge Companion',
+      version: '1.0.0',
+      edgeUki: {
+        description: 'Static daemon and XDP kernel hook',
+        kconfig: ['CONFIG_XDP_SOCKETS=y', 'CONFIG_BPF_SYSCALL=y'],
+        binaries: [{ name: 'agent', destPath: '/usr/bin/agent', sha256: HEX64 }],
+        files: [{ destPath: '/etc/axonwall/agent.conf', content: 'mode=strict\n', mode: '0644' }],
+        services: [{ id: 'agent-svc', binary: '/usr/bin/agent', args: ['--daemon'], restart: 'on-failure', autoStart: true }],
+      },
+    });
+    expect(parsed.edgeUki?.binaries?.[0]?.destPath).toBe('/usr/bin/agent');
+    expect(parsed.edgeUki?.services?.[0]?.id).toBe('agent-svc');
+
+    expect(() =>
+      PluginManifestSchema.parse({
+        id: 'bad-shell-uki',
+        name: 'Bad Shell',
+        version: '1.0.0',
+        edgeUki: { binaries: [{ name: 'sh', destPath: '/usr/bin/sh' }] },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      PluginManifestSchema.parse({
+        id: 'bad-modules-uki',
+        name: 'Bad Modules',
+        version: '1.0.0',
+        edgeUki: { kconfig: ['CONFIG_MODULES=y'] },
+      }),
+    ).toThrow();
+
+    const buildSpec = UkiCustomBuildSpecSchema.parse({
+      name: 'lab-edge',
+      skuProfile: 'sku-vm-virtio',
+      features: ['nic-realtek', 'ebpf-btf'],
+      customKconfig: ['CONFIG_R8169=y'],
+      pluginIds: ['rosenpass', 'coroot-ebpf-apm'],
+    });
+    expect(buildSpec.features).toEqual(['nic-realtek', 'ebpf-btf']);
   });
 });

@@ -18,9 +18,14 @@ type SatelliteMetrics struct {
 	ActiveConns     int64   `json:"activeConns"`
 	RxBytesTotal    int64   `json:"rxBytesTotal"`
 	TxBytesTotal    int64   `json:"txBytesTotal"`
-	Pid1Mode        bool    `json:"pid1Mode,omitempty"`
-	KernelVersion   string  `json:"kernelVersion,omitempty"`
-	SkuProfile      string  `json:"skuProfile,omitempty"`
+	Pid1Mode          bool     `json:"pid1Mode,omitempty"`
+	KernelVersion     string   `json:"kernelVersion,omitempty"`
+	SkuProfile        string   `json:"skuProfile,omitempty"`
+	UkiSlot           string   `json:"ukiSlot,omitempty"`
+	EmbeddedPlugins   []string `json:"embeddedPlugins,omitempty"`
+	RunningCompanions int      `json:"runningCompanions,omitempty"`
+	VrrpState         string   `json:"vrrpState,omitempty"`
+	VrrpMasterIP      string   `json:"vrrpMasterIp,omitempty"`
 }
 
 // CollectMetrics gathers metrics from the Linux kernel (/proc)
@@ -37,6 +42,9 @@ func CollectMetrics() SatelliteMetrics {
 		bootCfg := ParseKernelCmdline(string(cmdline))
 		if bootCfg.SkuProfile != "" {
 			metrics.SkuProfile = bootCfg.SkuProfile
+		}
+		if bootCfg.UkiSlot != "" {
+			metrics.UkiSlot = strings.ToUpper(strings.TrimSpace(bootCfg.UkiSlot))
 		}
 	}
 

@@ -16,7 +16,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { K3sClusterPulse } from './types';
+import { formatBytes, type K3sClusterPulse, type K3sPvSummary } from './types';
 import { buildStorageVolumeGraph } from '@/lib/k3s-visuals';
 
 interface K3sStorageVisualsProps {
@@ -45,7 +45,33 @@ export function K3sStorageVisuals({
 }: K3sStorageVisualsProps) {
   const router = useRouter();
   const [hoveredPvcId, setHoveredPvcId] = useState<string | null>(null);
+  const [pvFilter, setPvFilter] = useState<'all' | 'issues'>('all');
   const graph = useMemo(() => buildStorageVolumeGraph(pulse), [pulse]);
+
+  const pvHealth = useMemo(() => {
+    const raw = pulse.pvsSummary || [];
+    const phaseOrder: Record<string, number> = {
+      Failed: 0,
+      Released: 1,
+      Pending: 2,
+      Available: 3,
+      Bound: 4,
+    };
+    const sorted = [...raw].sort((a, b) => {
+      const pa = phaseOrder[a.phase] ?? 5;
+      const pb = phaseOrder[b.phase] ?? 5;
+      if (pa !== pb) return pa - pb;
+      return a.name.localeCompare(b.name);
+    });
+    const failedCount = pulse.counts?.pvsFailed ?? sorted.filter((p) => p.phase === 'Failed').length;
+    const releasedCount = pulse.counts?.pvsReleased ?? sorted.filter((p) => p.phase === 'Released').length;
+    const boundCount = sorted.filter((p) => p.phase === 'Bound').length;
+    const availableCount = sorted.filter((p) => p.phase === 'Available').length;
+    const issuePvs = sorted.filter((p) => p.phase === 'Failed' || p.phase === 'Released');
+    return { sorted, failedCount, releasedCount, boundCount, availableCount, issuePvs };
+  }, [pulse.pvsSummary, pulse.counts?.pvsFailed, pulse.counts?.pvsReleased]);
+
+  const displayedPvs: K3sPvSummary[] = pvFilter === 'issues' ? pvHealth.issuePvs : pvHealth.sorted;
 
   const svgModel = useMemo(() => {
     const pvcs = graph.attachments;
@@ -126,7 +152,19 @@ export function K3sStorageVisuals({
             {graph.totalGiB} GiB
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400">
-            Across {pulse.counts?.pvsTotal ?? 0} PersistentVolumes
+            Across {pulse.counts?.pvsTotal ?? pvHealth.sorted.length} PersistentVolumes
+            {(pvHealth.failedCount > 0 || pvHealth.releasedCount > 0) && (
+              <span className={pvHealth.failedCount > 0 ? ' text-rose-300' : ' text-amber-300'}>
+                {' '}
+                •{' '}
+                {[
+                  pvHealth.failedCount > 0 ? `${pvHealth.failedCount} Failed` : '',
+                  pvHealth.releasedCount > 0 ? `${pvHealth.releasedCount} Released` : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -517,6 +555,146 @@ export function K3sStorageVisuals({
           </div>
         )}
       </div>
+
+      {/* PersistentVolumes Health Summary Table */}
+      {(pvHealth.sorted.length > 0 || pvHealth.failedCount > 0 || pvHealth.releasedCount > 0) && (
+        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Database className="w-4 h-4 text-emerald-400" /> PersistentVolumes Health Summary
+                {pvHealth.failedCount > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-[10px] font-mono text-rose-300">
+                    {pvHealth.failedCount} Failed
+                  </span>
+                )}
+                {pvHealth.releasedCount > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[10px] font-mono text-amber-300">
+                    {pvHealth.releasedCount} Released
+                  </span>
+                )}
+              </h2>
+              <p className="text-xs text-slate-400">
+                Cluster-wide PersistentVolume phase, reclaim policy, and claim binding — Released/Failed PVs highlighted for cleanup
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                Bound: {pvHealth.boundCount}
+              </span>
+              {pvHealth.availableCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 text-sky-300">
+                  Available: {pvHealth.availableCount}
+                </span>
+              )}
+              {pvHealth.issuePvs.length > 0 && (
+                <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setPvFilter('all')}
+                    className={`px-2 py-0.5 rounded transition ${
+                      pvFilter === 'all' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    All ({pvHealth.sorted.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPvFilter('issues')}
+                    className={`px-2 py-0.5 rounded transition ${
+                      pvFilter === 'issues' ? 'bg-amber-600 text-white' : 'text-amber-300 hover:text-white'
+                    }`}
+                  >
+                    Released / Failed ({pvHealth.issuePvs.length})
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {displayedPvs.length === 0 ? (
+            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 text-center">
+              No PersistentVolume details available.
+            </div>
+          ) : (
+            <div className="max-h-72 overflow-auto rounded-xl border border-slate-800 bg-slate-950">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky top-0 bg-slate-950 border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-3">Volume Name</th>
+                    <th className="py-2.5 px-3">Phase</th>
+                    <th className="py-2.5 px-3">Capacity</th>
+                    <th className="py-2.5 px-3">StorageClass</th>
+                    <th className="py-2.5 px-3">Reclaim Policy</th>
+                    <th className="py-2.5 px-3">Claim</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {displayedPvs.map((pv) => {
+                    const isFailed = pv.phase === 'Failed';
+                    const isReleased = pv.phase === 'Released';
+                    const rowCls = isFailed
+                      ? 'bg-rose-500/5 hover:bg-rose-500/10'
+                      : isReleased
+                        ? 'bg-amber-500/5 hover:bg-amber-500/10'
+                        : 'hover:bg-slate-800/50';
+                    const phaseCls = isFailed
+                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                      : isReleased
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                        : pv.phase === 'Bound'
+                          ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                          : 'bg-sky-500/15 border-sky-500/30 text-sky-300';
+
+                    return (
+                      <tr
+                        key={pv.name}
+                        onClick={() =>
+                          router.push(`/k3s/explorer?resource=persistentvolumes&name=${encodeURIComponent(pv.name)}`)
+                        }
+                        className={`cursor-pointer transition ${rowCls}`}
+                      >
+                        <td className="py-2 px-3 font-mono font-semibold text-white whitespace-nowrap">
+                          {pv.name}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[10px] ${phaseCls}`}
+                          >
+                            {(isFailed || isReleased) && <AlertTriangle className="w-2.5 h-2.5 shrink-0" />}
+                            {pv.phase}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-mono tabular-nums text-slate-200 whitespace-nowrap">
+                          {pv.capacity || formatBytes(pv.capacityBytes)}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-300 whitespace-nowrap">
+                          {pv.storageClass || '—'}
+                        </td>
+                        <td className="py-2 px-3 font-mono whitespace-nowrap">
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[10px] ${
+                              pv.reclaimPolicy === 'Retain' && isReleased
+                                ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                : 'bg-slate-900 border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            {pv.reclaimPolicy || '—'}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-300 max-w-xs truncate">
+                          {pv.claim || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -289,6 +289,23 @@ func main() {
 	flowStreamer.StartKmsgReader(kmsgStop)
 	engine.StartHardwareWatchdog(kmsgStop)
 	haEngine := engine.NewEdgeHAEngine("hosted", "active")
+	vrrpEngine := engine.NewEdgeVrrpEngine()
+	defer vrrpEngine.Stop()
+	if bootCfg.Vrrp != nil && bootCfg.Vrrp.Enabled {
+		if vErr := vrrpEngine.Apply(netEngine, *bootCfg.Vrrp); vErr != nil {
+			slog.Warn("Boot VRRP initialization warning", "error", vErr)
+		}
+	}
+
+	ukiManifest, manifestErr := engine.LoadUkiEmbeddedManifest(engine.DefaultUkiManifestPath)
+	if manifestErr != nil {
+		slog.Warn("Failed loading UKI embedded manifest", "error", manifestErr)
+	}
+	companionSup := engine.NewCompanionSupervisor(ukiManifest)
+	defer companionSup.Stop()
+	if cErr := companionSup.ApplyDesiredEnabled(bootCfg.EnabledCompanions, bootCfg.DisabledCompanions); cErr != nil {
+		slog.Warn("Companion supervisor startup warning", "error", cErr)
+	}
 
 	certPath := "/etc/axonwall/certs/satellite.crt"
 	keyPath := "/etc/axonwall/certs/satellite.key"
@@ -751,6 +768,18 @@ func main() {
 						sendAck(env.Type, env.CommandID, nil)
 					}
 
+				case "SYNC_VRRP":
+					var vp engine.EdgeVrrpSpec
+					if err := json.Unmarshal(env.Payload, &vp); err != nil {
+						slog.Error("Malformed VRRP sync payload", "error", err)
+						sendAck(env.Type, env.CommandID, err)
+					} else if err := vrrpEngine.Apply(netEngine, vp); err != nil {
+						slog.Error("Failed to apply VRRP configuration", "error", err)
+						sendAck(env.Type, env.CommandID, err)
+					} else {
+						sendAck(env.Type, env.CommandID, nil)
+					}
+
 				case "KEXEC_UPDATE":
 					var kp engine.KexecUpdatePayload
 					if err := json.Unmarshal(env.Payload, &kp); err != nil {
@@ -776,6 +805,7 @@ func main() {
 							}
 							slog.Info("KEXEC_UPDATE staged signed kernel; executing kexec jump", "cmdline", resolvedCmdline)
 							sendAck("KEXEC_UPDATE", cmdID, nil)
+							companionSup.Stop()
 							_ = writeWS(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "kexec rebooting"))
 							time.Sleep(250 * time.Millisecond)
 							if err := kexecEngine.ExecuteKexec(); err != nil {
@@ -820,6 +850,18 @@ func main() {
 					}
 					sendAckWithData("COMMIT_UKI_SLOT", env.CommandID, commitErr, res)
 
+				case "SYNC_COMPANIONS":
+					var cp struct {
+						Enable  []string `json:"enable,omitempty"`
+						Disable []string `json:"disable,omitempty"`
+					}
+					if err := json.Unmarshal(env.Payload, &cp); err != nil {
+						sendAck(env.Type, env.CommandID, err)
+					} else {
+						cErr := companionSup.ApplyDesiredEnabled(cp.Enable, cp.Disable)
+						sendAck(env.Type, env.CommandID, cErr)
+					}
+
 				case "PING":
 					// Heartbeat ack from Hub
 					lastHeardUnix.Store(time.Now().Unix())
@@ -846,6 +888,17 @@ func main() {
 
 				// 2. Gather kernel telemetry and push to Core
 				metrics := engine.CollectMetrics()
+				if plugins := companionSup.EmbeddedPlugins(); len(plugins) > 0 {
+					metrics.EmbeddedPlugins = plugins
+				}
+				if running := companionSup.RunningCount(); running > 0 {
+					metrics.RunningCompanions = running
+				}
+				vState, vMaster := vrrpEngine.Status()
+				if vState != "" && vState != "DISABLED" {
+					metrics.VrrpState = vState
+					metrics.VrrpMasterIP = vMaster
+				}
 				lastApplyErrMu.Lock()
 				lastErr := lastApplyError
 				lastApplyErrMu.Unlock()

@@ -253,7 +253,8 @@ write_files:
 
 func TestSecM07_RejectsUnknownSelectorsInsteadOfSilentMiscompile(t *testing.T) {
 	badRules := []string{
-		"ip protocol tcp drop",
+		"ip protocol bogus drop",
+		"ip protocol 999 drop",
 		"ip frag-off 1 drop",
 		"ip ttl 999 drop",
 		"ip bogus 10.0.0.1 drop",
@@ -293,14 +294,15 @@ func TestSecM07_RejectsUnknownSelectorsInsteadOfSilentMiscompile(t *testing.T) {
     udp dport 53 accept
     meta nfproto ipv4 accept
     meta nfproto ipv6 drop
+    ip protocol tcp drop
   }
 }`
 	batch, err := CompileNftScriptToNetlinkBatch(goodScript)
 	if err != nil {
 		t.Fatalf("valid selectors script failed: %v", err)
 	}
-	if len(batch.Rules) != 10 {
-		t.Fatalf("expected 10 compiled rules, got %d", len(batch.Rules))
+	if len(batch.Rules) != 11 {
+		t.Fatalf("expected 11 compiled rules, got %d", len(batch.Rules))
 	}
 
 	// Verify exact payload offsets: ip saddr=12, ip daddr=16, ip6 saddr=8, ip6 daddr=24, sport=0, dport=2.
@@ -310,6 +312,9 @@ func TestSecM07_RejectsUnknownSelectorsInsteadOfSilentMiscompile(t *testing.T) {
 		if !ok || off != wantOff {
 			t.Errorf("rule %d (%q): payload offset = %d (ok=%v), want %d", idx, batch.Rules[idx].RawLine, off, ok, wantOff)
 		}
+	}
+	if off, ok := payloadLoadOffset(batch.Rules[10]); !ok || off != 9 {
+		t.Errorf("rule 10 (%q): payload offset = %d (ok=%v), want 9", batch.Rules[10].RawLine, off, ok)
 	}
 }
 

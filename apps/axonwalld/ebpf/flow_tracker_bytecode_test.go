@@ -28,6 +28,10 @@ func assertFlowTrackerSpec(t *testing.T, source string, spec *ebpf.CollectionSpe
 		FlowTrackerMapSynMeter4Map:    ebpf.LRUHash,
 		FlowTrackerMapSynMeter6Map:    ebpf.LRUHash,
 		FlowTrackerMapXdpStatsMap:     ebpf.PerCPUArray,
+		FlowTrackerMapXdpRuntimeCfgMap: ebpf.Array,
+		FlowTrackerMapXdpNextProgMap: ebpf.ProgramArray,
+		FlowTrackerMapXdpEventsRb:     ebpf.RingBuf,
+		FlowTrackerMapXdpRbRateMap:    ebpf.PerCPUArray,
 	}
 	for mapName, wantType := range wantMaps {
 		ms, ok := spec.Maps[mapName]

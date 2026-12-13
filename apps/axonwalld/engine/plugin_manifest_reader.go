@@ -119,6 +119,7 @@ type pluginManifest struct {
 	BinDirs     []string              `json:"binDirs"`
 	Env         map[string]string     `json:"env"`
 	Source      *pluginManifestSource `json:"source"`
+	EdgeUki     *PluginEdgeUkiSpec    `json:"edgeUki"`
 	NFTHooks    json.RawMessage       `json:"nftHooks"`
 	MenuEntry   json.RawMessage       `json:"menuEntry"`
 }
@@ -195,6 +196,7 @@ func parsePluginManifest(data []byte, path string, source *PluginSource) (Plugin
 		Env:              m.Env,
 		LdapIntegration:  m.LdapIntegration,
 		RequiredBinaries: m.CliBinaries,
+		EdgeUki:          m.EdgeUki,
 	}
 	if m.Packages != nil {
 		def.DebianPackages = m.Packages.Debian
@@ -250,6 +252,9 @@ func validateManifestDefinition(def PluginDefinition) error {
 		if c == def.ID {
 			return fmt.Errorf("plugin %q: conflicts must not include the plugin's own id", def.ID)
 		}
+	}
+	if err := validateEdgeUkiSpec(def.ID, def.EdgeUki); err != nil {
+		return err
 	}
 	if def.LdapIntegration != nil {
 		if def.LdapIntegration.ServiceAccountCN == "" {

@@ -86,12 +86,49 @@ type PluginDefinition struct {
 	// pointing at a bundled data tree). Keys must be valid env-var
 	// names ([A-Za-z_][A-Za-z0-9_]*). Values may reference the plugin's
 	// own directory via the ${PLUGIN_DIR} placeholder, expanded by the
-	// daemon/shell integration to the per-plugin directory.
+//     the daemon/shell integration to the per-plugin directory.
 	Binaries        []PluginBundledBinary `json:"binaries,omitempty"`
 	BinDirs         []string              `json:"binDirs,omitempty"`
 	Env             map[string]string     `json:"env,omitempty"`
 	LdapIntegration *PluginLDAPSpec       `json:"ldapIntegration,omitempty"`
 	Source          *PluginSource         `json:"source,omitempty"`
+	EdgeUki         *PluginEdgeUkiSpec    `json:"edgeUki,omitempty"`
+}
+
+// PluginEdgeUkiBinary declares a binary staged into an Edge UKI initramfs by a plugin.
+type PluginEdgeUkiBinary struct {
+	Name              string `json:"name"`
+	FromBundledBinary string `json:"fromBundledBinary,omitempty"`
+	HostPath          string `json:"hostPath,omitempty"`
+	DestPath          string `json:"destPath"`
+	SHA256            string `json:"sha256,omitempty"`
+}
+
+// PluginEdgeUkiFile declares a configuration/asset file staged into an Edge UKI initramfs.
+type PluginEdgeUkiFile struct {
+	DestPath      string `json:"destPath"`
+	Content       string `json:"content,omitempty"`
+	SourceRelPath string `json:"sourceRelPath,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+}
+
+// PluginEdgeUkiService declares a zero-shell PID 1 companion service inside Edge UKI.
+type PluginEdgeUkiService struct {
+	ID        string            `json:"id"`
+	Binary    string            `json:"binary"`
+	Args      []string          `json:"args,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Restart   string            `json:"restart,omitempty"`
+	AutoStart bool              `json:"autoStart,omitempty"`
+}
+
+// PluginEdgeUkiSpec declares modular kernel/initramfs/companion contributions for a plugin.
+type PluginEdgeUkiSpec struct {
+	Description string                 `json:"description,omitempty"`
+	Kconfig     []string               `json:"kconfig,omitempty"`
+	Binaries    []PluginEdgeUkiBinary  `json:"binaries,omitempty"`
+	Files       []PluginEdgeUkiFile    `json:"files,omitempty"`
+	Services    []PluginEdgeUkiService `json:"services,omitempty"`
 }
 
 // PluginBundledBinary declares one binary artifact bundled with a
@@ -1187,6 +1224,10 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			AlpinePackages:   []string{"nut"},
 			ArchPackages:     []string{"nut"},
 			RequiredBinaries: []string{"upsd"},
+			EdgeUki: &PluginEdgeUkiSpec{
+				Description: "USB HID UPS monitoring kernel support for Edge UKI appliances",
+				Kconfig:     []string{"CONFIG_USB_HID=y", "CONFIG_USB_HIDDEV=y", "CONFIG_HIDRAW=y"},
+			},
 		},
 		{
 			ID:               "headscale",
@@ -1287,6 +1328,27 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 				},
 			},
 			BinDirs: []string{"bin"},
+			EdgeUki: &PluginEdgeUkiSpec{
+				Description: "Bundles static rosenpass PQ WireGuard PSK exchange binary and PID 1 companion service",
+				Kconfig:     []string{"CONFIG_WIREGUARD=y", "CONFIG_CRYPTO_CHACHA20POLY1305=y"},
+				Binaries: []PluginEdgeUkiBinary{
+					{
+						Name:              "rosenpass",
+						FromBundledBinary: "rosenpass",
+						DestPath:          "/usr/bin/rosenpass",
+						SHA256:            "53158a8c339e3be1a9520b91c33a9e83eab05ea49af346cdb7e6eec522f2318b",
+					},
+				},
+				Services: []PluginEdgeUkiService{
+					{
+						ID:        "rosenpass-pq",
+						Binary:    "/usr/bin/rosenpass",
+						Args:      []string{"exchange-config", "/etc/axonwall/rosenpass.toml"},
+						Restart:   "on-failure",
+						AutoStart: false,
+					},
+				},
+			},
 		},
 		{
 			ID:           "vigilant-octo-waffle",
@@ -1603,6 +1665,16 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			AlpinePackages:   []string{"bpftool", "perf"},
 			ArchPackages:     []string{"bpf", "perf"},
 			RequiredBinaries: []string{"bpftool"},
+			EdgeUki: &PluginEdgeUkiSpec{
+				Description: "Enables BPF syscall, JIT hardening, CO-RE BTF, and XDP sockets in the monolithic UKI kernel",
+				Kconfig: []string{
+					"CONFIG_BPF_SYSCALL=y",
+					"CONFIG_BPF_JIT=y",
+					"CONFIG_BPF_JIT_ALWAYS_ON=y",
+					"CONFIG_DEBUG_INFO_BTF=y",
+					"CONFIG_XDP_SOCKETS=y",
+				},
+			},
 		},
 		{
 			ID:               "suricata-ids",
@@ -1651,6 +1723,15 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			AlpinePackages:   []string{"frr"},
 			ArchPackages:     []string{"frr"},
 			RequiredBinaries: []string{"vtysh"},
+			EdgeUki: &PluginEdgeUkiSpec{
+				Description: "Enables policy routing multiple tables, ECMP multipath, and VRF kernel support in Edge UKI builds",
+				Kconfig: []string{
+					"CONFIG_IP_MULTIPLE_TABLES=y",
+					"CONFIG_IP_ROUTE_MULTIPATH=y",
+					"CONFIG_IPV6_MULTIPLE_TABLES=y",
+					"CONFIG_NET_VRF=y",
+				},
+			},
 		},
 		{
 			ID:               "bgp-looking-glass",
@@ -2467,6 +2548,119 @@ func validateBundledBinaryEntries(def PluginDefinition) error {
 	for key := range def.Env {
 		if !envKeyPattern.MatchString(key) {
 			return fmt.Errorf("plugin %q: env key %q is not a valid environment variable name", def.ID, key)
+		}
+	}
+	return nil
+}
+
+var (
+	ukiKconfigLinePattern   = regexp.MustCompile(`^(CONFIG_[A-Z0-9_]{2,64})=(y|n|"[a-zA-Z0-9_.,:/ -]*")$`)
+	ukiServiceIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	ukiForbiddenKconfigSyms = map[string]bool{
+		"CONFIG_MODULES":    true,
+		"CONFIG_KEXEC":      true,
+		"CONFIG_DEVMEM":     true,
+		"CONFIG_PROC_KCORE": true,
+		"CONFIG_DEVKMEM":    true,
+	}
+)
+
+func isSafeUkiDestPath(destPath string, allowedPrefixes []string) bool {
+	if !strings.HasPrefix(destPath, "/") || strings.ContainsAny(destPath, "\\\x00") {
+		return false
+	}
+	segs := strings.Split(destPath, "/")
+	var nonEmpty []string
+	for _, s := range segs {
+		if s == "" {
+			continue
+		}
+		if s == "." || s == ".." {
+			return false
+		}
+		nonEmpty = append(nonEmpty, s)
+	}
+	if len(nonEmpty) == 0 {
+		return false
+	}
+	base := nonEmpty[len(nonEmpty)-1]
+	switch base {
+	case "sh", "bash", "ash", "dash", "zsh", "busybox":
+		return false
+	}
+	for _, prefix := range allowedPrefixes {
+		if strings.HasPrefix(destPath, prefix) && len(destPath) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateUkiKconfigLine(line string) error {
+	trimmed := strings.TrimSpace(line)
+	m := ukiKconfigLinePattern.FindStringSubmatch(trimmed)
+	if len(m) != 3 {
+		return fmt.Errorf("invalid UKI kconfig line %q (must match CONFIG_SYM=y|n|\"...\"; loadable modules =m are forbidden)", line)
+	}
+	sym, val := m[1], m[2]
+	if ukiForbiddenKconfigSyms[sym] && val != "n" {
+		return fmt.Errorf("forbidden UKI kconfig symbol %s=%s", sym, val)
+	}
+	if sym == "CONFIG_EFI_STUB" && val == "n" {
+		return fmt.Errorf("CONFIG_EFI_STUB=n is forbidden in Edge UKI builds")
+	}
+	return nil
+}
+
+// validateEdgeUkiSpec enforces strict path-containment, zero-shell, and Kconfig invariants
+// on plugin Edge UKI contributions.
+func validateEdgeUkiSpec(pluginID string, spec *PluginEdgeUkiSpec) error {
+	if spec == nil {
+		return nil
+	}
+	for _, line := range spec.Kconfig {
+		if err := validateUkiKconfigLine(line); err != nil {
+			return fmt.Errorf("plugin %q edgeUki: %w", pluginID, err)
+		}
+	}
+	for _, b := range spec.Binaries {
+		if b.Name == "" || strings.ContainsAny(b.Name, `/\`) || b.Name == "." || b.Name == ".." {
+			return fmt.Errorf("plugin %q edgeUki binary %q: invalid name", pluginID, b.Name)
+		}
+		if !isSafeUkiDestPath(b.DestPath, []string{"/usr/bin/", "/usr/libexec/axonwall/"}) {
+			return fmt.Errorf("plugin %q edgeUki binary %q: invalid destPath %q (must be under /usr/bin/ or /usr/libexec/axonwall/ and never a shell)", pluginID, b.Name, b.DestPath)
+		}
+		if b.SHA256 != "" && !sha256HexPattern.MatchString(b.SHA256) {
+			return fmt.Errorf("plugin %q edgeUki binary %q: invalid sha256 pin", pluginID, b.Name)
+		}
+	}
+	for _, f := range spec.Files {
+		if !isSafeUkiDestPath(f.DestPath, []string{"/etc/", "/usr/share/"}) {
+			return fmt.Errorf("plugin %q edgeUki file %q: invalid destPath (must be under /etc/ or /usr/share/)", pluginID, f.DestPath)
+		}
+		if f.SourceRelPath != "" && !validBinDir(f.SourceRelPath) {
+			return fmt.Errorf("plugin %q edgeUki file %q: invalid sourceRelPath %q", pluginID, f.DestPath, f.SourceRelPath)
+		}
+		if f.Content == "" && f.SourceRelPath == "" {
+			return fmt.Errorf("plugin %q edgeUki file %q: content or sourceRelPath required", pluginID, f.DestPath)
+		}
+	}
+	for _, svc := range spec.Services {
+		if !ukiServiceIDPattern.MatchString(svc.ID) {
+			return fmt.Errorf("plugin %q edgeUki service %q: invalid id", pluginID, svc.ID)
+		}
+		if !isSafeUkiDestPath(svc.Binary, []string{"/usr/bin/", "/usr/libexec/axonwall/"}) {
+			return fmt.Errorf("plugin %q edgeUki service %q: binary %q must reside under /usr/bin/ or /usr/libexec/axonwall/", pluginID, svc.ID, svc.Binary)
+		}
+		switch strings.TrimSpace(svc.Restart) {
+		case "", "always", "on-failure", "never":
+		default:
+			return fmt.Errorf("plugin %q edgeUki service %q: invalid restart policy %q", pluginID, svc.ID, svc.Restart)
+		}
+		for k := range svc.Env {
+			if !envKeyPattern.MatchString(k) {
+				return fmt.Errorf("plugin %q edgeUki service %q: invalid env key %q", pluginID, svc.ID, k)
+			}
 		}
 	}
 	return nil

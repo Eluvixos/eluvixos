@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -459,6 +460,71 @@ func inspectBpfLink(id link.ID) (BpfLinkInventoryItem, bool) {
 	}, true
 }
 
+var (
+	bpfInvCacheMu     sync.Mutex
+	bpfInvCache       KernelBpfInventory
+	bpfInvCacheAt     time.Time
+	bpfInvCacheValid  bool
+	bpfSockCacheMu    sync.Mutex
+	bpfSockCache      KernelSocketTelemetry
+	bpfSockCacheAt    time.Time
+	bpfSockCacheValid bool
+)
+
+// InvalidateKernelBpfInventoryCache clears the cached sys_bpf inventory snapshot.
+func InvalidateKernelBpfInventoryCache() {
+	bpfInvCacheMu.Lock()
+	bpfInvCacheValid = false
+	bpfInvCacheMu.Unlock()
+}
+
+// CollectKernelBpfInventoryCached coalesces concurrent/frequent sys_bpf enumerations
+// up to maxAge so dashboard polls avoid opening hundreds of kernel FDs redundantly.
+func CollectKernelBpfInventoryCached(maxAge time.Duration) KernelBpfInventory {
+	if maxAge <= 0 {
+		return CollectKernelBpfInventory()
+	}
+	now := time.Now()
+	bpfInvCacheMu.Lock()
+	if bpfInvCacheValid && now.Sub(bpfInvCacheAt) < maxAge {
+		res := bpfInvCache
+		bpfInvCacheMu.Unlock()
+		return res
+	}
+	bpfInvCacheMu.Unlock()
+
+	fresh := CollectKernelBpfInventory()
+	bpfInvCacheMu.Lock()
+	bpfInvCache = fresh
+	bpfInvCacheAt = time.Now()
+	bpfInvCacheValid = true
+	bpfInvCacheMu.Unlock()
+	return fresh
+}
+
+// CollectKernelSocketTelemetryCached coalesces /proc/net/{tcp,tcp6,udp,udp6} scans up to maxAge.
+func CollectKernelSocketTelemetryCached(maxAge time.Duration) KernelSocketTelemetry {
+	if maxAge <= 0 {
+		return CollectKernelSocketTelemetry()
+	}
+	now := time.Now()
+	bpfSockCacheMu.Lock()
+	if bpfSockCacheValid && now.Sub(bpfSockCacheAt) < maxAge {
+		res := bpfSockCache
+		bpfSockCacheMu.Unlock()
+		return res
+	}
+	bpfSockCacheMu.Unlock()
+
+	fresh := CollectKernelSocketTelemetry()
+	bpfSockCacheMu.Lock()
+	bpfSockCache = fresh
+	bpfSockCacheAt = time.Now()
+	bpfSockCacheValid = true
+	bpfSockCacheMu.Unlock()
+	return fresh
+}
+
 // SetKernelBpfStatsEnabled toggles /proc/sys/kernel/bpf_stats_enabled so per-program
 // runCount and runTimeNs telemetry can be activated or disabled on demand.
 func SetKernelBpfStatsEnabled(enabled bool) error {
@@ -466,7 +532,11 @@ func SetKernelBpfStatsEnabled(enabled bool) error {
 	if enabled {
 		val = "1\n"
 	}
-	return os.WriteFile("/proc/sys/kernel/bpf_stats_enabled", []byte(val), 0o644)
+	err := os.WriteFile("/proc/sys/kernel/bpf_stats_enabled", []byte(val), 0o644)
+	if err == nil {
+		InvalidateKernelBpfInventoryCache()
+	}
+	return err
 }
 
 // CollectKernelBpfInventory enumerates all loaded kernel eBPF programs, maps, and links via

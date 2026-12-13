@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { PluginDisabledGate } from '@/components/PluginDisabledGate';
 import {
   Radio,
@@ -18,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MeshGraph } from './MeshGraph';
+import { FleetUkiPairModal } from '@/components/FleetUkiPairModal';
 import { getCurrentDesiredState } from '@/server/agent';
 import {
   blockFleetTargetAction,
@@ -117,6 +119,7 @@ function FleetPageContent() {
   }>({ reachable: false, liveCount: 0 });
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [blockTarget, setBlockTarget] = useState('');
+  const [isPairUkiModalOpen, setIsPairUkiModalOpen] = useState(false);
   const [blockTtl, setBlockTtl] = useState(300);
   const [blockReason, setBlockReason] = useState('Central operator block');
   const [blockSubmitting, setBlockSubmitting] = useState(false);
@@ -518,7 +521,27 @@ function FleetPageContent() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <Link
+            href="/fleet/exposure-matrix"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-emerald-300 font-medium text-sm hover:bg-slate-800 transition"
+          >
+            <Shield className="w-4 h-4" />
+            UKI Exposure Matrix
+          </Link>
+          <Link
+            href="/fleet/uki-builder"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sky-300 font-medium text-sm hover:bg-slate-800 transition"
+          >
+            UKI Studio
+          </Link>
+          <button
+            type="button"
+            onClick={() => setIsPairUkiModalOpen(true)}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-300 font-semibold text-sm hover:bg-sky-500/25 transition cursor-pointer"
+          >
+            Pair UKI (6-Digit)
+          </button>
           <button
             onClick={() => {
               setHubZtpToken('');
@@ -1278,6 +1301,12 @@ function FleetPageContent() {
           </div>
         </div>
       )}
+
+      <FleetUkiPairModal
+        open={isPairUkiModalOpen}
+        onClose={() => setIsPairUkiModalOpen(false)}
+        onPairedSuccess={() => void loadFleetState()}
+      />
     </div>
   );
 }

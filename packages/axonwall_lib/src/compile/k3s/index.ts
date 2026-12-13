@@ -119,15 +119,15 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
   kubeletArgs.push('image-gc-high-threshold=85');
   kubeletArgs.push('image-gc-low-threshold=75');
 
+  // Note: kubelet forbids `node-role.kubernetes.io/*` in `--node-labels`
+  // (applied post-registration via Kubernetes Node API in axonwalld instead).
   const nodeLabels: string[] = isBarebones
     ? [
         'axonwall.io/role=k3s-storage',
-        'node-role.kubernetes.io/storage=storage',
         'svccontroller.k3s.cattle.io/enablelb=false',
       ]
     : [
         'axonwall.io/role=edge',
-        'node-role.kubernetes.io/edge=true',
         'svccontroller.k3s.cattle.io/enablelb=true',
       ];
 

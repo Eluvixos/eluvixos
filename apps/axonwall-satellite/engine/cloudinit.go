@@ -173,6 +173,9 @@ func applyCloudInitUserDataWithOpts(cfg *EdgeBootConfig, raw string, rootDir str
 		inInterfacesList          bool
 		inRoutesList              bool
 		inWriteFilesList          bool
+		inVrrpSection             bool
+		inVrrpVipsList            bool
+		vrrpIndent                int
 		listSectionIndent         int
 		currentBlockKey           string
 		currentBlockIndent        int
@@ -264,6 +267,13 @@ func applyCloudInitUserDataWithOpts(cfg *EdgeBootConfig, raw string, rootDir str
 			inAxonwallSection = false
 			inInterfacesList = false
 			inRoutesList = false
+			inVrrpSection = false
+			inVrrpVipsList = false
+		}
+
+		if inVrrpSection && !strings.HasPrefix(trimmedLine, "-") && indent <= vrrpIndent {
+			inVrrpSection = false
+			inVrrpVipsList = false
 		}
 
 		// Exit any active list section when dedented back to or above the list section header
@@ -289,29 +299,95 @@ func applyCloudInitUserDataWithOpts(cfg *EdgeBootConfig, raw string, rootDir str
 				inInterfacesList = false
 				inRoutesList = false
 				inWriteFilesList = false
+				inVrrpSection = false
+				inVrrpVipsList = false
+				continue
+			case "vrrp":
+				if !fromIMDS {
+					inVrrpSection = true
+					vrrpIndent = indent
+					inVrrpVipsList = false
+					if cfg.Vrrp == nil {
+						cfg.Vrrp = &EdgeVrrpSpec{}
+					}
+				}
+				inInterfacesList = false
+				inRoutesList = false
+				inWriteFilesList = false
+				continue
+			case "virtual_ips", "virtualips":
+				if inVrrpSection && !fromIMDS {
+					inVrrpVipsList = true
+				}
 				continue
 			case "interfaces":
 				inInterfacesList = true
 				inRoutesList = false
 				inWriteFilesList = false
+				inVrrpSection = false
+				inVrrpVipsList = false
 				listSectionIndent = indent
 				continue
 			case "routes":
 				inRoutesList = true
 				inInterfacesList = false
 				inWriteFilesList = false
+				inVrrpSection = false
+				inVrrpVipsList = false
 				listSectionIndent = indent
 				continue
 			case "write_files":
 				inWriteFilesList = true
 				inInterfacesList = false
 				inRoutesList = false
+				inVrrpSection = false
+				inVrrpVipsList = false
 				listSectionIndent = indent
 				continue
 			default:
 				inInterfacesList = false
 				inRoutesList = false
 				inWriteFilesList = false
+				inVrrpVipsList = false
+				continue
+			}
+		}
+
+		if inVrrpSection && !fromIMDS && cfg.Vrrp != nil {
+			if inVrrpVipsList && strings.HasPrefix(trimmedLine, "-") {
+				vipVal := unquoteYAML(strings.TrimSpace(strings.TrimPrefix(trimmedLine, "-")))
+				if vipVal != "" {
+					cfg.Vrrp.VirtualIPs = append(cfg.Vrrp.VirtualIPs, vipVal)
+				}
+				continue
+			}
+			inVrrpVipsList = false
+			if strings.Contains(trimmedLine, ":") {
+				parts := strings.SplitN(trimmedLine, ":", 2)
+				vk := strings.ToLower(strings.TrimSpace(parts[0]))
+				vv := unquoteYAML(strings.TrimSpace(parts[1]))
+				switch vk {
+				case "enabled":
+					cfg.Vrrp.Enabled = strings.EqualFold(vv, "true") || vv == "1"
+				case "vrid":
+					if n, err := strconv.Atoi(vv); err == nil {
+						cfg.Vrrp.VRID = n
+					}
+				case "interface", "device", "dev":
+					cfg.Vrrp.Interface = vv
+				case "priority":
+					if n, err := strconv.Atoi(vv); err == nil {
+						cfg.Vrrp.Priority = n
+					}
+				case "nopreempt":
+					cfg.Vrrp.NoPreempt = strings.EqualFold(vv, "true") || vv == "1"
+				case "advert_int", "advertintsec":
+					if n, err := strconv.Atoi(vv); err == nil {
+						cfg.Vrrp.AdvertIntSec = n
+					}
+				case "auth_password", "authpassword", "password":
+					cfg.Vrrp.AuthPassword = vv
+				}
 				continue
 			}
 		}
@@ -1117,6 +1193,12 @@ func applyScalarConfigKVWithOpts(cfg *EdgeBootConfig, rawKey, val string, fromIM
 		cfg.SkuProfile = val
 	case "slot", "uki_slot", "ukislot":
 		cfg.UkiSlot = val
+	case "companions", "enabled_companions":
+		for _, item := range strings.Split(val, ",") {
+			if clean := strings.TrimSpace(item); clean != "" {
+				cfg.EnabledCompanions = append(cfg.EnabledCompanions, clean)
+			}
+		}
 	case "watchdog", "watchdog_sec", "watchdogsec":
 		if sec, err := strconv.Atoi(val); err == nil && sec > 0 {
 			cfg.WatchdogSec = sec
@@ -1532,6 +1614,15 @@ func applyCloudInitJSONWithOpts(cfg *EdgeBootConfig, rawJSON, rootDir string, fr
 					}
 				} else {
 					applyCloudInitJSONArray(cfg, k, tv)
+				}
+			case map[string]interface{}:
+				if normKey == "vrrp" && !fromIMDS {
+					if rawVrrp, mErr := json.Marshal(tv); mErr == nil {
+						var spec EdgeVrrpSpec
+						if uErr := json.Unmarshal(rawVrrp, &spec); uErr == nil {
+							cfg.Vrrp = &spec
+						}
+					}
 				}
 			}
 		}

@@ -237,6 +237,44 @@ func NewBpfTokenManager() *BpfTokenManager {
 	return m
 }
 
+var (
+	bpfTokenCapsCacheMu sync.Mutex
+	bpfTokenCapsCache   BpfTokenKernelCapabilities
+	bpfTokenCapsCached  bool
+	bpfTokenCapsAt      time.Time
+)
+
+// InvalidateBpfTokenCapsCache clears the cached kernel capability probe so the
+// next overview read reflects newly mounted bpffs instances or sysctl edits.
+func InvalidateBpfTokenCapsCache() {
+	bpfTokenCapsCacheMu.Lock()
+	bpfTokenCapsCached = false
+	bpfTokenCapsCacheMu.Unlock()
+}
+
+// ProbeBpfTokenCapabilitiesCached returns ProbeBpfTokenCapabilities cached for maxAge.
+func ProbeBpfTokenCapabilitiesCached(maxAge time.Duration) BpfTokenKernelCapabilities {
+	if maxAge <= 0 {
+		return ProbeBpfTokenCapabilities()
+	}
+	now := time.Now()
+	bpfTokenCapsCacheMu.Lock()
+	if bpfTokenCapsCached && now.Sub(bpfTokenCapsAt) < maxAge {
+		res := bpfTokenCapsCache
+		bpfTokenCapsCacheMu.Unlock()
+		return res
+	}
+	bpfTokenCapsCacheMu.Unlock()
+
+	fresh := ProbeBpfTokenCapabilities()
+	bpfTokenCapsCacheMu.Lock()
+	bpfTokenCapsCache = fresh
+	bpfTokenCapsAt = time.Now()
+	bpfTokenCapsCached = true
+	bpfTokenCapsCacheMu.Unlock()
+	return fresh
+}
+
 // ProbeBpfTokenCapabilities inspects the running Linux kernel for Linux 6.9+
 // BPF_TOKEN_CREATE support, kernel BTF struct bpf_token, and BPF-LSM token hooks.
 func ProbeBpfTokenCapabilities() BpfTokenKernelCapabilities {
@@ -558,6 +596,7 @@ func (m *BpfTokenManager) UpsertProfile(in BpfTokenDelegationProfile) (BpfTokenD
 	if saveErr != nil {
 		return BpfTokenDelegationProfile{}, saveErr
 	}
+	InvalidateBpfTokenCapsCache()
 	return compiled, nil
 }
 
@@ -579,6 +618,9 @@ func (m *BpfTokenManager) DeleteProfile(id string) error {
 		m.profiles[cleanID] = removed
 	}
 	m.mu.Unlock()
+	if err == nil {
+		InvalidateBpfTokenCapsCache()
+	}
 	return err
 }
 

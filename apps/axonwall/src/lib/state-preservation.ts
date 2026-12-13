@@ -214,6 +214,7 @@ export function mergeHaVrrpFirstInstance(
     vrid: number;
     authPassword?: string;
     primaryVip?: string;
+    site?: string;
   }
 ): VrrpInstance {
   return {
@@ -223,6 +224,7 @@ export function mergeHaVrrpFirstInstance(
     virtualIps: updates.primaryVip
       ? [updates.primaryVip, ...(existing.virtualIps ?? []).slice(1)]
       : existing.virtualIps,
+    ...(updates.site !== undefined ? { site: updates.site.trim() || undefined } : {}),
   };
 }
 

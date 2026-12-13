@@ -372,3 +372,43 @@ func TestLoadPluginManifestsDuplicateIDInRoot(t *testing.T) {
 		t.Fatalf("error does not name the duplicate id: %v", err)
 	}
 }
+
+func TestReadPluginManifestWithEdgeUkiContribution(t *testing.T) {
+	dir := t.TempDir()
+	valid := `{
+  "id": "pq-helper",
+  "name": "PQ Helper",
+  "version": "1.0.0",
+  "category": "extension",
+  "description": "Edge UKI companion",
+  "author": "Axonwall",
+  "edgeUki": {
+    "description": "Bundles static pq-helper into UKI initramfs",
+    "kconfig": ["CONFIG_BPF_SYSCALL=y"],
+    "binaries": [{"name": "pq-helper", "destPath": "/usr/bin/pq-helper", "sha256": "` + testManifestSHA256 + `"}],
+    "files": [{"destPath": "/etc/axonwall/pq.conf", "content": "enabled=true\n", "mode": "0644"}],
+    "services": [{"id": "pq-helper", "binary": "/usr/bin/pq-helper", "args": ["--run"], "restart": "on-failure", "autoStart": true}]
+  }
+}`
+	path := writeTestPluginManifest(t, dir, "pq-helper", valid)
+	def, err := ReadPluginManifest(path, &PluginSource{Repo: testOfficialSource, Official: true})
+	if err != nil {
+		t.Fatalf("ReadPluginManifest(edgeUki): %v", err)
+	}
+	if def.EdgeUki == nil || len(def.EdgeUki.Services) != 1 || def.EdgeUki.Services[0].ID != "pq-helper" {
+		t.Fatalf("unexpected EdgeUki parsed: %+v", def.EdgeUki)
+	}
+
+	// Security invariants: forbid loadable modules and shell destinations.
+	badShell := strings.Replace(valid, `"/usr/bin/pq-helper"`, `"/usr/bin/sh"`, 1)
+	badPath := writeTestPluginManifest(t, dir, "bad-shell", badShell)
+	if _, err := ReadPluginManifest(badPath, &PluginSource{Repo: testOfficialSource, Official: true}); err == nil {
+		t.Fatal("expected shell binary destPath to fail validation")
+	}
+
+	badKconfig := strings.Replace(valid, `"CONFIG_BPF_SYSCALL=y"`, `"CONFIG_MODULES=y"`, 1)
+	badKcfgPath := writeTestPluginManifest(t, dir, "bad-kcfg", badKconfig)
+	if _, err := ReadPluginManifest(badKcfgPath, &PluginSource{Repo: testOfficialSource, Official: true}); err == nil {
+		t.Fatal("expected CONFIG_MODULES=y in edgeUki.kconfig to fail validation")
+	}
+}

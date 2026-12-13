@@ -153,8 +153,15 @@ export function K3sNodeBinPackingMap({
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {buckets.map((bucket) => {
             const focusedPod = focusedPodByNode[bucket.nodeName] || null;
+            const hasDiskPressure = bucket.pressureConditions.includes('DiskPressure');
+            const ephCap = bucket.ephemeralStorageCapacityBytes || 0;
+            const ephAlloc = bucket.ephemeralStorageAllocatableBytes ?? ephCap;
+            const hasEphemeral = ephCap > 0 || ephAlloc > 0;
+            const ephAllocPct =
+              ephCap > 0 ? Math.min(100, Math.round((ephAlloc / ephCap) * 100)) : 0;
+
             const nodeBorder =
-              bucket.status !== 'Ready'
+              bucket.status !== 'Ready' || bucket.pressureConditions.length > 0
                 ? 'border-rose-500/40'
                 : bucket.unschedulable
                   ? 'border-amber-500/40'
@@ -239,9 +246,13 @@ export function K3sNodeBinPackingMap({
                     </div>
                   )}
 
-                  {/* CPU / MEM / Pod Allocation Bars */}
+                  {/* CPU / MEM / Pod / Ephemeral Storage Allocation Bars */}
                   {!bucket.isUnscheduledBucket && (
-                    <div className="grid grid-cols-3 gap-3 text-[11px] font-mono tabular-nums">
+                    <div
+                      className={`grid ${
+                        hasEphemeral ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                      } gap-3 text-[11px] font-mono tabular-nums`}
+                    >
                       <div>
                         <div className="flex justify-between text-slate-300">
                           <span>CPU</span>
@@ -294,6 +305,30 @@ export function K3sNodeBinPackingMap({
                           />
                         </div>
                       </div>
+
+                      {hasEphemeral && (
+                        <div
+                          title={`Ephemeral storage allocatable ${formatBytes(ephAlloc)} / capacity ${formatBytes(ephCap)}`}
+                        >
+                          <div className="flex justify-between gap-1 text-slate-300">
+                            <span>Disk</span>
+                            <span
+                              className={`truncate ${
+                                hasDiskPressure ? 'text-rose-300' : 'text-slate-200'
+                              }`}
+                            >
+                              {formatBytes(ephAlloc)}
+                              {ephCap > 0 && ephCap !== ephAlloc ? `/${formatBytes(ephCap)}` : ''}
+                            </span>
+                          </div>
+                          <div className="h-1.5 bg-slate-950 border border-slate-800 rounded-full mt-1 overflow-hidden">
+                            <div
+                              className={`h-full ${hasDiskPressure ? 'bg-rose-500' : 'bg-violet-500'}`}
+                              style={{ width: `${ephAllocPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 

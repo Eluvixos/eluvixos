@@ -147,10 +147,50 @@ func KernelDevFromStat(stDev uint64) uint64 {
 }
 
 // ResolveExecutableID resolves symlinks for path, stats the target file, and
-// returns the unspoofable (s_dev, i_ino) pair used by the BPF-LSM allowlist map.
+// returns the primary (s_dev, i_ino) pair used by the BPF-LSM allowlist map.
 func ResolveExecutableID(path string) (ebpf.LsmGuardLsmExeId, error) {
+	resolved, fi, st, err := statResolvedExecutable(path)
+	if err != nil {
+		return ebpf.LsmGuardLsmExeId{}, err
+	}
+	_ = resolved
+	_ = fi
+	return ebpf.LsmGuardLsmExeId{
+		Dev: KernelDevFromStat(uint64(st.Dev)),
+		Ino: st.Ino,
+	}, nil
+}
+
+// ResolveExecutableIDs resolves symlinks for path, stats the target file, and
+// returns all kernel (s_dev, i_ino) pairs that can identify the executable in
+// lsm_guard BPF hooks. On multi-subvolume Btrfs mounts, userspace stat(2) returns
+// an anonymous per-subvolume st_dev (e.g. 0:28, 0:38) whereas the kernel hook
+// reads inode->i_sb->s_dev (e.g. 0:26 from /proc/self/mountinfo), so both IDs
+// are emitted when they differ.
+func ResolveExecutableIDs(path string) ([]ebpf.LsmGuardLsmExeId, error) {
+	resolved, _, st, err := statResolvedExecutable(path)
+	if err != nil {
+		return nil, err
+	}
+	statID := ebpf.LsmGuardLsmExeId{
+		Dev: KernelDevFromStat(uint64(st.Dev)),
+		Ino: st.Ino,
+	}
+	ids := []ebpf.LsmGuardLsmExeId{statID}
+	if mountinfoRaw, mErr := os.ReadFile("/proc/self/mountinfo"); mErr == nil {
+		if sbDev, ok := parseMountinfoSuperblockDev(string(mountinfoRaw), resolved); ok && sbDev != statID.Dev {
+			ids = append(ids, ebpf.LsmGuardLsmExeId{
+				Dev: sbDev,
+				Ino: st.Ino,
+			})
+		}
+	}
+	return ids, nil
+}
+
+func statResolvedExecutable(path string) (string, os.FileInfo, *syscall.Stat_t, error) {
 	if path == "" {
-		return ebpf.LsmGuardLsmExeId{}, errors.New("empty executable path")
+		return "", nil, nil, errors.New("empty executable path")
 	}
 	resolved := path
 	if target, err := filepath.EvalSymlinks(path); err == nil && target != "" {
@@ -158,16 +198,83 @@ func ResolveExecutableID(path string) (ebpf.LsmGuardLsmExeId, error) {
 	}
 	fi, err := os.Stat(resolved)
 	if err != nil {
-		return ebpf.LsmGuardLsmExeId{}, err
+		return "", nil, nil, err
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || st == nil {
-		return ebpf.LsmGuardLsmExeId{}, fmt.Errorf("unable to extract syscall.Stat_t for %s", resolved)
+		return "", nil, nil, fmt.Errorf("unable to extract syscall.Stat_t for %s", resolved)
 	}
-	return ebpf.LsmGuardLsmExeId{
-		Dev: KernelDevFromStat(uint64(st.Dev)),
-		Ino: st.Ino,
-	}, nil
+	return resolved, fi, st, nil
+}
+
+func unescapeMountinfoPath(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// parseMountinfoSuperblockDev returns the kernel-encoded superblock s_dev
+// ((major << 20) | minor) from /proc/self/mountinfo for the longest mountpoint
+// prefix matching absPath.
+func parseMountinfoSuperblockDev(mountinfoContent, absPath string) (uint64, bool) {
+	cleanPath := filepath.Clean(absPath)
+	if cleanPath == "" || !strings.HasPrefix(cleanPath, "/") {
+		return 0, false
+	}
+	var bestLen int
+	var bestDev uint64
+	found := false
+	for _, line := range strings.Split(mountinfoContent, "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		mp := filepath.Clean(unescapeMountinfoPath(fields[4]))
+		if mp == "" || !strings.HasPrefix(mp, "/") {
+			continue
+		}
+		matched := false
+		if mp == "/" {
+			matched = true
+		} else if cleanPath == mp || strings.HasPrefix(cleanPath, mp+"/") {
+			matched = true
+		}
+		if !matched {
+			continue
+		}
+		if len(mp) < bestLen {
+			continue
+		}
+		parts := strings.SplitN(fields[2], ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		maj, err1 := strconv.ParseUint(parts[0], 10, 32)
+		min, err2 := strconv.ParseUint(parts[1], 10, 32)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		bestLen = len(mp)
+		bestDev = (maj << 20) | min
+		found = true
+	}
+	return bestDev, found
 }
 
 func cBytesToString(b []byte) string {
@@ -682,13 +789,15 @@ func populateLsmAllowlist(cfg LsmGuardPolicyConfig, putFn func(ebpf.LsmGuardLsmE
 	pathByID := make(map[ebpf.LsmGuardLsmExeId]string)
 
 	addPathFlag := func(p string, flag uint8) {
-		id, err := ResolveExecutableID(p)
+		ids, err := ResolveExecutableIDs(p)
 		if err != nil {
 			return
 		}
-		flagByID[id] |= flag
-		if _, exists := pathByID[id]; !exists {
-			pathByID[id] = p
+		for _, id := range ids {
+			flagByID[id] |= flag
+			if _, exists := pathByID[id]; !exists {
+				pathByID[id] = p
+			}
 		}
 	}
 
@@ -846,22 +955,29 @@ func (m *LsmGuardManager) watchK3sRuncAllowlist(stopCh <-chan struct{}) {
 		case <-stopCh:
 			return
 		case <-ticker.C:
-			runcID, err := ResolveExecutableID("/var/lib/rancher/k3s/data/current/bin/runc")
-			if err != nil {
+			runcIDs, err := ResolveExecutableIDs("/var/lib/rancher/k3s/data/current/bin/runc")
+			if err != nil || len(runcIDs) == 0 {
 				continue
 			}
 			m.mu.RLock()
-			alreadyAllowlisted := false
-			for _, e := range m.allowlisted {
-				if e.Dev == runcID.Dev && e.Ino == runcID.Ino {
-					alreadyAllowlisted = true
+			allAllowlisted := true
+			for _, runcID := range runcIDs {
+				foundID := false
+				for _, e := range m.allowlisted {
+					if e.Dev == runcID.Dev && e.Ino == runcID.Ino {
+						foundID = true
+						break
+					}
+				}
+				if !foundID {
+					allAllowlisted = false
 					break
 				}
 			}
 			m.mu.RUnlock()
-			if !alreadyAllowlisted {
+			if !allAllowlisted {
 				if count := m.RefreshAllowlist(); count > 0 {
-					log.Printf("[BPF-LSM] Dynamically allowlisted newly unpacked K3s runc binary (dev=%d ino=%d, total=%d)", runcID.Dev, runcID.Ino, count)
+					log.Printf("[BPF-LSM] Dynamically allowlisted newly unpacked K3s runc binary (dev=%d ino=%d, total=%d)", runcIDs[len(runcIDs)-1].Dev, runcIDs[len(runcIDs)-1].Ino, count)
 				}
 			}
 		}

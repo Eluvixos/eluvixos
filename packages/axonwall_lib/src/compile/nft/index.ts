@@ -3192,13 +3192,22 @@ export function compileSatelliteNftables(node: any): CompileResult {
   }
   const disabledV6Devs = Array.from(disabledV6Set);
 
-  const portForwards: Array<{
+  const rawPortForwards: Array<{
     proto: 'tcp' | 'udp';
     wanPort: number;
     targetIp: string;
     targetPort: number;
+    destinationIp?: string;
+    snat?: boolean;
+    enabled?: boolean;
     comment?: string;
   }> = Array.isArray(node?.portForwards) ? node.portForwards : [];
+  const portForwards = rawPortForwards.filter((pf) => pf && pf.enabled !== false);
+  const syncDevRaw = typeof node?.syncInterface === 'string' ? node.syncInterface.trim() : '';
+  const syncDev = syncDevRaw && isValidDevice(syncDevRaw) && syncDevRaw !== wanDev && syncDevRaw !== lanDev ? syncDevRaw : '';
+  const vrrpEnabled = Boolean(node?.vrrp?.enabled);
+  const vrrpDevRaw = typeof node?.vrrp?.interface === 'string' ? node.vrrp.interface.trim() : '';
+  const vrrpDev = vrrpDevRaw && isValidDevice(vrrpDevRaw) ? vrrpDevRaw : wanDev;
 
   const ipv6Allow: Array<{
     proto: 'tcp' | 'udp' | 'ipv6-icmp';
@@ -3255,8 +3264,10 @@ export function compileSatelliteNftables(node: any): CompileResult {
       const safeComment = pf.comment
         ? pf.comment.replace(/[\r\n]+/g, ' ').replace(/[\\"]/g, "'").trim()
         : `port-forward-${pf.wanPort}`;
+      const dstIp = typeof pf.destinationIp === 'string' ? pf.destinationIp.trim() : '';
+      const dstMatch = dstIp && isValidIPv4(dstIp) ? `ip daddr ${dstIp} ` : '';
       lines.push(
-        `    iifname "${wanDev}" ${pf.proto} dport ${pf.wanPort} dnat ip to ${pf.targetIp}:${pf.targetPort} comment "${safeComment}"`,
+        `    iifname "${wanDev}" ${dstMatch}${pf.proto} dport ${pf.wanPort} dnat ip to ${pf.targetIp}:${pf.targetPort} comment "${safeComment}"`,
       );
     }
     lines.push('  }');
@@ -3286,6 +3297,9 @@ export function compileSatelliteNftables(node: any): CompileResult {
   } else {
     lines.push('    # Zero-Shell Edge NGFW UKI: no SSH daemon; permit RFC 4890 ICMPv6, DHCPv6 client & LAN control-plane');
     lines.push(
+      '    icmp type { echo-reply, destination-unreachable, echo-request, time-exceeded } accept comment "allow-icmpv4-diag"',
+    );
+    lines.push(
       '    icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, echo-reply } accept comment "rfc4890-icmpv6"',
       '    ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept comment "rfc4890-ndp-hoplimit-255"',
     );
@@ -3296,6 +3310,12 @@ export function compileSatelliteNftables(node: any): CompileResult {
       `    iifname "${wanDev}" meta l4proto udp udp sport 547 udp dport 546 accept comment "allow-dhcpv6-client"`,
     );
     lines.push(`    iifname "${lanDev}" accept comment "allow-lan-control-plane"`);
+    if (syncDev) {
+      lines.push(`    iifname "${syncDev}" accept comment "allow-ha-heartbeat-plane"`);
+    }
+    if (vrrpEnabled) {
+      lines.push(`    iifname "${vrrpDev}" ip protocol 112 accept comment "allow-edge-vrrp"`);
+    }
   }
 
   const wgTunnelIp = node.wireguard?.tunnelIp || node.tunnelIp;
@@ -3416,6 +3436,14 @@ export function compileSatelliteNftables(node: any): CompileResult {
     lines.push('');
     lines.push('  chain postrouting {');
     lines.push('    type nat hook postrouting priority srcnat; policy accept;');
+    for (const pf of portForwards) {
+      if (!pf || !pf.snat || (pf.proto !== 'tcp' && pf.proto !== 'udp')) continue;
+      if (!Number.isInteger(pf.targetPort) || pf.targetPort < 1 || pf.targetPort > 65535) continue;
+      if (!pf.targetIp || !isValidIPv4(pf.targetIp)) continue;
+      lines.push(
+        `    meta nfproto ipv4 oifname "${lanDev}" ip daddr ${pf.targetIp} ${pf.proto} dport ${pf.targetPort} ct status dnat masquerade comment "edge-dnat-return-snat-${pf.wanPort}"`,
+      );
+    }
     lines.push(`    meta nfproto ipv4 oifname "${wanDev}" masquerade comment "edge-ngfw-wan-masquerade"`);
     lines.push('  }');
   }

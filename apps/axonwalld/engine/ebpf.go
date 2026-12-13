@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"math/bits"
 	"net"
+	"net/netip"
 	"os"
 	"sort"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
 	"golang.org/x/sys/unix"
 
 	"github.com/axonwall/axonwall/apps/axonwalld/ebpf"
@@ -28,19 +31,33 @@ const (
 	XdpReasonMcpTactical    uint32 = 2
 	XdpReasonSoarQuarantine uint32 = 3
 	XdpReasonLpmCidrDrop    uint32 = 4
+	XdpReasonSynFlood       uint32 = 5
+
+	// Matches flow_tracker.c XDP_CFG_* runtime feature-gating bitmask
+	xdpCfgBlockV4      uint32 = 1 << 0
+	xdpCfgCidrV4       uint32 = 1 << 1
+	xdpCfgBlockV6      uint32 = 1 << 2
+	xdpCfgCidrV6       uint32 = 1 << 3
+	xdpCfgSynFlood     uint32 = 1 << 4
+	xdpCfgRingbufDrops uint32 = 1 << 5
+	xdpCfgTailcallL7   uint32 = 1 << 6
+
+	dataplaneSnapshotCacheTTL = 1500 * time.Millisecond
 )
 
 type XdpVerdictTelemetry struct {
-	RxPackets     uint64 `json:"rxPackets"`
-	RxBytes       uint64 `json:"rxBytes"`
-	XdpPass       uint64 `json:"xdpPass"`
-	XdpDrop       uint64 `json:"xdpDrop"`
-	Ipv4Packets   uint64 `json:"ipv4Packets"`
-	Ipv6Packets   uint64 `json:"ipv6Packets"`
-	VlanPackets   uint64 `json:"vlanPackets"`
-	TcpSynPackets uint64 `json:"tcpSynPackets"`
-	LpmCidrDrops  uint64 `json:"lpmCidrDrops"`
-	SynFloodDrops uint64 `json:"synFloodDrops"`
+	RxPackets        uint64 `json:"rxPackets"`
+	RxBytes          uint64 `json:"rxBytes"`
+	XdpPass          uint64 `json:"xdpPass"`
+	XdpDrop          uint64 `json:"xdpDrop"`
+	Ipv4Packets      uint64 `json:"ipv4Packets"`
+	Ipv6Packets      uint64 `json:"ipv6Packets"`
+	VlanPackets      uint64 `json:"vlanPackets"`
+	TcpSynPackets    uint64 `json:"tcpSynPackets"`
+	LpmCidrDrops     uint64 `json:"lpmCidrDrops"`
+	SynFloodDrops    uint64 `json:"synFloodDrops"`
+	FastPathBypasses uint64 `json:"fastPathBypasses"`
+	L7TailCalls      uint64 `json:"l7TailCalls"`
 }
 
 type XdpFlowSnapshotEntry struct {
@@ -73,17 +90,19 @@ type XdpBlockSnapshotEntry struct {
 }
 
 type XdpPerCpuTelemetry struct {
-	Cpu           int    `json:"cpu"`
-	RxPackets     uint64 `json:"rxPackets"`
-	RxBytes       uint64 `json:"rxBytes"`
-	XdpPass       uint64 `json:"xdpPass"`
-	XdpDrop       uint64 `json:"xdpDrop"`
-	Ipv4Packets   uint64 `json:"ipv4Packets"`
-	Ipv6Packets   uint64 `json:"ipv6Packets"`
-	VlanPackets   uint64 `json:"vlanPackets"`
-	TcpSynPackets uint64 `json:"tcpSynPackets"`
-	LpmCidrDrops  uint64 `json:"lpmCidrDrops"`
-	SynFloodDrops uint64 `json:"synFloodDrops"`
+	Cpu              int    `json:"cpu"`
+	RxPackets        uint64 `json:"rxPackets"`
+	RxBytes          uint64 `json:"rxBytes"`
+	XdpPass          uint64 `json:"xdpPass"`
+	XdpDrop          uint64 `json:"xdpDrop"`
+	Ipv4Packets      uint64 `json:"ipv4Packets"`
+	Ipv6Packets      uint64 `json:"ipv6Packets"`
+	VlanPackets      uint64 `json:"vlanPackets"`
+	TcpSynPackets    uint64 `json:"tcpSynPackets"`
+	LpmCidrDrops     uint64 `json:"lpmCidrDrops"`
+	SynFloodDrops    uint64 `json:"synFloodDrops"`
+	FastPathBypasses uint64 `json:"fastPathBypasses"`
+	L7TailCalls      uint64 `json:"l7TailCalls"`
 }
 
 type XdpProtocolSummary struct {
@@ -148,23 +167,44 @@ type xdpBlockMeta struct {
 type EBPFManager struct {
 	objsMu           sync.RWMutex
 	objs             ebpf.FlowTrackerObjects
+	l7Objs           ebpf.L7GuardObjects
+	l7Loaded         atomic.Bool
+	l7TailCallLinked atomic.Bool
+	ringbufActive    atomic.Bool
+	activeCfgFlags   atomic.Uint32
 	links            []link.Link
 	attachedIfaces   []string
 	ch               driver.Conn
 	stopChan         chan struct{}
 	doneChan         chan struct{}
+	xdpRbReader      *ringbuf.Reader
+	l7RbReader       *ringbuf.Reader
+	rbWg             sync.WaitGroup
 	// monitorStarted records whether monitorFlows() was actually launched.
 	monitorStarted   atomic.Bool
 	synFloodLimitPps atomic.Uint64
 	prevPackets      map[ebpf.FlowTrackerFlowKey]uint64
 	prevBytes        map[ebpf.FlowTrackerFlowKey]uint64
 	prevPackets6     map[ebpf.FlowTrackerFlow6Key]uint64
+	sweepIterCount   uint64
 	blockedUntil     map[uint32]time.Time
 	blockMetaV4      map[uint32]xdpBlockMeta
 	blockMetaV6      map[[16]uint8]xdpBlockMeta
 	cidrMetaV4       map[ebpf.FlowTrackerLpmV4Key]xdpBlockMeta
 	cidrMetaV6       map[ebpf.FlowTrackerLpmV6Key]xdpBlockMeta
 	blockMu          sync.Mutex
+	l7Mu             sync.Mutex
+	l7Policy         RustL7PolicyConfig
+	l7BlockedDomains map[string]l7DomainMeta
+	eventsMu         sync.Mutex
+	recentXdpDrops   []XdpDropRingEvent
+	recentL7Events   []RustL7RingEvent
+	snapCacheMu      sync.Mutex
+	snapCache        EbpfDataplaneSnapshot
+	snapCacheAt      time.Time
+	snapCacheMax     int
+	snapCacheValid   bool
+	simMu            sync.Mutex
 	mu               sync.Mutex
 	running          bool
 }
@@ -176,17 +216,20 @@ var (
 
 func NewEBPFManager() *EBPFManager {
 	mgr := &EBPFManager{
-		stopChan:     make(chan struct{}),
-		doneChan:     make(chan struct{}),
-		prevPackets:  make(map[ebpf.FlowTrackerFlowKey]uint64),
-		prevBytes:    make(map[ebpf.FlowTrackerFlowKey]uint64),
-		prevPackets6: make(map[ebpf.FlowTrackerFlow6Key]uint64),
-		blockedUntil: make(map[uint32]time.Time),
-		blockMetaV4:  make(map[uint32]xdpBlockMeta),
-		blockMetaV6:  make(map[[16]uint8]xdpBlockMeta),
-		cidrMetaV4:   make(map[ebpf.FlowTrackerLpmV4Key]xdpBlockMeta),
-		cidrMetaV6:   make(map[ebpf.FlowTrackerLpmV6Key]xdpBlockMeta),
+		stopChan:         make(chan struct{}),
+		doneChan:         make(chan struct{}),
+		prevPackets:      make(map[ebpf.FlowTrackerFlowKey]uint64),
+		prevBytes:        make(map[ebpf.FlowTrackerFlowKey]uint64),
+		prevPackets6:     make(map[ebpf.FlowTrackerFlow6Key]uint64),
+		blockedUntil:     make(map[uint32]time.Time),
+		blockMetaV4:      make(map[uint32]xdpBlockMeta),
+		blockMetaV6:      make(map[[16]uint8]xdpBlockMeta),
+		cidrMetaV4:       make(map[ebpf.FlowTrackerLpmV4Key]xdpBlockMeta),
+		cidrMetaV6:       make(map[ebpf.FlowTrackerLpmV6Key]xdpBlockMeta),
+		l7Policy:         DefaultRustL7PolicyConfig(),
+		l7BlockedDomains: make(map[string]l7DomainMeta),
 	}
+	mgr.ringbufActive.Store(true)
 	if rawSyn := strings.TrimSpace(os.Getenv("AXONWALL_XDP_SYN_FLOOD_PPS")); rawSyn != "" {
 		if parsed, err := strconv.ParseUint(rawSyn, 10, 64); err == nil && parsed > 0 {
 			// A-L2: the env value used to be stored with no range
@@ -228,12 +271,17 @@ func ipv4Uint32FromBytes(ip4 net.IP) uint32 {
 	return uint32(ip4[0]) | uint32(ip4[1])<<8 | uint32(ip4[2])<<16 | uint32(ip4[3])<<24
 }
 
-func ipv4FromUint32(v uint32) net.IP {
-	ip := make(net.IP, 4)
-	for i := 0; i < 4; i++ {
-		ip[i] = byte(v >> (i * 8))
-	}
-	return ip
+func ipv4Uint32ToString(v uint32) string {
+	var b [4]byte
+	b[0] = byte(v)
+	b[1] = byte(v >> 8)
+	b[2] = byte(v >> 16)
+	b[3] = byte(v >> 24)
+	return netip.AddrFrom4(b).String()
+}
+
+func ipv6ArrToString(arr [16]uint8) string {
+	return netip.AddrFrom16(arr).String()
 }
 
 func formatTcpFlags(flags uint8) string {
@@ -290,8 +338,56 @@ func xdpReasonLabel(code uint32, custom string) string {
 		return "Vigilante SOAR XDP Quarantine"
 	case XdpReasonLpmCidrDrop:
 		return "XDP LPM CIDR Subnet Drop"
+	case XdpReasonSynFlood:
+		return "Ring-0 TCP SYN Flood PPS Drop"
 	default:
 		return "XDP Hardware/Driver Drop"
+	}
+}
+
+// InvalidateSnapshotCache clears any cached XDP dataplane snapshot.
+func (m *EBPFManager) InvalidateSnapshotCache() {
+	m.snapCacheMu.Lock()
+	m.snapCacheValid = false
+	m.snapCacheMu.Unlock()
+}
+
+func (m *EBPFManager) invalidateSnapshotCache() {
+	m.InvalidateSnapshotCache()
+}
+
+// syncRuntimeCfgLocked updates flow_tracker's xdp_runtime_cfg_map so clean packets
+// bypass empty host blocklists, empty LPM CIDR tries, and disabled SYN flood checks.
+// Callers must hold m.objsMu (RLock or Lock) AND m.blockMu.Lock().
+func (m *EBPFManager) syncRuntimeCfgLocked() {
+	var flags uint32
+	if len(m.blockMetaV4) > 0 || len(m.blockedUntil) > 0 {
+		flags |= xdpCfgBlockV4
+	}
+	if len(m.cidrMetaV4) > 0 {
+		flags |= xdpCfgCidrV4
+	}
+	if len(m.blockMetaV6) > 0 {
+		flags |= xdpCfgBlockV6
+	}
+	if len(m.cidrMetaV6) > 0 {
+		flags |= xdpCfgCidrV6
+	}
+	if m.synFloodLimitPps.Load() > 0 {
+		flags |= xdpCfgSynFlood
+	}
+	if m.ringbufActive.Load() {
+		flags |= xdpCfgRingbufDrops
+	}
+	if m.l7TailCallLinked.Load() {
+		flags |= xdpCfgTailcallL7
+	}
+	m.activeCfgFlags.Store(flags)
+	if m.objs.XdpRuntimeCfgMap != nil {
+		_ = m.objs.XdpRuntimeCfgMap.Put(uint32(0), ebpf.FlowTrackerXdpRuntimeCfg{
+			Initialized: 1,
+			ActiveFlags: flags,
+		})
 	}
 }
 
@@ -380,6 +476,26 @@ func (m *EBPFManager) Start(interfaces []string) error {
 
 	m.objsMu.Lock()
 	err := ebpf.LoadFlowTrackerObjects(&m.objs, nil)
+	if err == nil {
+		if l7Err := ebpf.LoadL7GuardObjects(&m.l7Objs, nil); l7Err != nil {
+			log.Printf("Warning: Rust L7 eBPF guard could not load (%v); running C XDP fast path only", l7Err)
+			_ = m.l7Objs.Close()
+			m.l7Objs = ebpf.L7GuardObjects{}
+		} else {
+			m.l7Loaded.Store(true)
+			m.applyL7PolicyToMapLocked()
+			if m.objs.XdpNextProgMap != nil && m.l7Objs.XdpL7Guard != nil && m.l7Policy.Enabled {
+				if putErr := m.objs.XdpNextProgMap.Put(uint32(0), uint32(m.l7Objs.XdpL7Guard.FD())); putErr != nil {
+					log.Printf("Warning: could not chain Rust xdp_l7_guard tail-call (%v); continuing C XDP only", putErr)
+				} else {
+					m.l7TailCallLinked.Store(true)
+				}
+			}
+		}
+		m.blockMu.Lock()
+		m.syncRuntimeCfgLocked()
+		m.blockMu.Unlock()
+	}
 	m.objsMu.Unlock()
 	if err != nil {
 		closeCH()
@@ -388,11 +504,6 @@ func (m *EBPFManager) Start(interfaces []string) error {
 	}
 
 	if initSyn := m.synFloodLimitPps.Load(); initSyn > 0 {
-		// A-L2: this error used to be discarded, which is what let
-		// an unapplied limit linger in the atomic and be reported
-		// as enforced. The constructor now validates the env value
-		// against the same bounds, so this should not fire on range
-		// — but a kernel-map failure here must still be visible.
 		if err := m.SetSynFloodLimitPps(initSyn); err != nil {
 			log.Printf("Warning: could not apply initial SYN-flood limit %d pps: %v", initSyn, err)
 		}
@@ -428,16 +539,15 @@ func (m *EBPFManager) Start(interfaces []string) error {
 	}
 	m.objsMu.RUnlock()
 
-	// A-H3 (round 3): Start used to return nil with zero interfaces
-	// attached, leaving running=true while the kernel enforced
-	// nothing — and AddXdpBlock then recorded blocks as active.
-	// A manager with no XDP program attached enforces nothing, so
-	// fail loudly instead of reporting a live dataplane.
 	if len(attached) == 0 {
 		for _, l := range links {
 			_ = l.Close()
 		}
 		m.objsMu.Lock()
+		_ = m.l7Objs.Close()
+		m.l7Objs = ebpf.L7GuardObjects{}
+		m.l7Loaded.Store(false)
+		m.l7TailCallLinked.Store(false)
 		_ = m.objs.Close()
 		m.objs = ebpf.FlowTrackerObjects{}
 		m.objsMu.Unlock()
@@ -445,6 +555,8 @@ func (m *EBPFManager) Start(interfaces []string) error {
 		clearRunning()
 		return fmt.Errorf("eBPF XDP attach failed on all %d interface(s): no XDP program attached, dataplane not enforced", len(interfaces))
 	}
+
+	m.startRingbufReaders()
 
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
@@ -455,6 +567,7 @@ func (m *EBPFManager) Start(interfaces []string) error {
 	m.doneChan = doneCh
 	m.monitorStarted.Store(true)
 	m.mu.Unlock()
+	m.invalidateSnapshotCache()
 
 	go m.monitorFlows(stopCh, doneCh)
 
@@ -488,6 +601,10 @@ func (m *EBPFManager) SetSynFloodLimitPps(maxSynPps uint64) error {
 			return fmt.Errorf("failed to update XDP syn_flood_cfg_map: %w", err)
 		}
 	}
+	m.blockMu.Lock()
+	m.syncRuntimeCfgLocked()
+	m.blockMu.Unlock()
+	m.invalidateSnapshotCache()
 	return nil
 }
 
@@ -535,8 +652,10 @@ func (m *EBPFManager) sweepFlowsOnce() {
 	now := time.Now()
 	nowKtime := ktimeMonotonicNs()
 	count := 0
+	m.sweepIterCount++
 
 	// 1. Process cooldown expirations on IPv4/IPv6 host & LPM CIDR XDP blocklists
+	blocksChanged := false
 	m.blockMu.Lock()
 	if m.objs.BlocklistMap != nil {
 		for ipUint, expiry := range m.blockedUntil {
@@ -544,7 +663,8 @@ func (m *EBPFManager) sweepFlowsOnce() {
 				_ = m.objs.BlocklistMap.Delete(ipUint)
 				delete(m.blockedUntil, ipUint)
 				delete(m.blockMetaV4, ipUint)
-				log.Printf("XDP Mitigation: Cooldown expired for IP %s. Removed from XDP blocklist", ipv4FromUint32(ipUint).String())
+				blocksChanged = true
+				log.Printf("XDP Mitigation: Cooldown expired for IP %s. Removed from XDP blocklist", ipv4Uint32ToString(ipUint))
 			}
 		}
 	}
@@ -553,7 +673,8 @@ func (m *EBPFManager) sweepFlowsOnce() {
 			if !meta.expiresAt.IsZero() && now.After(meta.expiresAt) {
 				_ = m.objs.Blocklist6Map.Delete(ebpf.FlowTrackerIpv6AddrKey{Addr: ip6Arr})
 				delete(m.blockMetaV6, ip6Arr)
-				log.Printf("XDP Mitigation: Cooldown expired for IPv6 %s. Removed from XDP blocklist", net.IP(ip6Arr[:]).String())
+				blocksChanged = true
+				log.Printf("XDP Mitigation: Cooldown expired for IPv6 %s. Removed from XDP blocklist", ipv6ArrToString(ip6Arr))
 			}
 		}
 	}
@@ -563,6 +684,7 @@ func (m *EBPFManager) sweepFlowsOnce() {
 				_ = m.objs.CidrBlock4Map.Delete(lpm4)
 			}
 			delete(m.cidrMetaV4, lpm4)
+			blocksChanged = true
 		}
 	}
 	for lpm6, meta := range m.cidrMetaV6 {
@@ -571,11 +693,27 @@ func (m *EBPFManager) sweepFlowsOnce() {
 				_ = m.objs.CidrBlock6Map.Delete(lpm6)
 			}
 			delete(m.cidrMetaV6, lpm6)
+			blocksChanged = true
 		}
+	}
+	if blocksChanged {
+		m.syncRuntimeCfgLocked()
 	}
 	m.blockMu.Unlock()
 
+	// Expire Rust L7 domain blocks
+	m.expireL7DomainBlocksLocked(now)
+
 	ddosEnabled := os.Getenv("AXONWALL_DDOS_MITIGATION_ENABLED") != "false"
+	if !ddosEnabled && ch == nil {
+		// Resource-waste elimination: skip scanning 196K flow map entries when both
+		// legacy ClickHouse export and volumetric auto-DDoS sweep are disabled.
+		return
+	}
+	if blocksChanged {
+		m.invalidateSnapshotCache()
+	}
+
 	ddosThreshold := uint64(500000) // 50,000 packets/sec
 	if val := os.Getenv("AXONWALL_DDOS_THRESHOLD_10S"); val != "" {
 		if parsed, err := strconv.ParseUint(val, 10, 64); err == nil && parsed > 0 {
@@ -589,19 +727,18 @@ func (m *EBPFManager) sweepFlowsOnce() {
 		}
 	}
 
+	pruneStalePrev := m.sweepIterCount%6 == 0
+	var seenV4 map[ebpf.FlowTrackerFlowKey]struct{}
+	if pruneStalePrev && len(m.prevPackets) > 1000 {
+		seenV4 = make(map[ebpf.FlowTrackerFlowKey]struct{}, len(m.prevPackets))
+	}
+
 	iter := m.objs.FlowMap.Iterate()
 	var key ebpf.FlowTrackerFlowKey
 	var val ebpf.FlowTrackerFlowVal
 	var keysToDelete []ebpf.FlowTrackerFlowKey
-	nextPrev := make(map[ebpf.FlowTrackerFlowKey]uint64)
-	nextPrevBytes := make(map[ebpf.FlowTrackerFlowKey]uint64)
 
 	for iter.Next(&key, &val) {
-		srcIP := ipv4FromUint32(key.SrcIp)
-		dstIP := ipv4FromUint32(key.DstIp)
-		srcPort := bits.ReverseBytes16(key.SrcPort)
-		dstPort := bits.ReverseBytes16(key.DstPort)
-
 		deltaPackets := val.Packets
 		if prev, ok := m.prevPackets[key]; ok && val.Packets >= prev {
 			deltaPackets = val.Packets - prev
@@ -610,15 +747,21 @@ func (m *EBPFManager) sweepFlowsOnce() {
 		if prevB, ok := m.prevBytes[key]; ok && val.Bytes >= prevB {
 			deltaBytes = val.Bytes - prevB
 		}
-		nextPrev[key] = val.Packets
-		nextPrevBytes[key] = val.Bytes
+		m.prevPackets[key] = val.Packets
+		m.prevBytes[key] = val.Bytes
+		if seenV4 != nil {
+			seenV4[key] = struct{}{}
+		}
 
+		srcPort := bits.ReverseBytes16(key.SrcPort)
+		dstPort := bits.ReverseBytes16(key.DstPort)
 		isServerResponsePort := srcPort == 80 || srcPort == 443 || srcPort == 8080 || srcPort == 8443 || srcPort == 53 || srcPort == 853 || srcPort == 123 || srcPort == 22
 		isReturnTraffic := isServerResponsePort || (dstPort >= 1024 && srcPort < 1024)
 
 		if ddosEnabled && !isReturnTraffic && deltaPackets > ddosThreshold {
-			if _, _, _, err := ValidateTargetSafety(srcIP.String(), "", 0, 24, 64); err == nil {
-				log.Printf("DDoS Mitigation: Volumetric threshold exceeded (%d packets/10s on port %d -> %d). Blocking IP %s via XDP for %v cooldown", deltaPackets, srcPort, dstPort, srcIP.String(), ddosCooldown)
+			srcIPStr := ipv4Uint32ToString(key.SrcIp)
+			if _, _, _, err := ValidateTargetSafety(srcIPStr, "", 0, 24, 64); err == nil {
+				log.Printf("DDoS Mitigation: Volumetric threshold exceeded (%d packets/10s on port %d -> %d). Blocking IP %s via XDP for %v cooldown", deltaPackets, srcPort, dstPort, srcIPStr, ddosCooldown)
 				if m.objs.BlocklistMap != nil {
 					expTime := now.Add(ddosCooldown)
 					expNs := uint64(0)
@@ -637,15 +780,17 @@ func (m *EBPFManager) sweepFlowsOnce() {
 						expiresAt: expTime,
 						reason:    "Volumetric XDP Auto-DDoS Mitigation",
 					}
+					m.syncRuntimeCfgLocked()
 					m.blockMu.Unlock()
+					m.invalidateSnapshotCache()
 				}
 			}
 		}
 		if batch != nil {
 			err := batch.Append(
 				now,
-				srcIP.String(),
-				dstIP.String(),
+				ipv4Uint32ToString(key.SrcIp),
+				ipv4Uint32ToString(key.DstIp),
 				key.Protocol,
 				deltaPackets,
 				deltaBytes,
@@ -655,30 +800,40 @@ func (m *EBPFManager) sweepFlowsOnce() {
 			}
 		}
 
-		if nowKtime == 0 || val.LastSeenNs == 0 || (nowKtime > val.LastSeenNs && nowKtime-val.LastSeenNs > uint64(30*time.Second)) {
+		// Only pay delete syscalls if ClickHouse batch export needs clean eviction;
+		// BPF_MAP_TYPE_LRU_HASH otherwise evicts idle entries automatically in kernel.
+		if ch != nil && (nowKtime == 0 || val.LastSeenNs == 0 || (nowKtime > val.LastSeenNs && nowKtime-val.LastSeenNs > uint64(30*time.Second))) {
 			keysToDelete = append(keysToDelete, key)
 		}
 	}
 
 	for i := range keysToDelete {
 		if err := m.objs.FlowMap.Delete(&keysToDelete[i]); err == nil {
-			delete(nextPrev, keysToDelete[i])
-			delete(nextPrevBytes, keysToDelete[i])
+			delete(m.prevPackets, keysToDelete[i])
+			delete(m.prevBytes, keysToDelete[i])
 		}
 	}
-	m.prevPackets = nextPrev
-	m.prevBytes = nextPrevBytes
+	if seenV4 != nil {
+		for k := range m.prevPackets {
+			if _, ok := seenV4[k]; !ok {
+				delete(m.prevPackets, k)
+				delete(m.prevBytes, k)
+			}
+		}
+	}
 
-	// Sweep IPv6 LRU flows for volumetric DDoS mitigation & idle eviction
+	// Sweep IPv6 LRU flows for volumetric DDoS mitigation
 	if m.objs.Flow6Map != nil {
+		var seenV6 map[ebpf.FlowTrackerFlow6Key]struct{}
+		if pruneStalePrev && len(m.prevPackets6) > 1000 {
+			seenV6 = make(map[ebpf.FlowTrackerFlow6Key]struct{}, len(m.prevPackets6))
+		}
 		iter6 := m.objs.Flow6Map.Iterate()
 		var k6 ebpf.FlowTrackerFlow6Key
 		var v6 ebpf.FlowTrackerFlowVal
 		var keys6ToDelete []ebpf.FlowTrackerFlow6Key
-		nextPrev6 := make(map[ebpf.FlowTrackerFlow6Key]uint64)
 
 		for iter6.Next(&k6, &v6) {
-			srcIP6 := net.IP(k6.SrcIp6[:])
 			srcPort := bits.ReverseBytes16(k6.SrcPort)
 			dstPort := bits.ReverseBytes16(k6.DstPort)
 
@@ -686,13 +841,17 @@ func (m *EBPFManager) sweepFlowsOnce() {
 			if prev, ok := m.prevPackets6[k6]; ok && v6.Packets >= prev {
 				deltaPackets = v6.Packets - prev
 			}
-			nextPrev6[k6] = v6.Packets
+			m.prevPackets6[k6] = v6.Packets
+			if seenV6 != nil {
+				seenV6[k6] = struct{}{}
+			}
 
 			isServerResponsePort := srcPort == 80 || srcPort == 443 || srcPort == 8080 || srcPort == 8443 || srcPort == 53 || srcPort == 853 || srcPort == 123 || srcPort == 22
 			isReturnTraffic := isServerResponsePort || (dstPort >= 1024 && srcPort < 1024)
 
 			if ddosEnabled && !isReturnTraffic && deltaPackets > ddosThreshold {
-				if _, _, _, err := ValidateTargetSafety(srcIP6.String(), "", 0, 24, 64); err == nil && m.objs.Blocklist6Map != nil {
+				srcIP6Str := ipv6ArrToString(k6.SrcIp6)
+				if _, _, _, err := ValidateTargetSafety(srcIP6Str, "", 0, 24, 64); err == nil && m.objs.Blocklist6Map != nil {
 					expTime := now.Add(ddosCooldown)
 					expNs := uint64(0)
 					if nowKtime > 0 {
@@ -709,22 +868,30 @@ func (m *EBPFManager) sweepFlowsOnce() {
 						expiresAt: expTime,
 						reason:    "Volumetric IPv6 XDP Auto-DDoS Mitigation",
 					}
+					m.syncRuntimeCfgLocked()
 					m.blockMu.Unlock()
+					m.invalidateSnapshotCache()
 				}
 			}
 
-			if nowKtime == 0 || v6.LastSeenNs == 0 || (nowKtime > v6.LastSeenNs && nowKtime-v6.LastSeenNs > uint64(30*time.Second)) {
+			if ch != nil && (nowKtime == 0 || v6.LastSeenNs == 0 || (nowKtime > v6.LastSeenNs && nowKtime-v6.LastSeenNs > uint64(30*time.Second))) {
 				keys6ToDelete = append(keys6ToDelete, k6)
 			}
 		}
 		for i := range keys6ToDelete {
 			if err := m.objs.Flow6Map.Delete(&keys6ToDelete[i]); err == nil {
-				delete(nextPrev6, keys6ToDelete[i])
+				delete(m.prevPackets6, keys6ToDelete[i])
 			}
 		}
-		m.prevPackets6 = nextPrev6
+		if seenV6 != nil {
+			for k := range m.prevPackets6 {
+				if _, ok := seenV6[k]; !ok {
+					delete(m.prevPackets6, k)
+				}
+			}
+		}
 	} else {
-		m.prevPackets6 = make(map[ebpf.FlowTrackerFlow6Key]uint64)
+		clear(m.prevPackets6)
 	}
 
 	if batch != nil {
@@ -829,6 +996,8 @@ func (m *EBPFManager) AddXdpBlock(ipOrCidr string, ttlSeconds int, reasonCode ui
 					return fmt.Errorf("failed to insert IPv4 CIDR into XDP cidr_block4_map: %w", err)
 				}
 				m.cidrMetaV4[lpmKey] = xdpBlockMeta{expiresAt: expAt, reason: reasonText}
+				m.syncRuntimeCfgLocked()
+				m.invalidateSnapshotCache()
 				return nil
 			}
 
@@ -849,6 +1018,8 @@ func (m *EBPFManager) AddXdpBlock(ipOrCidr string, ttlSeconds int, reasonCode ui
 				return fmt.Errorf("failed to insert IPv6 CIDR into XDP cidr_block6_map: %w", err)
 			}
 			m.cidrMetaV6[lpmKey6] = xdpBlockMeta{expiresAt: expAt, reason: reasonText}
+			m.syncRuntimeCfgLocked()
+			m.invalidateSnapshotCache()
 			return nil
 		}
 	}
@@ -890,6 +1061,8 @@ func (m *EBPFManager) AddXdpBlock(ipOrCidr string, ttlSeconds int, reasonCode ui
 		}
 		m.blockedUntil[k] = expAt
 		m.blockMetaV4[k] = xdpBlockMeta{expiresAt: expAt, reason: reasonText}
+		m.syncRuntimeCfgLocked()
+		m.invalidateSnapshotCache()
 		return nil
 	}
 
@@ -906,6 +1079,8 @@ func (m *EBPFManager) AddXdpBlock(ipOrCidr string, ttlSeconds int, reasonCode ui
 		return fmt.Errorf("failed to insert IPv6 into XDP blocklist6_map: %w", err)
 	}
 	m.blockMetaV6[addrArr] = xdpBlockMeta{expiresAt: expAt, reason: reasonText}
+	m.syncRuntimeCfgLocked()
+	m.invalidateSnapshotCache()
 	return nil
 }
 
@@ -937,6 +1112,8 @@ func (m *EBPFManager) RemoveXdpBlock(ipOrCidr string) error {
 					_ = m.objs.CidrBlock4Map.Delete(lpmKey)
 				}
 				delete(m.cidrMetaV4, lpmKey)
+				m.syncRuntimeCfgLocked()
+				m.invalidateSnapshotCache()
 				return nil
 			}
 			ip6 := ipNet.IP.To16()
@@ -950,6 +1127,8 @@ func (m *EBPFManager) RemoveXdpBlock(ipOrCidr string) error {
 				_ = m.objs.CidrBlock6Map.Delete(lpmKey6)
 			}
 			delete(m.cidrMetaV6, lpmKey6)
+			m.syncRuntimeCfgLocked()
+			m.invalidateSnapshotCache()
 			return nil
 		}
 	}
@@ -971,6 +1150,8 @@ func (m *EBPFManager) RemoveXdpBlock(ipOrCidr string) error {
 		}
 		delete(m.blockedUntil, k)
 		delete(m.blockMetaV4, k)
+		m.syncRuntimeCfgLocked()
+		m.invalidateSnapshotCache()
 		return nil
 	}
 
@@ -981,7 +1162,236 @@ func (m *EBPFManager) RemoveXdpBlock(ipOrCidr string) error {
 		_ = m.objs.Blocklist6Map.Delete(ebpf.FlowTrackerIpv6AddrKey{Addr: addrArr})
 	}
 	delete(m.blockMetaV6, addrArr)
+	m.syncRuntimeCfgLocked()
+	m.invalidateSnapshotCache()
 	return nil
+}
+
+// GetSynFloodLimitAndStats reads SYN-flood limit and XDP stats in O(1) without walking flow maps.
+func (m *EBPFManager) GetSynFloodLimitAndStats() (uint64, XdpVerdictTelemetry) {
+	var stats XdpVerdictTelemetry
+	if m == nil {
+		return 0, stats
+	}
+	limit := m.synFloodLimitPps.Load()
+	m.objsMu.RLock()
+	if m.objs.XdpStatsMap != nil {
+		var perCpu []ebpf.FlowTrackerXdpDatastats
+		if err := m.objs.XdpStatsMap.Lookup(uint32(0), &perCpu); err == nil {
+			for _, cpuStat := range perCpu {
+				stats.RxPackets += cpuStat.RxPackets
+				stats.RxBytes += cpuStat.RxBytes
+				stats.XdpPass += cpuStat.XdpPass
+				stats.XdpDrop += cpuStat.XdpDrop
+				stats.Ipv4Packets += cpuStat.Ipv4Packets
+				stats.Ipv6Packets += cpuStat.Ipv6Packets
+				stats.VlanPackets += cpuStat.VlanPackets
+				stats.TcpSynPackets += cpuStat.TcpSynPackets
+				stats.LpmCidrDrops += cpuStat.LpmCidrDrops
+				stats.SynFloodDrops += cpuStat.SynFloodDrops
+				stats.FastPathBypasses += cpuStat.FastPathBypasses
+				stats.L7TailCalls += cpuStat.L7TailCalls
+			}
+		}
+	}
+	m.objsMu.RUnlock()
+	return limit, stats
+}
+
+type rawFlowHeapItem struct {
+	isV6 bool
+	v4   ebpf.FlowTrackerFlowKey
+	v6   ebpf.FlowTrackerFlow6Key
+	val  ebpf.FlowTrackerFlowVal
+}
+
+type rawFlowMinHeap []rawFlowHeapItem
+
+func (h rawFlowMinHeap) Len() int           { return len(h) }
+func (h rawFlowMinHeap) Less(i, j int) bool { return h[i].val.Bytes < h[j].val.Bytes }
+func (h rawFlowMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *rawFlowMinHeap) Push(x any)        { *h = append(*h, x.(rawFlowHeapItem)) }
+func (h *rawFlowMinHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
+func (m *EBPFManager) collectFlowSummaryLocked(maxFlows int, nowKtime uint64) (
+	[]XdpFlowSnapshotEntry,
+	int,
+	int,
+	[]XdpProtocolSummary,
+	[]XdpPortSummary,
+	[]XdpVlanSummary,
+) {
+	protoMap := make(map[uint8]*XdpProtocolSummary, 8)
+	portMap := make(map[portAggKey]*XdpPortSummary, 32)
+	vlanMap := make(map[uint16]*XdpVlanSummary, 8)
+	h := make(rawFlowMinHeap, 0, maxFlows+1)
+
+	recordAgg := func(proto uint8, dstPortBe uint16, vlanID uint16, v ebpf.FlowTrackerFlowVal) {
+		pName := protocolName(proto)
+		ps, ok := protoMap[proto]
+		if !ok {
+			ps = &XdpProtocolSummary{Protocol: proto, ProtoName: pName}
+			protoMap[proto] = ps
+		}
+		ps.Flows++
+		ps.Packets += v.Packets
+		ps.Bytes += v.Bytes
+
+		dstPort := bits.ReverseBytes16(dstPortBe)
+		if dstPort > 0 {
+			pk := portAggKey{port: dstPort, proto: proto}
+			pt, ok := portMap[pk]
+			if !ok {
+				pt = &XdpPortSummary{
+					Port:      dstPort,
+					Service:   serviceNameForPort(dstPort, proto),
+					Protocol:  proto,
+					ProtoName: pName,
+				}
+				portMap[pk] = pt
+			}
+			pt.Flows++
+			pt.Packets += v.Packets
+			pt.Bytes += v.Bytes
+			pt.SynPackets += v.SynPackets
+			pt.RstPackets += v.RstPackets
+		}
+
+		vl, ok := vlanMap[vlanID]
+		if !ok {
+			vl = &XdpVlanSummary{VlanID: vlanID}
+			vlanMap[vlanID] = vl
+		}
+		vl.Flows++
+		vl.Packets += v.Packets
+		vl.Bytes += v.Bytes
+	}
+
+	var v4Count, v6Count int
+	if m.objs.FlowMap != nil {
+		iter := m.objs.FlowMap.Iterate()
+		var k ebpf.FlowTrackerFlowKey
+		var v ebpf.FlowTrackerFlowVal
+		for iter.Next(&k, &v) {
+			v4Count++
+			recordAgg(k.Protocol, k.DstPort, k.VlanId, v)
+			if h.Len() < maxFlows {
+				heap.Push(&h, rawFlowHeapItem{v4: k, val: v})
+			} else if v.Bytes > h[0].val.Bytes {
+				h[0] = rawFlowHeapItem{v4: k, val: v}
+				heap.Fix(&h, 0)
+			}
+		}
+	}
+	if m.objs.Flow6Map != nil {
+		iter6 := m.objs.Flow6Map.Iterate()
+		var k6 ebpf.FlowTrackerFlow6Key
+		var v6 ebpf.FlowTrackerFlowVal
+		for iter6.Next(&k6, &v6) {
+			v6Count++
+			recordAgg(k6.Protocol, k6.DstPort, k6.VlanId, v6)
+			if h.Len() < maxFlows {
+				heap.Push(&h, rawFlowHeapItem{isV6: true, v6: k6, val: v6})
+			} else if v6.Bytes > h[0].val.Bytes {
+				h[0] = rawFlowHeapItem{isV6: true, v6: k6, val: v6}
+				heap.Fix(&h, 0)
+			}
+		}
+	}
+
+	topFlows := make([]XdpFlowSnapshotEntry, len(h))
+	for i := len(h) - 1; i >= 0; i-- {
+		item := heap.Pop(&h).(rawFlowHeapItem)
+		ageMs := int64(0)
+		if nowKtime > 0 && item.val.LastSeenNs > 0 && nowKtime >= item.val.LastSeenNs {
+			ageMs = int64((nowKtime - item.val.LastSeenNs) / 1_000_000)
+		}
+		if item.isV6 {
+			topFlows[i] = XdpFlowSnapshotEntry{
+				Family:         6,
+				SrcIP:          ipv6ArrToString(item.v6.SrcIp6),
+				DstIP:          ipv6ArrToString(item.v6.DstIp6),
+				SrcPort:        bits.ReverseBytes16(item.v6.SrcPort),
+				DstPort:        bits.ReverseBytes16(item.v6.DstPort),
+				VlanID:         item.v6.VlanId,
+				IngressIfIndex: item.v6.IngressIfindex,
+				Protocol:       item.v6.Protocol,
+				ProtoName:      protocolName(item.v6.Protocol),
+				Packets:        item.val.Packets,
+				Bytes:          item.val.Bytes,
+				SynPackets:     item.val.SynPackets,
+				RstPackets:     item.val.RstPackets,
+				TcpFlags:       formatTcpFlags(item.val.TcpFlags),
+				AgeMs:          ageMs,
+			}
+		} else {
+			topFlows[i] = XdpFlowSnapshotEntry{
+				Family:         4,
+				SrcIP:          ipv4Uint32ToString(item.v4.SrcIp),
+				DstIP:          ipv4Uint32ToString(item.v4.DstIp),
+				SrcPort:        bits.ReverseBytes16(item.v4.SrcPort),
+				DstPort:        bits.ReverseBytes16(item.v4.DstPort),
+				VlanID:         item.v4.VlanId,
+				IngressIfIndex: item.v4.IngressIfindex,
+				Protocol:       item.v4.Protocol,
+				ProtoName:      protocolName(item.v4.Protocol),
+				Packets:        item.val.Packets,
+				Bytes:          item.val.Bytes,
+				SynPackets:     item.val.SynPackets,
+				RstPackets:     item.val.RstPackets,
+				TcpFlags:       formatTcpFlags(item.val.TcpFlags),
+				AgeMs:          ageMs,
+			}
+		}
+	}
+	sort.Slice(topFlows, func(i, j int) bool { return topFlows[i].Bytes > topFlows[j].Bytes })
+
+	protos := make([]XdpProtocolSummary, 0, len(protoMap))
+	for _, ps := range protoMap {
+		protos = append(protos, *ps)
+	}
+	sort.Slice(protos, func(i, j int) bool {
+		if protos[i].Bytes != protos[j].Bytes {
+			return protos[i].Bytes > protos[j].Bytes
+		}
+		return protos[i].Protocol < protos[j].Protocol
+	})
+
+	topPorts := make([]XdpPortSummary, 0, len(portMap))
+	for _, pt := range portMap {
+		topPorts = append(topPorts, *pt)
+	}
+	sort.Slice(topPorts, func(i, j int) bool {
+		if topPorts[i].Bytes != topPorts[j].Bytes {
+			return topPorts[i].Bytes > topPorts[j].Bytes
+		}
+		return topPorts[i].Port < topPorts[j].Port
+	})
+	if len(topPorts) > 12 {
+		topPorts = topPorts[:12]
+	}
+
+	vlans := make([]XdpVlanSummary, 0, len(vlanMap))
+	for _, vl := range vlanMap {
+		vlans = append(vlans, *vl)
+	}
+	sort.Slice(vlans, func(i, j int) bool {
+		if vlans[i].Bytes != vlans[j].Bytes {
+			return vlans[i].Bytes > vlans[j].Bytes
+		}
+		return vlans[i].VlanID < vlans[j].VlanID
+	})
+	if len(vlans) > 16 {
+		vlans = vlans[:16]
+	}
+
+	return topFlows, v4Count, v6Count, protos, topPorts, vlans
 }
 
 // GetDataplaneSnapshot reads per-CPU XDP verdict counters, dual-stack IPv4/IPv6
@@ -1004,6 +1414,17 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 	if m == nil {
 		return snap
 	}
+
+	m.snapCacheMu.Lock()
+	if m.snapCacheValid && time.Since(m.snapCacheAt) < dataplaneSnapshotCacheTTL && m.snapCacheMax >= maxFlows {
+		cached := m.snapCache
+		m.snapCacheMu.Unlock()
+		if len(cached.TopFlows) > maxFlows {
+			cached.TopFlows = append([]XdpFlowSnapshotEntry(nil), cached.TopFlows[:maxFlows]...)
+		}
+		return cached
+	}
+	m.snapCacheMu.Unlock()
 
 	m.mu.Lock()
 	snap.Running = m.running
@@ -1033,36 +1454,47 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 				snap.Stats.TcpSynPackets += cpuStat.TcpSynPackets
 				snap.Stats.LpmCidrDrops += cpuStat.LpmCidrDrops
 				snap.Stats.SynFloodDrops += cpuStat.SynFloodDrops
+				snap.Stats.FastPathBypasses += cpuStat.FastPathBypasses
+				snap.Stats.L7TailCalls += cpuStat.L7TailCalls
 				snap.PerCpuStats = append(snap.PerCpuStats, XdpPerCpuTelemetry{
-					Cpu:           cpuIdx,
-					RxPackets:     cpuStat.RxPackets,
-					RxBytes:       cpuStat.RxBytes,
-					XdpPass:       cpuStat.XdpPass,
-					XdpDrop:       cpuStat.XdpDrop,
-					Ipv4Packets:   cpuStat.Ipv4Packets,
-					Ipv6Packets:   cpuStat.Ipv6Packets,
-					VlanPackets:   cpuStat.VlanPackets,
-					TcpSynPackets: cpuStat.TcpSynPackets,
-					LpmCidrDrops:  cpuStat.LpmCidrDrops,
-					SynFloodDrops: cpuStat.SynFloodDrops,
+					Cpu:              cpuIdx,
+					RxPackets:        cpuStat.RxPackets,
+					RxBytes:          cpuStat.RxBytes,
+					XdpPass:          cpuStat.XdpPass,
+					XdpDrop:          cpuStat.XdpDrop,
+					Ipv4Packets:      cpuStat.Ipv4Packets,
+					Ipv6Packets:      cpuStat.Ipv6Packets,
+					VlanPackets:      cpuStat.VlanPackets,
+					TcpSynPackets:    cpuStat.TcpSynPackets,
+					LpmCidrDrops:     cpuStat.LpmCidrDrops,
+					SynFloodDrops:    cpuStat.SynFloodDrops,
+					FastPathBypasses: cpuStat.FastPathBypasses,
+					L7TailCalls:      cpuStat.L7TailCalls,
 				})
 			}
 		}
 	}
 
-	// 2. Collect IPv4 & IPv6 LRU flows
-	flows, v4Count, v6Count := m.collectFlowEntriesLocked(nowKtime)
+	// Merge tail-called Stage-2 Rust L7 XDP verdicts so rxPackets == xdpPass + xdpDrop stays consistent.
+	if m.l7Loaded.Load() && m.l7Objs.L7StatsMap != nil {
+		var l7PerCpu []ebpf.L7GuardStats
+		if err := m.l7Objs.L7StatsMap.Lookup(uint32(0), &l7PerCpu); err == nil {
+			for _, st := range l7PerCpu {
+				snap.Stats.XdpPass += st.XdpPass
+				snap.Stats.XdpDrop += st.DnsAnyDrops + st.DnsTunnelDrops + st.DnsDomainDrops + st.TlsSniDrops + st.MalformedL7Drops
+			}
+		}
+	}
+
+	// 2. Single-pass bounded min-heap IPv4 & IPv6 LRU flows
+	topFlows, v4Count, v6Count, protos, topPorts, vlans := m.collectFlowSummaryLocked(maxFlows, nowKtime)
 	snap.TotalFlowCountV4 = v4Count
 	snap.TotalFlowCountV6 = v6Count
 	snap.TotalFlowCount = snap.TotalFlowCountV4 + snap.TotalFlowCountV6
-	snap.ProtocolBreakdown, snap.TopPorts, snap.VlanBreakdown = summarizeXdpFlows(flows)
-	sort.Slice(flows, func(i, j int) bool { return flows[i].Bytes > flows[j].Bytes })
-	if len(flows) > maxFlows {
-		flows = flows[:maxFlows]
-	}
-	if len(flows) > 0 {
-		snap.TopFlows = flows
-	}
+	snap.ProtocolBreakdown = protos
+	snap.TopPorts = topPorts
+	snap.VlanBreakdown = vlans
+	snap.TopFlows = topFlows
 
 	// 2b. Collect live TCP SYN rate-meter entries from IPv4/IPv6 SYN maps
 	var synMeters []XdpSynMeterEntry
@@ -1079,7 +1511,7 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 				ageMs = int64((nowKtime - mv.WindowStartNs) / 1_000_000)
 			}
 			synMeters = append(synMeters, XdpSynMeterEntry{
-				IP:             ipv4FromUint32(ipUint).String(),
+				IP:             ipv4Uint32ToString(ipUint),
 				Family:         4,
 				SynCount:       mv.SynCount,
 				DroppedPackets: mv.DroppedPackets,
@@ -1100,7 +1532,7 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 				ageMs = int64((nowKtime - mv.WindowStartNs) / 1_000_000)
 			}
 			synMeters = append(synMeters, XdpSynMeterEntry{
-				IP:             net.IP(k6.Addr[:]).String(),
+				IP:             ipv6ArrToString(k6.Addr),
 				Family:         6,
 				SynCount:       mv.SynCount,
 				DroppedPackets: mv.DroppedPackets,
@@ -1141,7 +1573,7 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 				expStr = exp.UTC().Format(time.RFC3339)
 			}
 			snap.ActiveBlocks = append(snap.ActiveBlocks, XdpBlockSnapshotEntry{
-				IP:          ipv4FromUint32(ipUint).String(),
+				IP:          ipv4Uint32ToString(ipUint),
 				Family:      4,
 				DropPackets: bv.DropPackets,
 				DropBytes:   bv.DropBytes,
@@ -1151,18 +1583,13 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 			})
 		}
 	}
-	// A-H3: the metadata-only fallbacks below list a block as active
-	// even when its kernel map is not loaded, i.e. when nothing is
-	// enforced. Each fallback is gated on its map being loaded; with
-	// the AddXdpBlock fix no such metadata can be created, and this
-	// keeps a stale entry from ever being reported as active again.
 	for ipUint, exp := range m.blockedUntil {
 		if m.objs.BlocklistMap == nil || seenV4[ipUint] || time.Now().After(exp) {
 			continue
 		}
 		meta := m.blockMetaV4[ipUint]
 		snap.ActiveBlocks = append(snap.ActiveBlocks, XdpBlockSnapshotEntry{
-			IP:         ipv4FromUint32(ipUint).String(),
+			IP:         ipv4Uint32ToString(ipUint),
 			Family:     4,
 			ReasonCode: XdpReasonMcpTactical,
 			Reason:     xdpReasonLabel(XdpReasonMcpTactical, meta.reason),
@@ -1185,7 +1612,7 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 				expStr = meta.expiresAt.UTC().Format(time.RFC3339)
 			}
 			snap.ActiveBlocks = append(snap.ActiveBlocks, XdpBlockSnapshotEntry{
-				IP:          net.IP(k6.Addr[:]).String(),
+				IP:          ipv6ArrToString(k6.Addr),
 				Family:      6,
 				DropPackets: bv.DropPackets,
 				DropBytes:   bv.DropBytes,
@@ -1200,7 +1627,7 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 			continue
 		}
 		snap.ActiveBlocks = append(snap.ActiveBlocks, XdpBlockSnapshotEntry{
-			IP:         net.IP(addrArr[:]).String(),
+			IP:         ipv6ArrToString(addrArr),
 			Family:     6,
 			ReasonCode: XdpReasonMcpTactical,
 			Reason:     xdpReasonLabel(XdpReasonMcpTactical, meta.reason),
@@ -1215,18 +1642,16 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 		}
 		var dropPkts, dropBytes uint64
 		reasonCode := XdpReasonLpmCidrDrop
-		if m.objs.CidrBlock4Map != nil {
-			var bv ebpf.FlowTrackerXdpBlockVal
-			if err := m.objs.CidrBlock4Map.Lookup(lpm4, &bv); err == nil {
-				dropPkts = bv.DropPackets
-				dropBytes = bv.DropBytes
-				if bv.ReasonCode != 0 {
-					reasonCode = bv.ReasonCode
-				}
+		var bv ebpf.FlowTrackerXdpBlockVal
+		if err := m.objs.CidrBlock4Map.Lookup(lpm4, &bv); err == nil {
+			dropPkts = bv.DropPackets
+			dropBytes = bv.DropBytes
+			if bv.ReasonCode != 0 {
+				reasonCode = bv.ReasonCode
 			}
 		}
 		snap.ActiveBlocks = append(snap.ActiveBlocks, XdpBlockSnapshotEntry{
-			IP:          fmt.Sprintf("%s/%d", ipv4FromUint32(lpm4.Addr).String(), lpm4.Prefixlen),
+			IP:          fmt.Sprintf("%s/%d", ipv4Uint32ToString(lpm4.Addr), lpm4.Prefixlen),
 			Family:      4,
 			IsCidr:      true,
 			DropPackets: dropPkts,
@@ -1242,18 +1667,16 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 		}
 		var dropPkts, dropBytes uint64
 		reasonCode := XdpReasonLpmCidrDrop
-		if m.objs.CidrBlock6Map != nil {
-			var bv ebpf.FlowTrackerXdpBlockVal
-			if err := m.objs.CidrBlock6Map.Lookup(lpm6, &bv); err == nil {
-				dropPkts = bv.DropPackets
-				dropBytes = bv.DropBytes
-				if bv.ReasonCode != 0 {
-					reasonCode = bv.ReasonCode
-				}
+		var bv ebpf.FlowTrackerXdpBlockVal
+		if err := m.objs.CidrBlock6Map.Lookup(lpm6, &bv); err == nil {
+			dropPkts = bv.DropPackets
+			dropBytes = bv.DropBytes
+			if bv.ReasonCode != 0 {
+				reasonCode = bv.ReasonCode
 			}
 		}
 		snap.ActiveBlocks = append(snap.ActiveBlocks, XdpBlockSnapshotEntry{
-			IP:          fmt.Sprintf("%s/%d", net.IP(lpm6.Addr[:]).String(), lpm6.Prefixlen),
+			IP:          fmt.Sprintf("%s/%d", ipv6ArrToString(lpm6.Addr), lpm6.Prefixlen),
 			Family:      6,
 			IsCidr:      true,
 			DropPackets: dropPkts,
@@ -1264,6 +1687,13 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 		})
 	}
 	m.blockMu.Unlock()
+
+	m.snapCacheMu.Lock()
+	m.snapCache = snap
+	m.snapCacheAt = time.Now()
+	m.snapCacheMax = maxFlows
+	m.snapCacheValid = true
+	m.snapCacheMu.Unlock()
 
 	return snap
 }
@@ -1289,8 +1719,8 @@ func (m *EBPFManager) collectFlowEntriesLocked(nowKtime uint64) ([]XdpFlowSnapsh
 			}
 			flows = append(flows, XdpFlowSnapshotEntry{
 				Family:         4,
-				SrcIP:          ipv4FromUint32(k.SrcIp).String(),
-				DstIP:          ipv4FromUint32(k.DstIp).String(),
+				SrcIP:          ipv4Uint32ToString(k.SrcIp),
+				DstIP:          ipv4Uint32ToString(k.DstIp),
 				SrcPort:        bits.ReverseBytes16(k.SrcPort),
 				DstPort:        bits.ReverseBytes16(k.DstPort),
 				VlanID:         k.VlanId,
@@ -1318,8 +1748,8 @@ func (m *EBPFManager) collectFlowEntriesLocked(nowKtime uint64) ([]XdpFlowSnapsh
 			}
 			flows = append(flows, XdpFlowSnapshotEntry{
 				Family:         6,
-				SrcIP:          net.IP(k6.SrcIp6[:]).String(),
-				DstIP:          net.IP(k6.DstIp6[:]).String(),
+				SrcIP:          ipv6ArrToString(k6.SrcIp6),
+				DstIP:          ipv6ArrToString(k6.DstIp6),
 				SrcPort:        bits.ReverseBytes16(k6.SrcPort),
 				DstPort:        bits.ReverseBytes16(k6.DstPort),
 				VlanID:         k6.VlanId,
@@ -1377,6 +1807,7 @@ func (m *EBPFManager) Stop() {
 	ch := m.ch
 	m.ch = nil
 	m.mu.Unlock()
+	m.invalidateSnapshotCache()
 
 	if wasRunning && stopChan != nil {
 		close(stopChan)
@@ -1384,6 +1815,7 @@ func (m *EBPFManager) Stop() {
 			<-doneChan
 		}
 	}
+	m.stopRingbufReaders()
 	for _, l := range links {
 		if l != nil {
 			_ = l.Close()
@@ -1391,6 +1823,10 @@ func (m *EBPFManager) Stop() {
 	}
 	m.objsMu.Lock()
 	m.blockMu.Lock()
+	m.l7Loaded.Store(false)
+	m.l7TailCallLinked.Store(false)
+	_ = m.l7Objs.Close()
+	m.l7Objs = ebpf.L7GuardObjects{}
 	_ = m.objs.Close()
 	m.objs = ebpf.FlowTrackerObjects{}
 	m.blockMu.Unlock()
@@ -1450,6 +1886,8 @@ func (m *EBPFManager) ClearBlocklist() {
 	m.blockMetaV6 = make(map[[16]uint8]xdpBlockMeta)
 	m.cidrMetaV4 = make(map[ebpf.FlowTrackerLpmV4Key]xdpBlockMeta)
 	m.cidrMetaV6 = make(map[ebpf.FlowTrackerLpmV6Key]xdpBlockMeta)
+	m.syncRuntimeCfgLocked()
+	m.invalidateSnapshotCache()
 	if cleared > 0 {
 		log.Printf("XDP Mitigation: Cleared %d entries from XDP blocklist maps", cleared)
 	}

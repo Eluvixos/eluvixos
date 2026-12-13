@@ -308,6 +308,12 @@ export default function HostedEdgeSettingsPage() {
             <span className="px-2 py-0.5 text-xs font-mono rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
               runtime: {liveRuntime}
             </span>
+            <Link
+              href="/fleet/exposure-matrix"
+              className="px-2.5 py-0.5 text-xs font-medium rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20 transition"
+            >
+              UKI Exposure Matrix →
+            </Link>
           </div>
           <p className="text-sm text-slate-400">
             Configure the UKI-based Hosted Edge NGFW appliance (<code className="text-slate-300">hostedEdge</code> in <code className="text-slate-300">/etc/axonwall/virt.yaml</code>).

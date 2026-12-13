@@ -861,9 +861,12 @@ export const VrrpInstanceSchema = z.object({
   interface: z.string().min(1).default('eth0'),
   priority: z.number().int().min(1).max(255).default(100),
   nopreempt: z.boolean().optional(),
+  independentSync: z.boolean().optional(),
   virtualIps: z.array(z.string()).default([]),
   authPassword: z.string().optional(),
   trackHostedEdgeIp: z.string().optional(),
+  /** Site (L2 failure domain) allowed to bind these VIPs, e.g. "kaus". Empty = any site. Config syncs to every HA Config Master; only same-site masters bind it. */
+  site: z.string().max(64).optional(),
 });
 export type VrrpInstance = z.infer<typeof VrrpInstanceSchema>;
 
@@ -911,6 +914,20 @@ export const HaSqliteSyncConfigSchema = z.object({
   litestreamEndpoint: z.string().optional(),
   litestreamAccessKeyId: z.string().optional(),
   litestreamSecretAccessKey: z.string().optional(),
+  /** Additional HA Config Master peers (beyond peerAddress). The current VRRP MASTER is the single config writer; every other master pulls from it. */
+  peers: z
+    .array(
+      z.object({
+        address: z.string().min(1),
+        port: z.number().int().min(1).max(65535).optional(),
+        name: z.string().max(64).optional(),
+      })
+    )
+    .optional(),
+  /** Apply the master's cluster-scoped config live on backups (instead of only at failover). */
+  liveApply: z.boolean().default(true),
+  /** Mirror cluster-scoped plugin enablement from the master. */
+  syncPlugins: z.boolean().default(true),
 });
 export type HaSqliteSyncConfig = z.infer<typeof HaSqliteSyncConfigSchema>;
 
@@ -945,6 +962,8 @@ export const HighAvailabilityConfigSchema = z.object({
   peerPort: z.number().int().default(2966),
   mtlsCert: z.string().optional(),
   mtlsKey: z.string().optional(),
+  /** Site (L2 failure domain) this host lives in, e.g. "kaus", "checkpoint1", "oltorf". Host-scoped. */
+  site: z.string().max(64).optional(),
   vrrpInstances: z.array(VrrpInstanceSchema).default([]),
   conntrackSync: ConntrackSyncSchema.prefault({ enabled: false }),
   sqliteSync: HaSqliteSyncConfigSchema.optional().default({
@@ -955,6 +974,8 @@ export const HighAvailabilityConfigSchema = z.object({
     listenPort: 9876,
     transport: 'mtls',
     requireSignedPayloads: false,
+    liveApply: true,
+    syncPlugins: true,
   }),
   syncSections: HaSyncSectionsSchema.default({
     interfaces: false,
@@ -1527,6 +1548,138 @@ export const PluginCapabilityListSchema = z
   .array(z.string().regex(/^[a-z0-9-]+$/, 'provides/conflicts entries must match ^[a-z0-9-]+$'))
   .refine((arr) => new Set(arr).size === arr.length, 'provides/conflicts entries must be unique');
 
+const FORBIDDEN_UKI_KCONFIG_SYMBOLS = new Set([
+  'CONFIG_MODULES',
+  'CONFIG_KEXEC',
+  'CONFIG_DEVMEM',
+  'CONFIG_PROC_KCORE',
+  'CONFIG_DEVKMEM',
+]);
+
+export const UkiKconfigLineSchema = z
+  .string()
+  .min(8)
+  .refine((line) => {
+    const trimmed = line.trim();
+    const match = /^(CONFIG_[A-Z0-9_]{2,64})=(y|n|"[a-zA-Z0-9_.,:/ -]*")$/.exec(trimmed);
+    if (!match) return false;
+    const sym = match[1];
+    const val = match[2];
+    if (FORBIDDEN_UKI_KCONFIG_SYMBOLS.has(sym) && val !== 'n') return false;
+    if (sym === 'CONFIG_EFI_STUB' && val === 'n') return false;
+    return true;
+  }, 'Invalid or forbidden UKI Kconfig line (loadable modules =m and insecure symbols CONFIG_MODULES=y/CONFIG_KEXEC=y/CONFIG_DEVMEM=y/CONFIG_PROC_KCORE=y are forbidden)');
+
+function isSafeUkiDestPath(destPath: string, allowedPrefixes: string[]): boolean {
+  if (!destPath.startsWith('/') || destPath.includes('\\') || destPath.includes('\0')) return false;
+  const segs = destPath.split('/').filter(Boolean);
+  if (segs.length === 0 || segs.some((s) => s === '.' || s === '..')) return false;
+  const base = segs[segs.length - 1];
+  if (['sh', 'bash', 'ash', 'dash', 'zsh', 'busybox'].includes(base)) return false;
+  return allowedPrefixes.some((p) => destPath.startsWith(p) && destPath.length > p.length);
+}
+
+export const PluginEdgeUkiBinarySchema = z.object({
+  name: z.string().regex(/^[a-zA-Z0-9._-]+$/, 'binary name must be a plain filename'),
+  fromBundledBinary: z.string().regex(/^[a-zA-Z0-9._-]+$/).optional(),
+  hostPath: z.string().min(1).optional(),
+  destPath: z
+    .string()
+    .refine(
+      (p) => isSafeUkiDestPath(p, ['/usr/bin/', '/usr/libexec/axonwall/']),
+      'destPath must stay under /usr/bin/ or /usr/libexec/axonwall/ and cannot be a shell',
+    ),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/, 'sha256 must be a 64-char hex digest')
+    .optional(),
+});
+export type PluginEdgeUkiBinary = z.infer<typeof PluginEdgeUkiBinarySchema>;
+
+export const PluginEdgeUkiFileSchema = z
+  .object({
+    destPath: z
+      .string()
+      .refine(
+        (p) => isSafeUkiDestPath(p, ['/etc/', '/usr/share/']),
+        'file destPath must stay under /etc/ or /usr/share/',
+      ),
+    content: z.string().max(256 * 1024).optional(),
+    sourceRelPath: z
+      .string()
+      .refine(
+        (p) => !p.startsWith('/') && !p.includes('\\') && !p.split('/').some((s) => s === '..' || s === ''),
+        'sourceRelPath must be relative without ..',
+      )
+      .optional(),
+    mode: z.string().regex(/^0?[0-7]{3,4}$/).default('0644').optional(),
+  })
+  .refine(
+    (f) => f.content !== undefined || f.sourceRelPath !== undefined,
+    'either content or sourceRelPath is required',
+  );
+export type PluginEdgeUkiFile = z.infer<typeof PluginEdgeUkiFileSchema>;
+
+export const PluginEdgeUkiServiceSchema = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'service id must match ^[a-z0-9][a-z0-9-]{0,63}$'),
+  binary: z
+    .string()
+    .refine(
+      (p) => isSafeUkiDestPath(p, ['/usr/bin/', '/usr/libexec/axonwall/']),
+      'service binary must reside under /usr/bin/ or /usr/libexec/axonwall/',
+    ),
+  args: z.array(z.string().max(512)).max(64).default([]).optional(),
+  env: PluginEnvSchema.optional(),
+  restart: z.enum(['always', 'on-failure', 'never']).default('on-failure').optional(),
+  autoStart: z.boolean().default(false).optional(),
+});
+export type PluginEdgeUkiService = z.infer<typeof PluginEdgeUkiServiceSchema>;
+
+export const PluginEdgeUkiContributionSchema = z.object({
+  description: z.string().optional(),
+  kconfig: z.array(UkiKconfigLineSchema).default([]).optional(),
+  binaries: z.array(PluginEdgeUkiBinarySchema).default([]).optional(),
+  files: z.array(PluginEdgeUkiFileSchema).default([]).optional(),
+  services: z.array(PluginEdgeUkiServiceSchema).default([]).optional(),
+});
+export type PluginEdgeUkiContribution = z.infer<typeof PluginEdgeUkiContributionSchema>;
+
+export const UKI_KERNEL_FEATURE_PACKS = [
+  'nic-intel-all',
+  'nic-realtek',
+  'nic-broadcom',
+  'nic-usb',
+  'storage-nvme-sata',
+  'storage-usb',
+  'ebpf-btf',
+  'watchdog-hw',
+  'routing-vlan-bond',
+] as const;
+export type UkiKernelFeaturePack = (typeof UKI_KERNEL_FEATURE_PACKS)[number];
+
+export const UkiCustomBuildSpecSchema = z.object({
+  name: z
+    .string()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/, 'build name must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$')
+    .default('custom-edge-uki'),
+  skuProfile: z
+    .enum(['sku-vm-virtio', 'sku-x86-intel-n100-i226', 'sku-x86-enterprise-10g-25g', 'sku-arm64-router'])
+    .default('sku-vm-virtio'),
+  mode: z.enum(['initramfs-only', 'full-uki']).default('initramfs-only'),
+  goamd64: z.enum(['', 'v1', 'v2', 'v3', 'v4']).default('').optional(),
+  kcflags: z.string().max(256).optional(),
+  features: z.array(z.enum(UKI_KERNEL_FEATURE_PACKS)).default([]),
+  customKconfig: z.array(UkiKconfigLineSchema).default([]),
+  pluginIds: z.array(z.string().regex(/^[a-z0-9-]+$/)).default([]),
+  extraBinaries: z.array(PluginEdgeUkiBinarySchema).default([]).optional(),
+  extraFiles: z.array(PluginEdgeUkiFileSchema).default([]).optional(),
+  extraServices: z.array(PluginEdgeUkiServiceSchema).default([]).optional(),
+  extraCmdline: z.string().max(1024).optional(),
+  hubUrl: z.string().optional(),
+  signKexec: z.boolean().default(false).optional(),
+});
+export type UkiCustomBuildSpec = z.infer<typeof UkiCustomBuildSpecSchema>;
+
 export const PluginManifestSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/, 'plugin id must match ^[a-z0-9-]+$'),
   name: z.string().min(1),
@@ -1574,6 +1727,9 @@ export const PluginManifestSchema = z.object({
   binDirs: z.array(PluginBinDirSchema).optional(),
   // Extra per-plugin environment variables (see PluginEnvSchema).
   env: PluginEnvSchema.optional(),
+  // Optional Edge NGFW UKI builder contributions (Kconfig symbols, static binaries,
+  // data files, and zero-shell PID 1 companion service specs).
+  edgeUki: PluginEdgeUkiContributionSchema.optional(),
 }).superRefine((manifest, ctx) => {
   if (manifest.conflicts?.includes(manifest.id)) {
     ctx.addIssue({
@@ -1664,23 +1820,43 @@ export const SATELLITE_SKU_PROFILES = [
   'generic-edge',
 ] as const;
 
+export const EdgePortForwardSchema = z.object({
+  proto: z.enum(['tcp', 'udp']),
+  wanPort: z.number().int().min(1).max(65535),
+  targetIp: z.string(),
+  targetPort: z.number().int().min(1).max(65535),
+  destinationIp: z.string().optional(),
+  snat: z.boolean().optional(),
+  enabled: z.boolean().optional(),
+  serviceId: z.string().optional(),
+  comment: z.string().optional(),
+});
+export type EdgePortForward = z.infer<typeof EdgePortForwardSchema>;
+
+export const EdgeVrrpConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  vrid: z.number().int().min(1).max(255).default(51),
+  interface: z.string().optional(),
+  priority: z.number().int().min(1).max(255).default(100),
+  nopreempt: z.boolean().optional(),
+  advertIntSec: z.number().int().min(1).max(10).default(1).optional(),
+  authPassword: z.string().optional(),
+  virtualIps: z.array(z.string()).default([]),
+});
+export type EdgeVrrpConfig = z.infer<typeof EdgeVrrpConfigSchema>;
+
 export const SatelliteNodeSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/, 'Invalid satellite node ID'),
   name: z.string(),
   role: z.enum(['satellite', 'edge-ngfw']).default('satellite').optional(),
   edgePlacement: z.enum(['hosted', 'dedicated']).default('hosted').optional(),
+  edgeRole: z.enum(['primary', 'standby', 'break-glass', 'standalone']).optional(),
   haState: z.enum(['active', 'standby', 'standalone']).default('standalone').optional(),
   ipv6Mode: z.enum(['disabled', 'auto', 'static', 'delegated', 'ula-only']).default('auto').optional(),
   wanIpv6Prefix: z.string().optional(),
   disabledIpv6Interfaces: z.array(z.string()).optional(),
   hardwareOffload: z.boolean().default(false).optional(),
-  portForwards: z.array(z.object({
-    proto: z.enum(['tcp', 'udp']),
-    wanPort: z.number().int().min(1).max(65535),
-    targetIp: z.string(),
-    targetPort: z.number().int().min(1).max(65535),
-    comment: z.string().optional(),
-  })).optional(),
+  portForwards: z.array(EdgePortForwardSchema).optional(),
   ipv6Allow: z.array(z.object({
     proto: z.enum(['tcp', 'udp', 'ipv6-icmp']),
     dstIp6: z.string(),
@@ -1699,8 +1875,12 @@ export const SatelliteNodeSchema = z.object({
   fastpathOffload: z.boolean().default(true).optional(),
   wanInterface: z.string().default('eth0').optional(),
   lanInterface: z.string().default('eth1').optional(),
+  syncInterface: z.string().optional(),
   wanAddress: z.string().optional(),
+  wanGateway: z.string().optional(),
   lanAddress: z.string().optional(),
+  syncAddress: z.string().optional(),
+  vrrp: EdgeVrrpConfigSchema.optional(),
   arch: z.enum(['mipsle', 'arm64', 'amd64', 'armv7', 'unknown']).default('unknown'),
   os: z.string().default('Linux'),
   // D16: no invented defaults. A node whose address was never reported
@@ -1742,6 +1922,11 @@ export const SatelliteNodeSchema = z.object({
     pid1Mode: z.boolean().optional(),
     kernelVersion: z.string().optional(),
     skuProfile: z.enum(SATELLITE_SKU_PROFILES).optional(),
+    ukiSlot: z.enum(['A', 'B']).optional(),
+    embeddedPlugins: z.array(z.string()).optional(),
+    runningCompanions: z.number().int().optional(),
+    vrrpState: z.enum(['MASTER', 'BACKUP', 'DISABLED']).optional(),
+    vrrpMasterIp: z.string().optional(),
   }).optional(),
   activePolicyVersion: z.number().int().default(1),
 });
@@ -2532,10 +2717,25 @@ export const VirtualMachineSchema = z.object({
   isTemplate: z.boolean().default(false).optional(),
   autostart: z.boolean().default(false),
   haManaged: z.boolean().default(false),
+  haRestartPolicy: z.enum(['none', 'on-failure', 'always']).default('none').optional(),
+  haMaxRestarts: z.number().int().min(1).max(20).default(5).optional(),
   agent: z.boolean().default(true),
   enabled: z.boolean().default(true),
 });
 export type VirtualMachine = z.infer<typeof VirtualMachineSchema>;
+
+export const VirtBackupScheduleSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(128),
+  enabled: z.boolean().default(true),
+  targetType: z.enum(['vm', 'lxc', 'all']).default('all'),
+  targetIds: z.array(z.number().int().min(100).max(99999)).default([]),
+  pool: z.string().min(1).default('tank'),
+  destType: z.enum(['local', 's3', 'nfs']).default('local'),
+  intervalHours: z.number().int().min(1).max(8760).default(24),
+  keepLast: z.number().int().min(1).max(365).default(7),
+});
+export type VirtBackupSchedule = z.infer<typeof VirtBackupScheduleSchema>;
 
 export const LxcMountPointSchema = z.object({
   id: z.string().optional(),
@@ -3932,13 +4132,7 @@ export const HostedEdgeConfigSchema = z.object({
     wanTransitVlanId: z.number().int().min(1).max(4094).default(4000),
     sharedWanMac: z.string().optional(),
   }).prefault({}),
-  portForwards: z.array(z.object({
-    proto: z.enum(['tcp', 'udp']),
-    wanPort: z.number().int().min(1).max(65535),
-    targetIp: z.string(),
-    targetPort: z.number().int().min(1).max(65535),
-    comment: z.string().optional(),
-  })).default([]),
+  portForwards: z.array(EdgePortForwardSchema).default([]),
   ipv6Allow: z.array(z.object({
     proto: z.enum(['tcp', 'udp', 'ipv6-icmp']),
     dstIp6: z.string(),

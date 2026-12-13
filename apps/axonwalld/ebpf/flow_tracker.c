@@ -56,6 +56,58 @@
 #define NEXTHDR_DEST 60
 #endif
 
+#ifndef IPPROTO_TCP
+#define IPPROTO_TCP 6
+#endif
+#ifndef IPPROTO_UDP
+#define IPPROTO_UDP 17
+#endif
+
+/* Runtime feature-gating bitmask in xdp_runtime_cfg_map[0].
+ * Allows clean traffic to skip empty host blocklist, LPM CIDR trie, and
+ * SYN-flood meter lookups in O(1). When initialized == 0 (legacy/standalone
+ * direct map tests), XDP_CFG_LEGACY_ALL preserves full map checks. */
+#define XDP_CFG_BLOCK_V4      (1U << 0)
+#define XDP_CFG_CIDR_V4       (1U << 1)
+#define XDP_CFG_BLOCK_V6      (1U << 2)
+#define XDP_CFG_CIDR_V6       (1U << 3)
+#define XDP_CFG_SYN_FLOOD     (1U << 4)
+#define XDP_CFG_RINGBUF_DROPS (1U << 5)
+#define XDP_CFG_TAILCALL_L7   (1U << 6)
+#define XDP_CFG_LEGACY_ALL    (XDP_CFG_BLOCK_V4 | XDP_CFG_CIDR_V4 | XDP_CFG_BLOCK_V6 | XDP_CFG_CIDR_V6 | XDP_CFG_SYN_FLOOD)
+
+#define XDP_RB_MAX_EVENTS_PER_SEC_PER_CPU 64U
+#define XDP_FLOW_TS_COALESCE_NS 250000000ULL /* 250 ms timestamp update coalescing */
+
+#define XDP_REASON_SYN_FLOOD 5U
+
+struct xdp_runtime_cfg {
+	__u32 initialized;
+	__u32 active_flags;
+};
+
+struct xdp_rb_rate_state {
+	__u64 window_ns;
+	__u32 emitted;
+	__u32 dropped;
+};
+
+struct xdp_drop_event {
+	__u64 ts_ns;
+	__u32 src_v4;
+	__u32 dst_v4;
+	__u8  src_ip6[16];
+	__u16 src_port;
+	__u16 dst_port;
+	__u32 pkt_len;
+	__u32 reason_code;
+	__u8  family;
+	__u8  protocol;
+	__u16 vlan_id;
+};
+
+const struct xdp_drop_event *unused_xdp_drop_event __attribute__((unused));
+
 struct vlan_hdr_wire {
 	__be16 h_vlan_TCI;
 	__be16 h_vlan_encapsulated_proto;
@@ -150,6 +202,8 @@ struct xdp_datastats {
 	__u64 tcp_syn_packets;
 	__u64 lpm_cidr_drops;
 	__u64 syn_flood_drops;
+	__u64 fast_path_bypasses;
+	__u64 l7_tail_calls;
 };
 
 struct {
@@ -223,6 +277,99 @@ struct {
 	__type(key, __u32);
 	__type(value, struct xdp_datastats);
 } xdp_stats_map SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct xdp_runtime_cfg);
+} xdp_runtime_cfg_map SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PROG_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u32);
+} xdp_next_prog_map SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, 64 * 1024);
+} xdp_events_rb SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct xdp_rb_rate_state);
+} xdp_rb_rate_map SEC(".maps");
+
+static __always_inline __u32 load_active_flags(void)
+{
+	__u32 idx = 0;
+	struct xdp_runtime_cfg *cfg = bpf_map_lookup_elem(&xdp_runtime_cfg_map, &idx);
+	if (!cfg || cfg->initialized == 0)
+		return XDP_CFG_LEGACY_ALL;
+	return cfg->active_flags;
+}
+
+static __always_inline void emit_xdp_drop_event(
+	__u32 active_flags,
+	__u64 now_ns,
+	__u8 family,
+	__u32 src_v4,
+	__u32 dst_v4,
+	const __u8 *src_ip6,
+	__u16 src_port_be,
+	__u16 dst_port_be,
+	__u8 protocol,
+	__u16 vlan_id,
+	__u32 pkt_len,
+	__u32 reason_code
+) {
+	if (!(active_flags & XDP_CFG_RINGBUF_DROPS))
+		return;
+
+	__u32 idx = 0;
+	struct xdp_rb_rate_state *rate = bpf_map_lookup_elem(&xdp_rb_rate_map, &idx);
+	if (rate) {
+		if (now_ns > rate->window_ns && (now_ns - rate->window_ns) < 1000000000ULL) {
+			if (rate->emitted >= XDP_RB_MAX_EVENTS_PER_SEC_PER_CPU) {
+				rate->dropped++;
+				return;
+			}
+			rate->emitted++;
+		} else {
+			rate->window_ns = now_ns;
+			rate->emitted = 1;
+		}
+	}
+
+	struct xdp_drop_event *ev = bpf_ringbuf_reserve(&xdp_events_rb, sizeof(*ev), 0);
+	if (!ev) {
+		if (rate)
+			rate->dropped++;
+		return;
+	}
+
+	ev->ts_ns = now_ns;
+	ev->src_v4 = src_v4;
+	ev->dst_v4 = dst_v4;
+	if (src_ip6) {
+		__builtin_memcpy(ev->src_ip6, src_ip6, 16);
+	} else {
+		__builtin_memset(ev->src_ip6, 0, 16);
+	}
+	ev->src_port = bpf_ntohs(src_port_be);
+	ev->dst_port = bpf_ntohs(dst_port_be);
+	ev->pkt_len = pkt_len;
+	ev->reason_code = reason_code;
+	ev->family = family;
+	ev->protocol = protocol;
+	ev->vlan_id = vlan_id;
+
+	bpf_ringbuf_submit(ev, 0);
+}
 
 static __always_inline void parse_l4_ports_and_flags(
 	void *l4_hdr,
@@ -357,7 +504,7 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 	if (vlan_id != 0 && stats)
 		stats->vlan_packets++;
 
-	__u64 now_ns = bpf_ktime_get_ns();
+	__u32 active_flags = load_active_flags();
 
 	if (h_proto == bpf_htons(ETH_P_IP)) {
 		struct iphdr *ip = nh;
@@ -382,30 +529,43 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 			return XDP_PASS;
 		}
 
+		__u64 now_ns = bpf_ktime_get_ns();
 		__u32 src_ip = ip->saddr;
-		struct xdp_block_val *blk = bpf_map_lookup_elem(&blocklist_map, &src_ip);
-		if (blk && blk->active == 1) {
-			if (blk->expires_ns == 0 || now_ns < blk->expires_ns) {
-				__sync_fetch_and_add(&blk->drop_packets, 1);
-				__sync_fetch_and_add(&blk->drop_bytes, pkt_len);
-				if (stats)
-					stats->xdp_drop++;
-				return XDP_DROP;
+		__u8 is_noninitial_frag4 = (ip->frag_off & bpf_htons(0x1FFF)) != 0 ? 1 : 0;
+
+		if (active_flags & XDP_CFG_BLOCK_V4) {
+			struct xdp_block_val *blk = bpf_map_lookup_elem(&blocklist_map, &src_ip);
+			if (blk && blk->active == 1) {
+				if (blk->expires_ns == 0 || now_ns < blk->expires_ns) {
+					__sync_fetch_and_add(&blk->drop_packets, 1);
+					__sync_fetch_and_add(&blk->drop_bytes, pkt_len);
+					if (stats)
+						stats->xdp_drop++;
+					emit_xdp_drop_event(active_flags, now_ns, 4, ip->saddr, ip->daddr, NULL, 0, 0, ip->protocol, vlan_id, (__u32)pkt_len, blk->reason_code);
+					return XDP_DROP;
+				}
 			}
+		} else if (stats) {
+			stats->fast_path_bypasses++;
 		}
 
-		struct lpm_v4_key lpm4 = { .prefixlen = 32, .addr = src_ip };
-		struct xdp_block_val *cblk = bpf_map_lookup_elem(&cidr_block4_map, &lpm4);
-		if (cblk && cblk->active == 1) {
-			if (cblk->expires_ns == 0 || now_ns < cblk->expires_ns) {
-				__sync_fetch_and_add(&cblk->drop_packets, 1);
-				__sync_fetch_and_add(&cblk->drop_bytes, pkt_len);
-				if (stats) {
-					stats->xdp_drop++;
-					stats->lpm_cidr_drops++;
+		if (active_flags & XDP_CFG_CIDR_V4) {
+			struct lpm_v4_key lpm4 = { .prefixlen = 32, .addr = src_ip };
+			struct xdp_block_val *cblk = bpf_map_lookup_elem(&cidr_block4_map, &lpm4);
+			if (cblk && cblk->active == 1) {
+				if (cblk->expires_ns == 0 || now_ns < cblk->expires_ns) {
+					__sync_fetch_and_add(&cblk->drop_packets, 1);
+					__sync_fetch_and_add(&cblk->drop_bytes, pkt_len);
+					if (stats) {
+						stats->xdp_drop++;
+						stats->lpm_cidr_drops++;
+					}
+					emit_xdp_drop_event(active_flags, now_ns, 4, ip->saddr, ip->daddr, NULL, 0, 0, ip->protocol, vlan_id, (__u32)pkt_len, cblk->reason_code);
+					return XDP_DROP;
 				}
-				return XDP_DROP;
 			}
+		} else if (stats) {
+			stats->fast_path_bypasses++;
 		}
 
 		struct flow_key key = {};
@@ -418,19 +578,24 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 		__u8 tcp_flags = 0;
 		__u64 is_syn = 0;
 		__u64 is_rst = 0;
-		if ((ip->frag_off & bpf_htons(0x1FFF)) == 0) {
+		if (!is_noninitial_frag4) {
 			parse_l4_ports_and_flags(l4, data_end, ip->protocol, &key.src_port, &key.dst_port, &tcp_flags, &is_syn, &is_rst);
 		}
 
 		if (is_syn) {
 			if (stats)
 				stats->tcp_syn_packets++;
-			if (check_syn_flood_v4(src_ip, now_ns)) {
-				if (stats) {
-					stats->xdp_drop++;
-					stats->syn_flood_drops++;
+			if (active_flags & XDP_CFG_SYN_FLOOD) {
+				if (check_syn_flood_v4(src_ip, now_ns)) {
+					if (stats) {
+						stats->xdp_drop++;
+						stats->syn_flood_drops++;
+					}
+					emit_xdp_drop_event(active_flags, now_ns, 4, ip->saddr, ip->daddr, NULL, key.src_port, key.dst_port, ip->protocol, vlan_id, (__u32)pkt_len, XDP_REASON_SYN_FLOOD);
+					return XDP_DROP;
 				}
-				return XDP_DROP;
+			} else if (stats) {
+				stats->fast_path_bypasses++;
 			}
 		}
 
@@ -442,8 +607,10 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 				__sync_fetch_and_add(&val->syn_packets, 1);
 			if (is_rst)
 				__sync_fetch_and_add(&val->rst_packets, 1);
-			val->tcp_flags |= tcp_flags;
-			val->last_seen_ns = now_ns;
+			if ((val->tcp_flags & tcp_flags) != tcp_flags)
+				val->tcp_flags |= tcp_flags;
+			if (val->last_seen_ns == 0 || now_ns > val->last_seen_ns + XDP_FLOW_TS_COALESCE_NS)
+				val->last_seen_ns = now_ns;
 		} else {
 			struct flow_val init_val = {};
 			init_val.packets = 1;
@@ -453,6 +620,13 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 			init_val.last_seen_ns = now_ns;
 			init_val.tcp_flags = tcp_flags;
 			bpf_map_update_elem(&flow_map, &key, &init_val, BPF_ANY);
+		}
+
+		if ((active_flags & XDP_CFG_TAILCALL_L7) && !is_noninitial_frag4 &&
+		    (ip->protocol == IPPROTO_TCP || ip->protocol == IPPROTO_UDP)) {
+			if (stats)
+				stats->l7_tail_calls++;
+			bpf_tail_call(ctx, &xdp_next_prog_map, 0);
 		}
 
 		if (stats)
@@ -470,32 +644,44 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 		if (stats)
 			stats->ipv6_packets++;
 
+		__u64 now_ns = bpf_ktime_get_ns();
 		struct ipv6_addr_key src6 = {};
 		__builtin_memcpy(src6.addr, &ip6->saddr, 16);
-		struct xdp_block_val *blk6 = bpf_map_lookup_elem(&blocklist6_map, &src6);
-		if (blk6 && blk6->active == 1) {
-			if (blk6->expires_ns == 0 || now_ns < blk6->expires_ns) {
-				__sync_fetch_and_add(&blk6->drop_packets, 1);
-				__sync_fetch_and_add(&blk6->drop_bytes, pkt_len);
-				if (stats)
-					stats->xdp_drop++;
-				return XDP_DROP;
+
+		if (active_flags & XDP_CFG_BLOCK_V6) {
+			struct xdp_block_val *blk6 = bpf_map_lookup_elem(&blocklist6_map, &src6);
+			if (blk6 && blk6->active == 1) {
+				if (blk6->expires_ns == 0 || now_ns < blk6->expires_ns) {
+					__sync_fetch_and_add(&blk6->drop_packets, 1);
+					__sync_fetch_and_add(&blk6->drop_bytes, pkt_len);
+					if (stats)
+						stats->xdp_drop++;
+					emit_xdp_drop_event(active_flags, now_ns, 6, 0, 0, src6.addr, 0, 0, ip6->nexthdr, vlan_id, (__u32)pkt_len, blk6->reason_code);
+					return XDP_DROP;
+				}
 			}
+		} else if (stats) {
+			stats->fast_path_bypasses++;
 		}
 
-		struct lpm_v6_key lpm6 = { .prefixlen = 128 };
-		__builtin_memcpy(lpm6.addr, &ip6->saddr, 16);
-		struct xdp_block_val *cblk6 = bpf_map_lookup_elem(&cidr_block6_map, &lpm6);
-		if (cblk6 && cblk6->active == 1) {
-			if (cblk6->expires_ns == 0 || now_ns < cblk6->expires_ns) {
-				__sync_fetch_and_add(&cblk6->drop_packets, 1);
-				__sync_fetch_and_add(&cblk6->drop_bytes, pkt_len);
-				if (stats) {
-					stats->xdp_drop++;
-					stats->lpm_cidr_drops++;
+		if (active_flags & XDP_CFG_CIDR_V6) {
+			struct lpm_v6_key lpm6 = { .prefixlen = 128 };
+			__builtin_memcpy(lpm6.addr, &ip6->saddr, 16);
+			struct xdp_block_val *cblk6 = bpf_map_lookup_elem(&cidr_block6_map, &lpm6);
+			if (cblk6 && cblk6->active == 1) {
+				if (cblk6->expires_ns == 0 || now_ns < cblk6->expires_ns) {
+					__sync_fetch_and_add(&cblk6->drop_packets, 1);
+					__sync_fetch_and_add(&cblk6->drop_bytes, pkt_len);
+					if (stats) {
+						stats->xdp_drop++;
+						stats->lpm_cidr_drops++;
+					}
+					emit_xdp_drop_event(active_flags, now_ns, 6, 0, 0, src6.addr, 0, 0, ip6->nexthdr, vlan_id, (__u32)pkt_len, cblk6->reason_code);
+					return XDP_DROP;
 				}
-				return XDP_DROP;
 			}
+		} else if (stats) {
+			stats->fast_path_bypasses++;
 		}
 
 		__u8 nexthdr = ip6->nexthdr;
@@ -550,12 +736,17 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 		if (is_syn) {
 			if (stats)
 				stats->tcp_syn_packets++;
-			if (check_syn_flood_v6(&src6, now_ns)) {
-				if (stats) {
-					stats->xdp_drop++;
-					stats->syn_flood_drops++;
+			if (active_flags & XDP_CFG_SYN_FLOOD) {
+				if (check_syn_flood_v6(&src6, now_ns)) {
+					if (stats) {
+						stats->xdp_drop++;
+						stats->syn_flood_drops++;
+					}
+					emit_xdp_drop_event(active_flags, now_ns, 6, 0, 0, src6.addr, key6.src_port, key6.dst_port, nexthdr, vlan_id, (__u32)pkt_len, XDP_REASON_SYN_FLOOD);
+					return XDP_DROP;
 				}
-				return XDP_DROP;
+			} else if (stats) {
+				stats->fast_path_bypasses++;
 			}
 		}
 
@@ -567,8 +758,10 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 				__sync_fetch_and_add(&val6->syn_packets, 1);
 			if (is_rst)
 				__sync_fetch_and_add(&val6->rst_packets, 1);
-			val6->tcp_flags |= tcp_flags;
-			val6->last_seen_ns = now_ns;
+			if ((val6->tcp_flags & tcp_flags) != tcp_flags)
+				val6->tcp_flags |= tcp_flags;
+			if (val6->last_seen_ns == 0 || now_ns > val6->last_seen_ns + XDP_FLOW_TS_COALESCE_NS)
+				val6->last_seen_ns = now_ns;
 		} else {
 			struct flow_val init_val6 = {};
 			init_val6.packets = 1;
@@ -578,6 +771,13 @@ int xdp_flow_tracker(struct xdp_md *ctx)
 			init_val6.last_seen_ns = now_ns;
 			init_val6.tcp_flags = tcp_flags;
 			bpf_map_update_elem(&flow6_map, &key6, &init_val6, BPF_ANY);
+		}
+
+		if ((active_flags & XDP_CFG_TAILCALL_L7) && !is_noninitial_frag6 &&
+		    (nexthdr == IPPROTO_TCP || nexthdr == IPPROTO_UDP)) {
+			if (stats)
+				stats->l7_tail_calls++;
+			bpf_tail_call(ctx, &xdp_next_prog_map, 0);
 		}
 
 		if (stats)

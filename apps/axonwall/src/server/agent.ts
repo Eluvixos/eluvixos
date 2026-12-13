@@ -92,6 +92,16 @@ import {
   type XdpVlanSummary,
   type XdpSynMeterEntry,
   type XdpBlockedEntry,
+  type XdpDropRingEvent,
+  type XdpFastPathTelemetry,
+  type RustL7PolicyConfig,
+  type RustL7StatsSummary,
+  type RustL7DomainBlockEntry,
+  type RustL7RingEvent,
+  type RustL7GuardTelemetry,
+  type XdpPacketSimRequest,
+  type XdpPacketSimStageResult,
+  type XdpPacketSimResult,
   type BpfLsmAllowlistEntry,
   type BpfLsmEventEntry,
   type BpfProgramInventoryItem,
@@ -1111,6 +1121,11 @@ export interface HASyncTrustStatus {
   caCertFingerprint?: string;
   nodeCertSubject?: string;
   nodeCertExpiresAt?: string;
+  activeWriterPeer?: string;
+  replicaSha?: string;
+  replicaAt?: string;
+  pluginSyncAt?: string;
+  pluginSyncResult?: string[];
 }
 
 // HA sync trust state (audit D-04 Phase 3): PKI enrollment, the transport
@@ -4925,6 +4940,320 @@ export async function triggerK3sHaAutoJoin(): Promise<{ success: boolean; messag
   };
 }
 
+export type K3sPairPreset = 'worker-storage' | 'worker-compute' | 'ha-server';
+
+export interface K3sPairCreateInput {
+  preset: K3sPairPreset;
+  propagateSshKeys?: boolean;
+  propagateAdminSshKeys?: boolean;
+  configureRegistryMirror?: boolean;
+  enableServiceLb?: boolean;
+  allowRemoteSource?: boolean;
+  ttlSeconds?: number;
+  label?: string;
+}
+
+export interface K3sPairingSessionView {
+  id: string;
+  code?: string;
+  preset: K3sPairPreset;
+  role?: 'server' | 'agent';
+  state:
+    | 'pending'
+    | 'waiting'
+    | 'redeemed'
+    | 'binary-streamed'
+    | 'binary_streamed'
+    | 'joined'
+    | 'burned'
+    | 'expired'
+    | 'revoked'
+    | string;
+  status?: string;
+  tlsSas?: string;
+  tlsSha256?: string;
+  tlsFingerprints?: string[];
+  serverHost?: string;
+  serverUrl?: string;
+  createdAt: string;
+  expiresAt: string;
+  ttlRemainingSeconds?: number;
+  failedAttempts?: number;
+  maxAttempts?: number;
+  redeemedAt?: string;
+  redeemedByHost?: string;
+  redeemedByHostname?: string;
+  redeemedByIp?: string;
+  binaryStreamedAt?: string;
+  joinedAt?: string;
+  joinedNodeName?: string;
+  propagateSshKeys: boolean;
+  propagateAdminSshKeys?: boolean;
+  configureRegistryMirror: boolean;
+  enableServiceLb: boolean;
+  allowRemoteSource: boolean;
+  nodeLabels?: string[];
+  nodeTaints?: string[];
+  pairCommand?: string;
+  cloudInitSnippet?: string;
+}
+
+const VALID_K3S_PAIR_PRESETS = new Set<K3sPairPreset>([
+  'worker-storage',
+  'worker-compute',
+  'ha-server',
+]);
+
+function normalizeK3sPairPreset(raw: unknown): K3sPairPreset {
+  if (raw === 'worker-compute' || raw === 'ha-server' || raw === 'worker-storage') {
+    return raw;
+  }
+  return 'worker-storage';
+}
+
+function normalizeK3sPairSession(raw: any): K3sPairingSessionView {
+  const preset = normalizeK3sPairPreset(raw?.preset);
+  const rawRole = raw?.role;
+  const role: 'server' | 'agent' | undefined =
+    rawRole === 'server' || rawRole === 'agent'
+      ? rawRole
+      : preset === 'ha-server'
+        ? 'server'
+        : 'agent';
+  const rawState = String(raw?.status ?? raw?.state ?? 'pending');
+  const tlsFingerprints = Array.isArray(raw?.tlsFingerprints ?? raw?.tls_fingerprints)
+    ? (raw?.tlsFingerprints ?? raw?.tls_fingerprints).map(String)
+    : undefined;
+  const tlsSha256 =
+    typeof (raw?.tlsSha256 ?? raw?.tls_sha256) === 'string'
+      ? (raw.tlsSha256 ?? raw.tls_sha256)
+      : tlsFingerprints?.[0];
+  const redeemedHost =
+    raw?.redeemedByHostname ??
+    raw?.redeemed_by_hostname ??
+    raw?.redeemedByHost ??
+    raw?.redeemed_by_host;
+  const propagateSsh = Boolean(
+    raw?.propagateAdminSshKeys ??
+      raw?.propagate_admin_ssh_keys ??
+      raw?.propagateSshKeys ??
+      raw?.propagate_ssh_keys ??
+      true
+  );
+
+  return {
+    id: String(raw?.id ?? ''),
+    ...(typeof raw?.code === 'string' && raw.code ? { code: raw.code } : {}),
+    preset,
+    role,
+    state: rawState,
+    status: rawState,
+    ...(typeof (raw?.tlsSas ?? raw?.tls_sas) === 'string'
+      ? { tlsSas: raw.tlsSas ?? raw.tls_sas }
+      : {}),
+    ...(typeof tlsSha256 === 'string' && tlsSha256 ? { tlsSha256 } : {}),
+    ...(tlsFingerprints ? { tlsFingerprints } : {}),
+    ...(typeof (raw?.serverHost ?? raw?.server_host) === 'string'
+      ? { serverHost: raw.serverHost ?? raw.server_host }
+      : {}),
+    ...(typeof (raw?.serverUrl ?? raw?.server_url) === 'string'
+      ? { serverUrl: raw.serverUrl ?? raw.server_url }
+      : {}),
+    createdAt: String(raw?.createdAt ?? raw?.created_at ?? ''),
+    expiresAt: String(raw?.expiresAt ?? raw?.expires_at ?? ''),
+    ...(typeof (raw?.ttlRemainingSeconds ?? raw?.ttl_remaining_seconds) === 'number'
+      ? { ttlRemainingSeconds: raw.ttlRemainingSeconds ?? raw.ttl_remaining_seconds }
+      : {}),
+    ...(typeof (raw?.failedAttempts ?? raw?.failed_attempts) === 'number'
+      ? { failedAttempts: raw.failedAttempts ?? raw.failed_attempts }
+      : {}),
+    ...(typeof (raw?.maxAttempts ?? raw?.max_attempts) === 'number'
+      ? { maxAttempts: raw.maxAttempts ?? raw.max_attempts }
+      : {}),
+    ...(raw?.redeemedAt || raw?.redeemed_at
+      ? { redeemedAt: String(raw.redeemedAt ?? raw.redeemed_at) }
+      : {}),
+    ...(redeemedHost
+      ? {
+          redeemedByHost: String(redeemedHost),
+          redeemedByHostname: String(redeemedHost),
+        }
+      : {}),
+    ...(raw?.redeemedByIp || raw?.redeemed_by_ip
+      ? { redeemedByIp: String(raw.redeemedByIp ?? raw.redeemed_by_ip) }
+      : {}),
+    ...(raw?.binaryStreamedAt || raw?.binary_streamed_at
+      ? { binaryStreamedAt: String(raw.binaryStreamedAt ?? raw.binary_streamed_at) }
+      : {}),
+    ...(raw?.joinedAt || raw?.joined_at
+      ? { joinedAt: String(raw.joinedAt ?? raw.joined_at) }
+      : {}),
+    ...(raw?.joinedNodeName || raw?.joined_node_name
+      ? { joinedNodeName: String(raw.joinedNodeName ?? raw.joined_node_name) }
+      : {}),
+    propagateSshKeys: propagateSsh,
+    propagateAdminSshKeys: propagateSsh,
+    configureRegistryMirror: Boolean(
+      raw?.configureRegistryMirror ?? raw?.configure_registry_mirror ?? true
+    ),
+    enableServiceLb: Boolean(
+      raw?.enableServiceLb ?? raw?.enable_service_lb ?? (preset !== 'ha-server')
+    ),
+    allowRemoteSource: Boolean(
+      raw?.allowRemoteSource ?? raw?.allow_remote_source ?? raw?.allowWan ?? raw?.allow_wan ?? false
+    ),
+    ...(Array.isArray(raw?.nodeLabels ?? raw?.node_labels)
+      ? { nodeLabels: (raw.nodeLabels ?? raw.node_labels).map(String) }
+      : {}),
+    ...(Array.isArray(raw?.nodeTaints ?? raw?.node_taints)
+      ? { nodeTaints: (raw.nodeTaints ?? raw.node_taints).map(String) }
+      : {}),
+    ...(typeof (raw?.pairCommand ?? raw?.pair_command) === 'string'
+      ? { pairCommand: raw.pairCommand ?? raw.pair_command }
+      : {}),
+    ...(typeof (raw?.cloudInitSnippet ?? raw?.cloud_init_snippet) === 'string'
+      ? { cloudInitSnippet: raw.cloudInitSnippet ?? raw.cloud_init_snippet }
+      : {}),
+  };
+}
+
+export async function createK3sPairSession(input: K3sPairCreateInput): Promise<{
+  success: boolean;
+  session?: K3sPairingSessionView;
+  message?: string;
+  error?: string;
+}> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('core-k3s');
+
+  if (!input || !VALID_K3S_PAIR_PRESETS.has(input.preset)) {
+    throw new Error('Invalid pairing preset: expected worker-storage, worker-compute, or ha-server');
+  }
+
+  const propagateSsh =
+    (input.propagateAdminSshKeys ?? input.propagateSshKeys) !== false;
+  const payload = {
+    preset: input.preset,
+    propagateAdminSshKeys: propagateSsh,
+    propagateSshKeys: propagateSsh,
+    configureRegistryMirror: input.configureRegistryMirror !== false,
+    enableServiceLb: input.enableServiceLb ?? input.preset !== 'ha-server',
+    allowRemoteSource: Boolean(input.allowRemoteSource),
+    requestedBy: session.username || 'admin',
+    ...(typeof input.ttlSeconds === 'number' && Number.isFinite(input.ttlSeconds)
+      ? { ttlSeconds: Math.min(1800, Math.max(300, Math.round(input.ttlSeconds))) }
+      : {}),
+    ...(typeof input.label === 'string' && input.label.trim()
+      ? { label: input.label.trim().slice(0, 64) }
+      : {}),
+  };
+
+  const res = await callAgentApiDetailed<any>('/v1/k3s/pair/sessions', 'POST', payload, 15_000);
+  if (res.kind === 'ok') {
+    const rawSession = res.data?.session ?? res.data;
+    return {
+      success: Boolean(res.data?.success ?? true),
+      session: normalizeK3sPairSession(rawSession),
+      message: res.data?.message || 'K3s pairing session created.',
+    };
+  }
+  if (res.kind === 'http_error') {
+    return {
+      success: false,
+      error: res.message,
+      message: res.message,
+    };
+  }
+  const msg =
+    res.kind === 'timeout'
+      ? 'Timed out creating K3s pairing session on axonwalld.'
+      : 'Daemon unavailable: could not create K3s pairing session.';
+  return { success: false, error: msg, message: msg };
+}
+
+export async function listK3sPairSessions(): Promise<{
+  success: boolean;
+  sessions: K3sPairingSessionView[];
+  daemonDown?: boolean;
+  error?: string;
+}> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('core-k3s');
+
+  const res = await callAgentApiDetailed<any>('/v1/k3s/pair/sessions', 'GET', undefined, 10_000);
+  if (res.kind === 'ok') {
+    const rawList = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.data?.sessions)
+        ? res.data.sessions
+        : [];
+    return {
+      success: true,
+      sessions: rawList.map(normalizeK3sPairSession),
+      daemonDown: false,
+    };
+  }
+  if (res.kind === 'http_error') {
+    return {
+      success: false,
+      sessions: [],
+      daemonDown: false,
+      error: res.message,
+    };
+  }
+  return {
+    success: false,
+    sessions: [],
+    daemonDown: true,
+    error:
+      res.kind === 'timeout'
+        ? 'Timed out listing K3s pairing sessions.'
+        : 'Daemon unavailable: could not list K3s pairing sessions.',
+  };
+}
+
+export async function revokeK3sPairSession(sessionId: string): Promise<{
+  success: boolean;
+  message: string;
+  error?: string;
+}> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('core-k3s');
+
+  const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(id)) {
+    throw new Error('Invalid pairing session ID');
+  }
+
+  const res = await callAgentApiDetailed<any>(
+    `/v1/k3s/pair/sessions?id=${encodeURIComponent(id)}`,
+    'DELETE',
+    undefined,
+    10_000
+  );
+  if (res.kind === 'ok') {
+    return {
+      success: Boolean(res.data?.success ?? true),
+      message: res.data?.message || 'Pairing session revoked.',
+    };
+  }
+  if (res.kind === 'http_error') {
+    return {
+      success: false,
+      message: res.message,
+      error: res.message,
+    };
+  }
+  const msg =
+    res.kind === 'timeout'
+      ? 'Timed out revoking K3s pairing session.'
+      : 'Daemon unavailable: could not revoke K3s pairing session.';
+  return { success: false, message: msg, error: msg };
+}
+
 export interface AutoDetectedSubnet {
   id: string;
   label: string;
@@ -6262,6 +6591,16 @@ export type {
   XdpVlanSummary,
   XdpSynMeterEntry,
   XdpBlockedEntry,
+  XdpDropRingEvent,
+  XdpFastPathTelemetry,
+  RustL7PolicyConfig,
+  RustL7StatsSummary,
+  RustL7DomainBlockEntry,
+  RustL7RingEvent,
+  RustL7GuardTelemetry,
+  XdpPacketSimRequest,
+  XdpPacketSimStageResult,
+  XdpPacketSimResult,
   BpfLsmAllowlistEntry,
   BpfLsmEventEntry,
   BpfProgramInventoryItem,
@@ -6305,13 +6644,16 @@ function mapBpfTokenPreset(preset?: string): CanonicalBpfTokenPreset {
   }
 }
 
-export async function getEbpfOverviewTelemetry(): Promise<EbpfOverviewTelemetry> {
+export async function getEbpfOverviewTelemetry(options?: {
+  fresh?: boolean;
+}): Promise<EbpfOverviewTelemetry> {
   const session = await getSession();
   assertActionPermitted(session);
   await assertPluginEnabled('coroot-ebpf-apm');
   await enforceRateLimit(60, 60000, 'ebpf-overview');
 
-  const res = await callAgentApi<any>('/v1/ebpf/overview?limit=100', 'GET', undefined, 8000);
+  const query = options?.fresh ? '/v1/ebpf/overview?limit=100&fresh=1' : '/v1/ebpf/overview?limit=100';
+  const res = await callAgentApi<any>(query, 'GET', undefined, 8000);
   if (res && (res.bpfTokens || res.dataplane)) {
     return normalizeEbpfOverviewResponse(res);
   }
@@ -6583,6 +6925,144 @@ export async function setXdpSynLimitAction(
     return { success: false, maxSynPps: 0, error: res.error || 'Failed to update XDP SYN-flood rate limit.' };
   }
   return { success: true, maxSynPps: Number(res.maxSynPps ?? val) };
+}
+
+export async function updateRustL7PolicyAction(
+  input: RustL7PolicyConfig
+): Promise<{ success: boolean; rustL7?: RustL7GuardTelemetry; error?: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('coroot-ebpf-apm');
+  await enforceRateLimit(20, 60000, 'ebpf-l7-policy');
+
+  const maxLabel = Math.max(16, Math.min(63, Math.floor(Number(input.dnsMaxLabelLen) || 44)));
+  const entropyMin = Math.max(8, Math.min(60, Math.floor(Number(input.dnsEntropyMin) || 20)));
+  const maxEv = Math.max(1, Math.min(512, Math.floor(Number(input.maxEventsPerSec) || 64)));
+
+  const res = await callAgentApiResponse<any>(
+    '/v1/ebpf/l7/policy',
+    'POST',
+    {
+      enabled: Boolean(input.enabled),
+      blockDnsAny: Boolean(input.blockDnsAny),
+      blockDnsTunnel: Boolean(input.blockDnsTunnel),
+      emitEvents: Boolean(input.emitEvents),
+      dnsMaxLabelLen: maxLabel,
+      dnsEntropyMin: entropyMin,
+      maxEventsPerSec: maxEv,
+    },
+    8000
+  );
+  if (!res) {
+    return { success: false, error: 'Daemon unavailable — Rust L7 guard policy was not updated.' };
+  }
+  if (!res.success) {
+    return { success: false, error: res.error || 'Failed to update Rust L7 guard policy.' };
+  }
+  return { success: true, rustL7: res.rustL7 };
+}
+
+export async function manageRustL7DomainBlockAction(input: {
+  action: 'block' | 'unblock';
+  domain: string;
+  ttlSeconds?: number;
+  reason?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('coroot-ebpf-apm');
+  await enforceRateLimit(30, 60000, 'ebpf-l7-domain');
+
+  const cleanDomain = (input.domain || '').trim().toLowerCase().replace(/\.$/, '');
+  if (
+    !cleanDomain ||
+    cleanDomain.length > 63 ||
+    cleanDomain.includes('*') ||
+    cleanDomain.includes('..') ||
+    !/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/.test(cleanDomain)
+  ) {
+    return {
+      success: false,
+      error: 'Domain must be a valid 2..63 character FQDN without wildcards or special characters.',
+    };
+  }
+
+  if (input.action === 'unblock') {
+    const res = await callAgentApiResponse<any>(
+      `/v1/ebpf/l7/domain-block?domain=${encodeURIComponent(cleanDomain)}`,
+      'DELETE',
+      undefined,
+      8000
+    );
+    if (!res) {
+      return { success: false, error: 'Daemon unavailable — Rust L7 domain blocklist was not modified.' };
+    }
+    if (!res.success) {
+      return { success: false, error: res.error || 'Failed to remove domain from Rust L7 blocklist.' };
+    }
+    return { success: true };
+  }
+
+  const ttl = Math.max(10, Math.min(604800, Math.floor(Number(input.ttlSeconds) || 3600)));
+  const cleanReason = (input.reason || '').trim().slice(0, 128);
+  const res = await callAgentApiResponse<any>(
+    '/v1/ebpf/l7/domain-block',
+    'POST',
+    { domain: cleanDomain, ttlSeconds: ttl, reason: cleanReason },
+    8000
+  );
+  if (!res) {
+    return { success: false, error: 'Daemon unavailable — Rust L7 domain blocklist was not updated.' };
+  }
+  if (!res.success) {
+    return { success: false, error: res.error || 'Failed to insert domain into Rust L7 blocklist.' };
+  }
+  return { success: true };
+}
+
+export async function runEbpfPacketSimAction(
+  input: XdpPacketSimRequest
+): Promise<{ success: boolean; result?: XdpPacketSimResult; error?: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('coroot-ebpf-apm');
+  await enforceRateLimit(15, 60000, 'ebpf-prog-test-run');
+
+  const family: 4 | 6 = Number(input.family) === 6 ? 6 : 4;
+  const protoRaw = String(input.protocol || 'tcp').toLowerCase();
+  if (protoRaw !== 'tcp' && protoRaw !== 'udp' && protoRaw !== 'icmp') {
+    return { success: false, error: 'Unsupported protocol (want tcp, udp, or icmp).' };
+  }
+  const vlanId = Math.max(0, Math.min(4094, Math.floor(Number(input.vlanId) || 0)));
+  const repeat = Math.max(1, Math.min(1000, Math.floor(Number(input.repeat) || 1)));
+  const cleanTarget = (input.l7Target || '').trim().slice(0, 63);
+
+  const res = await callAgentApiResponse<any>(
+    '/v1/ebpf/test-run',
+    'POST',
+    {
+      family,
+      srcIp: (input.srcIp || '').trim(),
+      dstIp: (input.dstIp || '').trim(),
+      protocol: protoRaw,
+      srcPort: Math.max(0, Math.min(65535, Math.floor(Number(input.srcPort) || 0))),
+      dstPort: Math.max(0, Math.min(65535, Math.floor(Number(input.dstPort) || 0))),
+      vlanId,
+      tcpFlags: (input.tcpFlags || '').trim().slice(0, 32),
+      l7Preset: input.l7Preset || 'none',
+      l7Target: cleanTarget,
+      repeat,
+      applyActiveRules: input.applyActiveRules ?? true,
+    },
+    10000
+  );
+  if (!res) {
+    return { success: false, error: 'Daemon unavailable — BPF_PROG_TEST_RUN packet lab could not execute.' };
+  }
+  if (!res.success || !res.result) {
+    return { success: false, error: res.error || 'BPF_PROG_TEST_RUN simulation failed.' };
+  }
+  return { success: true, result: res.result as XdpPacketSimResult };
 }
 
 export async function toggleKernelBpfStatsAction(

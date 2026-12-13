@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +198,8 @@ func setupFakeKubectlExplorerEnv(t *testing.T) (fixturesDir, logFile string) {
 		}
 	]}`)
 
+	writeFix("pv.json", `{"items": []}`)
+
 	writeFix("storageclass.json", `{"items": [
 		{"metadata": {"name": "axonwall-replicated-ha", "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}, "provisioner": "io.openebs.csi-mayastor"}
 	]}`)
@@ -258,6 +262,7 @@ case "$cmd" in
       ingresses|ingress) cat "` + fixturesDir + `/ingresses.json";;
       endpoints) cat "` + fixturesDir + `/endpoints.json";;
       pvc|persistentvolumeclaims) cat "` + fixturesDir + `/pvc.json";;
+      pv|persistentvolumes) cat "` + fixturesDir + `/pv.json";;
       storageclass|storageclasses) cat "` + fixturesDir + `/storageclass.json";;
       namespaces|namespace) cat "` + fixturesDir + `/namespaces.json";;
       events|event) cat "` + fixturesDir + `/events.json";;
@@ -536,5 +541,350 @@ func TestK3sExplorerPulseFailsClosedWhenUnreachable(t *testing.T) {
 	}
 	if !strings.Contains(pulse.Error, "connection refused") {
 		t.Errorf("expected connection refused in pulse.Error, got %q", pulse.Error)
+	}
+}
+
+func TestK3sExplorerPulseTelemetryUpgrade(t *testing.T) {
+	fixturesDir, _ := setupFakeKubectlExplorerEnv(t)
+
+	writeFix := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(fixturesDir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Nodes: one with DiskPressure + MemoryPressure and ephemeral-storage, one healthy with False pressure conditions
+	writeFix("nodes.json", `{"items": [
+		{
+			"metadata": {"name": "node-pressured", "labels": {"node-role.kubernetes.io/control-plane": "true"}, "creationTimestamp": "2026-11-10T00:00:00Z"},
+			"spec": {"unschedulable": false},
+			"status": {
+				"conditions": [
+					{"type": "Ready", "status": "True"},
+					{"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure"},
+					{"type": "MemoryPressure", "status": "True", "reason": "KubeletHasInsufficientMemory"},
+					{"type": "PIDPressure", "status": "False"}
+				],
+				"addresses": [{"type": "InternalIP", "address": "10.80.0.10"}],
+				"capacity": {"cpu": "8", "memory": "16Gi", "ephemeral-storage": "100Gi", "pods": "110"},
+				"allocatable": {"cpu": "7800m", "memory": "15Gi", "ephemeral-storage": "90Gi", "pods": "110"},
+				"nodeInfo": {"kubeletVersion": "v1.32.3+k3s1"}
+			}
+		},
+		{
+			"metadata": {"name": "node-clean", "labels": {}, "creationTimestamp": "2026-11-10T00:00:00Z"},
+			"spec": {"unschedulable": false},
+			"status": {
+				"conditions": [
+					{"type": "Ready", "status": "True"},
+					{"type": "DiskPressure", "status": "False"},
+					{"type": "NetworkUnavailable", "status": "False"}
+				],
+				"addresses": [{"type": "InternalIP", "address": "10.80.0.11"}],
+				"capacity": {"cpu": "4", "memory": "8Gi", "ephemeral-storage": "50Gi", "pods": "110"},
+				"allocatable": {"cpu": "3800m", "memory": "7Gi", "ephemeral-storage": "45Gi", "pods": "110"},
+				"nodeInfo": {"kubeletVersion": "v1.32.3+k3s1"}
+			}
+		}
+	]}`)
+
+	// Pods covering: healthy Running, Succeeded, Running-but-NotReady, Pending/Unschedulable (0 restarts),
+	// Pending/ImagePullBackOff (0 restarts), Running/CrashLoopBackOff (5 restarts), Init-stuck (1 restart), Failed/Evicted (0 restarts)
+	writeFix("pods.json", `{"items": [
+		{
+			"metadata": {"name": "healthy-ok", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-clean", "containers": [{"name": "app"}]},
+			"status": {"phase": "Running", "containerStatuses": [{"name": "app", "ready": true, "restartCount": 0}]}
+		},
+		{
+			"metadata": {"name": "batch-done", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-clean", "containers": [{"name": "job"}]},
+			"status": {"phase": "Succeeded", "containerStatuses": [{"name": "job", "ready": false, "restartCount": 0, "state": {"terminated": {"reason": "Completed", "exitCode": 0}}}]}
+		},
+		{
+			"metadata": {"name": "running-not-ready", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-clean", "containers": [{"name": "app"}]},
+			"status": {
+				"phase": "Running",
+				"containerStatuses": [{"name": "app", "ready": false, "restartCount": 0}],
+				"conditions": [{"type": "Ready", "status": "False", "reason": "ContainersNotReady", "message": "containers with unready status: [app]"}]
+			}
+		},
+		{
+			"metadata": {"name": "pending-unsched", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"containers": [{"name": "app"}]},
+			"status": {
+				"phase": "Pending",
+				"conditions": [{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/2 nodes are available: 2 Insufficient memory."}]
+			}
+		},
+		{
+			"metadata": {"name": "img-pull-zero", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-clean", "containers": [{"name": "app"}]},
+			"status": {
+				"phase": "Pending",
+				"containerStatuses": [{"name": "app", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "ImagePullBackOff", "message": "Back-off pulling image bad/img:latest"}}}]
+			}
+		},
+		{
+			"metadata": {"name": "crash-looper", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-pressured", "containers": [{"name": "app"}]},
+			"status": {
+				"phase": "Running",
+				"containerStatuses": [{"name": "app", "ready": false, "restartCount": 5, "state": {"waiting": {"reason": "CrashLoopBackOff", "message": "back-off 5m0s restarting failed container"}}}]
+			}
+		},
+		{
+			"metadata": {"name": "init-stuck", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-clean", "containers": [{"name": "app"}]},
+			"status": {
+				"phase": "Pending",
+				"initContainerStatuses": [{"name": "init-db", "ready": false, "restartCount": 1, "state": {"waiting": {"reason": "ErrImagePull", "message": "pull access denied"}}}]
+			}
+		},
+		{
+			"metadata": {"name": "evicted-pod", "namespace": "apps", "creationTimestamp": "2026-11-18T12:00:00Z"},
+			"spec": {"nodeName": "node-pressured", "containers": [{"name": "app"}]},
+			"status": {
+				"phase": "Failed",
+				"reason": "Evicted",
+				"message": "The node was low on resource: ephemeral-storage."
+			}
+		}
+	]}`)
+
+	// PVs: Bound, Released, Failed
+	writeFix("pv.json", `{"items": [
+		{
+			"metadata": {"name": "pv-bound"},
+			"spec": {
+				"capacity": {"storage": "20Gi"},
+				"storageClassName": "axonwall-replicated-ha",
+				"persistentVolumeReclaimPolicy": "Delete",
+				"claimRef": {"namespace": "apps", "name": "web-pvc"}
+			},
+			"status": {"phase": "Bound"}
+		},
+		{
+			"metadata": {"name": "pv-released"},
+			"spec": {
+				"capacity": {"storage": "10Gi"},
+				"storageClassName": "local-path",
+				"persistentVolumeReclaimPolicy": "Retain",
+				"claimRef": {"namespace": "legacy", "name": "old-pvc"}
+			},
+			"status": {"phase": "Released"}
+		},
+		{
+			"metadata": {"name": "pv-failed"},
+			"spec": {
+				"capacity": {"storage": "5Gi"},
+				"storageClassName": "local-path",
+				"persistentVolumeReclaimPolicy": "Retain"
+			},
+			"status": {"phase": "Failed"}
+		}
+	]}`)
+
+	mgr := NewK3sManager()
+	pulse, err := mgr.GetClusterPulse(context.Background())
+	if err != nil {
+		t.Fatalf("GetClusterPulse error: %v", err)
+	}
+
+	// Counts checks
+	if pulse.Counts.PodsNotReady != 2 {
+		t.Errorf("Counts.PodsNotReady = %d, want 2 (running-not-ready + crash-looper)", pulse.Counts.PodsNotReady)
+	}
+	if pulse.Counts.PodsUnhealthy != 6 {
+		t.Errorf("Counts.PodsUnhealthy = %d, want 6", pulse.Counts.PodsUnhealthy)
+	}
+	if pulse.Counts.NodesWithPressure != 1 {
+		t.Errorf("Counts.NodesWithPressure = %d, want 1", pulse.Counts.NodesWithPressure)
+	}
+	if pulse.Counts.PvsTotal != 3 || pulse.Counts.PvsReleased != 1 || pulse.Counts.PvsFailed != 1 {
+		t.Errorf("PV counts = total:%d released:%d failed:%d, want 3/1/1", pulse.Counts.PvsTotal, pulse.Counts.PvsReleased, pulse.Counts.PvsFailed)
+	}
+
+	// Node ephemeral storage & pressure conditions
+	if len(pulse.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes, got %d", len(pulse.Nodes))
+	}
+	n0 := pulse.Nodes[0]
+	if n0.EphemeralStorageCapacityBytes != 100*1024*1024*1024 || n0.EphemeralStorageAllocatableBytes != 90*1024*1024*1024 {
+		t.Errorf("node-pressured ephemeral storage = %d/%d, want 100Gi/90Gi", n0.EphemeralStorageCapacityBytes, n0.EphemeralStorageAllocatableBytes)
+	}
+	if len(n0.PressureConditions) != 2 || n0.PressureConditions[0] != "DiskPressure" || n0.PressureConditions[1] != "MemoryPressure" {
+		t.Errorf("node-pressured PressureConditions = %v, want [DiskPressure MemoryPressure]", n0.PressureConditions)
+	}
+	n1 := pulse.Nodes[1]
+	if len(n1.PressureConditions) != 0 || n1.PressureConditions == nil {
+		t.Errorf("node-clean PressureConditions = %#v, want non-nil empty slice", n1.PressureConditions)
+	}
+
+	// UnhealthyPods order (restarts desc, then name asc) and Reason/Message extraction
+	if len(pulse.UnhealthyPods) != 6 {
+		t.Fatalf("expected 6 unhealthyPods, got %d: %+v", len(pulse.UnhealthyPods), pulse.UnhealthyPods)
+	}
+	wantOrder := []struct {
+		name     string
+		restarts int
+		reason   string
+		msgSub   string
+	}{
+		{"crash-looper", 5, "CrashLoopBackOff", "back-off 5m0s"},
+		{"init-stuck", 1, "ErrImagePull", "pull access denied"},
+		{"evicted-pod", 0, "Evicted", "ephemeral-storage"},
+		{"img-pull-zero", 0, "ImagePullBackOff", "Back-off pulling image"},
+		{"pending-unsched", 0, "Unschedulable", "Insufficient memory"},
+		{"running-not-ready", 0, "ContainersNotReady", "unready status"},
+	}
+	for i, want := range wantOrder {
+		got := pulse.UnhealthyPods[i]
+		if got.Name != want.name || got.Restarts != want.restarts || got.Reason != want.reason || !strings.Contains(got.Message, want.msgSub) {
+			t.Errorf("unhealthyPods[%d] = %+v, want name=%s restarts=%d reason=%s msg~=%q", i, got, want.name, want.restarts, want.reason, want.msgSub)
+		}
+	}
+
+	// PvsSummary checks
+	if len(pulse.PvsSummary) != 3 {
+		t.Fatalf("expected 3 pvsSummary, got %d", len(pulse.PvsSummary))
+	}
+	if pulse.PvsSummary[0].Name != "pv-bound" || pulse.PvsSummary[0].CapacityBytes != 20*1024*1024*1024 || pulse.PvsSummary[0].Claim != "apps/web-pvc" || pulse.PvsSummary[0].ReclaimPolicy != "Delete" {
+		t.Errorf("unexpected pv-bound summary: %+v", pulse.PvsSummary[0])
+	}
+	if pulse.PvsSummary[2].Name != "pv-failed" || pulse.PvsSummary[2].Claim != "" || pulse.PvsSummary[2].Phase != "Failed" {
+		t.Errorf("unexpected pv-failed summary: %+v", pulse.PvsSummary[2])
+	}
+
+	// Verify exact JSON contract keys
+	raw, err := json.Marshal(pulse)
+	if err != nil {
+		t.Fatalf("json.Marshal(pulse) failed: %v", err)
+	}
+	jsonStr := string(raw)
+	for _, key := range []string{
+		`"podsNotReady":2`,
+		`"podsUnhealthy":6`,
+		`"nodesWithPressure":1`,
+		`"pvsReleased":1`,
+		`"pvsFailed":1`,
+		`"ephemeralStorageCapacityBytes":`,
+		`"ephemeralStorageAllocatableBytes":`,
+		`"pressureConditions":["DiskPressure","MemoryPressure"]`,
+		`"unhealthyPods":[`,
+		`"warningEvents":[`,
+		`"pvsSummary":[`,
+		`"reclaimPolicy":"Delete"`,
+	} {
+		if !strings.Contains(jsonStr, key) {
+			t.Errorf("marshaled pulse JSON missing expected fragment %s", key)
+		}
+	}
+}
+
+func TestK3sExplorerPulseCapsAndWarningIsolation(t *testing.T) {
+	fixturesDir, _ := setupFakeKubectlExplorerEnv(t)
+
+	// 1. Generate 60 unhealthy pods (0 restarts) to verify UnhealthyPods caps at 50 while Counts.PodsUnhealthy == 60
+	var podItems []map[string]any
+	for i := 0; i < 60; i++ {
+		podItems = append(podItems, map[string]any{
+			"metadata": map[string]any{
+				"name":              fmt.Sprintf("broken-%02d", i),
+				"namespace":         "apps",
+				"creationTimestamp": "2026-11-18T12:00:00Z",
+			},
+			"spec": map[string]any{
+				"containers": []map[string]any{{"name": "app"}},
+			},
+			"status": map[string]any{
+				"phase": "Pending",
+				"containerStatuses": []map[string]any{{
+					"name":         "app",
+					"ready":        false,
+					"restartCount": 0,
+					"state": map[string]any{
+						"waiting": map[string]any{
+							"reason":  "ImagePullBackOff",
+							"message": "pull failed",
+						},
+					},
+				}},
+			},
+		})
+	}
+	podsBytes, _ := json.Marshal(map[string]any{"items": podItems})
+	if err := os.WriteFile(filepath.Join(fixturesDir, "pods.json"), podsBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Generate 120 newer Normal events and 55 older Warning events so Normal bursts would evict all Warnings from RecentEvents (top 100),
+	//    while WarningEvents preserves the newest 50 Warnings.
+	var evItems []map[string]any
+	for i := 0; i < 120; i++ {
+		evItems = append(evItems, map[string]any{
+			"type":           "Normal",
+			"reason":         "Pulled",
+			"metadata":       map[string]any{"namespace": "apps"},
+			"involvedObject": map[string]any{"kind": "Pod", "name": fmt.Sprintf("ok-%03d", i)},
+			"message":        "Normal burst event",
+			"count":          1,
+			"lastTimestamp":  fmt.Sprintf("2026-11-20T12:%02d:%02dZ", i/60, i%60),
+			"source":         map[string]any{"component": "kubelet"},
+		})
+	}
+	for i := 0; i < 55; i++ {
+		evItems = append(evItems, map[string]any{
+			"type":           "Warning",
+			"reason":         "FailedScheduling",
+			"metadata":       map[string]any{"namespace": "apps"},
+			"involvedObject": map[string]any{"kind": "Pod", "name": fmt.Sprintf("warn-pod-%02d", i)},
+			"message":        "Insufficient cpu",
+			"count":          1,
+			"lastTimestamp":  fmt.Sprintf("2026-11-19T10:00:%02dZ", i),
+			"source":         map[string]any{"component": "default-scheduler"},
+		})
+	}
+	evBytes, _ := json.Marshal(map[string]any{"items": evItems})
+	if err := os.WriteFile(filepath.Join(fixturesDir, "events.json"), evBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewK3sManager()
+	pulse, err := mgr.GetClusterPulse(context.Background())
+	if err != nil {
+		t.Fatalf("GetClusterPulse error: %v", err)
+	}
+
+	if pulse.Counts.PodsUnhealthy != 60 {
+		t.Errorf("Counts.PodsUnhealthy = %d, want 60", pulse.Counts.PodsUnhealthy)
+	}
+	if len(pulse.UnhealthyPods) != 50 {
+		t.Errorf("len(UnhealthyPods) = %d, want 50 (capped)", len(pulse.UnhealthyPods))
+	}
+	if pulse.UnhealthyPods[0].Name != "broken-00" || pulse.UnhealthyPods[49].Name != "broken-49" {
+		t.Errorf("unexpected UnhealthyPods sort/cap boundaries: first=%s last=%s", pulse.UnhealthyPods[0].Name, pulse.UnhealthyPods[49].Name)
+	}
+
+	if pulse.Counts.NormalEventsCount != 120 || pulse.Counts.WarningEventsCount != 55 {
+		t.Errorf("event counts = normal:%d warning:%d, want 120/55", pulse.Counts.NormalEventsCount, pulse.Counts.WarningEventsCount)
+	}
+	if len(pulse.RecentEvents) != 100 {
+		t.Errorf("len(RecentEvents) = %d, want 100", len(pulse.RecentEvents))
+	}
+	// All 100 RecentEvents should be Normal because Normal burst is newer
+	for _, ev := range pulse.RecentEvents {
+		if ev.Type != "Normal" {
+			t.Fatalf("expected Normal burst to fill RecentEvents, found %+v", ev)
+		}
+	}
+	// Dedicated WarningEvents must retain top 50 newest Warnings
+	if len(pulse.WarningEvents) != 50 {
+		t.Fatalf("len(WarningEvents) = %d, want 50", len(pulse.WarningEvents))
+	}
+	if pulse.WarningEvents[0].InvolvedName != "warn-pod-54" || pulse.WarningEvents[49].InvolvedName != "warn-pod-05" {
+		t.Errorf("WarningEvents not sorted newest-first or capped properly: first=%s last=%s", pulse.WarningEvents[0].InvolvedName, pulse.WarningEvents[49].InvolvedName)
 	}
 }

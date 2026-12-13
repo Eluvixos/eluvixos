@@ -4,6 +4,116 @@
 # ==============================================================================
 set -euo pipefail
 
+# Ensure Cloud-Init provisioned users with SSH authorized_keys are not locked
+# with '!' in /etc/shadow (OpenSSH rejects publickey auth for '!' accounts,
+# whereas '*' disables password login while permitting publickey auth).
+if [[ -r /etc/shadow ]] && command -v usermod &>/dev/null; then
+  while IFS=: read -r u p _rest; do
+    [[ "$u" == "root" ]] && continue
+    passwd_entry="$(getent passwd "$u" 2>/dev/null || true)"
+    home_dir="$(printf '%s' "$passwd_entry" | cut -d: -f6)"
+    user_shell="$(printf '%s' "$passwd_entry" | cut -d: -f7)"
+    if [[ ( "$p" == "!" || "$p" == "!!" ) && -n "$home_dir" && -s "${home_dir}/.ssh/authorized_keys" ]]; then
+      usermod -p '*' "$u" 2>/dev/null || true
+    fi
+    if [[ -n "$user_shell" && "$user_shell" != "/usr/sbin/nologin" && "$user_shell" != "/sbin/nologin" && "$user_shell" != "/bin/false" && ! -x "$user_shell" ]]; then
+      usermod -s /bin/bash "$u" 2>/dev/null || true
+    fi
+  done < /etc/shadow
+fi
+
+# Propagate K3s pairing metadata (K3S_PAIR_SERVER, K3S_PAIR_TLS_SHA256, and
+# mode-0600 /var/lib/partman/axonwall-k3s.paircode) when axonwall-choices
+# or the Cloud-Init seed specifies cluster pairing.
+_ci_pair_server="${K3S_PAIR_SERVER:-}"
+_ci_pair_tls="${K3S_PAIR_TLS_SHA256:-}"
+_ci_pair_code=""
+
+if [[ -r /var/lib/partman/axonwall-choices ]]; then
+  _choices_vals="$(
+    (
+      set +u
+      # shellcheck disable=SC1091
+      . /var/lib/partman/axonwall-choices 2>/dev/null || true
+      printf '%s\n%s\n%s\n' "${K3S_PAIR_SERVER:-}" "${K3S_PAIR_TLS_SHA256:-}" "${K3S_PAIR_CODE:-}"
+    ) 2>/dev/null || true
+  )"
+  _c_srv="$(printf '%s\n' "$_choices_vals" | sed -n '1p')"
+  _c_tls="$(printf '%s\n' "$_choices_vals" | sed -n '2p')"
+  _c_cod="$(printf '%s\n' "$_choices_vals" | sed -n '3p')"
+  [[ -z "$_ci_pair_server" && -n "$_c_srv" ]] && _ci_pair_server="$_c_srv"
+  [[ -z "$_ci_pair_tls" && -n "$_c_tls" ]] && _ci_pair_tls="$_c_tls"
+  [[ -z "$_ci_pair_code" && -n "$_c_cod" ]] && _ci_pair_code="$_c_cod"
+fi
+
+if [[ -z "$_ci_pair_code" ]]; then
+  for _pc_src in /var/lib/partman/axonwall-k3s.paircode /var/lib/partman/axonwall-k3s-pair.code; do
+    if [[ -s "$_pc_src" ]]; then
+      _ci_pair_code="$(tr -d ' \t\r\n' < "$_pc_src" 2>/dev/null || true)"
+      break
+    fi
+  done
+fi
+
+_seed_candidates=()
+for _arg in "$@"; do
+  if [[ "$_arg" != -* && -s "$_arg" ]]; then
+    _seed_candidates+=("$_arg")
+  fi
+done
+_seed_candidates+=(
+  /var/lib/partman/cloud-config.yaml
+  /var/lib/cloud/seed/nocloud-net/user-data
+  /var/lib/cloud/seed/nocloud/user-data
+  /etc/axonwall/cloud-config.yaml
+)
+
+for _seed in "${_seed_candidates[@]}"; do
+  [[ -r "$_seed" ]] || continue
+  if grep -qE '^[[:space:]]*(k3s|k3s_storage):[[:space:]]*$' "$_seed" 2>/dev/null; then
+    _k3s_pair_blk="$(awk '
+      /^[[:space:]]*(k3s|k3s_storage):[[:space:]]*$/ { in_blk=1; indent=match($0, /[^[:space:]]/); next }
+      in_blk {
+        if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+        cur_indent = match($0, /[^[:space:]]/)
+        if (cur_indent <= indent) { in_blk=0; next }
+        print
+      }
+    ' "$_seed" 2>/dev/null || true)"
+    if [[ -n "$_k3s_pair_blk" ]]; then
+      if [[ -z "$_ci_pair_server" ]]; then
+        _ci_pair_server="$(printf '%s\n' "$_k3s_pair_blk" | sed -nE 's/^[[:space:]]*pair_server:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r\n')"
+      fi
+      if [[ -z "$_ci_pair_tls" ]]; then
+        _ci_pair_tls="$(printf '%s\n' "$_k3s_pair_blk" | sed -nE 's/^[[:space:]]*pair_tls_sha256:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d ' \t\r\n')"
+      fi
+      if [[ -z "$_ci_pair_code" ]]; then
+        _ci_pair_code="$(printf '%s\n' "$_k3s_pair_blk" | sed -nE 's/^[[:space:]]*pair_code:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d ' \t\r\n')"
+      fi
+    fi
+  fi
+  [[ -n "$_ci_pair_server" || -n "$_ci_pair_code" || -n "$_ci_pair_tls" ]] && break
+done
+
+if [[ -n "$_ci_pair_code" ]]; then
+  mkdir -p /var/lib/partman
+  chmod 0700 /var/lib/partman 2>/dev/null || true
+  (
+    umask 077
+    printf '%s\n' "$_ci_pair_code" > /var/lib/partman/axonwall-k3s.paircode.tmp.$$
+    chmod 0600 /var/lib/partman/axonwall-k3s.paircode.tmp.$$
+    mv -f /var/lib/partman/axonwall-k3s.paircode.tmp.$$ /var/lib/partman/axonwall-k3s.paircode
+  )
+fi
+unset _ci_pair_code
+
+if [[ -n "$_ci_pair_server" ]]; then
+  export K3S_PAIR_SERVER="$_ci_pair_server"
+fi
+if [[ -n "$_ci_pair_tls" ]]; then
+  export K3S_PAIR_TLS_SHA256="$_ci_pair_tls"
+fi
+
 if command -v axonwallctl &>/dev/null; then
   exec axonwallctl cloudinit "$@"
 fi

@@ -13,6 +13,9 @@ export interface K3sClusterCounts {
   podsSucceeded: number;
   podsUnknown: number;
   podsTotal: number;
+  podsNotReady?: number;
+  podsUnhealthy?: number;
+  nodesWithPressure?: number;
   totalRestarts: number;
   deploymentsReady: number;
   deploymentsTotal: number;
@@ -29,6 +32,8 @@ export interface K3sClusterCounts {
   pvcsBound: number;
   pvcsTotal: number;
   pvsTotal: number;
+  pvsReleased?: number;
+  pvsFailed?: number;
   storageClassesTotal: number;
   namespacesTotal: number;
   configMapsTotal: number;
@@ -87,6 +92,9 @@ export interface K3sNodePulse {
   memRequestsBytes: number;
   memLimitsBytes: number;
   memUsageBytes?: number | null;
+  ephemeralStorageCapacityBytes?: number;
+  ephemeralStorageAllocatableBytes?: number;
+  pressureConditions?: string[];
   conditions: K3sNodeCondition[];
   taints: K3sNodeTaint[];
   labels?: Record<string, string>;
@@ -109,6 +117,8 @@ export interface K3sPodHotspot {
   nodeName: string;
   cpuMillis?: number | null;
   memBytes?: number | null;
+  reason?: string;
+  message?: string;
   creationTimestamp: string;
 }
 
@@ -168,6 +178,16 @@ export interface K3sPvcSummary {
   accessModes?: string[];
   storageClass: string;
   creationTimestamp: string;
+}
+
+export interface K3sPvSummary {
+  name: string;
+  capacity: string;
+  capacityBytes: number;
+  phase: string;
+  storageClass: string;
+  reclaimPolicy: string;
+  claim?: string;
 }
 
 export type TopologyNodeKind =
@@ -243,11 +263,14 @@ export interface K3sClusterPulse {
   storageByClass: K3sStorageClassUsage[];
   topRestartingPods: K3sPodHotspot[];
   topResourcePods: K3sPodHotspot[];
+  unhealthyPods?: K3sPodHotspot[];
   recentEvents: K3sEventItem[];
+  warningEvents?: K3sEventItem[];
   workloadsSummary: K3sWorkloadSummary[];
   servicesSummary: K3sServiceSummary[];
   ingressesSummary: K3sIngressSummary[];
   pvcsSummary: K3sPvcSummary[];
+  pvsSummary?: K3sPvSummary[];
   topology: K3sTopologyGraph;
   // Dedicated VOW probe (R4-C-M1 residual): live availability of each
   // GitOps engine's core deployments. Absent on pulses from a daemon

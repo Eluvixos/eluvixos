@@ -44,6 +44,7 @@ export interface ClusterCapacitySummary {
   nodesReady: number;
   nodesTotal: number;
   nodesCordoned: number;
+  nodesWithPressure: number;
   etcdVotersReady: number;
   etcdVotersTotal: number;
   cpuAllocatableCores: number;
@@ -62,6 +63,7 @@ export interface ClusterCapacitySummary {
   memLimitPct: number;
   podsTotal: number;
   podsRunning: number;
+  podsNotReady: number;
   podsUnhealthy: number;
   podCapacityAll: number;
   podCapacitySchedulable: number;
@@ -71,6 +73,8 @@ export interface ClusterCapacitySummary {
   workloadReadinessPct: number;
   pvcsBound: number;
   pvcsTotal: number;
+  pvsReleased: number;
+  pvsFailed: number;
   totalStorageGiB: number;
   attentionItems: ClusterAttentionItem[];
 }
@@ -141,6 +145,9 @@ export interface BinPackedNodeBucket {
   podCount: number;
   podCapacity: number;
   podPct: number;
+  ephemeralStorageCapacityBytes?: number;
+  ephemeralStorageAllocatableBytes?: number;
+  pressureConditions: string[];
   conditions: ParsedNodeCondition[];
   taints: K3sNodeTaint[];
   pods: BinPackedPodTile[];
@@ -317,12 +324,38 @@ function isUnhealthyStatus(status?: string, tone?: string): boolean {
   );
 }
 
+const PRESSURE_CONDITION_TYPES = [
+  'DiskPressure',
+  'MemoryPressure',
+  'PIDPressure',
+  'NetworkUnavailable',
+] as const;
+
+export function getNodePressureConditions(node: K3sNodePulse | null | undefined): string[] {
+  if (!node) return [];
+  const active = new Set<string>();
+  for (const p of asArray(node.pressureConditions)) {
+    const trimmed = String(p || '').trim();
+    if (trimmed) active.add(trimmed);
+  }
+  for (const c of asArray(node.conditions)) {
+    if (
+      (PRESSURE_CONDITION_TYPES as readonly string[]).includes(c.type) &&
+      c.status === 'True'
+    ) {
+      active.add(c.type);
+    }
+  }
+  return Array.from(active);
+}
+
 export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | undefined): ClusterCapacitySummary {
   const nodes = asArray(pulse?.nodes);
   const counts = pulse?.counts;
   const services = asArray(pulse?.servicesSummary);
   const storageByClass = asArray(pulse?.storageByClass);
   const pvcsSummary = asArray(pulse?.pvcsSummary);
+  const pvsSummary = asArray(pulse?.pvsSummary);
 
   let cpuAllocatableMillis = 0;
   let cpuRequestsMillis = 0;
@@ -405,10 +438,18 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
   const nodesTotal = counts?.nodesTotal ?? nodes.length;
   const nodesReady = counts?.nodesReady ?? nodes.filter((n) => n.status === 'Ready').length;
   const nodesCordoned = counts?.nodesCordoned ?? nodes.filter((n) => n.unschedulable).length;
+  const derivedNodesWithPressure = nodes.filter((n) => getNodePressureConditions(n).length > 0).length;
+  const nodesWithPressure = counts?.nodesWithPressure ?? derivedNodesWithPressure;
 
   const podsRunning = counts?.podsRunning ?? 0;
   const podsTotal = counts?.podsTotal ?? 0;
-  const podsUnhealthy = (counts?.podsPending ?? 0) + (counts?.podsFailed ?? 0) + (counts?.podsUnknown ?? 0);
+  const podsNotReady = counts?.podsNotReady ?? 0;
+  const derivedPodsUnhealthy =
+    (counts?.podsPending ?? 0) + (counts?.podsFailed ?? 0) + (counts?.podsUnknown ?? 0);
+  const podsUnhealthy =
+    counts?.podsUnhealthy !== undefined
+      ? counts.podsUnhealthy
+      : Math.max(derivedPodsUnhealthy, asArray(pulse?.unhealthyPods).length);
 
   const podCapDenominator = podCapacitySchedulable > 0 ? podCapacitySchedulable : podCapacityAll;
   const podDensityPct = podCapDenominator > 0 ? Math.min(100, Math.round((podsTotal / podCapDenominator) * 100)) : 0;
@@ -422,6 +463,10 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
 
   const pvcsBound = counts?.pvcsBound ?? pvcsSummary.filter((p) => p.status === 'Bound').length;
   const pvcsTotal = counts?.pvcsTotal ?? pvcsSummary.length;
+  const pvsReleased =
+    counts?.pvsReleased ?? pvsSummary.filter((pv) => pv.phase === 'Released').length;
+  const pvsFailed =
+    counts?.pvsFailed ?? pvsSummary.filter((pv) => pv.phase === 'Failed').length;
   const classBytes = storageByClass.reduce((acc, s) => acc + (Number(s.totalBytes) || 0), 0);
   const pvcBytes = pvcsSummary.reduce((acc, p) => acc + (Number(p.capacityBytes) || 0), 0);
   const totalStorageGiB = safeRound((classBytes > 0 ? classBytes : pvcBytes) / GIB, 1);
@@ -435,8 +480,15 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
       resource: 'nodes',
     });
   }
-  if ((counts?.podsFailed ?? 0) + (counts?.podsUnknown ?? 0) > 0) {
-    const failed = (counts?.podsFailed ?? 0) + (counts?.podsUnknown ?? 0);
+  if (nodesWithPressure > 0) {
+    attentionItems.push({
+      label: `${nodesWithPressure} ${nodesWithPressure === 1 ? 'node' : 'nodes'} under pressure`,
+      severity: 'err',
+      resource: 'nodes',
+    });
+  }
+  const failed = (counts?.podsFailed ?? 0) + (counts?.podsUnknown ?? 0);
+  if (failed > 0) {
     attentionItems.push({
       label: `${failed} ${failed === 1 ? 'pod' : 'pods'} Failed/Unknown`,
       severity: 'err',
@@ -444,13 +496,27 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
       search: 'Failed',
     });
   }
-  if ((counts?.podsPending ?? 0) > 0) {
-    const pending = counts?.podsPending ?? 0;
+  const pending = counts?.podsPending ?? 0;
+  if (pending > 0) {
     attentionItems.push({
       label: `${pending} ${pending === 1 ? 'pod' : 'pods'} Pending`,
       severity: 'warn',
       resource: 'pods',
       search: 'Pending',
+    });
+  }
+  if (podsNotReady > 0) {
+    attentionItems.push({
+      label: `${podsNotReady} ${podsNotReady === 1 ? 'pod' : 'pods'} NotReady`,
+      severity: 'warn',
+      resource: 'pods',
+    });
+  }
+  if (podsUnhealthy > 0 && podsUnhealthy > failed + pending) {
+    attentionItems.push({
+      label: `${podsUnhealthy} unhealthy ${podsUnhealthy === 1 ? 'pod' : 'pods'}`,
+      severity: 'err',
+      resource: 'pods',
     });
   }
   if (workloadsTotal > workloadsReady) {
@@ -470,6 +536,22 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
       search: 'Pending',
     });
   }
+  if (pvsFailed > 0) {
+    attentionItems.push({
+      label: `${pvsFailed} failed ${pvsFailed === 1 ? 'PV' : 'PVs'}`,
+      severity: 'err',
+      resource: 'persistentvolumes',
+      search: 'Failed',
+    });
+  }
+  if (pvsReleased > 0) {
+    attentionItems.push({
+      label: `${pvsReleased} released ${pvsReleased === 1 ? 'PV' : 'PVs'}`,
+      severity: 'warn',
+      resource: 'persistentvolumes',
+      search: 'Released',
+    });
+  }
   const zeroEpSvcs = services.filter((s) => s.readyEndpoints === 0).length;
   if (zeroEpSvcs > 0) {
     attentionItems.push({
@@ -483,6 +565,7 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
     nodesReady,
     nodesTotal,
     nodesCordoned,
+    nodesWithPressure,
     etcdVotersReady,
     etcdVotersTotal,
     cpuAllocatableCores,
@@ -501,6 +584,7 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
     memLimitPct,
     podsTotal,
     podsRunning,
+    podsNotReady,
     podsUnhealthy,
     podCapacityAll,
     podCapacitySchedulable,
@@ -510,6 +594,8 @@ export function computeClusterCapacitySummary(pulse: K3sClusterPulse | null | un
     workloadReadinessPct,
     pvcsBound,
     pvcsTotal,
+    pvsReleased,
+    pvsFailed,
     totalStorageGiB,
     attentionItems,
   };
@@ -660,12 +746,13 @@ function parseNodeConditions(conds: K3sNodeCondition[] | null | undefined, nodeS
     { key: 'MemoryPressure', shortLabel: 'Mem', expectedTrue: false },
     { key: 'DiskPressure', shortLabel: 'Disk', expectedTrue: false },
     { key: 'PIDPressure', shortLabel: 'PID', expectedTrue: false },
+    { key: 'NetworkUnavailable', shortLabel: 'Net', expectedTrue: false },
   ];
 
   const parsed: ParsedNodeCondition[] = [];
   for (const sp of specs) {
     const c = find(sp.key);
-    if (!c && sp.key === 'EtcdIsVoter') {
+    if (!c && (sp.key === 'EtcdIsVoter' || sp.key === 'NetworkUnavailable')) {
       continue;
     }
     const present = Boolean(c);
@@ -814,6 +901,9 @@ export function buildNodeBinPackingData(
       podCount: n?.podCount ?? rawPods.length,
       podCapacity: n?.podCapacity ?? 0,
       podPct: n && n.podCapacity > 0 ? Math.min(100, Math.round((n.podCount / n.podCapacity) * 100)) : 0,
+      ephemeralStorageCapacityBytes: n?.ephemeralStorageCapacityBytes,
+      ephemeralStorageAllocatableBytes: n?.ephemeralStorageAllocatableBytes,
+      pressureConditions: n ? getNodePressureConditions(n) : [],
       conditions: n ? parseNodeConditions(n.conditions, n.status) : [],
       taints: n ? asArray(n.taints) : [],
       pods: matchedPods,
@@ -826,7 +916,13 @@ export function buildNodeBinPackingData(
 
   for (const n of nodes) {
     const b = makeBucket(n, n.name);
-    if (issuesOnly && n.status === 'Ready' && !n.unschedulable && b.pods.length === 0) {
+    if (
+      issuesOnly &&
+      n.status === 'Ready' &&
+      !n.unschedulable &&
+      b.pressureConditions.length === 0 &&
+      b.pods.length === 0
+    ) {
       continue;
     }
     if (nsFilter && b.pods.length === 0 && n.status === 'Ready') {

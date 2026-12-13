@@ -120,6 +120,8 @@ export interface CompiledVmProcess {
   isTemplate?: boolean;
   autostart?: boolean;
   haManaged?: boolean;
+  haRestartPolicy?: 'none' | 'on-failure' | 'always';
+  haMaxRestarts?: number;
   virtioFsShares?: VirtioFsShare[];
   disks?: Array<VmDisk & { resolvedZvol: string }>;
   nics?: Array<VmNic & { tapName: string; resolvedMac: string }>;
@@ -642,6 +644,8 @@ export function compileVmProcess(vm: VirtualMachine, opts?: VirtCompileOptions):
     isTemplate: Boolean(vm.isTemplate),
     autostart: Boolean(vm.autostart),
     haManaged: Boolean(vm.haManaged),
+    haRestartPolicy: vm.haRestartPolicy ?? 'none',
+    haMaxRestarts: vm.haMaxRestarts ?? 5,
     virtioFsShares: vm.virtioFsShares ?? [],
     disks: resolvedDisks,
     nics: resolvedNics,

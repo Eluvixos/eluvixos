@@ -50,7 +50,25 @@ type SqliteSyncConfig struct {
 	// multi-provider syncrepl after PKI enrollment. Empty keeps
 	// the legacy single-peer stanza against PeerAddress.
 	SyncreplPeerAddresses []string `json:"syncreplPeerAddresses,omitempty"`
+	// Peers lists additional HA Config Masters. The backup poller pulls from
+	// whichever candidate (peerAddress + peers) reports nodeRole=master, so the
+	// current VRRP MASTER is the single config writer for N masters.
+	Peers []SyncPeerEndpoint `json:"peers,omitempty"`
+	// LiveApply (default true) stages the master's cluster-scoped config for
+	// live apply on backups via the console reconciler instead of only at failover.
+	LiveApply *bool `json:"liveApply,omitempty"`
+	// SyncPlugins (default true) mirrors cluster-scoped plugin enablement.
+	SyncPlugins *bool `json:"syncPlugins,omitempty"`
 }
+
+// SyncPeerEndpoint is one additional HA Config Master.
+type SyncPeerEndpoint struct {
+	Address string `json:"address"`
+	Port    int    `json:"port,omitempty"`
+	Name    string `json:"name,omitempty"`
+}
+
+func boolDefaultTrue(b *bool) bool { return b == nil || *b }
 
 type DatabaseStatus struct {
 	Path    string `json:"path"`
@@ -94,12 +112,88 @@ type SqliteSyncManager struct {
 	zfsRetryBackoff    time.Duration
 	effectiveTransport string // transport the master server is actually serving ("token-http" or "mtls")
 	peerSignsPayloads  bool   // capability from the peer's latest sync status (D-04 P4b); set by the poller each round before any payload fetch
+	roundPeer          string // HA Config Master selected as the active writer for the current poll round
+	pluginManager      *PluginManager
+	lastPluginSyncSha  string
+	replicaSha         string
+	replicaPeer        string
+	replicaAt          time.Time
+	pluginSyncAt       time.Time
+	pluginSyncResult   []string
+}
+
+// hostScopedPlugins mirror packages/axonwall_lib/src/compile/ha/sync-scope.ts:
+// per-host duties (hypervisor, k3s/storage, attached UPS, workstation tools)
+// that are NEVER synced between HA Config Masters.
+var hostScopedPlugins = map[string]bool{
+	"core-k3s":             true,
+	"libvirt":              true,
+	"lxc":                  true,
+	"virt-manager":         true,
+	"nut-ups":              true,
+	"custom-kernel-studio": true,
+	"cli-workstation":      true,
+	"cli-emacs":            true,
+	"cli-emacs-doom":       true,
+	"cli-emacs-spacemacs":  true,
+}
+
+var (
+	haHostScopedSections = []string{
+		"capabilities",
+		"virt",
+		"hostedEdge",
+		"ups",
+		"nas",
+		"k3s",
+		"vow",
+	}
+	haPhysicalNetSections = []string{"interfaces", "vlans", "bridges", "bonds", "vrfs"}
+	haSyncSectionGroups   = map[string][]string{
+		"firewall": {"rules", "nat", "trafficShaper", "geoip", "crowdsec", "suricata", "tlsDecryption", "captivePortal"},
+		"aliases":  {"aliases"},
+		"dhcp":     {"dhcp"},
+		"dns":      {"dns", "ddns", "mdnsReflector"},
+		"vpn":      {"wireguard", "rosenpass", "ipsec", "openvpn", "headscale"},
+	}
+	haHostKeys = []string{
+		"role", "nodeRole", "peerIp", "peerAddress", "peerPort",
+		"syncInterface", "mtlsCert", "mtlsKey", "site", "maintenanceMode",
+	}
+	haSqliteSyncHostKeys = []string{"peerAddress", "peerPort", "peers", "localAddress", "listenPort"}
+	haVrrpHostKeys       = []string{"priority", "interface", "nopreempt", "trackHostedEdgeIp"}
+)
+
+type SyncPluginEntry struct {
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+}
+
+type SyncPluginsResponse struct {
+	Timestamp int64             `json:"timestamp"`
+	Plugins   []SyncPluginEntry `json:"plugins"`
 }
 
 func NewSqliteSyncManager() *SqliteSyncManager {
 	return &SqliteSyncManager{
 		stopPoller: make(chan struct{}),
 	}
+}
+
+// activePeerLocked returns the HA Config Master chosen for this poll round,
+// falling back to the configured peerAddress. Caller holds m.mu.
+func (m *SqliteSyncManager) activePeerLocked() string {
+	if m.roundPeer != "" {
+		return m.roundPeer
+	}
+	return m.cfg.PeerAddress
+}
+
+// SetPluginManager wires plugin enablement sync (master serves, backups mirror).
+func (m *SqliteSyncManager) SetPluginManager(pm *PluginManager) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pluginManager = pm
 }
 
 func (m *SqliteSyncManager) SetK3sManager(km *K3sManager) {
@@ -293,6 +387,7 @@ func (m *SqliteSyncManager) syncMux() *http.ServeMux {
 	mux.HandleFunc("/api/v1/sync/status", m.requireMTLSClientCert(m.handleStatus))
 	mux.HandleFunc("/api/v1/sync/db", m.requireMTLSClientCert(m.handleDownloadDb))
 	mux.HandleFunc("/api/v1/sync/state", m.requireMTLSClientCert(m.handleDownloadState))
+	mux.HandleFunc("/api/v1/sync/plugins", m.requireMTLSClientCert(m.handleSyncPlugins))
 	mux.HandleFunc("/api/v1/sync/zfs", m.requireMTLSClientCert(m.handleZfsSendStream))
 	mux.HandleFunc("/api/v1/sync/k3s-token", m.requireMTLSClientCert(m.handleK3sToken))
 	mux.HandleFunc("/api/v1/sync/pki-enroll", m.handlePkiEnroll)
@@ -303,18 +398,23 @@ func (m *SqliteSyncManager) syncMux() *http.ServeMux {
 // (audit D-04 Phase 3), served by the daemon's agent API at
 // /v1/ha/sync-trust and rendered on the HA settings page.
 type SyncTrustStatus struct {
-	NodeRole              string `json:"nodeRole"`
-	TransportConfigured   string `json:"transportConfigured"`
-	TransportEffective    string `json:"transportEffective"`
-	RequireSignedPayloads bool   `json:"requireSignedPayloads"`
-	PKIEnrolled           bool   `json:"pkiEnrolled"`
-	NodeCertFingerprint   string `json:"nodeCertFingerprint,omitempty"`
-	CACertFingerprint     string `json:"caCertFingerprint,omitempty"`
-	NodeCertSubject       string `json:"nodeCertSubject,omitempty"`
-	NodeCertExpiresAt     string `json:"nodeCertExpiresAt,omitempty"`
+	NodeRole              string   `json:"nodeRole"`
+	TransportConfigured   string   `json:"transportConfigured"`
+	TransportEffective    string   `json:"transportEffective"`
+	RequireSignedPayloads bool     `json:"requireSignedPayloads"`
+	PKIEnrolled           bool     `json:"pkiEnrolled"`
+	NodeCertFingerprint   string   `json:"nodeCertFingerprint,omitempty"`
+	CACertFingerprint     string   `json:"caCertFingerprint,omitempty"`
+	NodeCertSubject       string   `json:"nodeCertSubject,omitempty"`
+	NodeCertExpiresAt     string   `json:"nodeCertExpiresAt,omitempty"`
 	// Topology is the daemon-resolved HA topology assessment
 	// (quorum math, degraded labelling), enriched by HAEngine.
-	Topology *HaTopologyStatus `json:"topology,omitempty"`
+	Topology         *HaTopologyStatus `json:"topology,omitempty"`
+	ActiveWriterPeer string            `json:"activeWriterPeer,omitempty"`
+	ReplicaSha       string            `json:"replicaSha,omitempty"`
+	ReplicaAt        string            `json:"replicaAt,omitempty"`
+	PluginSyncAt     string            `json:"pluginSyncAt,omitempty"`
+	PluginSyncResult []string          `json:"pluginSyncResult,omitempty"`
 }
 
 // buildSyncTrustStatus assembles the trust status from the sync config,
@@ -359,6 +459,14 @@ func (m *SqliteSyncManager) TrustStatus() SyncTrustStatus {
 	m.mu.Lock()
 	cfg := m.cfg
 	effective := m.effectiveTransport
+	activePeer := m.replicaPeer
+	if activePeer == "" {
+		activePeer = m.roundPeer
+	}
+	replicaSha := m.replicaSha
+	replicaAt := m.replicaAt
+	pluginSyncAt := m.pluginSyncAt
+	pluginSyncResult := append([]string(nil), m.pluginSyncResult...)
 	m.mu.Unlock()
 
 	caCert, _ := loadHACACert()
@@ -372,7 +480,17 @@ func (m *SqliteSyncManager) TrustStatus() SyncTrustStatus {
 			effective = "token-http"
 		}
 	}
-	return buildSyncTrustStatus(cfg, effective, caCert, nodeCert)
+	st := buildSyncTrustStatus(cfg, effective, caCert, nodeCert)
+	st.ActiveWriterPeer = activePeer
+	st.ReplicaSha = replicaSha
+	if !replicaAt.IsZero() {
+		st.ReplicaAt = replicaAt.UTC().Format(time.RFC3339)
+	}
+	if !pluginSyncAt.IsZero() {
+		st.PluginSyncAt = pluginSyncAt.UTC().Format(time.RFC3339)
+	}
+	st.PluginSyncResult = pluginSyncResult
+	return st
 }
 
 // mtlsRequested reports whether the configuration resolves to the HA
@@ -990,60 +1108,129 @@ func (m *SqliteSyncManager) tryEnrollPKIFromPeer(peerAddress string, peerPort in
 	return true
 }
 
+// candidatePeers builds the deduplicated ordered list of HA Config Master
+// candidates from cfg.PeerAddress and cfg.Peers, defaulting empty ports.
+func candidatePeers(cfg SqliteSyncConfig) []SyncPeerEndpoint {
+	defaultPort := cfg.PeerPort
+	if defaultPort <= 0 {
+		defaultPort = cfg.ListenPort
+	}
+	if defaultPort <= 0 {
+		defaultPort = 9876
+	}
+	seen := make(map[string]bool)
+	var out []SyncPeerEndpoint
+	add := func(addr string, port int, name string) {
+		addr = strings.TrimSpace(addr)
+		if addr == "" {
+			return
+		}
+		if port <= 0 {
+			port = defaultPort
+		}
+		key := net.JoinHostPort(addr, strconv.Itoa(port))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, SyncPeerEndpoint{Address: addr, Port: port, Name: strings.TrimSpace(name)})
+	}
+	add(cfg.PeerAddress, cfg.PeerPort, "")
+	for _, p := range cfg.Peers {
+		add(p.Address, p.Port, p.Name)
+	}
+	return out
+}
+
+func (m *SqliteSyncManager) probePeerStatus(ctx context.Context, client *http.Client, scheme string, peer SyncPeerEndpoint, authToken string) (*SyncStatusResponse, int, error) {
+	statusUrl := fmt.Sprintf("%s://%s/api/v1/sync/status", scheme, net.JoinHostPort(peer.Address, strconv.Itoa(peer.Port)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusUrl, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	if authToken != "" {
+		req.Header.Set("X-Axonwall-Sync-Token", authToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, fmt.Errorf("status HTTP %d", resp.StatusCode)
+	}
+	var statusResp SyncStatusResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4*1024*1024)).Decode(&statusResp); err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return &statusResp, resp.StatusCode, nil
+}
+
 func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx context.Context) {
 	m.mu.Lock()
 	cfg := m.cfg
 	m.mu.Unlock()
 
-	if cfg.PeerAddress == "" {
+	candidates := candidatePeers(cfg)
+	if len(candidates) == 0 {
 		return
-	}
-
-	peerPort := cfg.PeerPort
-	if peerPort == 0 {
-		peerPort = cfg.ListenPort
 	}
 
 	if m.mtlsRequested() {
 		// Attempt CA-verified HTTPS enrollment before polling /api/v1/sync/status
 		// so a backup node with a staged CA cert enrolls without sending tokens over HTTP.
-		m.tryEnrollPKIFromPeer(cfg.PeerAddress, peerPort, cfg.AuthToken)
+		for _, c := range candidates {
+			if m.tryEnrollPKIFromPeer(c.Address, c.Port, cfg.AuthToken) {
+				break
+			}
+		}
 	}
 
 	client, scheme := m.peerClient(10 * time.Second)
-	statusUrl := fmt.Sprintf("%s://%s/api/v1/sync/status", scheme, net.JoinHostPort(cfg.PeerAddress, strconv.Itoa(peerPort)))
-	req, err := http.NewRequestWithContext(pollerCtx, "GET", statusUrl, nil)
-	if err != nil {
-		return
-	}
-	if cfg.AuthToken != "" {
-		req.Header.Set("X-Axonwall-Sync-Token", cfg.AuthToken)
+	var selectedPeer SyncPeerEndpoint
+	var statusResp *SyncStatusResponse
+	var firstReachable *SyncPeerEndpoint
+	for _, c := range candidates {
+		if pollerStopped(stopCh) {
+			return
+		}
+		st, code, err := m.probePeerStatus(pollerCtx, client, scheme, c, cfg.AuthToken)
+		if err != nil {
+			if code != 0 {
+				slog.Warn("Peer sync status check non-200", "peer", c.Address, "statusCode", code)
+			} else {
+				slog.Debug("Peer sync status check unreachable", "peer", c.Address, "error", err)
+			}
+			m.tryEnrollPKIFromPeer(c.Address, c.Port, cfg.AuthToken)
+			continue
+		}
+		if firstReachable == nil {
+			cp := c
+			firstReachable = &cp
+		}
+		if strings.EqualFold(st.NodeRole, "master") {
+			selectedPeer = c
+			statusResp = st
+			break
+		}
 	}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		slog.Debug("Peer sync status check unreachable", "url", statusUrl, "error", err)
-		m.tryEnrollPKIFromPeer(cfg.PeerAddress, peerPort, cfg.AuthToken)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		slog.Warn("Peer sync status check non-200", "statusCode", resp.StatusCode)
-		m.tryEnrollPKIFromPeer(cfg.PeerAddress, peerPort, cfg.AuthToken)
+	if statusResp == nil {
+		// No candidate currently advertises nodeRole=master (for example,
+		// all masters temporarily demoted during election); do not pull
+		// config from a backup peer. Still attempt PKI enrollment if needed.
+		if firstReachable != nil {
+			m.tryEnrollPKIFromPeer(firstReachable.Address, firstReachable.Port, cfg.AuthToken)
+		}
 		return
 	}
 
-	var statusResp SyncStatusResponse
-	if err := json.NewDecoder(resp.Body).Decode(&statusResp); err != nil {
-		slog.Warn("Failed to parse peer sync status response", "error", err)
-		return
-	}
+	peerPort := selectedPeer.Port
 
-	// D-04 Phase 4b: record the peer's advertised signing capability
-	// for this round; verifyPeerPayload requires signatures from a
-	// peer that advertises them. Set before any payload fetch below.
+	// D-04 Phase 4b: record the active master peer and advertised signing
+	// capability for this round before any payload fetch below.
 	m.mu.Lock()
+	m.roundPeer = selectedPeer.Address
 	m.peerSignsPayloads = statusResp.SignsPayloads
 	m.mu.Unlock()
 
@@ -1057,6 +1244,7 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 		localSha := computeFileSha256(peerDb.Path)
 		if localSha != peerDb.Sha256 {
 			slog.Info("Database update detected on peer. Synchronizing...",
+				"peer", selectedPeer.Address,
 				"database", peerDb.Path,
 				"peerSha256", peerDb.Sha256,
 				"localSha256", localSha,
@@ -1064,9 +1252,9 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 
 			dbClient, _ := m.peerClient(60 * time.Second)
 			if err := m.fetchAndApplyDb(peerDb.Path, peerPort, dbClient, scheme, stopCh, pollerCtx); err != nil {
-				slog.Error("Failed to synchronize database from peer", "path", peerDb.Path, "error", err)
+				slog.Error("Failed to synchronize database from peer", "peer", selectedPeer.Address, "path", peerDb.Path, "error", err)
 			} else {
-				slog.Info("Successfully synchronized database from peer", "path", peerDb.Path)
+				slog.Info("Successfully synchronized database from peer", "peer", selectedPeer.Address, "path", peerDb.Path)
 			}
 		}
 	}
@@ -1075,15 +1263,22 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 		return
 	}
 
-	// Synchronize non-K3s appliance state (/var/lib/axonwall/state.json & Samba passdb.tdb)
+	// Synchronize non-K3s appliance state (/etc/axonwall/state.json or /var/lib/axonwall/state.json)
 	m.syncApplianceStateFromPeer(peerPort, client, scheme, stopCh, pollerCtx)
 
 	if pollerStopped(stopCh) {
 		return
 	}
 
+	// Synchronize cluster-scoped plugin enablement from active master
+	m.syncPluginsFromPeer(peerPort, client, scheme, stopCh, pollerCtx)
+
+	if pollerStopped(stopCh) {
+		return
+	}
+
 	// Automatically enroll HA PKI + OpenLDAP multi-provider syncrepl secret if not yet enrolled.
-	m.tryEnrollPKIFromPeer(cfg.PeerAddress, peerPort, cfg.AuthToken)
+	m.tryEnrollPKIFromPeer(selectedPeer.Address, peerPort, cfg.AuthToken)
 
 	if pollerStopped(stopCh) {
 		return
@@ -1091,7 +1286,7 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 
 	// Automatically fetch K3s cluster join token if not yet present on backup node
 	if _, err := os.Stat("/var/lib/axonwall/k3s-join.token"); err != nil {
-		if tok, err := FetchPeerClusterTokenWithClient(cfg.PeerAddress, peerPort, cfg.AuthToken, client, scheme); err == nil && tok != "" {
+		if tok, err := FetchPeerClusterTokenWithClient(selectedPeer.Address, peerPort, cfg.AuthToken, client, scheme); err == nil && tok != "" {
 			// L19: the token write and the k3s reload used to
 			// discard their errors. A failed write self-heals
 			// next round (the stat check re-runs), but it must
@@ -1101,7 +1296,7 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 			} else if err := writeSecretFile("/var/lib/axonwall/k3s-join.token", []byte(tok+"\n"), 0600); err != nil {
 				slog.Error("HA Backup Poller: Failed to persist K3s join token", "error", err)
 			} else {
-				slog.Info("HA Backup Poller: Automatically retrieved K3s cluster join token from primary peer")
+				slog.Info("HA Backup Poller: Automatically retrieved K3s cluster join token from primary peer", "peer", selectedPeer.Address)
 				m.mu.Lock()
 				km := m.k3sManager
 				m.mu.Unlock()
@@ -1118,7 +1313,7 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 						if err := km.RestartK3sAfterTokenFetch(); err != nil {
 							slog.Error("HA Backup Poller: Failed to reload k3s after retrieving join token; not marking node as joined", "error", err)
 						} else {
-							km.MarkHaAutoJoined(cfg.PeerAddress)
+							km.MarkHaAutoJoined(selectedPeer.Address)
 						}
 					} else if err := exec.Command("systemctl", "--no-ask-password", "reload-or-restart", "k3s").Run(); err != nil {
 						slog.Error("HA Backup Poller: Failed to reload k3s after retrieving join token", "error", err)
@@ -1161,6 +1356,168 @@ func (m *SqliteSyncManager) handleDownloadState(w http.ResponseWriter, r *http.R
 		w.Header().Set("X-Axonwall-Payload-Signature", sig)
 	}
 	_, _ = w.Write(data)
+}
+
+func (m *SqliteSyncManager) handleSyncPlugins(w http.ResponseWriter, r *http.Request) {
+	if !m.authorized(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	m.mu.Lock()
+	pm := m.pluginManager
+	m.mu.Unlock()
+	if pm == nil {
+		http.Error(w, "Plugin manager not attached", http.StatusServiceUnavailable)
+		return
+	}
+	statuses := pm.ListPlugins()
+	entries := make([]SyncPluginEntry, 0, len(statuses))
+	for _, st := range statuses {
+		if hostScopedPlugins[st.ID] {
+			continue
+		}
+		entries = append(entries, SyncPluginEntry{
+			ID:      st.ID,
+			Enabled: st.Enabled,
+		})
+	}
+	payload := SyncPluginsResponse{
+		Timestamp: time.Now().Unix(),
+		Plugins:   entries,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		http.Error(w, "Failed to encode plugin sync payload", http.StatusInternalServerError)
+		return
+	}
+	sum := sha256.Sum256(data)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Checksum-SHA256", hex.EncodeToString(sum[:]))
+	if sig, err := haSignPayloadDigest(sum[:]); err == nil {
+		w.Header().Set("X-Axonwall-Payload-Signature", sig)
+	}
+	_, _ = w.Write(data)
+}
+
+func (m *SqliteSyncManager) syncPluginsFromPeer(peerPort int, client *http.Client, scheme string, stopCh <-chan struct{}, pollerCtx context.Context) {
+	m.mu.Lock()
+	peerAddr := m.activePeerLocked()
+	authToken := m.cfg.AuthToken
+	pm := m.pluginManager
+	syncPlugins := boolDefaultTrue(m.cfg.SyncPlugins)
+	lastSha := m.lastPluginSyncSha
+	m.mu.Unlock()
+
+	if !syncPlugins || pm == nil || peerAddr == "" {
+		return
+	}
+
+	pluginUrl := fmt.Sprintf("%s://%s/api/v1/sync/plugins", scheme, net.JoinHostPort(peerAddr, strconv.Itoa(peerPort)))
+	req, err := http.NewRequestWithContext(pollerCtx, http.MethodGet, pluginUrl, nil)
+	if err != nil {
+		return
+	}
+	if authToken != "" {
+		req.Header.Set("X-Axonwall-Sync-Token", authToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil || len(body) == 0 {
+		return
+	}
+	sum := sha256.Sum256(body)
+	actualSha := hex.EncodeToString(sum[:])
+	if peerSha := strings.TrimSpace(resp.Header.Get("X-Checksum-SHA256")); peerSha != "" && peerSha != actualSha {
+		slog.Warn("Peer plugin state checksum mismatch, skipping sync", "peerSha", peerSha, "actualSha", actualSha)
+		return
+	}
+	if err := m.verifyPeerPayload("plugins", sum[:], resp.Header.Get("X-Axonwall-Payload-Signature")); err != nil {
+		slog.Warn("Peer plugin state signature check failed, skipping sync", "error", err)
+		return
+	}
+	if pollerStopped(stopCh) {
+		return
+	}
+
+	var parsed SyncPluginsResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		slog.Warn("Peer plugin state JSON parse failed", "error", err)
+		return
+	}
+
+	// Hash only the deterministic plugins array so Timestamp does not re-trigger work every poll.
+	pluginsBytes, _ := json.Marshal(parsed.Plugins)
+	contentSum := sha256.Sum256(pluginsBytes)
+	contentSha := hex.EncodeToString(contentSum[:])
+	if lastSha == contentSha {
+		return
+	}
+
+	localByID := make(map[string]PluginStatus)
+	for _, st := range pm.ListPlugins() {
+		localByID[st.ID] = st
+	}
+
+	var changed []string
+	for _, p := range parsed.Plugins {
+		if pollerStopped(stopCh) {
+			return
+		}
+		if hostScopedPlugins[p.ID] {
+			continue
+		}
+		localSt, ok := localByID[p.ID]
+		if !ok || localSt.Enabled == p.Enabled {
+			continue
+		}
+		if p.Enabled && !localSt.Installed {
+			slog.Warn("HA plugin sync: peer has plugin enabled but plugin binaries/packages are not installed locally", "plugin", p.ID)
+			changed = append(changed, p.ID+":missing-local-install")
+			continue
+		}
+		doneCh := make(chan PluginActionResponse, 1)
+		go func(id string, enable bool) {
+			if enable {
+				doneCh <- pm.EnablePlugin(id)
+			} else {
+				doneCh <- pm.DisablePlugin(id)
+			}
+		}(p.ID, p.Enabled)
+
+		select {
+		case res := <-doneCh:
+			if res.Success {
+				action := "disabled"
+				if p.Enabled {
+					action = "enabled"
+				}
+				slog.Info("HA plugin sync updated plugin", "plugin", p.ID, "state", action)
+				changed = append(changed, p.ID+":"+action)
+			} else {
+				slog.Warn("HA plugin sync action failed", "plugin", p.ID, "desiredEnabled", p.Enabled, "message", res.Message)
+				changed = append(changed, p.ID+":failed")
+			}
+		case <-time.After(20 * time.Second):
+			slog.Warn("HA plugin sync action timed out", "plugin", p.ID, "desiredEnabled", p.Enabled)
+			changed = append(changed, p.ID+":timeout")
+		case <-stopCh:
+			return
+		}
+	}
+
+	m.mu.Lock()
+	m.lastPluginSyncSha = contentSha
+	m.pluginSyncAt = time.Now().UTC()
+	m.pluginSyncResult = changed
+	m.mu.Unlock()
 }
 
 func validZfsSnapshotName(name string) bool {
@@ -1294,7 +1651,7 @@ func (m *SqliteSyncManager) syncZfsDatasetsFromPeer(peerPort int, peerDatasets [
 		return
 	}
 	m.mu.Lock()
-	peerAddr := m.cfg.PeerAddress
+	peerAddr := m.activePeerLocked()
 	authToken := m.cfg.AuthToken
 	nm := m.nasManager
 	lastSync := m.lastZfsSync
@@ -1487,9 +1844,48 @@ func mergePeerReplicaPreservingLocalIdentity(localBytes, replicaBytes []byte) ([
 	}
 
 	preserved := false
+	preserveWholeSection := func(localMap map[string]any, sec string) {
+		if lv, exists := localMap[sec]; exists {
+			replicaMap[sec] = lv
+			preserved = true
+		} else if _, repExists := replicaMap[sec]; repExists {
+			delete(replicaMap, sec)
+			preserved = true
+		}
+	}
+
 	if len(localBytes) > 0 {
 		var localMap map[string]any
 		if err := json.Unmarshal(localBytes, &localMap); err == nil {
+			// Determine effective syncSections (local operator toggle takes precedence).
+			var syncSections map[string]any
+			if localHA, ok := localMap["ha"].(map[string]any); ok {
+				if ss, ok := localHA["syncSections"].(map[string]any); ok {
+					syncSections = ss
+				}
+			}
+			if syncSections == nil {
+				if repHA, ok := replicaMap["ha"].(map[string]any); ok {
+					if ss, ok := repHA["syncSections"].(map[string]any); ok {
+						syncSections = ss
+					}
+				}
+			}
+
+			// 0. Always keep whole host-scoped sections purely local.
+			for _, sec := range haHostScopedSections {
+				preserveWholeSection(localMap, sec)
+			}
+
+			// 0b. Keep gated section groups local when explicitly disabled in ha.syncSections.
+			for group, sections := range haSyncSectionGroups {
+				if enabled, has := syncSections[group].(bool); has && !enabled {
+					for _, sec := range sections {
+						preserveWholeSection(localMap, sec)
+					}
+				}
+			}
+
 			// 1. Preserve system.hostname
 			if localSys, ok := localMap["system"].(map[string]any); ok {
 				if localHost, ok := localSys["hostname"].(string); ok && strings.TrimSpace(localHost) != "" {
@@ -1503,94 +1899,111 @@ func mergePeerReplicaPreservingLocalIdentity(localBytes, replicaBytes []byte) ([
 				}
 			}
 
-			// 2. Preserve per-interface node-local fields (device, IPs, gateways, MAC)
-			if localIfaces, ok := localMap["interfaces"].([]any); ok {
-				localByName := make(map[string]map[string]any)
-				localByDev := make(map[string]map[string]any)
-				for _, item := range localIfaces {
-					m, ok := item.(map[string]any)
-					if !ok {
-						continue
-					}
-					if n, _ := m["name"].(string); n != "" {
-						localByName[n] = m
-					}
-					if d, _ := m["device"].(string); d != "" {
-						localByDev[d] = m
+			// 2. Physical network sections (interfaces, vlans, bridges, bonds, vrfs).
+			// When ha.syncSections.interfaces is explicitly false, keep all local
+			// network definitions verbatim; otherwise overlay per-interface identity.
+			interfacesFlag, hasInterfacesFlag := syncSections["interfaces"].(bool)
+			if hasInterfacesFlag && !interfacesFlag {
+				for _, sec := range haPhysicalNetSections {
+					preserveWholeSection(localMap, sec)
+				}
+			} else {
+				// Keep auxiliary L2/L3 physical constructs local unless interfaces sync is explicitly true.
+				if !hasInterfacesFlag || !interfacesFlag {
+					for _, sec := range []string{"vlans", "bridges", "bonds", "vrfs"} {
+						preserveWholeSection(localMap, sec)
 					}
 				}
-				if repIfaces, ok := replicaMap["interfaces"].([]any); ok {
-					preservedKeys := []string{"device", "ipv4Address", "ipv6Address", "address", "gateway", "ipv6Gateway", "macAddress"}
-					// R4-A-L4: a replica interface with no local
-					// match must never be adopted wholesale — the
-					// peer's IPs/MACs would land on this node
-					// (renamed NIC, extra interface). When the
-					// local node has an interface set of its own,
-					// unmatched replica interfaces are dropped
-					// from the merged list. When the local node has
-					// no interfaces at all there is no local
-					// identity to preserve and the replica stands
-					// as the bootstrap config.
-					hasLocalIfaces := len(localByName) > 0 || len(localByDev) > 0
-					kept := make([]any, 0, len(repIfaces))
-					for _, item := range repIfaces {
-						rm, ok := item.(map[string]any)
+				if localIfaces, ok := localMap["interfaces"].([]any); ok {
+					localByName := make(map[string]map[string]any)
+					localByDev := make(map[string]map[string]any)
+					for _, item := range localIfaces {
+						m, ok := item.(map[string]any)
 						if !ok {
 							continue
 						}
-						var lm map[string]any
-						if n, _ := rm["name"].(string); n != "" {
-							lm = localByName[n]
+						if n, _ := m["name"].(string); n != "" {
+							localByName[n] = m
 						}
-						if lm == nil {
-							if d, _ := rm["device"].(string); d != "" {
-								lm = localByDev[d]
-							}
+						if d, _ := m["device"].(string); d != "" {
+							localByDev[d] = m
 						}
-						if lm == nil {
-							if hasLocalIfaces {
+					}
+					if repIfaces, ok := replicaMap["interfaces"].([]any); ok {
+						preservedKeys := []string{"device", "ipv4Address", "ipv6Address", "address", "gateway", "ipv6Gateway", "macAddress"}
+						hasLocalIfaces := len(localByName) > 0 || len(localByDev) > 0
+						kept := make([]any, 0, len(repIfaces))
+						for _, item := range repIfaces {
+							rm, ok := item.(map[string]any)
+							if !ok {
 								continue
 							}
-							kept = append(kept, rm)
-							continue
-						}
-						for _, k := range preservedKeys {
-							// R4-A-L4: only overwrite keys the
-							// local interface actually has.
-							// Deleting a key the local interface
-							// lacks used to drop the peer's gateway
-							// from the merged config; keep the
-							// peer's value instead.
-							if v, exists := lm[k]; exists {
-								rm[k] = v
+							var lm map[string]any
+							if n, _ := rm["name"].(string); n != "" {
+								lm = localByName[n]
 							}
+							if lm == nil {
+								if d, _ := rm["device"].(string); d != "" {
+									lm = localByDev[d]
+								}
+							}
+							if lm == nil {
+								if hasLocalIfaces {
+									continue
+								}
+								kept = append(kept, rm)
+								continue
+							}
+							for _, k := range preservedKeys {
+								if v, exists := lm[k]; exists {
+									rm[k] = v
+								}
+							}
+							preserved = true
+							kept = append(kept, rm)
 						}
-						preserved = true
-						kept = append(kept, rm)
-					}
-					if hasLocalIfaces {
-						// The interface set was reconciled against
-						// local identity even if every replica
-						// interface was dropped; without this the
-						// function below would return the raw
-						// replica bytes and adopt them wholesale.
-						replicaMap["interfaces"] = kept
-						preserved = true
+						if hasLocalIfaces {
+							replicaMap["interfaces"] = kept
+							preserved = true
+						}
 					}
 				}
 			}
 
-			// 3. Preserve local HA role, peer address, syncInterface, and VRRP instance priorities/interfaces
+			// 3. Preserve local HA identity keys, sqliteSync peer pointers, and VRRP host keys.
 			if localHA, ok := localMap["ha"].(map[string]any); ok {
 				repHA, ok := replicaMap["ha"].(map[string]any)
 				if !ok || repHA == nil {
 					repHA = make(map[string]any)
 					replicaMap["ha"] = repHA
 				}
-				for _, k := range []string{"role", "nodeRole", "peerIp", "peerAddress", "syncInterface"} {
+				for _, k := range haHostKeys {
 					if v, exists := localHA[k]; exists {
 						repHA[k] = v
 						preserved = true
+					} else if k == "site" || k == "maintenanceMode" {
+						if _, repExists := repHA[k]; repExists {
+							delete(repHA, k)
+							preserved = true
+						}
+					}
+				}
+				if localSync, ok := localHA["sqliteSync"].(map[string]any); ok {
+					repSync, ok := repHA["sqliteSync"].(map[string]any)
+					if !ok || repSync == nil {
+						repSync = make(map[string]any)
+						repHA["sqliteSync"] = repSync
+					}
+					for _, k := range haSqliteSyncHostKeys {
+						if v, exists := localSync[k]; exists {
+							repSync[k] = v
+							preserved = true
+						} else if k == "peers" || k == "peerAddress" || k == "localAddress" {
+							if _, repExists := repSync[k]; repExists {
+								delete(repSync, k)
+								preserved = true
+							}
+						}
 					}
 				}
 				if localVrrp, ok := localHA["vrrpInstances"].([]any); ok {
@@ -1626,17 +2039,49 @@ func mergePeerReplicaPreservingLocalIdentity(localBytes, replicaBytes []byte) ([
 							if lvm == nil {
 								continue
 							}
-							if p, exists := lvm["priority"]; exists {
-								rvm["priority"] = p
-								preserved = true
-							}
-							if iface, exists := lvm["interface"]; exists {
-								rvm["interface"] = iface
-								preserved = true
+							for _, vk := range haVrrpHostKeys {
+								if v, exists := lvm[vk]; exists {
+									rvm[vk] = v
+									preserved = true
+								}
 							}
 						}
 					}
 				}
+			}
+
+			// 4. Preserve host-scoped entries in desired-state plugins[] while syncing cluster plugins.
+			if repPlugins, ok := replicaMap["plugins"].([]any); ok {
+				mergedPlugins := make([]any, 0, len(repPlugins))
+				for _, item := range repPlugins {
+					pm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					id, _ := pm["id"].(string)
+					if hostScopedPlugins[id] {
+						preserved = true
+						continue
+					}
+					mergedPlugins = append(mergedPlugins, pm)
+				}
+				if localPlugins, ok := localMap["plugins"].([]any); ok {
+					for _, item := range localPlugins {
+						pm, ok := item.(map[string]any)
+						if !ok {
+							continue
+						}
+						id, _ := pm["id"].(string)
+						if hostScopedPlugins[id] {
+							mergedPlugins = append(mergedPlugins, pm)
+							preserved = true
+						}
+					}
+				}
+				replicaMap["plugins"] = mergedPlugins
+			} else if localPlugins, ok := localMap["plugins"].([]any); ok {
+				replicaMap["plugins"] = localPlugins
+				preserved = true
 			}
 		}
 	}
@@ -1696,8 +2141,9 @@ func promoteStateReplicaFile(livePath, replicaPath string) (bool, error) {
 
 func (m *SqliteSyncManager) syncApplianceStateFromPeer(peerPort int, client *http.Client, scheme string, stopCh <-chan struct{}, pollerCtx context.Context) {
 	m.mu.Lock()
-	peerAddr := m.cfg.PeerAddress
+	peerAddr := m.activePeerLocked()
 	authToken := m.cfg.AuthToken
+	liveApply := boolDefaultTrue(m.cfg.LiveApply)
 	m.mu.Unlock()
 
 	if peerAddr == "" {
@@ -1757,7 +2203,24 @@ func (m *SqliteSyncManager) syncApplianceStateFromPeer(peerPort int, client *htt
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(localPath), 0755)
-	_ = writeSecretFile(replicaPath, body, 0600)
+	if err := writeSecretFile(replicaPath, body, 0600); err != nil {
+		slog.Warn("Failed to persist HA state replica", "path", replicaPath, "error", err)
+		return
+	}
+
+	m.mu.Lock()
+	m.replicaSha = actualSha
+	m.replicaPeer = peerAddr
+	m.replicaAt = time.Now().UTC()
+	m.mu.Unlock()
+
+	if liveApply {
+		if promoted, err := promoteStateReplicaFile(localPath, replicaPath); err != nil {
+			slog.Warn("HA sync liveApply: failed to merge cluster state onto local state.json", "path", localPath, "error", err)
+		} else if promoted {
+			slog.Info("HA sync liveApply: updated cluster-scoped config in live state.json while preserving local host identity", "path", localPath, "writer", peerAddr)
+		}
+	}
 }
 
 // preserveFileOwnership best-effort chowns newPath to the owner of the
@@ -1789,7 +2252,7 @@ func preserveFileOwnership(newPath, targetPath string) {
 
 func (m *SqliteSyncManager) fetchAndApplyDb(dbPath string, peerPort int, client *http.Client, scheme string, stopCh <-chan struct{}, pollerCtx context.Context) error {
 	m.mu.Lock()
-	peerAddr := m.cfg.PeerAddress
+	peerAddr := m.activePeerLocked()
 	authToken := m.cfg.AuthToken
 	allowedDbs := append([]string(nil), m.cfg.Databases...)
 	m.mu.Unlock()

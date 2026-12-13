@@ -713,7 +713,7 @@ elif [[ "${EDITION}" == "k3s-storage" ]]; then
   for _kmod in zfs overlay br_netfilter wireguard nf_conntrack; do
     grep -qxF "$_kmod" "${OVL}/etc/modules" 2>/dev/null || echo "$_kmod" >> "${OVL}/etc/modules"
   done
-  for _kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged; do
+  for _kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged axonwall-k3s-pair; do
     cp "${REPO_ROOT}/packaging/k3s-storage/${_kbin}" "${OVL}/usr/local/bin/${_kbin}"
     chmod 0755 "${OVL}/usr/local/bin/${_kbin}"
   done
@@ -761,11 +761,13 @@ else
      "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-verify" \
      "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-status" \
      "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-sync-staged" \
+     "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-pair" \
      "${OVL}/usr/share/axonwall/k3s-storage/"
   chmod 0755 "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-firstboot" \
              "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-verify" \
              "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-status" \
-             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-sync-staged"
+             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-sync-staged" \
+             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
   cp "${REPO_ROOT}/packaging/k3s-storage/zfs-operator.yaml" "${OVL}/usr/share/axonwall/k3s/zfs-operator.yaml"
 
   if [[ "$MINIMAL" -eq 0 ]]; then
@@ -820,6 +822,8 @@ if [[ "${EDITION}" == "axonwall" ]]; then
   fi
   cp "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-sync-staged" "${OVL}/usr/local/bin/axonwall-k3s-sync-staged"
   chmod 0755 "${OVL}/usr/local/bin/axonwall-k3s-sync-staged"
+  cp "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-pair" "${OVL}/usr/local/bin/axonwall-k3s-pair"
+  chmod 0755 "${OVL}/usr/local/bin/axonwall-k3s-pair"
 fi
 cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update" "${OVL}/usr/local/bin/"
 if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-btrfs-grub" ]]; then

@@ -87,15 +87,16 @@ cleanup_secrets() {
   if [ -n "${CONFIG_FILE:-}" ] && [ -f "${CONFIG_FILE:-}" ]; then
     shred -u "$CONFIG_FILE" 2>/dev/null || rm -f "$CONFIG_FILE" 2>/dev/null || true
   fi
-  for _sec_f in ${TEMP_LUKS_KEY:-} ${PW_TMP:-} /tmp/axonwall-k3s* /tmp/axonwall-luks* /run/axonwall-luks* /run/axonwall-pw* /mnt/slot_a/tmp/.axonwall_pw_install.tmp /mnt/slot_a/run/axonwall-luks-enroll.key /mnt/slot_a/run/axonwall-pw*; do
+  for _sec_f in ${TEMP_LUKS_KEY:-} ${PW_TMP:-} ${K3S_PAIR_CODE_FILE:-} ${K3S_PAIR_BUNDLE_PATH:-} ${UKI_PAIR_BUNDLE_PATH:-} ${UKI_STAGED_TEMP:-} /tmp/axonwall-k3s* /tmp/axonwall-luks* /run/axonwall-luks* /run/axonwall-pw* /run/axonwall/k3s-pair* /run/axonwall/uki-pair* /run/axonwall/uki-staged* /var/lib/partman/axonwall-k3s* /mnt/slot_a/tmp/.axonwall_pw_install.tmp /mnt/slot_a/run/axonwall-luks-enroll.key /mnt/slot_a/run/axonwall-pw*; do
     if [ -f "$_sec_f" ]; then
       shred -u "$_sec_f" 2>/dev/null || rm -f "$_sec_f" 2>/dev/null || true
     fi
   done
   K3S_JOIN_TOKEN=""
+  K3S_PAIR_CODE=""
   LUKS_PASSPHRASE=""
   ADMIN_PASSWORD=""
-  unset K3S_JOIN_TOKEN LUKS_PASSPHRASE ADMIN_PASSWORD
+  unset K3S_JOIN_TOKEN K3S_PAIR_CODE K3S_PAIR_CODE_FILE K3S_PAIR_BUNDLE_PATH K3S_PAIR_SERVER K3S_PAIR_TLS_SHA256 UKI_PAIR_BUNDLE_PATH UKI_STAGED_TEMP LUKS_PASSPHRASE ADMIN_PASSWORD
 }
 
 on_install_exit() {
@@ -444,6 +445,15 @@ INSTALL_STARTER_PACKS="${INSTALL_STARTER_PACKS:-}"
 K3S_ROLE="server"
 K3S_SERVER_URL=""
 K3S_JOIN_TOKEN=""
+K3S_PAIR_SERVER="${K3S_PAIR_SERVER:-}"
+K3S_PAIR_TLS_SHA256="${K3S_PAIR_TLS_SHA256:-}"
+K3S_PAIR_CODE_FILE="${K3S_PAIR_CODE_FILE:-}"
+K3S_PAIR_CODE="${K3S_PAIR_CODE:-}"
+K3S_PAIR_BUNDLE_PATH="${K3S_PAIR_BUNDLE_PATH:-}"
+K3S_ENABLE_LB="${K3S_ENABLE_LB:-}"
+K3S_NODE_LABELS="${K3S_NODE_LABELS:-}"
+K3S_NODE_TAINTS="${K3S_NODE_TAINTS:-}"
+K3S_CLUSTER_CIDRS="${K3S_CLUSTER_CIDRS:-}"
 ZFS_ARC_MAX_MB=0
 
 validate_install_starter_packs() {
@@ -584,6 +594,10 @@ REBOOT_AFTER_INSTALL=0
 
 # Helper: discover first suitable non-removable system disk
 discover_default_disk() {
+  _min_sec=4194304
+  if [ "${INSTALL_EDITION:-axonwall}" = "edge-uki" ]; then
+    _min_sec=1048576
+  fi
   for devpath in /sys/block/*; do
     [ -e "$devpath" ] || continue
     devname="$(basename "$devpath")"
@@ -594,7 +608,7 @@ discover_default_disk() {
       continue
     fi
     sectors="$(cat "$devpath/size" 2>/dev/null || echo 0)"
-    if [ "$sectors" -le 4194304 ]; then
+    if [ "$sectors" -lt "$_min_sec" ]; then
       continue
     fi
     if grep -q "^/dev/${devname}" /proc/mounts 2>/dev/null; then
@@ -610,6 +624,10 @@ discover_default_disk() {
 evaluate_hardware_profile() {
   _cand_disks=""
   _min_mb=0
+  _min_sec=4194304
+  if [ "${INSTALL_EDITION:-axonwall}" = "edge-uki" ]; then
+    _min_sec=1048576
+  fi
   for devpath in /sys/block/*; do
     [ -e "$devpath" ] || continue
     devname="$(basename "$devpath")"
@@ -620,7 +638,7 @@ evaluate_hardware_profile() {
       continue
     fi
     sectors="$(cat "$devpath/size" 2>/dev/null || echo 0)"
-    if [ "$sectors" -le 4194304 ]; then
+    if [ "$sectors" -lt "$_min_sec" ]; then
       continue
     fi
     if grep -q "^/dev/${devname}" /proc/mounts 2>/dev/null; then
@@ -698,14 +716,17 @@ if [ "$MODE" = "apply-config" ]; then
   . "$CONFIG_FILE"
   case "${INSTALL_MODE:-ab}" in
     btrfs|btrfs-snapper|snapper) INSTALL_MODE="btrfs" ;;
+    uki-dual-esp|dual-esp) INSTALL_MODE="uki-dual-esp" ;;
+    uki-compact|compact-esp) INSTALL_MODE="uki-compact" ;;
   esac
   case "${INSTALL_EDITION:-axonwall}" in
     axonwall) EDITION_LABEL="Axonwall NGFW Appliance" ;;
     minimal) EDITION_LABEL="Axonwall Minimal Edition" ;;
     vault) EDITION_LABEL="Axonwall Vault Edition" ;;
     k3s-storage) EDITION_LABEL="Axonwall K3s + ZFS Storage Host" ;;
+    edge-uki) EDITION_LABEL="Axonwall Edge UKI A/B Appliance" ;;
     *)
-      echo "[!] ERROR: invalid INSTALL_EDITION '${INSTALL_EDITION}' in '${CONFIG_FILE}' (expected axonwall, minimal, vault, or k3s-storage)." >&2
+      echo "[!] ERROR: invalid INSTALL_EDITION '${INSTALL_EDITION}' in '${CONFIG_FILE}' (expected axonwall, minimal, vault, k3s-storage, or edge-uki)." >&2
       exit 1
       ;;
   esac
@@ -749,9 +770,21 @@ elif [ "$MODE" = "unattended" ]; then
         INSTALL_EDITION="axonwall"
         EDITION_LABEL="Axonwall NGFW Appliance"
         ;;
+      edge-uki|uki)
+        INSTALL_EDITION="edge-uki"
+        EDITION_LABEL="Axonwall Edge UKI A/B Appliance"
+        ;;
     esac
-    if grep -qE '^[[:space:]]*k3s_storage:' "$CI_FILE" 2>/dev/null; then
-      _k3s_block="$(awk '/^[[:space:]]*k3s_storage:[[:space:]]*$/ {in_blk=1; next} in_blk && /^[^[:space:]#]/ {in_blk=0} in_blk {print}' "$CI_FILE" 2>/dev/null || true)"
+    if grep -qE '^[[:space:]]*(k3s|k3s_storage):[[:space:]]*$' "$CI_FILE" 2>/dev/null; then
+      _k3s_block="$(awk '
+        /^[[:space:]]*(k3s|k3s_storage):[[:space:]]*$/ { in_blk=1; indent=match($0, /[^[:space:]]/); next }
+        in_blk {
+          if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+          cur_indent = match($0, /[^[:space:]]/)
+          if (cur_indent <= indent) { in_blk=0; next }
+          print
+        }
+      ' "$CI_FILE" 2>/dev/null || true)"
       if [ -n "$_k3s_block" ]; then
         _ci_k3s_role="$(printf '%s\n' "$_k3s_block" | sed -nE 's/^[[:space:]]*role:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n1)"
         case "$_ci_k3s_role" in
@@ -762,9 +795,27 @@ elif [ "$MODE" = "unattended" ]; then
         [ -n "$_ci_k3s_url" ] && K3S_SERVER_URL="$_ci_k3s_url"
         _ci_k3s_tok="$(printf '%s\n' "$_k3s_block" | sed -nE 's/^[[:space:]]*join_token:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
         [ -n "$_ci_k3s_tok" ] && K3S_JOIN_TOKEN="$_ci_k3s_tok"
+        _ci_pair_srv="$(printf '%s\n' "$_k3s_block" | sed -nE 's/^[[:space:]]*pair_server:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r\n')"
+        [ -n "$_ci_pair_srv" ] && K3S_PAIR_SERVER="$_ci_pair_srv"
+        _ci_pair_tls="$(printf '%s\n' "$_k3s_block" | sed -nE 's/^[[:space:]]*pair_tls_sha256:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d ' \t\r\n')"
+        [ -n "$_ci_pair_tls" ] && K3S_PAIR_TLS_SHA256="$_ci_pair_tls"
+        _ci_pair_code="$(printf '%s\n' "$_k3s_block" | sed -nE 's/^[[:space:]]*pair_code:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d ' \t\r\n')"
+        if [ -n "$_ci_pair_code" ]; then
+          K3S_PAIR_CODE_FILE="$(umask 077 && mktemp /tmp/axonwall-k3s-pair.XXXXXX)"
+          ( umask 077 && printf '%s\n' "$_ci_pair_code" > "$K3S_PAIR_CODE_FILE" && chmod 0600 "$K3S_PAIR_CODE_FILE" )
+          unset _ci_pair_code
+        fi
         _ci_arc_mb="$(printf '%s\n' "$_k3s_block" | sed -nE 's/^[[:space:]]*zfs_arc_max_mb:[[:space:]]*([0-9]+).*/\1/p' | head -n1)"
         [ -n "$_ci_arc_mb" ] && ZFS_ARC_MAX_MB="$_ci_arc_mb"
       fi
+    fi
+    if [ -z "${K3S_PAIR_CODE_FILE:-}" ]; then
+      for _pc_src in /var/lib/partman/axonwall-k3s.paircode /var/lib/partman/axonwall-k3s-pair.code; do
+        if [ -s "$_pc_src" ]; then
+          K3S_PAIR_CODE_FILE="$_pc_src"
+          break
+        fi
+      done
     fi
     ci_mode="$(grep -E '^[[:space:]]*install_mode:' "$CI_FILE" 2>/dev/null | head -n1 | awk -F: '{print $2}' | tr -d ' "'"'"'\r' || true)"
     case "$ci_mode" in
@@ -772,6 +823,8 @@ elif [ "$MODE" = "unattended" ]; then
       zbm|zfsbootmenu) INSTALL_MODE="zbm" ;;
       btrfs|btrfs-snapper|snapper) INSTALL_MODE="btrfs" ;;
       rolling|single) INSTALL_MODE="rolling" ;;
+      uki-compact|compact-esp) INSTALL_MODE="uki-compact" ;;
+      uki-dual-esp|dual-esp) INSTALL_MODE="uki-dual-esp" ;;
     esac
 
     ci_disk="$(grep -E '^[[:space:]]*target_disk:' "$CI_FILE" 2>/dev/null | head -n1 | awk -F: '{print $2}' | tr -d ' "'"'"'\r' || true)"
@@ -939,7 +992,8 @@ else
     echo "  [2] Axonwall Minimal Edition (Reduced Attack Surface Host)"
     echo "  [3] Axonwall Vault Edition (Immutable S3 Object-Lock Backup Appliance)"
     echo "  [4] Axonwall K3s + ZFS Storage Host (Barebones)"
-    printf "Choice [1-4] (default 1): "
+    echo "  [5] Axonwall Super-Slim Edge UKI (Zero-Shell UEFI A/B Appliance)"
+    printf "Choice [1-5] (default 1): "
     read -r EDITION_CHOICE
     case "${EDITION_CHOICE:-1}" in
       2|minimal|MINIMAL|hardened|bare)
@@ -950,16 +1004,80 @@ else
         INSTALL_EDITION="vault"
         EDITION_LABEL="Axonwall Vault Edition"
         ;;
+      5|edge-uki|uki|UKI)
+        INSTALL_EDITION="edge-uki"
+        EDITION_LABEL="Axonwall Edge UKI A/B Appliance"
+        echo ""
+        echo "Select UKI A/B Partition Layout:"
+        echo "  [1] Compact 2-Partition (Shared ESP [slot-A + slot-B + rollback] + cidata) [Default]"
+        echo "  [2] Dual-ESP 3-Partition (AXON_ESP_A + AXON_ESP_B + cidata w/ Dual UEFI Boot Entries)"
+        printf "Choice [1-2] (default 1): "
+        read -r UKI_PART_CHOICE
+        case "${UKI_PART_CHOICE:-1}" in
+          2) INSTALL_MODE="uki-dual-esp" ;;
+          *) INSTALL_MODE="uki-compact" ;;
+        esac
+        printf "Enter UKI SKU [sku-vm-virtio]: "
+        read -r _sku_in || _sku_in=""
+        UKI_SKU="${_sku_in:-sku-vm-virtio}"
+        printf "Image source [1=Network Download (default), 2=Local/Attached Device .efi]: "
+        read -r _src_in || _src_in="1"
+        if [ "$_src_in" = "2" ]; then
+          UKI_SOURCE_MODE="local"
+          printf "Path to custom .efi (or /dev/sdXN:/file.efi): "
+          read -r UKI_SOURCE_PATH
+        else
+          UKI_SOURCE_MODE="network"
+          printf "Optional HTTPS URL (Enter for official GitHub release): "
+          read -r UKI_DOWNLOAD_URL || UKI_DOWNLOAD_URL=""
+        fi
+        ;;
       4|k3s-storage|k3s|K3S)
         INSTALL_EDITION="k3s-storage"
         EDITION_LABEL="Axonwall K3s + ZFS Storage Host"
         echo ""
-        echo "Select K3s Storage Host Node Role:"
-        echo "  [1] Server (Control-Plane + OpenZFS/OpenEBS Storage) [Default]"
-        echo "  [2] Agent  (Worker + OpenZFS/OpenEBS Storage joining existing cluster)"
-        printf "Role [1-2] (default 1): "
+        echo "Select K3s Storage Host Setup Mode:"
+        echo "  [1] Pair with Existing Cluster via 6-Digit Code [Recommended]"
+        echo "  [2] Manual Agent (Worker + OpenZFS/OpenEBS Storage joining existing cluster)"
+        echo "  [3] Standalone Server (Control-Plane + OpenZFS/OpenEBS Storage)"
+        printf "Choice [1-3] (default 1): "
         read -r K3S_ROLE_CHOICE
         case "${K3S_ROLE_CHOICE:-1}" in
+          1|pair|PAIR)
+            if [ -n "${K3S_PAIR_BUNDLE_PATH:-}" ] && [ -s "${K3S_PAIR_BUNDLE_PATH}" ]; then
+              K3S_ROLE="$(jq -r '.role // "agent"' "$K3S_PAIR_BUNDLE_PATH" 2>/dev/null || echo agent)"
+              K3S_SERVER_URL="$(jq -r '.serverUrl // empty' "$K3S_PAIR_BUNDLE_PATH" 2>/dev/null || true)"
+              K3S_JOIN_TOKEN="$(jq -r '.joinToken // empty' "$K3S_PAIR_BUNDLE_PATH" 2>/dev/null || true)"
+            else
+              if [ ! -t 0 ] && { [ -z "${K3S_PAIR_SERVER:-}" ] || [ -z "${K3S_PAIR_CODE_FILE:-}" ]; }; then
+                echo "[!] Error: interactive pairing requires a TTY or pre-staged K3S_PAIR_BUNDLE_PATH / K3S_PAIR_SERVER+K3S_PAIR_CODE_FILE." >&2
+                exit 1
+              fi
+              _cli_gw="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}' || true)"
+              if [ -z "${K3S_PAIR_SERVER:-}" ]; then
+                printf "Enter Axonwall Control-Plane IP/hostname [%s]: " "${_cli_gw:-192.168.1.1}"
+                read -r _cli_srv || _cli_srv=""
+                K3S_PAIR_SERVER="${_cli_srv:-${_cli_gw:-192.168.1.1}}"
+              fi
+              _pair_bin=""
+              if command -v axonwall-k3s-pair >/dev/null 2>&1; then
+                _pair_bin="axonwall-k3s-pair"
+              elif [ -x /usr/share/axonwall/k3s-storage/axonwall-k3s-pair ]; then
+                _pair_bin="/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
+              fi
+              [ -n "$_pair_bin" ] || { echo "[!] Error: axonwall-k3s-pair helper not found." >&2; exit 1; }
+              mkdir -p /run/axonwall && chmod 0700 /run/axonwall
+              K3S_PAIR_BUNDLE_PATH="$(umask 077 && mktemp /run/axonwall/k3s-pair-cli.XXXXXX)"
+              if ! "$_pair_bin" --server "$K3S_PAIR_SERVER" ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} ${K3S_PAIR_CODE_FILE:+--code-file "$K3S_PAIR_CODE_FILE"} --redeem-only --bundle-out "$K3S_PAIR_BUNDLE_PATH"; then
+                rm -f "$K3S_PAIR_BUNDLE_PATH"
+                K3S_PAIR_BUNDLE_PATH=""
+                exit 1
+              fi
+              K3S_ROLE="$(jq -r '.role // "agent"' "$K3S_PAIR_BUNDLE_PATH" 2>/dev/null || echo agent)"
+              K3S_SERVER_URL="$(jq -r '.serverUrl // empty' "$K3S_PAIR_BUNDLE_PATH" 2>/dev/null || true)"
+              K3S_JOIN_TOKEN="$(jq -r '.joinToken // empty' "$K3S_PAIR_BUNDLE_PATH" 2>/dev/null || true)"
+            fi
+            ;;
           2|agent|worker|AGENT)
             K3S_ROLE="agent"
             # D-M7: an agent with an empty server URL or join token can
@@ -1234,8 +1352,14 @@ if [ -z "$PRIMARY_DISK" ]; then
 fi
 
 if [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ] && [ "${K3S_ROLE:-server}" = "agent" ]; then
-  if [ -z "${K3S_SERVER_URL:-}" ] || [ -z "${K3S_JOIN_TOKEN:-}" ]; then
-    ui_echo "[!] Error: K3s agent role requires non-empty K3S_SERVER_URL and K3S_JOIN_TOKEN."
+  _has_pair_cfg=0
+  if [ -n "${K3S_PAIR_BUNDLE_PATH:-}" ] && [ -s "${K3S_PAIR_BUNDLE_PATH}" ]; then
+    _has_pair_cfg=1
+  elif [ -n "${K3S_PAIR_SERVER:-}" ] && { [ -s "${K3S_PAIR_CODE_FILE:-}" ] || [ -n "${K3S_PAIR_CODE:-}" ]; }; then
+    _has_pair_cfg=1
+  fi
+  if [ "$_has_pair_cfg" -eq 0 ] && { [ -z "${K3S_SERVER_URL:-}" ] || [ -z "${K3S_JOIN_TOKEN:-}" ]; }; then
+    ui_echo "[!] Error: K3s agent role requires non-empty K3S_SERVER_URL and K3S_JOIN_TOKEN (or cluster pairing config)."
     exit 1
   fi
 fi
@@ -1287,6 +1411,353 @@ for _log_d in $SYSTEM_DISKS $ZFS_EXTRA_DISKS $ZFS_SLOG_DISKS $ZFS_L2ARC_DISKS $Z
     printf '[+] Target disk check: %s -> %s\n' "$_log_d" "$PROBE_SUMMARY" >> "$INSTALL_LOG" 2>/dev/null || true
   fi
 done
+
+install_edge_uki_appliance() {
+  _uki_sku="${UKI_SKU:-sku-vm-virtio}"
+  _uki_layout="${INSTALL_MODE:-uki-compact}"
+  if [ "$_uki_layout" != "uki-dual-esp" ]; then
+    _uki_layout="uki-compact"
+  fi
+  _src_mode="${UKI_SOURCE_MODE:-network}"
+  mkdir -p /run/axonwall && chmod 0700 /run/axonwall
+  UKI_STAGED_TEMP="$(umask 077 && mktemp /run/axonwall/uki-img.XXXXXX)"
+
+  # Phase 1: Acquire & fail-closed verify UKI .efi BEFORE wiping any target disk!
+  emit_phase 1 5 "Acquiring & verifying Edge UKI image (${_uki_sku}, source=${_src_mode})..."
+  _expected_sha="$(printf '%s' "${UKI_EXPECTED_SHA256:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [ "$_src_mode" = "local" ]; then
+    _src_path="${UKI_SOURCE_PATH:-}"
+    [ -n "$_src_path" ] || { ui_echo "[!] ERROR: UKI_SOURCE_MODE=local requires UKI_SOURCE_PATH."; exit 1; }
+    case "$_src_path" in
+      /dev/*:*)
+        _media_dev="${_src_path%%:*}"
+        _media_rel="${_src_path#*:}"
+        _media_mnt="$(mktemp -d /run/axonwall/uki-media.XXXXXX)"
+        mount -o ro "$_media_dev" "$_media_mnt" || { rmdir "$_media_mnt" 2>/dev/null || true; ui_echo "[!] ERROR: failed mounting ${_media_dev} read-only."; exit 1; }
+        _full_src="${_media_mnt}/${_media_rel#/}"
+        if [ ! -s "$_full_src" ]; then
+          umount "$_media_mnt" 2>/dev/null || true
+          rmdir "$_media_mnt" 2>/dev/null || true
+          ui_echo "[!] ERROR: Missing UKI file ${_full_src} on ${_media_dev}."
+          exit 1
+        fi
+        cp "$_full_src" "$UKI_STAGED_TEMP"
+        if [ -z "$_expected_sha" ] && [ -s "${_full_src}.sha256" ]; then
+          _expected_sha="$(awk '{print $1; exit}' "${_full_src}.sha256" | tr '[:upper:]' '[:lower:]')"
+        fi
+        umount "$_media_mnt" 2>/dev/null || true
+        rmdir "$_media_mnt" 2>/dev/null || true
+        ;;
+      *)
+        [ -s "$_src_path" ] || { ui_echo "[!] ERROR: Local UKI file not found: ${_src_path}"; exit 1; }
+        cp "$_src_path" "$UKI_STAGED_TEMP"
+        if [ -z "$_expected_sha" ] && [ -s "${_src_path}.sha256" ]; then
+          _expected_sha="$(awk '{print $1; exit}' "${_src_path}.sha256" | tr '[:upper:]' '[:lower:]')"
+        fi
+        ;;
+    esac
+  else
+    # Require active network interface/routing for network download
+    if ! ip -4 route show default >/dev/null 2>&1 && ! ip -6 route show default >/dev/null 2>&1; then
+      if [ -z "$(ip -o -4 addr show scope global 2>/dev/null || true)" ]; then
+        ui_echo "[!] ERROR: No active network address/route detected for UKI network download (configure networking or select Attached Device [U])."
+        exit 1
+      fi
+    fi
+    _ver="0.19.5"
+    if [ -s /etc/axonwall/version ]; then
+      _ver="$(tr -d 'v[:space:]' < /etc/axonwall/version)"
+    fi
+    _dl_url="${UKI_DOWNLOAD_URL:-https://github.com/axonwall/axonwall/releases/download/v${_ver}/axonwall-edge-${_uki_sku}.efi}"
+    case "$_dl_url" in
+      https://*) ;;
+      *)
+        ui_echo "[!] ERROR: Refusing insecure non-HTTPS UKI download URL: ${_dl_url}"
+        exit 1
+        ;;
+    esac
+    ui_echo "[+] Downloading UKI image from ${_dl_url}..."
+    if command -v curl >/dev/null 2>&1; then
+      curl -fL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 -o "$UKI_STAGED_TEMP" "$_dl_url" || {
+        ui_echo "[!] ERROR: Failed downloading UKI image from ${_dl_url}"
+        exit 1
+      }
+      if [ -z "$_expected_sha" ]; then
+        _sha_tmp="$(mktemp /run/axonwall/uki-sha.XXXXXX)"
+        if curl -fsL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 -o "$_sha_tmp" "${_dl_url}.sha256" 2>/dev/null; then
+          _expected_sha="$(awk '{print $1; exit}' "$_sha_tmp" | tr '[:upper:]' '[:lower:]')"
+        fi
+        rm -f "$_sha_tmp"
+      fi
+    elif command -v wget >/dev/null 2>&1; then
+      wget -O "$UKI_STAGED_TEMP" "$_dl_url" || { ui_echo "[!] ERROR: wget failed downloading ${_dl_url}"; exit 1; }
+    else
+      ui_echo "[!] ERROR: Neither curl nor wget available to download UKI image."
+      exit 1
+    fi
+  fi
+
+  # Verify minimum size & PE/DOS 'MZ' header magic (0x4d5a) fail-closed
+  _img_bytes="$(wc -c < "$UKI_STAGED_TEMP" 2>/dev/null || echo 0)"
+  if [ "$_img_bytes" -lt 1048576 ]; then
+    ui_echo "[!] ERROR: UKI file size (${_img_bytes} bytes) is unexpectedly small (< 1 MiB); aborting before touching disks."
+    exit 1
+  fi
+  _mz_hex="$(dd if="$UKI_STAGED_TEMP" bs=2 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n\r')"
+  if [ "$_mz_hex" != "4d5a" ]; then
+    ui_echo "[!] ERROR: UKI file failed UEFI PE/MZ magic header check (got '${_mz_hex}', expected '4d5a'); aborting before touching disks."
+    exit 1
+  fi
+  _actual_sha="$(sha256sum "$UKI_STAGED_TEMP" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$_expected_sha" ] && [ "$_actual_sha" != "$_expected_sha" ]; then
+    ui_echo "[!] ERROR: UKI SHA-256 verification failed! expected=${_expected_sha}, got=${_actual_sha}."
+    exit 1
+  fi
+  ui_echo "[✓] Verified UKI PE/MZ image (${_img_bytes} bytes, sha256=${_actual_sha})"
+
+  # Phase 2: Partition & format every disk in $SYSTEM_DISKS
+  emit_phase 2 5 "Partitioning target disk(s) [${SYSTEM_DISKS}] (${_uki_layout})..."
+  _arch="$(uname -m)"
+  _efi_boot_rel="EFI/BOOT/BOOTX64.EFI"
+  if [ "$_arch" = "aarch64" ] || [ "$_arch" = "arm64" ]; then
+    _efi_boot_rel="EFI/BOOT/BOOTAA64.EFI"
+  fi
+  for _d in $SYSTEM_DISKS; do
+    _base="$(basename "$_d")"
+    _sectors="$(cat "/sys/block/${_base}/size" 2>/dev/null || echo 0)"
+    _d_mb=$(( _sectors * 512 / 1024 / 1024 ))
+    if [ "$_d_mb" -le 0 ]; then
+      _d_mb=2048
+    fi
+    wipefs -a "$_d" >/dev/null 2>&1 || true
+    sgdisk --zap-all "$_d" >/dev/null 2>&1 || true
+    if [ "$_uki_layout" = "uki-dual-esp" ]; then
+      if [ "$_d_mb" -lt 1024 ]; then
+        ui_echo "[!] ERROR: Disk ${_d} (${_d_mb} MiB) is too small for uki-dual-esp (requires >= 1024 MiB)."
+        exit 1
+      fi
+      _esp_mb=512
+      if [ "$_d_mb" -lt 1536 ]; then
+        _esp_mb=384
+      fi
+      sgdisk -o \
+        -n "1:1M:+${_esp_mb}M" -t "1:EF00" -c "1:AXON_ESP_A" \
+        -n "2:0:+${_esp_mb}M"  -t "2:EF00" -c "2:AXON_ESP_B" \
+        -n "3:0:0"             -t "3:0700" -c "3:cidata" \
+        "$_d"
+      partprobe "$_d" 2>/dev/null || true
+      udevadm settle 2>/dev/null || sleep 1
+      _p1="$(part_dev "$_d" 1)"
+      _p2="$(part_dev "$_d" 2)"
+      _p3="$(part_dev "$_d" 3)"
+      mkfs.vfat -F 32 -n "AXON_ESP_A" "$_p1"
+      mkfs.vfat -F 32 -n "AXON_ESP_B" "$_p2"
+      mkfs.vfat -F 32 -n "cidata" "$_p3"
+    else
+      if [ "$_d_mb" -lt 512 ]; then
+        ui_echo "[!] ERROR: Disk ${_d} (${_d_mb} MiB) is too small for uki-compact (requires >= 512 MiB)."
+        exit 1
+      fi
+      _esp_mb=512
+      if [ "$_d_mb" -lt 1024 ]; then
+        _esp_mb=320
+      fi
+      sgdisk -o \
+        -n "1:1M:+${_esp_mb}M" -t "1:EF00" -c "1:AXONWALL_ESP" \
+        -n "2:0:0"             -t "2:0700" -c "2:cidata" \
+        "$_d"
+      partprobe "$_d" 2>/dev/null || true
+      udevadm settle 2>/dev/null || sleep 1
+      _p1="$(part_dev "$_d" 1)"
+      _p2="$(part_dev "$_d" 2)"
+      mkfs.vfat -F 32 -n "AXON_EFI" "$_p1"
+      mkfs.vfat -F 32 -n "cidata" "$_p2"
+    fi
+  done
+
+  # Phase 3: Write A/B UKI slots across every target disk
+  emit_phase 3 5 "Imaging verified UKI onto A/B slots across [${SYSTEM_DISKS}]..."
+  _esp_mnt="$(mktemp -d /run/axonwall/uki-esp.XXXXXX)"
+  for _d in $SYSTEM_DISKS; do
+    if [ "$_uki_layout" = "uki-dual-esp" ]; then
+      for _slot_pair in "1:A" "2:B"; do
+        _pnum="${_slot_pair%%:*}"
+        _sname="${_slot_pair#*:}"
+        _pdev="$(part_dev "$_d" "$_pnum")"
+        mount "$_pdev" "$_esp_mnt"
+        mkdir -p "${_esp_mnt}/EFI/BOOT" "${_esp_mnt}/EFI/axonwall"
+        cp "$UKI_STAGED_TEMP" "${_esp_mnt}/${_efi_boot_rel}"
+        cp "$UKI_STAGED_TEMP" "${_esp_mnt}/EFI/axonwall/slot-${_sname}.efi"
+        if [ "$_sname" = "A" ]; then
+          printf '{"slot":"A","layout":"uki-dual-esp","sha256":"%s"}\n' "$_actual_sha" > "${_esp_mnt}/EFI/axonwall/active-slot.json"
+        fi
+        sync
+        umount "$_esp_mnt"
+      done
+    else
+      _p1="$(part_dev "$_d" 1)"
+      mount "$_p1" "$_esp_mnt"
+      mkdir -p "${_esp_mnt}/EFI/BOOT" "${_esp_mnt}/EFI/axonwall"
+      cp "$UKI_STAGED_TEMP" "${_esp_mnt}/${_efi_boot_rel}"
+      cp "$UKI_STAGED_TEMP" "${_esp_mnt}/EFI/axonwall/slot-A.efi"
+      cp "$UKI_STAGED_TEMP" "${_esp_mnt}/EFI/axonwall/slot-B.efi"
+      cp "$UKI_STAGED_TEMP" "${_esp_mnt}/EFI/axonwall/rollback.efi"
+      printf '{"slot":"A","layout":"uki-compact","sha256":"%s"}\n' "$_actual_sha" > "${_esp_mnt}/EFI/axonwall/active-slot.json"
+      sync
+      umount "$_esp_mnt"
+    fi
+  done
+  rmdir "$_esp_mnt" 2>/dev/null || true
+
+  # Phase 4: Build & seed NoCloud cidata (mTLS identity + VRRP + interfaces) on every disk
+  emit_phase 4 5 "Seeding NoCloud cidata (mTLS certs, hub link & network-config)..."
+  _seed_dir="$(mktemp -d /run/axonwall/uki-cidata.XXXXXX)"
+  chmod 0700 "$_seed_dir"
+  _hostname="${HOSTNAME_OVERRIDE:-axonwall-edge}"
+  if [ -n "${UKI_PAIR_BUNDLE_PATH:-}" ] && [ -s "${UKI_PAIR_BUNDLE_PATH}" ] && command -v python3 >/dev/null 2>&1; then
+    python3 - "${UKI_PAIR_BUNDLE_PATH}" "$_seed_dir" "$_hostname" << 'PY'
+import json, os, sys
+
+bundle_path, out_dir, fallback_host = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(bundle_path, "r", encoding="utf-8") as f:
+    b = json.load(f)
+
+node_id = (b.get("nodeId") or fallback_host or "axonwall-edge").strip()
+with open(os.path.join(out_dir, "meta-data"), "w", encoding="utf-8") as mf:
+    mf.write(f"instance-id: {node_id}\nlocal-hostname: {node_id}\n")
+
+wan_if = (b.get("wanInterface") or "eth0").strip()
+lan_if = (b.get("lanInterface") or "eth1").strip()
+sync_if = (b.get("syncInterface") or "").strip()
+wan_addr = (b.get("wanAddress") or "").strip()
+wan_gw = (b.get("wanGateway") or "").strip()
+lan_addr = (b.get("lanAddress") or "").strip()
+sync_addr = (b.get("syncAddress") or "").strip()
+
+nc = ["version: 2", "ethernets:"]
+def write_iface(dev, addr, gw=""):
+    nc.append(f"  {dev}:")
+    if not addr or addr.lower() == "dhcp":
+        nc.append("    dhcp4: true")
+    else:
+        nc.append("    dhcp4: false")
+        nc.append(f"    addresses: [{addr}]")
+        if gw:
+            nc.append(f"    gateway4: {gw}")
+
+write_iface(wan_if, wan_addr, wan_gw)
+if lan_if and lan_if != wan_if:
+    write_iface(lan_if, lan_addr or "dhcp")
+if sync_if and sync_if not in (wan_if, lan_if) and sync_addr:
+    write_iface(sync_if, sync_addr)
+
+with open(os.path.join(out_dir, "network-config"), "w", encoding="utf-8") as nf:
+    nf.write("\n".join(nc) + "\n")
+
+ud = [
+    "#cloud-config",
+    f"hostname: {node_id}",
+    "axonwall:",
+    f"  hub: {b.get('hubUrl', '')}",
+    f"  id: {node_id}",
+    f"  token: {b.get('ztpToken', '')}",
+    f"  sku: {b.get('skuProfile', 'sku-vm-virtio')}",
+]
+vrrp = b.get("vrrp")
+if isinstance(vrrp, dict) and vrrp.get("enabled"):
+    ud.append("  vrrp:")
+    ud.append("    enabled: true")
+    ud.append(f"    vrid: {int(vrrp.get('vrid') or 51)}")
+    if vrrp.get("interface"):
+        ud.append(f"    interface: {vrrp['interface']}")
+    ud.append(f"    priority: {int(vrrp.get('priority') or 175)}")
+    ud.append(f"    advert_int_sec: {int(vrrp.get('advertIntSec') or 1)}")
+    vips = vrrp.get("virtualIps") or []
+    if vips:
+        ud.append("    virtual_ips:")
+        for vip in vips:
+            ud.append(f"      - {vip}")
+
+write_entries = []
+for field, dst in [
+    ("caCertPem", "/etc/axonwall/certs/ca.crt"),
+    ("clientCertPem", "/etc/axonwall/certs/satellite.crt"),
+    ("clientKeyPem", "/etc/axonwall/certs/satellite.key"),
+]:
+    val = (b.get(field) or "").strip()
+    if val:
+        write_entries.append((dst, val))
+
+if write_entries:
+    ud.append("write_files:")
+    for dst, val in write_entries:
+        ud.append(f"  - path: {dst}")
+        ud.append("    permissions: '0600'")
+        ud.append("    content: |")
+        for line in val.splitlines():
+            ud.append(f"      {line}")
+
+with open(os.path.join(out_dir, "user-data"), "w", encoding="utf-8") as uf:
+    uf.write("\n".join(ud) + "\n")
+PY
+  else
+    printf 'instance-id: %s\nlocal-hostname: %s\n' "$_hostname" "$_hostname" > "${_seed_dir}/meta-data"
+    cat > "${_seed_dir}/network-config" << 'NCEOF'
+version: 2
+ethernets:
+  eth0:
+    dhcp4: true
+  eth1:
+    dhcp4: true
+NCEOF
+    cat > "${_seed_dir}/user-data" << UDEOF
+#cloud-config
+hostname: ${_hostname}
+axonwall:
+  sku: ${_uki_sku}
+UDEOF
+  fi
+
+  _ci_mnt="$(mktemp -d /run/axonwall/uki-cimnt.XXXXXX)"
+  for _d in $SYSTEM_DISKS; do
+    _ci_pnum=2
+    if [ "$_uki_layout" = "uki-dual-esp" ]; then
+      _ci_pnum=3
+    fi
+    _ci_dev="$(part_dev "$_d" "$_ci_pnum")"
+    mount "$_ci_dev" "$_ci_mnt"
+    cp "${_seed_dir}/meta-data" "${_ci_mnt}/meta-data"
+    cp "${_seed_dir}/network-config" "${_ci_mnt}/network-config"
+    cp "${_seed_dir}/user-data" "${_ci_mnt}/user-data"
+    sync
+    umount "$_ci_mnt"
+  done
+  rm -rf "$_seed_dir" "$_ci_mnt"
+
+  # Phase 5: Register ordered UEFI NVRAM entries & sync
+  emit_phase 5 5 "Registering redundant UEFI boot entries across [${SYSTEM_DISKS}]..."
+  if [ -d /sys/firmware/efi/efivars ] && command -v efibootmgr >/dev/null 2>&1; then
+    _loader_efi="\\EFI\\BOOT\\BOOTX64.EFI"
+    if [ "$_arch" = "aarch64" ] || [ "$_arch" = "arm64" ]; then
+      _loader_efi="\\EFI\\BOOT\\BOOTAA64.EFI"
+    fi
+    for _d in $SYSTEM_DISKS; do
+      if [ "$_uki_layout" = "uki-dual-esp" ]; then
+        efibootmgr -c -d "$_d" -p 2 -L "AxonWall UKI Slot B" -l "$_loader_efi" >/dev/null 2>&1 || true
+        efibootmgr -c -d "$_d" -p 1 -L "AxonWall UKI Slot A" -l "$_loader_efi" >/dev/null 2>&1 || true
+      else
+        efibootmgr -c -d "$_d" -p 1 -L "AxonWall UKI A/B" -l "$_loader_efi" >/dev/null 2>&1 || true
+      fi
+    done
+  fi
+  sync
+  ui_echo "[✓] Edge UKI (${_uki_layout}) installation complete on [${SYSTEM_DISKS}]."
+}
+
+if [ "${INSTALL_EDITION:-axonwall}" = "edge-uki" ] || [ "${INSTALL_MODE:-ab}" = "uki-compact" ] || [ "${INSTALL_MODE:-ab}" = "uki-dual-esp" ]; then
+  install_edge_uki_appliance
+  exit 0
+fi
 
 SYSTEM_RAID_MODE="single"
 if [ "$SYS_DISK_COUNT" -ge 2 ]; then
@@ -2297,14 +2768,40 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
   fi
 elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   ui_echo "[+] Configuring target as Axonwall K3s + ZFS Storage Host (role=${K3S_ROLE:-server})..."
+  # Execute LAN pairing (staged bundle or server+code-file) targeting /mnt/slot_a
+  # BEFORE the R5-C-M5 binary check so Unified ISO fetches & verifies k3s over LAN.
+  _pair_bin=""
+  if command -v axonwall-k3s-pair >/dev/null 2>&1; then
+    _pair_bin="axonwall-k3s-pair"
+  elif [ -x /mnt/slot_a/usr/share/axonwall/k3s-storage/axonwall-k3s-pair ]; then
+    _pair_bin="/mnt/slot_a/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
+  elif [ -x /usr/share/axonwall/k3s-storage/axonwall-k3s-pair ]; then
+    _pair_bin="/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
+  fi
+  if [ -n "${K3S_PAIR_BUNDLE_PATH:-}" ] && [ -s "${K3S_PAIR_BUNDLE_PATH}" ]; then
+    [ -n "$_pair_bin" ] || { echo "[!] ERROR: K3S_PAIR_BUNDLE_PATH set but axonwall-k3s-pair helper not found." >&2; exit 1; }
+    ui_echo "[+] Applying staged K3s pairing bundle to /mnt/slot_a..."
+    "$_pair_bin" --bundle "$K3S_PAIR_BUNDLE_PATH" ${K3S_PAIR_SERVER:+--server "$K3S_PAIR_SERVER"} ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root /mnt/slot_a --stage-only --yes
+  elif [ -n "${K3S_PAIR_SERVER:-}" ] && { [ -s "${K3S_PAIR_CODE_FILE:-}" ] || [ -n "${K3S_PAIR_CODE:-}" ]; }; then
+    [ -n "$_pair_bin" ] || { echo "[!] ERROR: K3s pairing requested but axonwall-k3s-pair helper not found." >&2; exit 1; }
+    if [ -z "${K3S_PAIR_CODE_FILE:-}" ] || [ ! -s "${K3S_PAIR_CODE_FILE:-}" ]; then
+      K3S_PAIR_CODE_FILE="$(umask 077 && mktemp /tmp/axonwall-k3s-pair.XXXXXX)"
+      ( umask 077 && printf '%s\n' "$K3S_PAIR_CODE" > "$K3S_PAIR_CODE_FILE" && chmod 0600 "$K3S_PAIR_CODE_FILE" )
+      K3S_PAIR_CODE=""
+    fi
+    ui_echo "[+] Pairing /mnt/slot_a with Axonwall cluster (${K3S_PAIR_SERVER})..."
+    "$_pair_bin" --server "$K3S_PAIR_SERVER" --code-file "$K3S_PAIR_CODE_FILE" ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root /mnt/slot_a --stage-only --yes
+  fi
+
   # R5-C-M5: fail closed when no k3s binary is available from either
   # source — the dedicated flavor ISO stages it into the plugin dir,
-  # the unified ISO stages it nowhere since commit 812155692. There is
+  # the unified ISO stages it nowhere since commit 812155692 (unless
+  # LAN pairing above relayed and verified it). There is
   # no rescue download (the daemon's on-demand download needs
   # axonwalld, which k3s-storage targets strip), so a binary-less box
   # must abort here, before any marker is stamped or service enabled.
   if [ ! -x /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s ] && [ ! -f /mnt/slot_a/usr/share/axonwall/k3s-storage/k3s ]; then
-    echo "[!] ERROR: k3s-storage install requires the k3s binary, but it is missing: the unified ISO no longer stages it (see R5-C-M5) and no staged copy was found at /var/lib/axonwall/core-k3s/bin/k3s or /usr/share/axonwall/k3s-storage/k3s. Install the dedicated k3s-storage flavor ISO instead. Refusing to install a binary-less k3s-storage box." >&2
+    echo "[!] ERROR: k3s-storage install requires the k3s binary, but it is missing: the unified ISO no longer stages it (see R5-C-M5) and no staged copy was found at /var/lib/axonwall/core-k3s/bin/k3s or /usr/share/axonwall/k3s-storage/k3s. Install via Cluster Pairing or use the dedicated k3s-storage flavor ISO. Refusing to install a binary-less k3s-storage box." >&2
     exit 1
   fi
   mkdir -p /mnt/slot_a/etc/axonwall \
@@ -2392,7 +2889,7 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
     [ -f "${KSTAGE}/k3s-storage.modules.conf" ] && cp -f "${KSTAGE}/k3s-storage.modules.conf" /mnt/slot_a/etc/modules-load.d/k3s-storage.conf
     [ -f "${KSTAGE}/nftables.conf" ] && cp -f "${KSTAGE}/nftables.conf" /mnt/slot_a/etc/nftables.conf
     [ -f "${KSTAGE}/zfs-operator.yaml" ] && cp -f "${KSTAGE}/zfs-operator.yaml" /mnt/slot_a/usr/share/axonwall/k3s/zfs-operator.yaml
-    for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged; do
+    for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged axonwall-k3s-pair; do
       if [ -f "${KSTAGE}/${kbin}" ]; then
         cp -f "${KSTAGE}/${kbin}" "/mnt/slot_a/usr/local/bin/${kbin}"
         chmod 0755 "/mnt/slot_a/usr/local/bin/${kbin}"
@@ -2432,6 +2929,9 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   fi
 
   # Write mode-0600 k3s-storage.env with safely single-quoted shell values
+  if [ -s /mnt/slot_a/etc/axonwall/k3s-storage.env ]; then
+    . /mnt/slot_a/etc/axonwall/k3s-storage.env
+  fi
   _esc_sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
   (
     umask 077
@@ -2439,6 +2939,10 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       printf "K3S_ROLE='%s'\n" "$(_esc_sq "${K3S_ROLE:-server}")"
       printf "K3S_SERVER_URL='%s'\n" "$(_esc_sq "${K3S_SERVER_URL:-}")"
       printf "K3S_JOIN_TOKEN='%s'\n" "$(_esc_sq "${K3S_JOIN_TOKEN:-}")"
+      printf "K3S_ENABLE_LB='%s'\n" "$(_esc_sq "${K3S_ENABLE_LB:-}")"
+      printf "K3S_NODE_LABELS='%s'\n" "$(_esc_sq "${K3S_NODE_LABELS:-}")"
+      printf "K3S_NODE_TAINTS='%s'\n" "$(_esc_sq "${K3S_NODE_TAINTS:-}")"
+      printf "K3S_CLUSTER_CIDRS='%s'\n" "$(_esc_sq "${K3S_CLUSTER_CIDRS:-}")"
       printf "ZFS_ARC_MAX_MB='%s'\n" "$(_esc_sq "${ZFS_ARC_MAX_MB:-0}")"
     } > /mnt/slot_a/etc/axonwall/k3s-storage.env
     chmod 0600 /mnt/slot_a/etc/axonwall/k3s-storage.env
@@ -3453,8 +3957,11 @@ else
     "/mnt/slot_a/etc/axonwall/branding/splash.png" \
     "/etc/axonwall/branding/splash.png" \
     "/boot/grub/splash.png" \
-    "/run/live/medium/boot/grub/splash.png"; do
-    if [ -f "$cand" ]; then
+    "/run/live/medium/boot/grub/live-theme/${SPLASH_IMG}" \
+    "/run/live/medium/boot/grub/live-theme/splash.png" \
+    "/run/live/medium/boot/grub/splash.png" \
+    "/run/live/medium/isolinux/splash.png"; do
+    if [ -s "$cand" ]; then
       cp -f "$cand" /mnt/slot_a/boot/grub/themes/axonwall/splash.png 2>/dev/null || true
       cp -f "$cand" /mnt/slot_a/boot/grub/splash.png 2>/dev/null || true
       cp -f "$cand" /mnt/slot_a/etc/axonwall/branding/splash.png 2>/dev/null || true
@@ -3610,13 +4117,13 @@ insmod gfxmenu
 insmod serial
 insmod btrfs
 
-if [ -f /boot/grub/themes/axonwall/theme.txt ]; then
+if [ -f /boot/grub/themes/axonwall/theme.txt ] && [ -f /boot/grub/themes/axonwall/splash.png ]; then
   set theme=/boot/grub/themes/axonwall/theme.txt
   export theme
-elif [ -f /@/boot/grub/themes/axonwall/theme.txt ]; then
+elif [ -f /@/boot/grub/themes/axonwall/theme.txt ] && [ -f /@/boot/grub/themes/axonwall/splash.png ]; then
   set theme=/@/boot/grub/themes/axonwall/theme.txt
   export theme
-elif [ -f \$prefix/themes/axonwall/theme.txt ]; then
+elif [ -f \$prefix/themes/axonwall/theme.txt ] && [ -f \$prefix/themes/axonwall/splash.png ]; then
   set theme=\$prefix/themes/axonwall/theme.txt
   export theme
 elif [ -f /boot/grub/themes/axonwall/splash.png ]; then

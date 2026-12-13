@@ -112,6 +112,7 @@ type K3sManager struct {
 	cfg          K3sRuntimeBundle
 	haAutoJoined bool
 	lastMessage  string
+	pairing      *k3sPairingState
 }
 
 // K3s filesystem roots are vars (not literals) so tests can redirect
@@ -519,9 +520,20 @@ func (m *K3sManager) ApplyConfig(rawJSON []byte) error {
 	// behind.
 	var writes []atomicFileWrite
 	if bundle.K3sConfigYaml != "" {
+		cfgYaml := bundle.K3sConfigYaml
+		if rewritten, changed := rewriteClusterInitToPeerIfDbAbsent(
+			cfgYaml,
+			bundle.PeerIp,
+			filepath.Join(k3sStateDir, "k3s-join.token"),
+			"/var/lib/rancher/k3s/server/db/etcd",
+			nil,
+		); changed {
+			slog.Warn("K3s split-brain guard: rewrote cluster-init to peer server join because local etcd DB is absent and HA peer is live", "peerIp", bundle.PeerIp)
+			cfgYaml = rewritten
+		}
 		writes = append(writes, atomicFileWrite{
 			path:    filepath.Join(k3sEtcDir, "config.yaml"),
-			content: bundle.K3sConfigYaml,
+			content: cfgYaml,
 			perm:    0600,
 		})
 	}

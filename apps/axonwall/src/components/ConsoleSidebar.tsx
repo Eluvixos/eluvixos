@@ -270,6 +270,8 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'AI Copilot', href: '/ai', icon: Sparkles, pluginId: 'ai-copilot' },
       { name: 'Eluvix AI Router & DLP', href: '/ai/eluvix', icon: Sparkles, badge: 'Tokenomics', pluginId: 'eluvix' },
       { name: 'Fleet & Satellites', href: '/fleet', icon: Wifi, pluginId: 'fleet-controller' },
+      { name: 'UKI Exposure Matrix', href: '/fleet/exposure-matrix', icon: Layers, badge: 'Edge HA', pluginId: 'fleet-controller' },
+      { name: 'UKI Kernel & Image Studio', href: '/fleet/uki-builder', icon: Cpu, badge: 'Modular', pluginId: 'fleet-controller' },
     ],
   },
   {

@@ -153,3 +153,52 @@ func TestLsmGuardTrustedContainerRuntimeAllowlistAndRefresh(t *testing.T) {
 		t.Fatalf("expected unattached RefreshAllowlist() = 0, got %d", got)
 	}
 }
+
+func TestParseMountinfoSuperblockDevBtrfs(t *testing.T) {
+	sample := `29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/sda3 rw,subvol=/@
+44 29 0:26 /@var_lib_rancher /var/lib/rancher rw,noatime shared:31 - btrfs /dev/sda3 rw,subvol=/@var_lib_rancher
+51 29 0:31 / /mnt/other rw,relatime - ext4 /dev/sdb1 rw
+55 29 0:42 / /mnt/with\040space rw - ext4 /dev/sdc1 rw
+`
+	if got, ok := parseMountinfoSuperblockDev(sample, "/usr/lib/systemd/systemd"); !ok || got != 26 {
+		t.Fatalf("systemd superblock dev = (%d, %v), want (26, true)", got, ok)
+	}
+	if got, ok := parseMountinfoSuperblockDev(sample, "/var/lib/rancher/k3s/data/current/bin/runc"); !ok || got != 26 {
+		t.Fatalf("runc superblock dev = (%d, %v), want (26, true)", got, ok)
+	}
+	if got, ok := parseMountinfoSuperblockDev(sample, "/mnt/other/bin/tool"); !ok || got != 31 {
+		t.Fatalf("longest-prefix /mnt/other = (%d, %v), want (31, true)", got, ok)
+	}
+	if got, ok := parseMountinfoSuperblockDev(sample, "/mnt/with space/bin/app"); !ok || got != 42 {
+		t.Fatalf("escaped space mountpoint = (%d, %v), want (42, true)", got, ok)
+	}
+}
+
+func TestResolveExecutableIDs_DeduplicatesAndIncludesMountinfo(t *testing.T) {
+	tmpDir := t.TempDir()
+	binPath := filepath.Join(tmpDir, "runc")
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	ids, err := ResolveExecutableIDs(binPath)
+	if err != nil {
+		t.Fatalf("ResolveExecutableIDs: %v", err)
+	}
+	if len(ids) == 0 {
+		t.Fatalf("expected at least one executable ID")
+	}
+	primary, err := ResolveExecutableID(binPath)
+	if err != nil {
+		t.Fatalf("ResolveExecutableID: %v", err)
+	}
+	if ids[0] != primary {
+		t.Fatalf("first ID %+v != ResolveExecutableID %+v", ids[0], primary)
+	}
+	seen := make(map[ebpf.LsmGuardLsmExeId]bool)
+	for _, id := range ids {
+		if seen[id] {
+			t.Fatalf("duplicate ID returned: %+v in %+v", id, ids)
+		}
+		seen[id] = true
+	}
+}

@@ -12,6 +12,7 @@ import {
   buildVowVisualSummary,
   buildWorkloadsVisualSummary,
   computeClusterCapacitySummary,
+  getNodePressureConditions,
   orderTopologyColumnsBarycenter,
 } from '@/lib/k3s-visuals';
 
@@ -398,5 +399,133 @@ describe('k3s-visuals helpers', () => {
     expect(argoNode.depth).toBe(0);
     expect(argoNode.livePods).toBe(3);
     expect(res.dependencyGraph.nodes.find((n) => n.id === 'app1')!.depth).toBe(1);
+  });
+
+  it('surfaces podsUnhealthy, podsNotReady, nodesWithPressure, and pvsReleased/pvsFailed in attention items', () => {
+    const base = makeSamplePulse();
+    const pulse = makeSamplePulse({
+      counts: {
+        ...base.counts,
+        podsPending: 0,
+        podsFailed: 0,
+        podsUnknown: 0,
+        podsNotReady: 2,
+        podsUnhealthy: 3,
+        nodesWithPressure: 1,
+        pvsReleased: 2,
+        pvsFailed: 1,
+      },
+      unhealthyPods: [
+        {
+          name: 'img-pull-0',
+          namespace: 'app-ns',
+          restarts: 0,
+          status: 'ImagePullBackOff',
+          nodeName: 'klaxon',
+          reason: 'ImagePullBackOff',
+          message: 'Back-off pulling image "example/missing:latest"',
+          creationTimestamp: '',
+        },
+      ],
+      pvsSummary: [
+        {
+          name: 'pv-failed',
+          capacity: '10Gi',
+          capacityBytes: 10 * GIB,
+          phase: 'Failed',
+          storageClass: 'openebs-lvmpv',
+          reclaimPolicy: 'Retain',
+          claim: 'app-ns/old-claim',
+        },
+        {
+          name: 'pv-released-1',
+          capacity: '20Gi',
+          capacityBytes: 20 * GIB,
+          phase: 'Released',
+          storageClass: 'openebs-lvmpv',
+          reclaimPolicy: 'Retain',
+          claim: 'db-ns/deleted-pvc',
+        },
+      ],
+    });
+
+    const cap = computeClusterCapacitySummary(pulse);
+    expect(cap.podsUnhealthy).toBe(3);
+    expect(cap.podsNotReady).toBe(2);
+    expect(cap.nodesWithPressure).toBe(1);
+    expect(cap.pvsReleased).toBe(2);
+    expect(cap.pvsFailed).toBe(1);
+
+    const labels = cap.attentionItems.map((a) => a.label);
+    expect(labels).toContain('1 node under pressure');
+    expect(labels).toContain('2 pods NotReady');
+    expect(labels).toContain('3 unhealthy pods');
+    expect(labels).toContain('1 failed PV');
+    expect(labels).toContain('2 released PVs');
+  });
+
+  it('derives pressureConditions, pvsReleased/pvsFailed, and ephemeral storage when counts omit optional fields', () => {
+    const base = makeSamplePulse();
+    const pressuredNode = {
+      ...base.nodes[0],
+      ephemeralStorageCapacityBytes: 100 * GIB,
+      ephemeralStorageAllocatableBytes: 85 * GIB,
+      pressureConditions: ['DiskPressure'],
+      conditions: [
+        ...base.nodes[0].conditions.filter((c) => c.type !== 'DiskPressure'),
+        { type: 'DiskPressure', status: 'True', reason: 'KubeletHasDiskPressure' },
+        { type: 'MemoryPressure', status: 'True', reason: 'KubeletHasInsufficientMemory' },
+      ],
+    };
+
+    const pulse = makeSamplePulse({
+      counts: {
+        ...base.counts,
+        podsPending: 0,
+        podsFailed: 0,
+        podsUnknown: 0,
+      },
+      nodes: [pressuredNode, base.nodes[1]],
+      unhealthyPods: [
+        {
+          name: 'stuck-pending-0',
+          namespace: 'app-ns',
+          restarts: 0,
+          status: 'Pending',
+          nodeName: '',
+          reason: 'Unschedulable',
+          message: '0/2 nodes are available: 1 node(s) had taint',
+          creationTimestamp: '',
+        },
+      ],
+      pvsSummary: [
+        {
+          name: 'pv-rel',
+          capacity: '5Gi',
+          capacityBytes: 5 * GIB,
+          phase: 'Released',
+          storageClass: 'local-path',
+          reclaimPolicy: 'Retain',
+          claim: 'default/old-pvc',
+        },
+      ],
+    });
+
+    expect(getNodePressureConditions(pressuredNode)).toEqual(['DiskPressure', 'MemoryPressure']);
+
+    const cap = computeClusterCapacitySummary(pulse);
+    expect(cap.nodesWithPressure).toBe(1);
+    expect(cap.podsUnhealthy).toBe(1);
+    expect(cap.pvsReleased).toBe(1);
+    expect(cap.pvsFailed).toBe(0);
+    expect(cap.attentionItems.map((a) => a.label)).toContain('1 node under pressure');
+    expect(cap.attentionItems.map((a) => a.label)).toContain('1 unhealthy pod');
+    expect(cap.attentionItems.map((a) => a.label)).toContain('1 released PV');
+
+    const buckets = buildNodeBinPackingData(pulse, { issuesOnly: true });
+    const klaxon = buckets.find((b) => b.nodeName === 'klaxon')!;
+    expect(klaxon.ephemeralStorageCapacityBytes).toBe(100 * GIB);
+    expect(klaxon.ephemeralStorageAllocatableBytes).toBe(85 * GIB);
+    expect(klaxon.pressureConditions).toEqual(['DiskPressure', 'MemoryPressure']);
   });
 });

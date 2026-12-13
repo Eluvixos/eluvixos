@@ -24,15 +24,25 @@ import {
   getVirtConfigAction,
   getVmListAction,
   getContainerListAction,
+  getBackupSchedulesAction,
+  upsertBackupScheduleAction,
+  deleteBackupScheduleAction,
   type BackupItem,
   type VMStatusItem,
   type ContainerStatusItem,
+  type VirtBackupScheduleItem,
 } from '@/server/virt';
 import type { WorkloadBackupJob } from '@axonwall/lib/schemas';
 
 export default function WorkloadBackupsPage() {
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [backupJobs, setBackupJobs] = useState<WorkloadBackupJob[]>([]);
+  const [daemonSchedules, setDaemonSchedules] = useState<VirtBackupScheduleItem[]>([]);
+  const [showSchedModal, setShowSchedModal] = useState(false);
+  const [schedName, setSchedName] = useState('Nightly ZFS Snapshot Backup');
+  const [schedTargetType, setSchedTargetType] = useState<'all' | 'vm' | 'lxc'>('all');
+  const [schedIntervalHours, setSchedIntervalHours] = useState(24);
+  const [schedKeepLast, setSchedKeepLast] = useState(7);
   const [vms, setVms] = useState<VMStatusItem[]>([]);
   const [containers, setContainers] = useState<ContainerStatusItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,14 +59,16 @@ export default function WorkloadBackupsPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [bkList, virtConf, vmList, ctList] = await Promise.all([
+      const [bkList, virtConf, vmList, ctList, schedList] = await Promise.all([
         getBackupListAction(),
         getVirtConfigAction(),
         getVmListAction(),
         getContainerListAction(),
+        getBackupSchedulesAction(),
       ]);
       setBackups(bkList);
       setBackupJobs(virtConf.backupJobs || []);
+      setDaemonSchedules(schedList);
       setVms(vmList);
       setContainers(ctList);
 
@@ -359,6 +371,155 @@ export default function WorkloadBackupsPage() {
           </table>
         </div>
       </div>
+
+      {/* Daemon Scheduled GFS Backup Jobs */}
+      <div className="rounded-xl bg-slate-900/60 border border-slate-800 overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
+          <div className="font-bold text-sm text-slate-200 flex items-center gap-2">
+            <Clock className="w-4 h-4 text-cyan-400" />
+            Live Daemon Scheduled Backups &amp; GFS Retention
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowSchedModal(true)}
+            className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs font-semibold cursor-pointer"
+          >
+            + Add Daemon Schedule
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm text-slate-300">
+            <thead className="bg-slate-950/40 text-xs font-semibold text-slate-400 uppercase tracking-wider border-b border-slate-800">
+              <tr>
+                <th className="px-6 py-3">Name</th>
+                <th className="px-6 py-3">Target</th>
+                <th className="px-6 py-3">Cadence</th>
+                <th className="px-6 py-3">Keep Last</th>
+                <th className="px-6 py-3">Last Run</th>
+                <th className="px-6 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 font-mono text-xs">
+              {daemonSchedules.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-6 text-center text-slate-500 font-sans">
+                    No live daemon backup schedules registered yet.
+                  </td>
+                </tr>
+              ) : (
+                daemonSchedules.map((s) => (
+                  <tr key={s.id} className="hover:bg-slate-800/30 transition-colors">
+                    <td className="px-6 py-3 font-bold text-slate-100">{s.name}</td>
+                    <td className="px-6 py-3 uppercase text-cyan-300">{s.targetType}</td>
+                    <td className="px-6 py-3">Every {s.intervalHours}h</td>
+                    <td className="px-6 py-3">{s.keepLast} archives</td>
+                    <td className="px-6 py-3 text-slate-400">
+                      {s.lastRunUnix ? `${new Date(s.lastRunUnix * 1000).toLocaleString()} (${s.lastStatus || 'ok'})` : 'Pending first run'}
+                    </td>
+                    <td className="px-6 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await deleteBackupScheduleAction(s.id);
+                          setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
+                          await loadData();
+                        }}
+                        className="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-sans"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showSchedModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="relative w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-white">Add Scheduled Backup Job</h3>
+              <button onClick={() => setShowSchedModal(false)} className="text-slate-400 hover:text-white">&times;</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Schedule Name</label>
+                <input
+                  type="text"
+                  value={schedName}
+                  onChange={(e) => setSchedName(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">Targets</label>
+                  <select
+                    value={schedTargetType}
+                    onChange={(e) => setSchedTargetType(e.target.value as 'all' | 'vm' | 'lxc')}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs"
+                  >
+                    <option value="all">All VMs &amp; LXC</option>
+                    <option value="vm">VMs Only</option>
+                    <option value="lxc">LXC Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">Interval (h)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={8760}
+                    value={schedIntervalHours}
+                    onChange={(e) => setSchedIntervalHours(Number(e.target.value) || 24)}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">GFS Keep</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={schedKeepLast}
+                    onChange={(e) => setSchedKeepLast(Number(e.target.value) || 7)}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <button type="button" onClick={() => setShowSchedModal(false)} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Cancel</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await upsertBackupScheduleAction({
+                    name: schedName,
+                    enabled: true,
+                    targetType: schedTargetType,
+                    targetIds: [],
+                    pool,
+                    destType: 'local',
+                    intervalHours: schedIntervalHours,
+                    keepLast: schedKeepLast,
+                  });
+                  setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
+                  if (res.success) {
+                    setShowSchedModal(false);
+                    await loadData();
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white"
+              >
+                Save Schedule
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Backup Now Modal */}
       {showBackupModal && (

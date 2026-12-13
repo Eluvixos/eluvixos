@@ -11,7 +11,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PROFILES_DIR="${SCRIPT_DIR}/profiles"
+FEATURES_DIR="${PROFILES_DIR}/features"
 OUTPUT_DIR="${SCRIPT_DIR}/output"
+OUTPUT_NAME=""
 
 SKU="sku-vm-virtio"
 MODE="initramfs-only"
@@ -24,26 +26,48 @@ KEXEC_SIGN_CERT="${AXONWALL_UKI_SIGN_CERT:-}"
 KEXEC_SIGN_KEY="${AXONWALL_UKI_SIGN_KEY:-}"
 RELEASE_PUBKEY="${AXONWALL_RELEASE_PUBKEY:-}"
 RELEASE_PUBKEY_EXPLICIT=0
+OVERRIDE_GOAMD64=""
+OVERRIDE_KCFLAGS=""
+ALLOW_DYNAMIC_LIBS=0
+RECIPE_JSON=""
+
+declare -a FEATURE_PACKS=()
+declare -a EXTRA_KCONFIG_LINES=()
+declare -a EXTRA_KCONFIG_FRAGS=()
+declare -a EXTRA_BINS=()
+declare -a EXTRA_FILES=()
 
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
 
 Options:
-  --sku <profile>         Hardware SKU profile name (default: sku-vm-virtio)
-                          Available SKUs:
-                            - sku-vm-virtio (default — KVM/QEMU/Proxmox/Cloud VirtIO)
-                            - sku-x86-intel-n100-i226
-                            - sku-x86-enterprise-10g-25g
-                            - sku-arm64-router
-  --mode <mode>           Build mode: 'initramfs-only' (fast) or 'full-uki' (compiles kernel)
-  --hub <wss-url>         Default Axonwall Core Hub WebSocket URL
-  --cmdline <args>        Additional kernel command-line arguments baked into UKI
-  --kexec-sign-cert <pem> X.509 PEM cert embedded in CONFIG_SYSTEM_TRUSTED_KEYS for signed kexec_file_load
-  --kexec-sign-key <key>  Private key PEM paired with --kexec-sign-cert to PE-sign full-uki with sbsign
-  --release-pubkey <pem>  Release signing public key PEM packaged at /etc/axonwall/certs/release-signing.pub
-  --list-skus             List available hardware manufacturing SKU profiles
-  -h, --help              Show this help message
+  --sku <profile>              Hardware SKU profile name (default: sku-vm-virtio)
+                               Available SKUs:
+                                 - sku-vm-virtio (default — KVM/QEMU/Proxmox/Cloud VirtIO)
+                                 - sku-x86-intel-n100-i226
+                                 - sku-x86-enterprise-10g-25g
+                                 - sku-arm64-router
+  --mode <mode>                Build mode: 'initramfs-only' (fast) or 'full-uki' (compiles kernel)
+  --output-dir <dir>           Output directory for generated artifacts (default: ${OUTPUT_DIR})
+  --output-name <name>         Artifact base filename (default: axonwall-edge-<sku>)
+  --goamd64 <v1|v2|v3|v4>      Override GOAMD64 baseline microarchitecture level
+  --kcflags <flags>            Override compiler KCFLAGS for full kernel builds
+  --feature <preset>           Include modular kernel feature fragment (repeatable)
+  --list-features              List available modular kernel feature presets
+  --kconfig <CONFIG_SYM=y>     Append single Kconfig symbol line (repeatable; loadable =m forbidden)
+  --kconfig-fragment <path>    Append Kconfig fragment file (repeatable; security-validated)
+  --include-bin <src:dest>     Embed static companion binary under /usr/bin/ or /usr/libexec/axonwall/
+  --include-file <src:dest[:m]> Embed data/config file under /etc/ or /usr/share/
+  --allow-dynamic-libs         Permit ELF dynamic binaries by auto-copying ld/so deps (static preferred)
+  --recipe-json <path>         JSON build recipe (features, plugins, binaries, files, services, kconfig)
+  --hub <wss-url>              Default Axonwall Core Hub WebSocket URL
+  --cmdline <args>             Additional kernel command-line arguments baked into UKI
+  --kexec-sign-cert <pem>      X.509 PEM cert embedded in CONFIG_SYSTEM_TRUSTED_KEYS for signed kexec_file_load
+  --kexec-sign-key <key>       Private key PEM paired with --kexec-sign-cert to PE-sign full-uki with sbsign
+  --release-pubkey <pem>       Release signing public key PEM packaged at /etc/axonwall/certs/release-signing.pub
+  --list-skus                  List available hardware manufacturing SKU profiles
+  -h, --help                   Show this help message
 EOF
 }
 
@@ -55,6 +79,58 @@ while [[ $# -gt 0 ]]; do
       ;;
     --mode)
       MODE="${2:-initramfs-only}"
+      shift 2
+      ;;
+    --output-dir)
+      OUTPUT_DIR="${2:-}"
+      shift 2
+      ;;
+    --output-name)
+      OUTPUT_NAME="${2:-}"
+      shift 2
+      ;;
+    --goamd64)
+      OVERRIDE_GOAMD64="${2:-}"
+      shift 2
+      ;;
+    --kcflags)
+      OVERRIDE_KCFLAGS="${2:-}"
+      shift 2
+      ;;
+    --feature)
+      FEATURE_PACKS+=("${2:-}")
+      shift 2
+      ;;
+    --list-features)
+      if [[ -d "${FEATURES_DIR}" ]]; then
+        for f in "${FEATURES_DIR}"/*.config; do
+          [[ -e "$f" ]] && basename "${f}" .config
+        done
+      fi
+      exit 0
+      ;;
+    --kconfig)
+      EXTRA_KCONFIG_LINES+=("${2:-}")
+      shift 2
+      ;;
+    --kconfig-fragment)
+      EXTRA_KCONFIG_FRAGS+=("${2:-}")
+      shift 2
+      ;;
+    --include-bin)
+      EXTRA_BINS+=("${2:-}")
+      shift 2
+      ;;
+    --include-file)
+      EXTRA_FILES+=("${2:-}")
+      shift 2
+      ;;
+    --allow-dynamic-libs)
+      ALLOW_DYNAMIC_LIBS=1
+      shift
+      ;;
+    --recipe-json)
+      RECIPE_JSON="${2:-}"
       shift 2
       ;;
     --hub)
@@ -96,6 +172,42 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Pre-parse scalar overrides from --recipe-json if provided so SKU/output/goamd64 apply before Go compile
+if [[ -n "${RECIPE_JSON}" ]]; then
+  if [[ ! -f "${RECIPE_JSON}" ]]; then
+    echo "[!] ERROR: Missing --recipe-json file: ${RECIPE_JSON}" >&2
+    exit 1
+  fi
+  eval "$(python3 - "${RECIPE_JSON}" << 'PY'
+import json, shlex, sys
+with open(sys.argv[1], 'r', encoding='utf-8') as f:
+    r = json.load(f)
+def emit(var, val):
+    if val:
+        print(f"{var}={shlex.quote(str(val))}")
+emit("SKU", r.get("skuProfile"))
+emit("OUTPUT_NAME", r.get("name"))
+emit("HUB_URL", r.get("hubUrl"))
+emit("EXTRA_CMDLINE", r.get("extraCmdline"))
+emit("OVERRIDE_GOAMD64", r.get("goamd64"))
+emit("OVERRIDE_KCFLAGS", r.get("kcflags"))
+for feat in (r.get("features") or []):
+    print(f"FEATURE_PACKS+=({shlex.quote(str(feat))})")
+for kline in (r.get("customKconfig") or []):
+    print(f"EXTRA_KCONFIG_LINES+=({shlex.quote(str(kline))})")
+PY
+)"
+fi
+
+if [[ -n "${OUTPUT_NAME}" ]]; then
+  if [[ ! "${OUTPUT_NAME}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]]; then
+    echo "[!] ERROR: Invalid --output-name '${OUTPUT_NAME}'" >&2
+    exit 1
+  fi
+else
+  OUTPUT_NAME="axonwall-edge-${SKU}"
+fi
+
 BASE_CONFIG="${PROFILES_DIR}/base-hardened-ngfw.config"
 SKU_CONFIG="${PROFILES_DIR}/${SKU}.config"
 
@@ -113,6 +225,8 @@ SKU_ARCH="$(sed -n 's/^# AXONWALL_SKU_ARCH=//p' "${SKU_CONFIG}" | head -n 1 | tr
 SKU_GOAMD64="$(sed -n 's/^# AXONWALL_GOAMD64=//p' "${SKU_CONFIG}" | head -n 1 | tr -d '[:space:]')"
 SKU_KCFLAGS="$(sed -n 's/^# AXONWALL_KCFLAGS=//p' "${SKU_CONFIG}" | head -n 1)"
 SKU_ARCH="${SKU_ARCH:-amd64}"
+[[ -n "${OVERRIDE_GOAMD64}" ]] && SKU_GOAMD64="${OVERRIDE_GOAMD64}"
+[[ -n "${OVERRIDE_KCFLAGS}" ]] && SKU_KCFLAGS="${OVERRIDE_KCFLAGS}"
 
 # D-M10: the kernel build is arch-aware. SKU_ARCH=amd64 builds a native
 # x86_64 kernel (bzImage); SKU_ARCH=arm64 cross-compiles with
@@ -212,16 +326,166 @@ SKU=${SKU}
 ARCH=${SKU_ARCH}
 GOAMD64=${SKU_GOAMD64:-baseline}
 VERSION=${VERSION}
+BUILD_NAME=${OUTPUT_NAME}
 EOF
 
-# Verify that NO shell (/bin/sh, /bin/bash, busybox) exists inside the initramfs
-if [[ -e "${INITRAMFS_ROOT}/bin/sh" || -e "${INITRAMFS_ROOT}/bin/bash" || -e "${INITRAMFS_ROOT}/bin/busybox" ]]; then
+# 2b. Stage modular binaries, data files, plugin assets & generate /etc/axonwall/uki-manifest.json
+MANIFEST_OUT="${OUTPUT_DIR}/${OUTPUT_NAME}.manifest.json"
+python3 - "${INITRAMFS_ROOT}" "${MANIFEST_OUT}" "${SKU}" "${SKU_ARCH}" "${VERSION}" "${OUTPUT_NAME}" "${ALLOW_DYNAMIC_LIBS}" "${RECIPE_JSON:-}" "${EXTRA_BINS[@]+"${EXTRA_BINS[@]}"}" "--files-sep--" "${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"}" "--features-sep--" "${FEATURE_PACKS[@]+"${FEATURE_PACKS[@]}"}" << 'PY'
+import datetime, hashlib, json, os, re, shutil, stat, subprocess, sys
+
+initramfs_root = sys.argv[1]
+manifest_out = sys.argv[2]
+sku = sys.argv[3]
+arch = sys.argv[4]
+version = sys.argv[5]
+build_name = sys.argv[6]
+allow_dynamic = sys.argv[7] == "1"
+recipe_path = sys.argv[8]
+
+rest = sys.argv[9:]
+f_idx = rest.index("--files-sep--")
+p_idx = rest.index("--features-sep--")
+cli_bins = [x for x in rest[:f_idx] if x]
+cli_files = [x for x in rest[f_idx + 1:p_idx] if x]
+cli_features = []
+for f in rest[p_idx + 1:]:
+    if f and f not in cli_features:
+        cli_features.append(f)
+
+FORBIDDEN_SHELLS = {"sh", "bash", "ash", "dash", "zsh", "busybox"}
+
+def validate_dest(dest: str, allowed_prefixes):
+    if not dest.startswith("/") or "\\" in dest or "\x00" in dest:
+        raise ValueError(f"unsafe initramfs destination path: {dest}")
+    parts = [p for p in dest.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"path traversal in destination: {dest}")
+    if parts[-1] in FORBIDDEN_SHELLS:
+        raise ValueError(f"shell binaries are forbidden in Edge UKI initramfs: {dest}")
+    if not any(dest.startswith(pre) and len(dest) > len(pre) for pre in allowed_prefixes):
+        raise ValueError(f"destination {dest} must reside under {allowed_prefixes}")
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+def copy_elf_binary(src: str, dest: str, expected_sha: str = ""):
+    validate_dest(dest, ["/usr/bin/", "/usr/libexec/axonwall/"])
+    if not os.path.isfile(src):
+        raise ValueError(f"missing source binary: {src}")
+    actual_sha = sha256_file(src)
+    if expected_sha and actual_sha.lower() != expected_sha.lower():
+        raise ValueError(f"sha256 mismatch for {src}: expected {expected_sha}, got {actual_sha}")
+
+    # Check dynamic interpreter via readelf if available
+    if not allow_dynamic and shutil.which("readelf"):
+        proc = subprocess.run(["readelf", "-l", src], capture_output=True, text=True)
+        if proc.returncode == 0 and "INTERP" in proc.stdout:
+            raise ValueError(f"binary {src} is dynamically linked (PT_INTERP detected); build statically or pass --allow-dynamic-libs")
+
+    out_path = os.path.join(initramfs_root, dest.lstrip("/"))
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    shutil.copy2(src, out_path)
+    os.chmod(out_path, 0o755)
+    return actual_sha
+
+def stage_file(dest: str, mode_str: str = "0644", src: str = "", content=None):
+    validate_dest(dest, ["/etc/", "/usr/share/"])
+    out_path = os.path.join(initramfs_root, dest.lstrip("/"))
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    if src:
+        if not os.path.isfile(src):
+            raise ValueError(f"missing source file: {src}")
+        shutil.copy2(src, out_path)
+    elif content is not None:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(str(content))
+    else:
+        raise ValueError(f"file {dest} has neither src nor content")
+    mode = int(mode_str or "0644", 8)
+    os.chmod(out_path, mode)
+
+manifest_bins = []
+manifest_services = []
+manifest_plugins = []
+
+if recipe_path:
+    with open(recipe_path, "r", encoding="utf-8") as rf:
+        recipe = json.load(rf)
+    manifest_plugins = [str(p) for p in (recipe.get("pluginIds") or [])]
+    for feat in (recipe.get("features") or []):
+        if feat not in cli_features:
+            cli_features.append(str(feat))
+    for b in (recipe.get("binaries") or []):
+        src = b.get("hostPath") or ""
+        dest = b.get("destPath") or ""
+        if not src:
+            raise ValueError(f"recipe binary {b.get('name')} missing hostPath")
+        digest = copy_elf_binary(src, dest, b.get("sha256") or "")
+        manifest_bins.append({
+            "name": b.get("name") or os.path.basename(dest),
+            "destPath": dest,
+            "sha256": digest,
+            **({"pluginId": b["pluginId"]} if b.get("pluginId") else {}),
+        })
+    for fi in (recipe.get("files") or []):
+        stage_file(fi.get("destPath") or "", fi.get("mode") or "0644", fi.get("hostPath") or "", fi.get("content"))
+    for svc in (recipe.get("services") or []):
+        validate_dest(svc.get("binary") or "", ["/usr/bin/", "/usr/libexec/axonwall/"])
+        manifest_services.append(svc)
+
+for spec in cli_bins:
+    parts = spec.split(":", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise ValueError(f"invalid --include-bin format '{spec}' (expected <host_path>:<initramfs_dest>)")
+    src, dest = parts[0], parts[1]
+    digest = copy_elf_binary(src, dest)
+    manifest_bins.append({"name": os.path.basename(dest), "destPath": dest, "sha256": digest})
+
+for spec in cli_files:
+    parts = spec.split(":")
+    if len(parts) < 2 or len(parts) > 3:
+        raise ValueError(f"invalid --include-file format '{spec}' (expected <host_path>:<initramfs_dest>[:mode])")
+    src, dest = parts[0], parts[1]
+    mode = parts[2] if len(parts) == 3 else "0644"
+    stage_file(dest, mode, src=src)
+
+manifest = {
+    "schemaVersion": 1,
+    "sku": sku,
+    "arch": arch,
+    "version": version,
+    "buildName": build_name,
+    "builtAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "features": cli_features,
+    "plugins": manifest_plugins,
+    "binaries": manifest_bins,
+    "services": manifest_services,
+}
+
+uki_manifest_in_root = os.path.join(initramfs_root, "etc", "axonwall", "uki-manifest.json")
+with open(uki_manifest_in_root, "w", encoding="utf-8") as mf:
+    json.dump(manifest, mf, indent=2)
+    mf.write("\n")
+os.chmod(uki_manifest_in_root, 0o644)
+
+with open(manifest_out, "w", encoding="utf-8") as mf:
+    json.dump(manifest, mf, indent=2)
+    mf.write("\n")
+PY
+
+# Verify that NO shell (/bin/sh, /bin/bash, busybox, etc.) exists anywhere inside the initramfs
+if find "${INITRAMFS_ROOT}" \( -type f -o -type l \) \( -name sh -o -name bash -o -name busybox -o -name dash -o -name ash -o -name zsh \) | grep -q .; then
   echo "[!] SECURITY VIOLATION: Shell binary detected inside Super-Slim Edge NGFW initramfs!" >&2
   exit 1
 fi
 
 # 3. Pack initramfs cpio.gz archive with root:root ownership and essential /dev nodes
-INITRAMFS_OUT="${OUTPUT_DIR}/axonwall-edge-${SKU}-initramfs.cpio.gz"
+INITRAMFS_OUT="${OUTPUT_DIR}/${OUTPUT_NAME}-initramfs.cpio.gz"
 echo "[+] Packing zero-shell initramfs archive: ${INITRAMFS_OUT}..."
 (
   cd "${INITRAMFS_ROOT}"
@@ -254,10 +518,59 @@ PY
   } | gzip -9 > "${INITRAMFS_OUT}"
 )
 
-# 4. Generate merged monolithic kernel configuration
-MERGED_KCONFIG="${OUTPUT_DIR}/axonwall-edge-${SKU}.kernel.config"
+# 4. Generate merged monolithic kernel configuration (base + SKU + modular features + recipe + custom fragments/lines)
+MERGED_KCONFIG="${OUTPUT_DIR}/${OUTPUT_NAME}.kernel.config"
 DEFAULT_CMDLINE="quiet lsm=lockdown,yama,integrity,bpf console=ttyS0,9600 console=tty0 axonwall.sku=${SKU} axonwall.hub=${HUB_URL} ${EXTRA_CMDLINE}"
 cat "${BASE_CONFIG}" "${SKU_CONFIG}" > "${MERGED_KCONFIG}"
+
+for feat in "${FEATURE_PACKS[@]}"; do
+  [[ -n "${feat}" ]] || continue
+  if [[ ! "${feat}" =~ ^[a-z0-9-]+$ ]]; then
+    echo "[!] ERROR: Invalid --feature name '${feat}'" >&2
+    exit 1
+  fi
+  FEAT_FILE="${FEATURES_DIR}/${feat}.config"
+  if [[ ! -f "${FEAT_FILE}" ]]; then
+    echo "[!] ERROR: Unknown kernel feature pack '${feat}' (expected ${FEAT_FILE})" >&2
+    exit 1
+  fi
+  printf '\n# Feature Pack: %s\n' "${feat}" >> "${MERGED_KCONFIG}"
+  cat "${FEAT_FILE}" >> "${MERGED_KCONFIG}"
+done
+
+for frag in "${EXTRA_KCONFIG_FRAGS[@]}"; do
+  [[ -n "${frag}" ]] || continue
+  if [[ ! -f "${frag}" ]]; then
+    echo "[!] ERROR: Missing --kconfig-fragment file: ${frag}" >&2
+    exit 1
+  fi
+  printf '\n# Custom Kconfig Fragment: %s\n' "$(basename "${frag}")" >> "${MERGED_KCONFIG}"
+  cat "${frag}" >> "${MERGED_KCONFIG}"
+done
+
+if [[ -n "${RECIPE_JSON}" ]]; then
+  RECIPE_KCFG="${WORK_DIR}/recipe-plugins.config"
+  python3 - "${RECIPE_JSON}" "${RECIPE_KCFG}" << 'PY'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as rf:
+    recipe = json.load(rf)
+lines = list(recipe.get("pluginKconfig") or []) + list(recipe.get("customKconfig") or [])
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    out.write("# Plugin & Recipe Kconfig Contributions\n")
+    for line in lines:
+        s = str(line).strip()
+        if s:
+            out.write(s + "\n")
+PY
+  cat "${RECIPE_KCFG}" >> "${MERGED_KCONFIG}"
+fi
+
+if [[ ${#EXTRA_KCONFIG_LINES[@]} -gt 0 ]]; then
+  printf '\n# Inline Custom Kconfig Overrides\n' >> "${MERGED_KCONFIG}"
+  for kline in "${EXTRA_KCONFIG_LINES[@]}"; do
+    [[ -n "${kline}" ]] && echo "${kline}" >> "${MERGED_KCONFIG}"
+  done
+fi
 cat <<EOF >> "${MERGED_KCONFIG}"
 
 # Baked-in UKI Initramfs & Command Line
@@ -284,8 +597,12 @@ echo "[✓] Generated merged monolithic kernel config: ${MERGED_KCONFIG}"
 (cd "${OUTPUT_DIR}" && sha256sum "$(basename "${INITRAMFS_OUT}")" > "$(basename "${INITRAMFS_OUT}").sha256")
 
 # Verify critical security invariants in merged config
-if ! grep -q "^CONFIG_MODULES=n$" "${MERGED_KCONFIG}"; then
-  echo "[!] SECURITY VIOLATION: CONFIG_MODULES=n missing from merged kernel config!" >&2
+if grep -qE '^CONFIG_MODULES=y$' "${MERGED_KCONFIG}" || ! grep -q "^CONFIG_MODULES=n$" "${MERGED_KCONFIG}"; then
+  echo "[!] SECURITY VIOLATION: CONFIG_MODULES=n required and CONFIG_MODULES=y forbidden!" >&2
+  exit 1
+fi
+if grep -qE '^CONFIG_[A-Z0-9_]+=m$' "${MERGED_KCONFIG}"; then
+  echo "[!] SECURITY VIOLATION: Loadable kernel module (=m) detected in monolithic Edge UKI config!" >&2
   exit 1
 fi
 if ! grep -q "^CONFIG_EFI_STUB=y$" "${MERGED_KCONFIG}"; then
@@ -296,10 +613,12 @@ if ! grep -q "^CONFIG_KEXEC_FILE=y$" "${MERGED_KCONFIG}"; then
   echo "[!] ERROR: CONFIG_KEXEC_FILE=y missing from merged kernel config!" >&2
   exit 1
 fi
-if grep -q "^CONFIG_KEXEC=y$" "${MERGED_KCONFIG}"; then
-  echo "[!] SECURITY VIOLATION: Legacy unsigned CONFIG_KEXEC=y must never be enabled!" >&2
-  exit 1
-fi
+for forbidden_sym in CONFIG_KEXEC CONFIG_DEVMEM CONFIG_PROC_KCORE CONFIG_DEVKMEM; do
+  if grep -qE "^${forbidden_sym}=y$" "${MERGED_KCONFIG}"; then
+    echo "[!] SECURITY VIOLATION: Forbidden symbol ${forbidden_sym}=y detected in Edge UKI config!" >&2
+    exit 1
+  fi
+done
 
 # 5. Optional Full Linux Kernel + Single-File EFI UKI compilation
 if [[ "${MODE}" == "full-uki" ]]; then
@@ -380,7 +699,7 @@ if [[ "${MODE}" == "full-uki" ]]; then
   echo "[+] Compiling Single-File EFI UKI (${KERNEL_IMAGE} with embedded PID 1 /init) using $(nproc) cores..."
   "${_kmake[@]}" -j"$(nproc)" KCFLAGS="${SKU_KCFLAGS}" "${KERNEL_IMAGE}"
 
-  UKI_OUT="${OUTPUT_DIR}/axonwall-edge-${SKU}.efi"
+  UKI_OUT="${OUTPUT_DIR}/${OUTPUT_NAME}.efi"
   cp "${KSRC}/${KERNEL_IMAGE_PATH}" "${UKI_OUT}"
   if [[ -n "${KEXEC_SIGN_CERT}" && -n "${KEXEC_SIGN_KEY}" ]]; then
     if [[ ! -f "${KEXEC_SIGN_KEY}" ]]; then

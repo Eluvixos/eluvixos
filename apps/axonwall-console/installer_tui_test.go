@@ -3,7 +3,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -392,8 +395,12 @@ func TestFormatInstallerConfigK3sFieldsAndCycleEdition(t *testing.T) {
 		t.Fatalf("after 3rd cycleEdition: got edition=%q hostname=%q", cfg.Edition, cfg.Hostname)
 	}
 	cycleEdition(&cfg)
-	if cfg.Edition != "axonwall" || cfg.Hostname != "axonwall" {
-		t.Fatalf("after 4th cycleEdition: got edition=%q hostname=%q", cfg.Edition, cfg.Hostname)
+	if cfg.Edition != "edge-uki" || cfg.Hostname != "axonwall-edge" || cfg.InstallMode != "uki-compact" {
+		t.Fatalf("after 4th cycleEdition: got edition=%q hostname=%q mode=%q", cfg.Edition, cfg.Hostname, cfg.InstallMode)
+	}
+	cycleEdition(&cfg)
+	if cfg.Edition != "axonwall" || cfg.Hostname != "axonwall" || cfg.InstallMode != "ab" {
+		t.Fatalf("after 5th cycleEdition: got edition=%q hostname=%q mode=%q", cfg.Edition, cfg.Hostname, cfg.InstallMode)
 	}
 
 	// Custom hostname should be preserved across edition cycling
@@ -1021,5 +1028,263 @@ func TestClassifyDiskContentBtrfsSnapper(t *testing.T) {
 	}
 	if !strings.Contains(summary, "Btrfs + Snapper Root") {
 		t.Fatalf("expected summary to mention Btrfs + Snapper Root, got %q", summary)
+	}
+}
+
+func TestRefreshHardwareEvalK3sStorageSecondaryDisksToTank(t *testing.T) {
+	// Two homogeneous disks start as mirrored system disks under axonwall edition.
+	twoDisks := []DiskDevice{
+		{Name: "nvme0n1", Path: "/dev/nvme0n1", SizeMB: 131072, SizeGB: 128.0},
+		{Name: "nvme1n1", Path: "/dev/nvme1n1", SizeMB: 131072, SizeGB: 128.0},
+	}
+	cfg := DefaultInstallerConfig()
+	disks, _ := EvaluateHardwareProfile(twoDisks, &cfg)
+	if len(cfg.SystemDisks) != 2 || len(cfg.ZfsExtraDisks) != 0 {
+		t.Fatalf("expected axonwall baseline 2 system disks / 0 tank disks, got sys=%v zfs=%v", cfg.SystemDisks, cfg.ZfsExtraDisks)
+	}
+
+	// Switching to k3s-storage and refreshing eval auto-assigns secondary disk(s) to tank so root stays free.
+	cfg.Edition = "k3s-storage"
+	eval := RefreshHardwareEval(disks, &cfg)
+	if strings.Join(cfg.SystemDisks, " ") != "/dev/nvme0n1" {
+		t.Fatalf("expected SystemDisks=[/dev/nvme0n1], got %v", cfg.SystemDisks)
+	}
+	if strings.Join(cfg.ZfsExtraDisks, " ") != "/dev/nvme1n1" {
+		t.Fatalf("expected ZfsExtraDisks=[/dev/nvme1n1], got %v", cfg.ZfsExtraDisks)
+	}
+	if cfg.ZfsAllocMode != "none" {
+		t.Fatalf("expected ZfsAllocMode='none' so root stays free, got %q", cfg.ZfsAllocMode)
+	}
+	if !strings.Contains(eval.ZfsPoolSummary, "tank") {
+		t.Fatalf("expected ZfsPoolSummary to reference tank, got %q", eval.ZfsPoolSummary)
+	}
+
+	// Manual override in Step 2 (customDiskRoles=true) must be preserved.
+	setDiskRole(&disks[1], "system")
+	cfg.customDiskRoles = true
+	RefreshHardwareEval(disks, &cfg)
+	if len(cfg.SystemDisks) != 2 || len(cfg.ZfsExtraDisks) != 0 {
+		t.Fatalf("expected customDiskRoles to preserve manual 2-disk mirror, got sys=%v zfs=%v", cfg.SystemDisks, cfg.ZfsExtraDisks)
+	}
+}
+
+func TestFormatInstallerConfigK3sPairBundlePath(t *testing.T) {
+	cfg := DefaultInstallerConfig()
+	cfg.Edition = "k3s-storage"
+	cfg.K3sRole = "agent"
+	cfg.K3sServerURL = "https://10.10.20.1:6443"
+	cfg.K3sJoinToken = "K10secret::server:abc"
+	cfg.K3sPairServer = "10.10.20.1:2966"
+	cfg.K3sPairBundlePath = "/run/axonwall/k3s-pair-1234.json"
+
+	serialized := FormatInstallerConfig(cfg)
+	for _, want := range []string{
+		"K3S_PAIR_BUNDLE_PATH='/run/axonwall/k3s-pair-1234.json'",
+		"K3S_PAIR_SERVER='10.10.20.1:2966'",
+	} {
+		if !strings.Contains(serialized, want) {
+			t.Errorf("expected %s in serialized config:\n%s", want, serialized)
+		}
+	}
+}
+
+func TestK3sPairHelpersTLSPinningAndBundleWrite(t *testing.T) {
+	routeTable := strings.Join([]string{
+		"Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT",
+		"eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0",
+		"eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0",
+	}, "\n")
+	if gw := parseDefaultGatewayFromProcNetRoute(strings.NewReader(routeTable)); gw != "192.168.1.1" {
+		t.Fatalf("expected default gateway 192.168.1.1, got %q", gw)
+	}
+
+	if _, _, err := normalizePairServerTarget("http://192.168.1.1:3000"); err == nil {
+		t.Fatal("expected http:// server target to be rejected")
+	}
+	if h, p, err := normalizePairServerTarget("https://10.10.20.1:2966/foo"); err != nil || h != "10.10.20.1" || p != "2966" {
+		t.Fatalf("unexpected normalizePairServerTarget result: host=%q port=%q err=%v", h, p, err)
+	}
+	if h, p, err := normalizePairServerTarget("[fd00::1]:443"); err != nil || h != "fd00::1" || p != "443" {
+		t.Fatalf("unexpected IPv6 normalizePairServerTarget result: host=%q port=%q err=%v", h, p, err)
+	}
+
+	if code, err := normalizePairingCode6("482917"); err != nil || code != "482-917" {
+		t.Fatalf("expected 482-917, got %q (err=%v)", code, err)
+	}
+	if _, err := normalizePairingCode6("12-ab"); err == nil {
+		t.Fatal("expected invalid pairing code to be rejected")
+	}
+
+	var gotReq k3sPairRedeemRequest
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/k3s/pair/redeem" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotReq)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"sessionId":"k3s-pair-test",
+			"role":"agent",
+			"serverUrl":"https://10.10.20.1:6443",
+			"joinToken":"K10token::server:1234",
+			"k3sBinarySha256":"b19216803650b567bf980888dec39035edaf664339c55bc4462f7a003edbef83",
+			"binaryTicket":"ticket-abc",
+			"enableServiceLb":true,
+			"nodeLabels":["node-role.kubernetes.io/storage=storage"],
+			"clusterCidrs":["10.42.0.0/16","10.43.0.0/16"]
+		}`))
+	}))
+	defer srv.Close()
+
+	resolvedAddr, leafCert, shaHex, sas, err := probeK3sPairServerTLS(srv.URL)
+	if err != nil {
+		t.Fatalf("probeK3sPairServerTLS failed: %v", err)
+	}
+	wantSum := sha256.Sum256(srv.Certificate().Raw)
+	wantHex := hex.EncodeToString(wantSum[:])
+	if shaHex != wantHex {
+		t.Fatalf("expected SHA-256 %s, got %s", wantHex, shaHex)
+	}
+	wantSAS := strings.ToUpper(wantHex[:4]) + "-" + strings.ToUpper(wantHex[4:8])
+	if sas != wantSAS || len(sas) != 9 {
+		t.Fatalf("expected 8-char SAS %s, got %q", wantSAS, sas)
+	}
+
+	client := buildPinnedTLSClient(leafCert)
+	rawJSON, parsed, err := redeemK3sPairCode(client, "https://"+resolvedAddr, k3sPairRedeemRequest{
+		Code:                  "482-917",
+		ObservedTlsCertSha256: shaHex,
+		Hostname:              "storage-01",
+		NodeIp:                "10.10.20.55",
+		Arch:                  "amd64",
+		HasZfsPool:            true,
+	})
+	if err != nil {
+		t.Fatalf("redeemK3sPairCode failed: %v", err)
+	}
+	if gotReq.Code != "482-917" || gotReq.ObservedTlsCertSha256 != shaHex || !gotReq.HasZfsPool {
+		t.Fatalf("unexpected redeem payload sent to server: %+v", gotReq)
+	}
+	if parsed.Role != "agent" || parsed.ServerUrl != "https://10.10.20.1:6443" || parsed.JoinToken != "K10token::server:1234" {
+		t.Fatalf("unexpected parsed redeem response: %+v", parsed)
+	}
+
+	// Verify pinned client rejects a different TLS certificate (anti-MITM).
+	impostor := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer impostor.Close()
+	if _, _, err := redeemK3sPairCode(client, impostor.URL, k3sPairRedeemRequest{Code: "482-917"}); err == nil {
+		t.Fatal("expected pinned TLS client to reject impostor certificate")
+	}
+
+	// Verify mode-0600 bundle file contains pairServer and observedTlsCertSha256 metadata.
+	tmpDir := t.TempDir()
+	bundlePath, err := writeK3sPairBundleFile(tmpDir, rawJSON, resolvedAddr, shaHex)
+	if err != nil {
+		t.Fatalf("writeK3sPairBundleFile failed: %v", err)
+	}
+	info, err := os.Stat(bundlePath)
+	if err != nil {
+		t.Fatalf("stat bundle failed: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("expected bundle mode 0600, got %o", info.Mode().Perm())
+	}
+	bundleData, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatalf("read bundle failed: %v", err)
+	}
+	var bundleMap map[string]any
+	if err := json.Unmarshal(bundleData, &bundleMap); err != nil {
+		t.Fatalf("unmarshal bundle failed: %v", err)
+	}
+	if bundleMap["pairServer"] != resolvedAddr || bundleMap["observedTlsCertSha256"] != shaHex {
+		t.Fatalf("bundle missing pairServer or observedTlsCertSha256: %+v", bundleMap)
+	}
+}
+
+func TestEdgeUkiDiskFilterLayoutsAndPairingStream(t *testing.T) {
+	// 512 MiB disk is filtered out for normal editions, accepted for edge-uki
+	disks := []DiskDevice{
+		{Name: "vda", Path: "/dev/vda", SizeMB: 1024},
+		{Name: "vdb", Path: "/dev/vdb", SizeMB: 512},
+	}
+	if got := FilterCandidateDisks(disks); len(got) != 0 {
+		t.Fatalf("expected standard FilterCandidateDisks to filter < 2048 MiB, got %d", len(got))
+	}
+	if got := FilterCandidateDisksForEdition(disks, "edge-uki"); len(got) != 2 {
+		t.Fatalf("expected edge-uki FilterCandidateDisksForEdition to keep >= 512 MiB disks, got %d", len(got))
+	}
+
+	compactCfg := InstallerConfig{Edition: "edge-uki", InstallMode: "uki-compact", UkiSku: "sku-vm-virtio", UkiSourceMode: "network"}
+	if err := ValidatePartitionLayoutFit(512, compactCfg); err != nil {
+		t.Fatalf("compact layout should fit 512 MiB: %v", err)
+	}
+	compactLayout := ComputePartitionLayout(2048, compactCfg)
+	if compactLayout.EfiMB != 512 || compactLayout.DataMB != 1520 {
+		t.Fatalf("unexpected uki-compact layout: %+v", compactLayout)
+	}
+
+	dualCfg := InstallerConfig{Edition: "edge-uki", InstallMode: "uki-dual-esp", UkiSku: "sku-vm-virtio", UkiSourceMode: "local", UkiSourcePath: "/dev/sdb1:/custom.efi"}
+	if err := ValidatePartitionLayoutFit(512, dualCfg); err == nil {
+		t.Fatal("expected uki-dual-esp to fail on 512 MiB disk (< 1024 MiB)")
+	}
+	if err := ValidatePartitionLayoutFit(2048, dualCfg); err != nil {
+		t.Fatalf("uki-dual-esp should fit 2048 MiB: %v", err)
+	}
+	dualLayout := ComputePartitionLayout(2048, dualCfg)
+	if dualLayout.EfiMB != 512 || dualLayout.SlotBMB != 512 || dualLayout.DataMB != 1008 {
+		t.Fatalf("unexpected uki-dual-esp layout: %+v", dualLayout)
+	}
+
+	serialized := FormatInstallerConfig(dualCfg)
+	for _, want := range []string{"INSTALL_EDITION='edge-uki'", "INSTALL_MODE='uki-dual-esp'", "UKI_SOURCE_MODE='local'", "UKI_SOURCE_PATH='/dev/sdb1:/custom.efi'"} {
+		if !strings.Contains(serialized, want) {
+			t.Fatalf("expected %s in FormatInstallerConfig output:\n%s", want, serialized)
+		}
+	}
+
+	// Test 6-digit UKI pairing redemption + binary streaming with PE MZ & SHA-256 verification
+	mockEfi := append([]byte{'M', 'Z'}, bytes.Repeat([]byte{'A'}, 128)...)
+	efiSum := sha256.Sum256(mockEfi)
+	efiSha := hex.EncodeToString(efiSum[:])
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/fleet/pair/redeem":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"sessionId":"fp-1","nodeId":"suzuki","edgeRole":"primary","skuProfile":"sku-vm-virtio","hubUrl":"wss://10.80.0.10:2966/ws/satellite","ztpToken":"ztp_abc","ukiBinaryAvailable":true,"ukiBinaryTicket":"tkt-999","ukiSha256":"` + efiSha + `","ukiFilename":"custom.efi","officialReleaseUrl":"https://github.com/axonwall/axonwall/releases/download/v0.19.5/axonwall-edge-sku-vm-virtio.efi"}`))
+		case "/api/v1/fleet/pair/uki":
+			if r.Header.Get("Authorization") != "Bearer tkt-999" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("X-Axonwall-UKI-SHA256", efiSha)
+			_, _ = w.Write(mockEfi)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "https://")
+	_, leafCert, shaHex, _, err := probeK3sPairServerTLS(addr)
+	if err != nil {
+		t.Fatalf("probeK3sPairServerTLS: %v", err)
+	}
+	client := buildPinnedTLSClient(leafCert)
+	_, parsed, err := redeemFleetUkiPairCode(client, srv.URL, k3sPairRedeemRequest{
+		Code:                  "123-456",
+		ObservedTlsCertSha256: shaHex,
+		Hostname:              "suzuki",
+	})
+	if err != nil || parsed.NodeID != "suzuki" || !parsed.UkiBinaryAvailable {
+		t.Fatalf("redeemFleetUkiPairCode failed: parsed=%+v err=%v", parsed, err)
+	}
+	stagedPath, gotSha, err := streamFleetUkiBinary(client, srv.URL, parsed.UkiBinaryTicket, parsed.UkiSha256, t.TempDir())
+	if err != nil || gotSha != efiSha {
+		t.Fatalf("streamFleetUkiBinary failed: path=%q sha=%q err=%v", stagedPath, gotSha, err)
 	}
 }

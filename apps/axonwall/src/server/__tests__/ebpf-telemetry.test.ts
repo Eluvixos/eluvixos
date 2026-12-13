@@ -46,7 +46,13 @@ import {
   type XdpPortSummary,
   type XdpVerdictStats,
 } from '@/lib/ebpf-telemetry';
-import { getEbpfOverviewTelemetry, toggleKernelBpfStatsAction } from '../agent';
+import {
+  getEbpfOverviewTelemetry,
+  manageRustL7DomainBlockAction,
+  runEbpfPacketSimAction,
+  toggleKernelBpfStatsAction,
+  updateRustL7PolicyAction,
+} from '../agent';
 
 describe('normalizeEbpfOverviewResponse', () => {
   it('translates raw axonwalld /v1/ebpf/overview payload accurately and idempotently', () => {
@@ -876,5 +882,170 @@ describe('Expanded eBPF visualization builders & sysctl toggle', () => {
     const down = await toggleKernelBpfStatsAction(false);
     expect(down.success).toBe(false);
     expect(down.error).toContain('Daemon unavailable');
+  });
+
+  it('normalizes fastPath & rustL7 telemetry idempotently and enforces L7/Packet-Lab validation', async () => {
+    const raw = {
+      dataplane: {
+        running: true,
+        attachedInterfaces: ['eth0'],
+        stats: {
+          rxPackets: 100,
+          rxBytes: 12000,
+          xdpPass: 95,
+          xdpDrop: 5,
+          fastPathBypasses: 280,
+          l7TailCalls: 90,
+        },
+        activeBlocks: [],
+        topFlows: [],
+      },
+      fastPath: {
+        activeFlags: 96,
+        blockV4Active: false,
+        cidrV4Active: false,
+        blockV6Active: false,
+        cidrV6Active: false,
+        synFloodActive: false,
+        ringbufActive: true,
+        l7TailCallActive: true,
+        recentDropEvents: [
+          {
+            timestamp: '2026-12-13T12:00:00Z',
+            family: 4,
+            protocol: 'TCP',
+            srcIp: '198.51.100.25',
+            pktLen: 74,
+            reasonCode: 2,
+            reason: 'MCP Autonomous AI Tactical XDP Drop',
+          },
+        ],
+      },
+      rustL7: {
+        loaded: true,
+        tailCallChained: true,
+        language: 'rust-no-std',
+        policy: {
+          enabled: true,
+          blockDnsAny: true,
+          blockDnsTunnel: true,
+          emitEvents: true,
+          dnsMaxLabelLen: 44,
+          dnsEntropyMin: 20,
+          maxEventsPerSec: 64,
+        },
+        stats: {
+          inspectedPackets: 90,
+          dnsQueries: 20,
+          dnsAnyDrops: 2,
+          dnsTunnelDrops: 1,
+          dnsDomainDrops: 1,
+          tlsClientHellos: 50,
+          tlsSniDrops: 1,
+          quicInitials: 15,
+          httpRequests: 5,
+          malformedL7Drops: 0,
+          ringbufEvents: 12,
+          ringbufDrops: 0,
+          xdpPass: 85,
+        },
+        blockedDomains: [
+          {
+            domain: 'c2.evil-beacon.example',
+            dropPackets: 3,
+            dropBytes: 420,
+            reasonCode: 103,
+            reason: 'Operator L7 Block',
+          },
+        ],
+        recentEvents: [
+          {
+            timestamp: '2026-12-13T12:00:01Z',
+            eventType: 'TLS_SNI_DROP',
+            verdict: 'XDP_DROP',
+            family: 4,
+            protocol: 'TCP',
+            srcIp: '198.51.100.25',
+            dstIp: '192.0.2.1',
+            srcPort: 50220,
+            dstPort: 443,
+            pktLen: 120,
+            reasonCode: 103,
+            domain: 'c2.evil-beacon.example',
+          },
+        ],
+      },
+    };
+
+    const norm = normalizeEbpfOverviewResponse(raw);
+    expect(norm.dataplane.xdpStats.fastPathBypasses).toBe(280);
+    expect(norm.dataplane.xdpStats.l7TailCalls).toBe(90);
+    expect(norm.fastPath?.ringbufActive).toBe(true);
+    expect(norm.fastPath?.recentDropEvents).toHaveLength(1);
+    expect(norm.rustL7?.loaded).toBe(true);
+    expect(norm.rustL7?.stats.tlsSniDrops).toBe(1);
+    expect(norm.rustL7?.blockedDomains[0].domain).toBe('c2.evil-beacon.example');
+
+    const second = normalizeEbpfOverviewResponse(norm);
+    expect(second.fastPath).toEqual(norm.fastPath);
+    expect(second.rustL7).toEqual(norm.rustL7);
+
+    const badDom = await manageRustL7DomainBlockAction({ action: 'block', domain: '*.evil.com' });
+    expect(badDom.success).toBe(false);
+    expect(badDom.error).toContain('FQDN');
+
+    mockCallAgentApiResponse.mockResolvedValueOnce({ success: true });
+    const okDom = await manageRustL7DomainBlockAction({ action: 'block', domain: 'C2.EVIL.EXAMPLE', ttlSeconds: 300 });
+    expect(okDom.success).toBe(true);
+    expect(mockCallAgentApiResponse).toHaveBeenCalledWith(
+      '/v1/ebpf/l7/domain-block',
+      'POST',
+      { domain: 'c2.evil.example', ttlSeconds: 300, reason: '' },
+      8000
+    );
+
+    mockCallAgentApiResponse.mockResolvedValueOnce({ success: true, rustL7: norm.rustL7 });
+    const okPol = await updateRustL7PolicyAction({
+      enabled: true,
+      blockDnsAny: true,
+      blockDnsTunnel: true,
+      emitEvents: true,
+      dnsMaxLabelLen: 10, // clamped to 16
+      dnsEntropyMin: 22,
+      maxEventsPerSec: 64,
+    });
+    expect(okPol.success).toBe(true);
+
+    mockCallAgentApiResponse.mockResolvedValueOnce({
+      success: true,
+      result: {
+        timestamp: '2026-12-13T12:00:00Z',
+        privileged: false,
+        sandboxIsolated: true,
+        packetBytes: 100,
+        packetHexPreview: 'abcd',
+        repeat: 10,
+        appliedActiveRules: true,
+        combinedVerdict: 'XDP_DROP',
+        totalDurationNs: 42,
+        stages: [],
+      },
+    });
+    const simOk = await runEbpfPacketSimAction({
+      family: 4,
+      srcIp: '198.51.100.10',
+      dstIp: '192.0.2.1',
+      protocol: 'tcp',
+      l7Preset: 'tls_sni',
+      l7Target: 'c2.evil.example',
+      repeat: 99999, // clamped to 1000
+    });
+    expect(simOk.success).toBe(true);
+    expect(mockCallAgentApiResponse).toHaveBeenLastCalledWith(
+      '/v1/ebpf/test-run',
+      'POST',
+      expect.objectContaining({ repeat: 1000, protocol: 'tcp', l7Preset: 'tls_sni' }),
+      10000
+    );
   });
 });

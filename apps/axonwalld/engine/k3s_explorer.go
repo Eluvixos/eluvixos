@@ -259,11 +259,14 @@ type K3sClusterCounts struct {
 	NodesReady           int `json:"nodesReady"`
 	NodesTotal           int `json:"nodesTotal"`
 	NodesCordoned        int `json:"nodesCordoned"`
+	NodesWithPressure    int `json:"nodesWithPressure"`
 	PodsRunning          int `json:"podsRunning"`
+	PodsNotReady         int `json:"podsNotReady"`
 	PodsPending          int `json:"podsPending"`
 	PodsFailed           int `json:"podsFailed"`
 	PodsSucceeded        int `json:"podsSucceeded"`
 	PodsUnknown          int `json:"podsUnknown"`
+	PodsUnhealthy        int `json:"podsUnhealthy"`
 	PodsTotal            int `json:"podsTotal"`
 	TotalRestarts        int `json:"totalRestarts"`
 	DeploymentsReady     int `json:"deploymentsReady"`
@@ -281,6 +284,8 @@ type K3sClusterCounts struct {
 	PvcsBound            int `json:"pvcsBound"`
 	PvcsTotal            int `json:"pvcsTotal"`
 	PvsTotal             int `json:"pvsTotal"`
+	PvsReleased          int `json:"pvsReleased"`
+	PvsFailed            int `json:"pvsFailed"`
 	StorageClassesTotal  int `json:"storageClassesTotal"`
 	NamespacesTotal      int `json:"namespacesTotal"`
 	ConfigMapsTotal      int `json:"configMapsTotal"`
@@ -330,10 +335,13 @@ type K3sNodePulse struct {
 	CpuUsageMillis       *int64             `json:"cpuUsageMillis,omitempty"`
 	MemCapacityBytes     int64              `json:"memCapacityBytes"`
 	MemAllocatableBytes  int64              `json:"memAllocatableBytes"`
-	MemRequestsBytes     int64              `json:"memRequestsBytes"`
-	MemLimitsBytes       int64              `json:"memLimitsBytes"`
-	MemUsageBytes        *int64             `json:"memUsageBytes,omitempty"`
-	Conditions           []K3sNodeCondition `json:"conditions"`
+	MemRequestsBytes                 int64              `json:"memRequestsBytes"`
+	MemLimitsBytes                   int64              `json:"memLimitsBytes"`
+	MemUsageBytes                    *int64             `json:"memUsageBytes,omitempty"`
+	EphemeralStorageCapacityBytes    int64              `json:"ephemeralStorageCapacityBytes"`
+	EphemeralStorageAllocatableBytes int64              `json:"ephemeralStorageAllocatableBytes"`
+	PressureConditions               []string           `json:"pressureConditions"`
+	Conditions                       []K3sNodeCondition `json:"conditions"`
 	Taints               []K3sNodeTaint     `json:"taints"`
 	Labels               map[string]string  `json:"labels"`
 }
@@ -348,13 +356,15 @@ type K3sStorageClassUsage struct {
 }
 
 type K3sPodHotspot struct {
-	Name          string `json:"name"`
-	Namespace     string `json:"namespace"`
-	Restarts      int    `json:"restarts"`
-	Status        string `json:"status"`
-	NodeName      string `json:"nodeName"`
-	CpuMillis     *int64 `json:"cpuMillis,omitempty"`
-	MemBytes      *int64 `json:"memBytes,omitempty"`
+	Name              string `json:"name"`
+	Namespace         string `json:"namespace"`
+	Restarts          int    `json:"restarts"`
+	Status            string `json:"status"`
+	Reason            string `json:"reason,omitempty"`
+	Message           string `json:"message,omitempty"`
+	NodeName          string `json:"nodeName"`
+	CpuMillis         *int64 `json:"cpuMillis,omitempty"`
+	MemBytes          *int64 `json:"memBytes,omitempty"`
 	CreationTimestamp string `json:"creationTimestamp"`
 }
 
@@ -416,6 +426,16 @@ type K3sPvcSummary struct {
 	CreationTimestamp string   `json:"creationTimestamp"`
 }
 
+type K3sPvSummary struct {
+	Name          string `json:"name"`
+	Capacity      string `json:"capacity"`
+	CapacityBytes int64  `json:"capacityBytes"`
+	Phase         string `json:"phase"`
+	StorageClass  string `json:"storageClass"`
+	ReclaimPolicy string `json:"reclaimPolicy"`
+	Claim         string `json:"claim,omitempty"`
+}
+
 type K3sTopologyNode struct {
 	ID             string            `json:"id"`
 	Kind           string            `json:"kind"` // Ingress | Service | Deployment | StatefulSet | DaemonSet | Job | Pod | Node | PVC
@@ -456,11 +476,14 @@ type K3sClusterPulse struct {
 	StorageByClass       []K3sStorageClassUsage  `json:"storageByClass"`
 	TopRestartingPods    []K3sPodHotspot         `json:"topRestartingPods"`
 	TopResourcePods      []K3sPodHotspot         `json:"topResourcePods"`
+	UnhealthyPods        []K3sPodHotspot         `json:"unhealthyPods"`
 	RecentEvents         []K3sEventItem          `json:"recentEvents"`
+	WarningEvents        []K3sEventItem          `json:"warningEvents"`
 	WorkloadsSummary     []K3sWorkloadSummary    `json:"workloadsSummary"`
 	ServicesSummary      []K3sServiceSummary     `json:"servicesSummary"`
 	IngressesSummary     []K3sIngressSummary     `json:"ingressesSummary"`
 	PvcsSummary          []K3sPvcSummary         `json:"pvcsSummary"`
+	PvsSummary           []K3sPvSummary          `json:"pvsSummary"`
 	Topology             K3sTopologyGraph        `json:"topology"`
 	// GitOpsEngines is the dedicated VOW probe (R4-C-M1 residual): the
 	// live availability of each GitOps engine's core deployments,
@@ -994,6 +1017,81 @@ func derivePodDetails(item map[string]any) podDerivedStatus {
 	return res
 }
 
+func isNodePressureCondition(condType string) bool {
+	switch condType {
+	case "MemoryPressure", "DiskPressure", "PIDPressure", "NetworkUnavailable":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractPodIssueDetail(pod map[string]any) (reason, message string) {
+	status := asMap(pod["status"])
+	if status == nil {
+		return "", ""
+	}
+	// 1. Container statuses: waiting or non-completed terminated states
+	for _, csAny := range asSlice(status["containerStatuses"]) {
+		cs := asMap(csAny)
+		if cs == nil {
+			continue
+		}
+		if waitReason := getStr(cs, "state", "waiting", "reason"); waitReason != "" {
+			return waitReason, getStr(cs, "state", "waiting", "message")
+		}
+		if termReason := getStr(cs, "state", "terminated", "reason"); termReason != "" {
+			exitCode := asInt(getPath(cs, "state", "terminated", "exitCode"))
+			if exitCode != 0 || termReason != "Completed" {
+				return termReason, getStr(cs, "state", "terminated", "message")
+			}
+		}
+	}
+	// 2. Init container statuses: waiting or failed terminated states
+	for _, icAny := range asSlice(status["initContainerStatuses"]) {
+		ic := asMap(icAny)
+		if ic == nil {
+			continue
+		}
+		if waitReason := getStr(ic, "state", "waiting", "reason"); waitReason != "" {
+			return waitReason, getStr(ic, "state", "waiting", "message")
+		}
+		if termReason := getStr(ic, "state", "terminated", "reason"); termReason != "" && asInt(getPath(ic, "state", "terminated", "exitCode")) != 0 {
+			return termReason, getStr(ic, "state", "terminated", "message")
+		}
+	}
+	// 3. Pod-level status reason/message (e.g., Evicted)
+	if r := asStr(status["reason"]); r != "" {
+		return r, asStr(status["message"])
+	}
+	// 4. Pod conditions with status == "False" (e.g., Unschedulable, ContainersNotReady)
+	priorityOrder := []string{"PodScheduled", "Initialized", "ContainersReady", "Ready"}
+	falseConds := make(map[string]map[string]any)
+	var fallbackCond map[string]any
+	for _, cAny := range asSlice(status["conditions"]) {
+		c := asMap(cAny)
+		if c == nil || asStr(c["status"]) != "False" {
+			continue
+		}
+		cType := asStr(c["type"])
+		falseConds[cType] = c
+		if fallbackCond == nil && (asStr(c["reason"]) != "" || asStr(c["message"]) != "") {
+			fallbackCond = c
+		}
+	}
+	for _, ct := range priorityOrder {
+		if c, ok := falseConds[ct]; ok {
+			if r, msg := asStr(c["reason"]), asStr(c["message"]); r != "" || msg != "" {
+				return r, msg
+			}
+		}
+	}
+	if fallbackCond != nil {
+		return asStr(fallbackCond["reason"]), asStr(fallbackCond["message"])
+	}
+	return "", ""
+}
+
 func statusToneForNode(status string, unschedulable bool) string {
 	if status == "Ready" && !unschedulable {
 		return "ok"
@@ -1202,11 +1300,14 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 		StorageByClass:       []K3sStorageClassUsage{},
 		TopRestartingPods:    []K3sPodHotspot{},
 		TopResourcePods:      []K3sPodHotspot{},
+		UnhealthyPods:        []K3sPodHotspot{},
 		RecentEvents:         []K3sEventItem{},
+		WarningEvents:        []K3sEventItem{},
 		WorkloadsSummary:     []K3sWorkloadSummary{},
 		ServicesSummary:      []K3sServiceSummary{},
 		IngressesSummary:     []K3sIngressSummary{},
 		PvcsSummary:          []K3sPvcSummary{},
+		PvsSummary:           []K3sPvSummary{},
 		Topology: K3sTopologyGraph{
 			Nodes: []K3sTopologyNode{},
 			Edges: []K3sTopologyEdge{},
@@ -1356,8 +1457,9 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 	}
 
 	phaseCounts := make(map[string]int)
-	var restartingPods []K3sPodHotspot
-	var resourcePods []K3sPodHotspot
+	restartingPods := []K3sPodHotspot{}
+	resourcePods := []K3sPodHotspot{}
+	unhealthyPods := []K3sPodHotspot{}
 
 	// Process Pods
 	for _, pod := range podsItems {
@@ -1377,6 +1479,7 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 		nsEntry := ensureNs(ns)
 		nsEntry.PodsTotal++
 
+		isUnhealthy := false
 		switch phase {
 		case "Running":
 			if derived.tone == "ok" {
@@ -1385,19 +1488,24 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 			} else {
 				// Running container(s) not ready yet counts as unhealthy in NS breakdown
 				pulse.Counts.PodsRunning++
+				pulse.Counts.PodsNotReady++
 				nsEntry.PodsUnhealthy++
+				isUnhealthy = true
 			}
 		case "Pending":
 			pulse.Counts.PodsPending++
 			nsEntry.PodsUnhealthy++
+			isUnhealthy = true
 		case "Succeeded":
 			pulse.Counts.PodsSucceeded++
 		case "Failed":
 			pulse.Counts.PodsFailed++
 			nsEntry.PodsUnhealthy++
+			isUnhealthy = true
 		default:
 			pulse.Counts.PodsUnknown++
 			nsEntry.PodsUnhealthy++
+			isUnhealthy = true
 		}
 
 		distKey := derived.reason
@@ -1438,12 +1546,32 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 			})
 		}
 
+		issueReason, issueMessage := extractPodIssueDetail(pod)
+
 		if derived.restarts > 0 {
 			restartingPods = append(restartingPods, K3sPodHotspot{
 				Name:              name,
 				Namespace:         ns,
 				Restarts:          derived.restarts,
 				Status:            derived.reason,
+				Reason:            issueReason,
+				Message:           issueMessage,
+				NodeName:          nodeName,
+				CpuMillis:         cpuPtr,
+				MemBytes:          memPtr,
+				CreationTimestamp: created,
+			})
+		}
+
+		if isUnhealthy {
+			pulse.Counts.PodsUnhealthy++
+			unhealthyPods = append(unhealthyPods, K3sPodHotspot{
+				Name:              name,
+				Namespace:         ns,
+				Restarts:          derived.restarts,
+				Status:            derived.reason,
+				Reason:            issueReason,
+				Message:           issueMessage,
 				NodeName:          nodeName,
 				CpuMillis:         cpuPtr,
 				MemBytes:          memPtr,
@@ -1495,6 +1623,20 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 	}
 	pulse.TopResourcePods = resourcePods
 
+	sort.Slice(unhealthyPods, func(i, j int) bool {
+		if unhealthyPods[i].Restarts != unhealthyPods[j].Restarts {
+			return unhealthyPods[i].Restarts > unhealthyPods[j].Restarts
+		}
+		if unhealthyPods[i].Name != unhealthyPods[j].Name {
+			return unhealthyPods[i].Name < unhealthyPods[j].Name
+		}
+		return unhealthyPods[i].Namespace < unhealthyPods[j].Namespace
+	})
+	if len(unhealthyPods) > 50 {
+		unhealthyPods = unhealthyPods[:50]
+	}
+	pulse.UnhealthyPods = unhealthyPods
+
 	// Process Nodes
 	for _, nItem := range nodesItems {
 		meta := asMap(nItem["metadata"])
@@ -1518,6 +1660,7 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 
 		nodeStatus := "NotReady"
 		var conds []K3sNodeCondition
+		pressureConds := []string{}
 		for _, cAny := range asSlice(status["conditions"]) {
 			c := asMap(cAny)
 			if c == nil {
@@ -1528,12 +1671,18 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 			if cType == "Ready" && cStat == "True" {
 				nodeStatus = "Ready"
 			}
+			if cStat == "True" && isNodePressureCondition(cType) {
+				pressureConds = append(pressureConds, cType)
+			}
 			conds = append(conds, K3sNodeCondition{
 				Type:    cType,
 				Status:  cStat,
 				Reason:  asStr(c["reason"]),
 				Message: asStr(c["message"]),
 			})
+		}
+		if len(pressureConds) > 0 {
+			pulse.Counts.NodesWithPressure++
 		}
 
 		var internalIP string
@@ -1603,10 +1752,13 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 			CpuUsageMillis:       cpuUsePtr,
 			MemCapacityBytes:     parseK8sMemory(asStr(capMap["memory"])),
 			MemAllocatableBytes:  parseK8sMemory(asStr(allocMap["memory"])),
-			MemRequestsBytes:     nodeMemReq[name],
-			MemLimitsBytes:       nodeMemLim[name],
-			MemUsageBytes:        memUsePtr,
-			Conditions:           conds,
+			MemRequestsBytes:                 nodeMemReq[name],
+			MemLimitsBytes:                   nodeMemLim[name],
+			MemUsageBytes:                    memUsePtr,
+			EphemeralStorageCapacityBytes:    parseK8sMemory(asStr(capMap["ephemeral-storage"])),
+			EphemeralStorageAllocatableBytes: parseK8sMemory(asStr(allocMap["ephemeral-storage"])),
+			PressureConditions:               pressureConds,
+			Conditions:                       conds,
 			Taints:               taints,
 			Labels:               labels,
 		})
@@ -1781,6 +1933,38 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 	pulse.Counts.StorageClassesTotal = len(scItems)
 	pulse.Counts.PvsTotal = len(pvItems)
 
+	for _, pv := range pvItems {
+		meta := asMap(pv["metadata"])
+		spec := asMap(pv["spec"])
+		status := asMap(pv["status"])
+		phase := asStr(status["phase"])
+		if phase == "Released" {
+			pulse.Counts.PvsReleased++
+		} else if phase == "Failed" {
+			pulse.Counts.PvsFailed++
+		}
+		capStr := getStr(spec, "capacity", "storage")
+		var claim string
+		if cr := asMap(spec["claimRef"]); cr != nil {
+			cNs := asStr(cr["namespace"])
+			cName := asStr(cr["name"])
+			if cNs != "" && cName != "" {
+				claim = cNs + "/" + cName
+			} else if cName != "" {
+				claim = cName
+			}
+		}
+		pulse.PvsSummary = append(pulse.PvsSummary, K3sPvSummary{
+			Name:          asStr(meta["name"]),
+			Capacity:      capStr,
+			CapacityBytes: parseK8sMemory(capStr),
+			Phase:         phase,
+			StorageClass:  asStr(spec["storageClassName"]),
+			ReclaimPolicy: asStr(spec["persistentVolumeReclaimPolicy"]),
+			Claim:         claim,
+		})
+	}
+
 	for _, pvc := range pvcItems {
 		meta := asMap(pvc["metadata"])
 		spec := asMap(pvc["spec"])
@@ -1864,6 +2048,7 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 		item := parseK3sEvent(ev)
 		if item.Type == "Warning" {
 			pulse.Counts.WarningEventsCount++
+			pulse.WarningEvents = append(pulse.WarningEvents, item)
 		} else {
 			pulse.Counts.NormalEventsCount++
 		}
@@ -1874,6 +2059,12 @@ func (m *K3sManager) GetClusterPulse(ctx context.Context) (*K3sClusterPulse, err
 	})
 	if len(pulse.RecentEvents) > 100 {
 		pulse.RecentEvents = pulse.RecentEvents[:100]
+	}
+	sort.Slice(pulse.WarningEvents, func(i, j int) bool {
+		return pulse.WarningEvents[i].LastTimestamp > pulse.WarningEvents[j].LastTimestamp
+	})
+	if len(pulse.WarningEvents) > 50 {
+		pulse.WarningEvents = pulse.WarningEvents[:50]
 	}
 
 	// Build Interactive Topology Graph (Ingress -> Service -> Workload -> Pod -> Node / PVC)

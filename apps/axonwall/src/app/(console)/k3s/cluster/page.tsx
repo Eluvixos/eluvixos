@@ -16,6 +16,14 @@ import {
   Terminal,
   Network,
   Activity,
+  KeyRound,
+  Copy,
+  Check,
+  RefreshCw,
+  ShieldCheck,
+  Clock,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   getCurrentDesiredState,
@@ -28,6 +36,8 @@ import {
   type K3sRuntimeStatus,
   type K3sEtcdSnapshotItem,
   type K3sNodeTaintItem,
+  type K3sPairPreset,
+  type K3sPairingSessionView,
 } from '@/server/agent';
 import type { K3sClusterPulse } from '@/components/k3s/types';
 import { K3sCapacityRings } from '@/components/k3s/K3sCapacityRings';
@@ -74,6 +84,45 @@ function isEditableCustomLabelKey(key: string): boolean {
 
 type K3sNodeItem = K3sRuntimeStatus['nodes'][number];
 
+function formatPairCodeDisplay(code?: string): string {
+  if (!code) return '•••-•••';
+  const clean = code.replace(/[^0-9]/g, '');
+  if (clean.length === 6) {
+    return `${clean.slice(0, 3)}-${clean.slice(3)}`;
+  }
+  return code;
+}
+
+function formatCountdown(expiresAt: string, nowMs: number): { label: string; expired: boolean } {
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return { label: '--:--', expired: false };
+  const diffSec = Math.max(0, Math.floor((expMs - nowMs) / 1000));
+  if (diffSec === 0) return { label: 'Expired', expired: true };
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  return {
+    label: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`,
+    expired: false,
+  };
+}
+
+function pairStateStepIndex(state: string): number {
+  switch (state) {
+    case 'pending':
+    case 'waiting':
+      return 0;
+    case 'redeemed':
+      return 1;
+    case 'binary-streamed':
+    case 'binary_streamed':
+      return 2;
+    case 'joined':
+      return 3;
+    default:
+      return -1;
+  }
+}
+
 export default function K3sClusterPage() {
   const { applyState } = useDesiredStateApply();
   const [state, setState] = useState<DesiredState | null>(null);
@@ -105,6 +154,22 @@ export default function K3sClusterPage() {
   const [newLabelVal, setNewLabelVal] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [savingNode, setSavingNode] = useState(false);
+
+  // Pair New Node modal state
+  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [pairPreset, setPairPreset] = useState<K3sPairPreset>('worker-storage');
+  const [pairPropagateSsh, setPairPropagateSsh] = useState(true);
+  const [pairRegistryMirror, setPairRegistryMirror] = useState(true);
+  const [pairEnableServiceLb, setPairEnableServiceLb] = useState(true);
+  const [pairAllowRemote, setPairAllowRemote] = useState(false);
+  const [pairAdvancedOpen, setPairAdvancedOpen] = useState(false);
+  const [pairSession, setPairSession] = useState<K3sPairingSessionView | null>(null);
+  const [pairSessionsList, setPairSessionsList] = useState<K3sPairingSessionView[]>([]);
+  const [pairCodeCache, setPairCodeCache] = useState<Record<string, string>>({});
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [pairCopiedKey, setPairCopiedKey] = useState<string | null>(null);
+  const [pairNowMs, setPairNowMs] = useState(() => Date.now());
 
   const openNodeModal = (node: K3sNodeItem) => {
     const roleList = (node.roles || '')
@@ -233,6 +298,155 @@ export default function K3sClusterPage() {
     load();
   }, []);
 
+  const fetchPairList = async () => {
+    try {
+      const res = await fetch('/api/k3s', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pair-list' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        if (data?.error) setPairError(data.error);
+        return;
+      }
+      const sessions: K3sPairingSessionView[] = Array.isArray(data.sessions) ? data.sessions : [];
+      setPairSessionsList(sessions);
+      setPairSession((prev) => {
+        if (prev) {
+          const updated = sessions.find((s) => s.id === prev.id);
+          if (updated) {
+            if (prev.state !== 'joined' && updated.state === 'joined') {
+              load();
+            }
+            return {
+              ...updated,
+              code: updated.code || prev.code || pairCodeCache[updated.id],
+            };
+          }
+          return prev;
+        }
+        const active =
+          sessions.find(
+            (s) =>
+              s.state === 'pending' ||
+              s.state === 'waiting' ||
+              s.state === 'redeemed' ||
+              s.state === 'binary-streamed' ||
+              s.state === 'binary_streamed'
+          ) || null;
+        if (!active) return null;
+        return {
+          ...active,
+          code: active.code || pairCodeCache[active.id],
+        };
+      });
+    } catch (err: any) {
+      setPairError(err?.message || 'Failed to poll pairing sessions');
+    }
+  };
+
+  useEffect(() => {
+    if (!pairModalOpen) return;
+    fetchPairList();
+    const pollTimer = setInterval(() => {
+      fetchPairList();
+    }, 3000);
+    const tickTimer = setInterval(() => {
+      setPairNowMs(Date.now());
+    }, 1000);
+    return () => {
+      clearInterval(pollTimer);
+      clearInterval(tickTimer);
+    };
+  }, [pairModalOpen]);
+
+  const handleOpenPairModal = () => {
+    setPairError(null);
+    setPairNowMs(Date.now());
+    setPairModalOpen(true);
+  };
+
+  const handleSelectPairPreset = (preset: K3sPairPreset) => {
+    setPairPreset(preset);
+    setPairEnableServiceLb(preset !== 'ha-server');
+  };
+
+  const handleCreatePairSession = async (revokePreviousId?: string) => {
+    setPairBusy(true);
+    setPairError(null);
+    try {
+      if (revokePreviousId) {
+        await fetch('/api/k3s', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'pair-revoke', sessionId: revokePreviousId }),
+        }).catch(() => null);
+      }
+      const res = await fetch('/api/k3s', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'pair-create',
+          preset: pairPreset,
+          propagateSshKeys: pairPropagateSsh,
+          configureRegistryMirror: pairRegistryMirror,
+          enableServiceLb: pairEnableServiceLb,
+          allowRemoteSource: pairAllowRemote,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data?.session) {
+        setPairError(data?.error || data?.message || 'Failed to create pairing session.');
+        return;
+      }
+      const created: K3sPairingSessionView = data.session;
+      if (created.code) {
+        setPairCodeCache((prev) => ({ ...prev, [created.id]: created.code! }));
+      }
+      setPairNowMs(Date.now());
+      setPairSession(created);
+      await fetchPairList();
+    } catch (err: any) {
+      setPairError(err?.message || 'Failed to create pairing session.');
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const handleRevokePairSession = async (sessionId: string) => {
+    setPairBusy(true);
+    setPairError(null);
+    try {
+      const res = await fetch('/api/k3s', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pair-revoke', sessionId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setPairError(data?.error || data?.message || 'Failed to revoke pairing session.');
+        return;
+      }
+      setPairSession((prev) => (prev && prev.id === sessionId ? { ...prev, state: 'revoked' } : prev));
+      await fetchPairList();
+    } catch (err: any) {
+      setPairError(err?.message || 'Failed to revoke pairing session.');
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const handleCopyText = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setPairCopiedKey(key);
+      setTimeout(() => {
+        setPairCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } catch {}
+  };
+
   const handleAutoJoin = async () => {
     setJoining(true);
     setMsg(null);
@@ -324,6 +538,14 @@ export default function K3sClusterPage() {
             <Network className="w-3.5 h-3.5" />
             Topology Map
           </Link>
+          <button
+            type="button"
+            onClick={handleOpenPairModal}
+            className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white flex items-center gap-2 transition shadow-lg shadow-cyan-950/50"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            Pair New Node
+          </button>
           <button
             onClick={handleAutoJoin}
             disabled={joining}
@@ -1257,6 +1479,445 @@ export default function K3sClusterPage() {
           </div>
         </div>
       )}
+
+      {pairModalOpen && (() => {
+        const displayHost =
+          pairSession?.serverHost ||
+          (typeof window !== 'undefined' ? window.location.host : 'axonwall.local:2966');
+        const displayServerUrl =
+          pairSession?.serverUrl ||
+          (typeof window !== 'undefined' ? window.location.origin : `https://${displayHost}`);
+        const displayCode = formatPairCodeDisplay(pairSession?.code);
+        const rawCode = pairSession?.code || '';
+        const cliOneLiner =
+          pairSession?.pairCommand || `sudo axonwall-k3s-pair --server ${displayHost}`;
+        const cloudInitSnippet =
+          pairSession?.cloudInitSnippet ||
+          [
+            '#cloud-config',
+            'axonwall:',
+            '  edition: k3s-storage',
+            '  k3s:',
+            `    pair_server: ${displayServerUrl}`,
+            `    pair_code: "${rawCode || displayCode}"`,
+            ...(pairSession?.tlsSha256 ? [`    pair_tls_sha256: "${pairSession.tlsSha256}"`] : []),
+          ].join('\n');
+        const countdown = pairSession
+          ? formatCountdown(pairSession.expiresAt, pairNowMs)
+          : { label: '10:00', expired: false };
+        const isWaitingState =
+          pairSession?.state === 'pending' || pairSession?.state === 'waiting';
+        const isTerminalState =
+          pairSession?.state === 'revoked' ||
+          pairSession?.state === 'expired' ||
+          pairSession?.state === 'burned' ||
+          pairSession?.state === 'joined' ||
+          (isWaitingState && countdown.expired);
+        const stepIdx = pairSession ? pairStateStepIndex(pairSession.state) : -1;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl">
+              <div className="flex items-start justify-between gap-4 p-5 border-b border-slate-800">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-white">Pair New K3s Cluster Node</h2>
+                    <p className="text-xs text-slate-400">
+                      Generate a single-use 6-digit pairing code to stream the K3s binary and bootstrap a node over TLS.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPairModalOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-5 text-xs">
+                {pairError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300">
+                    {pairError}
+                  </div>
+                )}
+
+                {/* Preset Selector */}
+                <div className="space-y-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                    Node Role Preset
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: 'worker-storage' as const,
+                          title: 'Worker + ZFS Storage',
+                          badge: 'Recommended',
+                          desc: 'K3s agent with worker,storage roles & ZFS/OpenEBS storage.',
+                          activeCls: 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200',
+                          badgeCls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+                        },
+                        {
+                          id: 'worker-compute' as const,
+                          title: 'Compute Worker',
+                          badge: 'Agent',
+                          desc: 'Stateless K3s agent node for application & ingress workloads.',
+                          activeCls: 'bg-sky-500/15 border-sky-500/50 text-sky-200',
+                          badgeCls: 'bg-sky-500/20 text-sky-300 border-sky-500/30',
+                        },
+                        {
+                          id: 'ha-server' as const,
+                          title: 'HA Control Plane',
+                          badge: 'Server',
+                          desc: 'Additional embedded-etcd server node for 3+ node quorum.',
+                          activeCls: 'bg-amber-500/15 border-amber-500/50 text-amber-200',
+                          badgeCls: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = pairPreset === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectPairPreset(opt.id)}
+                          className={`p-3 rounded-xl border text-left transition ${
+                            selected
+                              ? opt.activeCls
+                              : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-semibold">{opt.title}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${opt.badgeCls}`}
+                            >
+                              {opt.badge}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                            {opt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Provisioning Toggles */}
+                <div className="space-y-2.5 pt-2 border-t border-slate-800">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                    Bootstrap Options
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pairPropagateSsh}
+                        onChange={(e) => setPairPropagateSsh(e.target.checked)}
+                        className="accent-cyan-500 w-4 h-4"
+                      />
+                      <div>
+                        <div className="font-semibold text-slate-200">Propagate Admin SSH Keys</div>
+                        <div className="text-[10px] text-slate-400">Sync authorized keys to node</div>
+                      </div>
+                    </label>
+                    <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pairRegistryMirror}
+                        onChange={(e) => setPairRegistryMirror(e.target.checked)}
+                        className="accent-cyan-500 w-4 h-4"
+                      />
+                      <div>
+                        <div className="font-semibold text-slate-200">Configure Local Registry Mirror</div>
+                        <div className="text-[10px] font-mono text-slate-400">localhost:5001</div>
+                      </div>
+                    </label>
+                    <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pairEnableServiceLb}
+                        onChange={(e) => setPairEnableServiceLb(e.target.checked)}
+                        className="accent-cyan-500 w-4 h-4"
+                      />
+                      <div>
+                        <div className="font-semibold text-slate-200">Enable ServiceLB (svclb) on Worker</div>
+                        <div className="text-[10px] font-mono text-slate-400">enablelb=true label</div>
+                      </div>
+                    </label>
+                  </div>
+
+                  {/* Advanced Remote/WAN Toggle */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setPairAdvancedOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 hover:text-slate-200"
+                    >
+                      {pairAdvancedOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                      Advanced Source Policy
+                    </button>
+                    {pairAdvancedOpen && (
+                      <label className="mt-2 flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-amber-500/30 cursor-pointer">
+                        <div>
+                          <div className="font-semibold text-amber-300">Allow Remote / WAN Source</div>
+                          <div className="text-[11px] text-slate-400">
+                            By default, pairing redemption is restricted to LAN / RFC1918 / WireGuard sources. Enable only for remote WAN nodes.
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={pairAllowRemote}
+                          onChange={(e) => setPairAllowRemote(e.target.checked)}
+                          className="accent-amber-500 w-4 h-4 shrink-0"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+
+                {/* Active Pairing Code & Live Telemetry Card */}
+                {pairSession ? (
+                  <div className="p-4 rounded-2xl bg-slate-950 border border-cyan-500/30 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                          One-Time 6-Digit Pairing Code
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <span className="text-3xl sm:text-4xl font-bold font-mono tracking-[0.2em] text-cyan-300">
+                            {displayCode}
+                          </span>
+                          {rawCode && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText('code', rawCode)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200"
+                            >
+                              {pairCopiedKey === 'code' ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              {pairCopiedKey === 'code' ? 'Copied' : 'Copy'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {pairSession.tlsSas && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono font-semibold">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            TLS SAS: {pairSession.tlsSas}
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-mono font-semibold ${
+                            countdown.expired || pairSession.state === 'revoked'
+                              ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                              : pairSession.state === 'joined'
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                : 'bg-slate-900 border-slate-700 text-slate-200'
+                          }`}
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                          {pairSession.state === 'revoked'
+                            ? 'Revoked'
+                            : pairSession.state === 'joined'
+                              ? 'Joined ✓'
+                              : countdown.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Live State Stepper */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { label: 'Waiting', active: stepIdx >= 0, current: stepIdx === 0 },
+                        {
+                          label: pairSession.redeemedByHost
+                            ? `Redeemed by ${pairSession.redeemedByHost}`
+                            : pairSession.redeemedByIp
+                              ? `Redeemed by ${pairSession.redeemedByIp}`
+                              : 'Redeemed',
+                          active: stepIdx >= 1,
+                          current: stepIdx === 1,
+                        },
+                        { label: 'Binary Streamed', active: stepIdx >= 2, current: stepIdx === 2 },
+                        {
+                          label: pairSession.joinedNodeName
+                            ? `Joined ✓ (${pairSession.joinedNodeName})`
+                            : 'Joined ✓',
+                          active: stepIdx >= 3,
+                          current: stepIdx === 3,
+                        },
+                      ].map((step, idx) => (
+                        <div
+                          key={idx}
+                          className={`px-3 py-2 rounded-xl border text-[11px] font-mono truncate ${
+                            step.active
+                              ? step.current && pairSession.state !== 'joined'
+                                ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
+                                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-500'
+                          }`}
+                          title={step.label}
+                        >
+                          {idx + 1}. {step.label}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* CLI One-Liner */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-300">
+                          Run on Target Node (SSH / Console)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText('cli', cliOneLiner)}
+                          className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200"
+                        >
+                          {pairCopiedKey === 'cli' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {pairCopiedKey === 'cli' ? 'Copied' : 'Copy Command'}
+                        </button>
+                      </div>
+                      <pre className="p-3 rounded-xl bg-slate-900 border border-slate-800 font-mono text-[11px] text-cyan-200 overflow-x-auto">
+                        {cliOneLiner}
+                      </pre>
+                    </div>
+
+                    {/* Cloud-Init Snippet */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-300">
+                          Cloud-Init Unattended Snippet
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText('cloudinit', cloudInitSnippet)}
+                          className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200"
+                        >
+                          {pairCopiedKey === 'cloudinit' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {pairCopiedKey === 'cloudinit' ? 'Copied' : 'Copy YAML'}
+                        </button>
+                      </div>
+                      <pre className="p-3 rounded-xl bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-200 overflow-x-auto">
+                        {cloudInitSnippet}
+                      </pre>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 text-center space-y-3">
+                    <p className="text-slate-300">
+                      Select a node preset and options above, then generate a short-lived 6-digit pairing code.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={pairBusy}
+                      onClick={() => handleCreatePairSession()}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-xs font-semibold text-white transition"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {pairBusy ? 'Generating Code...' : 'Generate 6-Digit Pairing Code'}
+                    </button>
+                  </div>
+                )}
+
+                {pairSessionsList.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-800">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">
+                      Recent Pairing Sessions
+                    </span>
+                    <div className="max-h-32 overflow-y-auto space-y-1.5">
+                      {pairSessionsList.map((s) => (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono"
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            <span className="text-slate-200">{s.preset}</span>
+                            <span className="text-slate-500">•</span>
+                            <span className="text-cyan-300">{s.state}</span>
+                            {s.redeemedByHost && (
+                              <span className="text-slate-400 truncate">({s.redeemedByHost})</span>
+                            )}
+                          </div>
+                          {(s.state === 'pending' || s.state === 'waiting') && (
+                            <button
+                              type="button"
+                              disabled={pairBusy}
+                              onClick={() => handleRevokePairSession(s.id)}
+                              className="text-rose-400 hover:text-rose-300 shrink-0"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 p-5 border-t border-slate-800 bg-slate-950/60">
+                <div className="flex items-center gap-2">
+                  {pairSession && !isTerminalState && (
+                    <button
+                      type="button"
+                      disabled={pairBusy}
+                      onClick={() => handleRevokePairSession(pairSession.id)}
+                      className="px-3.5 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-semibold text-rose-300"
+                    >
+                      Revoke Code
+                    </button>
+                  )}
+                  {pairSession && (
+                    <button
+                      type="button"
+                      disabled={pairBusy}
+                      onClick={() =>
+                        handleCreatePairSession(!isTerminalState ? pairSession.id : undefined)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-xs font-semibold text-white"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${pairBusy ? 'animate-spin' : ''}`} />
+                      Regenerate
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPairModalOpen(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

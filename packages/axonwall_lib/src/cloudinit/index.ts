@@ -172,6 +172,30 @@ export type CloudInitAuth = z.infer<typeof CloudInitAuthSchema>;
 export const ApplianceEditionSchema = z.enum(['axonwall', 'minimal', 'vault', 'k3s-storage']).default('axonwall');
 export type ApplianceEdition = z.infer<typeof ApplianceEditionSchema>;
 
+const k3sPairServerField = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((s) => !/[\r\n\0]/.test(s), 'Pair server cannot contain newlines or null bytes')
+  .optional();
+
+const k3sPairCodeField = z
+  .string()
+  .trim()
+  .refine((s) => !/[\r\n\0]/.test(s), 'Pair code cannot contain newlines or null bytes')
+  .refine((s) => /^\d{3}-?\d{3}$/.test(s), 'Pair code must be a 6-digit code (e.g. 123-456)')
+  .optional();
+
+const k3sPairTlsSha256Field = z
+  .string()
+  .trim()
+  .refine((s) => !/[\r\n\0]/.test(s), 'Pair TLS SHA-256 cannot contain newlines or null bytes')
+  .refine(
+    (s) => /^(?:sha256:)?(?:[a-fA-F0-9]{64}|(?:[a-fA-F0-9]{2}:){31}[a-fA-F0-9]{2})$/.test(s),
+    'Pair TLS SHA-256 must be a 64-character hex digest'
+  )
+  .optional();
+
 export const CloudInitK3sStorageBootstrapSchema = z.object({
   role: z.enum(['server', 'agent']).default('server'),
   server_url: z.string().url().optional(),
@@ -179,14 +203,33 @@ export const CloudInitK3sStorageBootstrapSchema = z.object({
     .string()
     .refine((s) => !/[\r\n\0]/.test(s), 'Token cannot contain newlines or null bytes')
     .optional(),
+  pair_server: k3sPairServerField,
+  pair_code: k3sPairCodeField,
+  pair_tls_sha256: k3sPairTlsSha256Field,
   datastore: z.enum(['sqlite', 'etcd']).default('sqlite'),
   zfs_arc_max_mb: z.number().int().min(0).default(0),
 });
 export type CloudInitK3sStorageBootstrap = z.infer<typeof CloudInitK3sStorageBootstrapSchema>;
 
+export const CloudInitK3sPairConfigSchema = z.object({
+  role: z.enum(['server', 'agent']).optional(),
+  server_url: z.string().url().optional(),
+  join_token: z
+    .string()
+    .refine((s) => !/[\r\n\0]/.test(s), 'Token cannot contain newlines or null bytes')
+    .optional(),
+  pair_server: k3sPairServerField,
+  pair_code: k3sPairCodeField,
+  pair_tls_sha256: k3sPairTlsSha256Field,
+  datastore: z.enum(['sqlite', 'etcd']).optional(),
+  zfs_arc_max_mb: z.number().int().min(0).optional(),
+});
+export type CloudInitK3sPairConfig = z.infer<typeof CloudInitK3sPairConfigSchema>;
+
 export const AxonwallCloudConfigSchema = z.object({
   edition: ApplianceEditionSchema.optional(),
   starter_packs: z.array(z.string()).optional(),
+  k3s: CloudInitK3sPairConfigSchema.optional(),
   k3s_storage: CloudInitK3sStorageBootstrapSchema.optional(),
   storage: CloudInitStorageSchema.optional(),
   auth: CloudInitAuthSchema.optional(),
@@ -292,6 +335,9 @@ export interface InstallerChoices {
   K3S_ROLE?: 'server' | 'agent';
   K3S_SERVER_URL?: string;
   K3S_JOIN_TOKEN?: string;
+  K3S_PAIR_SERVER?: string;
+  K3S_PAIR_CODE?: string;
+  K3S_PAIR_TLS_SHA256?: string;
   ZFS_ARC_MAX_MB?: number;
 }
 
@@ -352,11 +398,15 @@ export function cloudInitStorageToInstallerChoices(
   const customMountsJson = JSON.stringify(storage.partitions.custom_mounts || []);
 
   const k3sBootstrap = axonwallConfig?.k3s_storage;
+  const k3sPairBlock = axonwallConfig?.k3s;
   const k3sState = axonwallConfig?.desired_state?.k3s;
-  const k3sRole = k3sBootstrap?.role ?? k3sState?.role ?? 'server';
-  const k3sServerUrl = k3sBootstrap?.server_url ?? k3sState?.serverUrl ?? '';
-  const k3sJoinToken = (k3sBootstrap?.join_token ?? '').replace(/[\r\n\0]/g, '');
-  const zfsArcMaxMb = k3sBootstrap?.zfs_arc_max_mb ?? k3sState?.zfsArcMaxMb ?? 0;
+  const k3sRole = k3sPairBlock?.role ?? k3sBootstrap?.role ?? k3sState?.role ?? 'server';
+  const k3sServerUrl = k3sPairBlock?.server_url ?? k3sBootstrap?.server_url ?? k3sState?.serverUrl ?? '';
+  const k3sJoinToken = (k3sPairBlock?.join_token ?? k3sBootstrap?.join_token ?? '').replace(/[\r\n\0]/g, '');
+  const k3sPairServer = (k3sPairBlock?.pair_server ?? k3sBootstrap?.pair_server ?? '').trim().replace(/[\r\n\0]/g, '');
+  const k3sPairCode = (k3sPairBlock?.pair_code ?? k3sBootstrap?.pair_code ?? '').trim().replace(/[\r\n\0]/g, '');
+  const k3sPairTlsSha256 = (k3sPairBlock?.pair_tls_sha256 ?? k3sBootstrap?.pair_tls_sha256 ?? '').trim().replace(/[\r\n\0]/g, '');
+  const zfsArcMaxMb = k3sPairBlock?.zfs_arc_max_mb ?? k3sBootstrap?.zfs_arc_max_mb ?? k3sState?.zfsArcMaxMb ?? 0;
   const installMode: 'ab' | 'rolling' | 'zbm' =
     storage.layout_mode === 'single_root' ? 'rolling' : 'ab';
   const partitionMode = installMode;
@@ -397,6 +447,9 @@ export function cloudInitStorageToInstallerChoices(
     K3S_ROLE: k3sRole,
     K3S_SERVER_URL: k3sServerUrl,
     K3S_JOIN_TOKEN: k3sJoinToken,
+    ...(k3sPairServer ? { K3S_PAIR_SERVER: k3sPairServer } : {}),
+    ...(k3sPairCode ? { K3S_PAIR_CODE: k3sPairCode } : {}),
+    ...(k3sPairTlsSha256 ? { K3S_PAIR_TLS_SHA256: k3sPairTlsSha256 } : {}),
     ZFS_ARC_MAX_MB: zfsArcMaxMb,
   };
 }
@@ -410,16 +463,19 @@ function escapeShellSingleQuotes(val: string | number | boolean): string {
 
 /**
  * Formats sensitive secrets intended for separate mode-0600 files
- * (/var/lib/partman/axonwall-luks.pass and /var/lib/partman/axonwall-k3s.token)
+ * (/var/lib/partman/axonwall-luks.pass, /var/lib/partman/axonwall-k3s.token,
+ * and /var/lib/partman/axonwall-k3s-pair.code)
  * so they are never placed in the world/shell-sourced axonwall-choices env file.
  */
 export function formatInstallerSecretFiles(choices: InstallerChoices): {
   luksPassphrase?: string;
   k3sJoinToken?: string;
+  k3sPairCode?: string;
 } {
   return {
     ...(choices.LUKS_PASSPHRASE ? { luksPassphrase: choices.LUKS_PASSPHRASE } : {}),
     ...(choices.K3S_JOIN_TOKEN ? { k3sJoinToken: choices.K3S_JOIN_TOKEN } : {}),
+    ...(choices.K3S_PAIR_CODE ? { k3sPairCode: choices.K3S_PAIR_CODE } : {}),
   };
 }
 
@@ -473,6 +529,12 @@ export function formatInstallerChoicesEnv(choices: InstallerChoices): string {
       : []),
     `K3S_ROLE=${escapeShellSingleQuotes(k3sRole)}`,
     `K3S_SERVER_URL=${escapeShellSingleQuotes(k3sServerUrl)}`,
+    ...(choices.K3S_PAIR_SERVER
+      ? [`K3S_PAIR_SERVER=${escapeShellSingleQuotes(choices.K3S_PAIR_SERVER)}`]
+      : []),
+    ...(choices.K3S_PAIR_TLS_SHA256
+      ? [`K3S_PAIR_TLS_SHA256=${escapeShellSingleQuotes(choices.K3S_PAIR_TLS_SHA256)}`]
+      : []),
     `ZFS_ARC_MAX_MB=${zfsArcMaxMb}`,
     ``,
   ].join('\n');

@@ -124,6 +124,19 @@ type VirtManager struct {
 
 	allowedMigrationPeers []netip.Addr
 	pluginEnabledCheck    func(string) bool
+
+	// HA VM crash/watchdog tracking
+	haMu           sync.Mutex
+	manualStopped  map[int]bool
+	restartHistory map[int][]time.Time
+	watchdogStop   chan struct{}
+	watchdogDone   chan struct{}
+
+	// Scheduled VM/CT backup jobs (GFS retention)
+	backupSchedMu   sync.Mutex
+	backupSchedules map[string]VirtBackupSchedule
+	backupSchedStop chan struct{}
+	backupSchedDone chan struct{}
 }
 
 // liveMigratePollInterval / liveMigrateTimeout bound how long
@@ -197,10 +210,12 @@ type CompiledVmSpec struct {
 	VirtioFsShares []VirtioFsShareSpec     `json:"virtioFsShares,omitempty"`
 	VlanTags       map[string]int          `json:"vlanTags,omitempty"`
 	LibvirtXml     string                  `json:"libvirtXml,omitempty"`
-	CloudInit      *CloudInitSpec          `json:"cloudInit,omitempty"`
-	Autostart      bool                    `json:"autostart,omitempty"`
-	Bridges        map[string]string       `json:"bridges,omitempty"`
-	FwCfg          map[string]string       `json:"fwCfg,omitempty"`
+	CloudInit       *CloudInitSpec          `json:"cloudInit,omitempty"`
+	Autostart       bool                    `json:"autostart,omitempty"`
+	HaRestartPolicy string                  `json:"haRestartPolicy,omitempty"` // "none", "on-failure", "always"
+	HaMaxRestarts   int                     `json:"haMaxRestarts,omitempty"`
+	Bridges         map[string]string       `json:"bridges,omitempty"`
+	FwCfg           map[string]string       `json:"fwCfg,omitempty"`
 }
 
 // VMSpec is an alias for CompiledVmSpec.
@@ -260,18 +275,22 @@ func NewVirtManager(taskMgr *TaskManager, nasMgr *NasManager) *VirtManager {
 	_ = os.MkdirAll("/var/lib/axonwall/backups", 0755)
 
 	m := &VirtManager{
-		taskMgr:      taskMgr,
-		nasMgr:       nasMgr,
-		vmSpecs:      make(map[int]CompiledVmSpec),
-		ctSpecs:      make(map[int]CompiledCtSpec),
-		vmStartTimes: make(map[int]int64),
-		defaultPool:  "tank",
-		startingVMs:  make(map[int]bool),
-		migPorts:     make(map[int]bool),
-		virtiofsPids: make(map[int][]int),
-		swtpmPids:    make(map[int]int),
+		taskMgr:         taskMgr,
+		nasMgr:          nasMgr,
+		vmSpecs:         make(map[int]CompiledVmSpec),
+		ctSpecs:         make(map[int]CompiledCtSpec),
+		vmStartTimes:    make(map[int]int64),
+		defaultPool:     "tank",
+		startingVMs:     make(map[int]bool),
+		migPorts:        make(map[int]bool),
+		virtiofsPids:    make(map[int][]int),
+		swtpmPids:       make(map[int]int),
+		manualStopped:   make(map[int]bool),
+		restartHistory:  make(map[int][]time.Time),
+		backupSchedules: make(map[string]VirtBackupSchedule),
 	}
 	m.loadPersistedSpecs()
+	m.loadBackupSchedules()
 	return m
 }
 
@@ -1772,6 +1791,7 @@ func resolveSafeVirtioFsHostPath(rawHostPath string) (string, error) {
 	return resolved, nil
 }
 func (m *VirtManager) StartVM(vmid int, user string) (string, error) {
+	m.setManualStopped(vmid, false)
 	m.mu.Lock()
 	spec, exists := m.vmSpecs[vmid]
 	m.mu.Unlock()
@@ -2134,6 +2154,7 @@ func (m *VirtManager) StartVM(vmid int, user string) (string, error) {
 // dead, the task returns an error and the pidfile is left in place, so
 // StartVM cannot double-boot the same VMID on the same ZVOL.
 func (m *VirtManager) StopVM(vmid int, force bool, user string) (string, error) {
+	m.setManualStopped(vmid, true)
 	m.mu.RLock()
 	spec, specExists := m.vmSpecs[vmid]
 	m.mu.RUnlock()

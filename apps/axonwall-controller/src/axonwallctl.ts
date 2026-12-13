@@ -4349,8 +4349,132 @@ async function cmdK3s(args: string[]) {
       );
       return;
     }
+    case 'pair': {
+      const { flags } = parseCliArgs(args.slice(1), ['preset', 'ttl']);
+      const preset = typeof flags.preset === 'string' ? flags.preset.trim() : 'worker-storage';
+      if (!['worker-storage', 'worker-compute', 'ha-server'].includes(preset)) {
+        console.error(`${cRed}Invalid --preset '${preset}'. Expected: worker-storage | worker-compute | ha-server${cReset}`);
+        process.exit(1);
+      }
+      let ttlSeconds = 600;
+      if (typeof flags.ttl === 'string') {
+        const parsed = Number.parseInt(flags.ttl, 10);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          console.error(`${cRed}Invalid --ttl '${flags.ttl}'. Expected positive integer seconds (300..1800).${cReset}`);
+          process.exit(1);
+        }
+        ttlSeconds = parsed;
+      }
+      const jsonOut = Boolean(flags.json);
+      const watch = Boolean(flags.watch);
+      const body: Record<string, unknown> = {
+        preset,
+        ttlSeconds,
+        allowRemoteSource: Boolean(flags['allow-remote']),
+        propagateAdminSshKeys: !Boolean(flags['no-ssh-keys']),
+        configureRegistryMirror: !Boolean(flags['no-registry-mirror']),
+        requestedBy: process.env.USER || 'axonwallctl',
+      };
+
+      const created = await sendAgentSocketRequest<{ success?: boolean; session: any }>(
+        '/v1/k3s/pair/sessions',
+        'POST',
+        body,
+      );
+      const session = created?.session ?? created;
+      if (jsonOut && !watch) {
+        console.log(JSON.stringify(session, null, 2));
+        return;
+      }
+      if (!jsonOut) {
+        console.log(`${cBold}${cCyan}K3s 6-Digit Node Pairing Session Created${cReset}`);
+        console.log(`  Session ID : ${session.id}`);
+        console.log(`  Code       : ${cBold}${cGreen}${session.code}${cReset}`);
+        console.log(`  Preset     : ${session.preset} (role: ${session.role})`);
+        console.log(`  Expires At : ${session.expiresAt} (${session.ttlRemainingSeconds}s)`);
+        console.log(`  Server URL : ${session.serverUrl}`);
+        if (session.tlsSas) {
+          console.log(`  TLS SAS    : ${cYellow}${session.tlsSas}${cReset}`);
+        }
+        if (Array.isArray(session.tlsFingerprints) && session.tlsFingerprints.length > 0) {
+          console.log(`  TLS SHA256 : ${session.tlsFingerprints[0]}`);
+        }
+        console.log(`  Labels     : ${(session.nodeLabels || []).join(', ') || '(none)'}`);
+        console.log(`  Revoke     : axonwallctl k3s pair-revoke ${session.id}`);
+      } else {
+        console.log(JSON.stringify(session));
+      }
+
+      if (watch) {
+        let lastStatus = String(session.status || 'pending');
+        const terminal = new Set(['joined', 'burned', 'revoked', 'expired']);
+        while (!terminal.has(lastStatus)) {
+          await new Promise((r) => setTimeout(r, 2000));
+          const res = await sendAgentSocketRequest<{ session: any }>(
+            `/v1/k3s/pair/sessions?id=${encodeURIComponent(String(session.id))}`,
+            'GET',
+          );
+          const cur = res?.session;
+          if (!cur) break;
+          if (cur.status !== lastStatus) {
+            lastStatus = String(cur.status);
+            if (jsonOut) {
+              console.log(JSON.stringify(cur));
+            } else {
+              const extra =
+                cur.joinedNodeName
+                  ? ` (node: ${cur.joinedNodeName})`
+                  : cur.redeemedByIp
+                    ? ` (from ${cur.redeemedByHostname || 'node'} @ ${cur.redeemedByIp})`
+                    : '';
+              console.log(`${cDim}[${new Date().toISOString()}]${cReset} status -> ${cBold}${lastStatus}${cReset}${extra}`);
+            }
+          }
+        }
+      }
+      return;
+    }
+    case 'pair-revoke':
+    case 'revoke': {
+      const { positionals, flags } = parseCliArgs(args.slice(1));
+      const id = positionals[0] || '';
+      if (!id) {
+        console.error(`${cRed}Usage: axonwallctl k3s pair-revoke <sessionId> [--json]${cReset}`);
+        process.exit(1);
+      }
+      const res = await sendAgentSocketRequest<{ success?: boolean; session: any }>(
+        `/v1/k3s/pair/sessions?id=${encodeURIComponent(id)}`,
+        'DELETE',
+      );
+      if (flags.json) {
+        console.log(JSON.stringify(res?.session ?? res, null, 2));
+      } else {
+        const s = res?.session ?? res;
+        console.log(`${cGreen}Revoked pairing session ${s.id} (status: ${s.status})${cReset}`);
+      }
+      return;
+    }
+    case 'pair-list': {
+      const { flags } = parseCliArgs(args.slice(1));
+      const res = await sendAgentSocketRequest<{ sessions: any[] }>('/v1/k3s/pair/sessions', 'GET');
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        const list = res?.sessions || [];
+        if (list.length === 0) {
+          console.log('No K3s pairing sessions.');
+          return;
+        }
+        for (const s of list) {
+          console.log(`${s.id}  ${s.status}  preset=${s.preset}  ttl=${s.ttlRemainingSeconds}s  node=${s.joinedNodeName || s.redeemedByIp || '-'}`);
+        }
+      }
+      return;
+    }
     default:
-      console.log(`Usage: axonwallctl k3s <status|etcd-snapshots|etcd-save [name]|etcd-restore <name>>`);
+      console.log(
+        `Usage: axonwallctl k3s <status|etcd-snapshots|etcd-save [name]|etcd-restore <name>|pair [--preset <worker-storage|worker-compute|ha-server>] [--ttl <sec>] [--allow-remote] [--no-ssh-keys] [--no-registry-mirror] [--watch] [--json]|pair-revoke <id>|pair-list>`,
+      );
       process.exit(1);
   }
 }
@@ -4883,7 +5007,7 @@ ${cBold}COMMANDS:${cReset}
   harvester <cmd> [args] Manage Blackbox eBPF Threat-LLM Harvester (status, episodes, simulate, export, ship)
   nas <cmd> [args]    Manage OpenZFS pools, Special VDEVs, snapshots, rollback, scrub, TRIM, checkpoints, AES-256-GCM keys & SMART
   virt <cmd> [args]   Manage KVM VMs, LXC containers, ZFS clones, snapshots, QGA IPs, live migration & Libvirt XML export
-  k3s <cmd> [args]    Inspect K3s HA cluster status & manage embedded etcd disaster-recovery snapshots
+  k3s <cmd> [args]    Inspect K3s HA cluster, manage etcd snapshots & 6-digit node pairing (status, pair, pair-revoke, pair-list)
   import <file>       Import & audit OPNsense, pfSense, Proxmox VE 8.x, TrueNAS SCALE, VyOS, MikroTik, Cisco, iptables or firewalld configs
   kubeconfig [args]   Synchronize K3s cluster credentials into ~/.kube/config (local or remote)
   mcp <cmd>           Manage MCP server (status, enable, disable, flush, reanchor-audit) — disabled by default

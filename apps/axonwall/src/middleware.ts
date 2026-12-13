@@ -141,7 +141,11 @@ export async function middleware(request: NextRequest) {
   const isPublicApiEndpoint =
     pathname === '/api/v1/public/looking-glass' ||
     pathname === '/api/v1/vpn/mesh/invites/preview' ||
-    pathname === '/api/v1/vpn/mesh/invites/redeem';
+    pathname === '/api/v1/vpn/mesh/invites/redeem' ||
+    pathname === '/api/v1/k3s/pair/redeem' ||
+    pathname === '/api/v1/k3s/pair/binary' ||
+    pathname === '/api/v1/fleet/pair/redeem' ||
+    pathname === '/api/v1/fleet/pair/uki';
 
   try {
     const { payload } = await jwtVerify(

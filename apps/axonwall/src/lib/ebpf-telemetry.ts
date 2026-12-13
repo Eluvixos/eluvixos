@@ -63,6 +63,8 @@ export interface XdpVerdictStats {
   tcpSynPackets: number;
   lpmCidrDrops?: number;
   synFloodDrops?: number;
+  fastPathBypasses?: number;
+  l7TailCalls?: number;
 }
 
 export interface XdpPerCpuStat {
@@ -77,6 +79,8 @@ export interface XdpPerCpuStat {
   tcpSynPackets: number;
   lpmCidrDrops: number;
   synFloodDrops: number;
+  fastPathBypasses?: number;
+  l7TailCalls?: number;
 }
 
 export interface XdpFlowEntry {
@@ -446,6 +450,132 @@ export interface K3sDutyTelemetry {
   openEbsDatasets: string[];
 }
 
+export interface XdpDropRingEvent {
+  timestamp: string;
+  family: number;
+  protocol: string;
+  srcIp: string;
+  dstIp?: string;
+  srcPort?: number;
+  dstPort?: number;
+  vlanId?: number;
+  pktLen: number;
+  reasonCode: number;
+  reason: string;
+}
+
+export interface XdpFastPathTelemetry {
+  activeFlags: number;
+  blockV4Active: boolean;
+  cidrV4Active: boolean;
+  blockV6Active: boolean;
+  cidrV6Active: boolean;
+  synFloodActive: boolean;
+  ringbufActive: boolean;
+  l7TailCallActive: boolean;
+  recentDropEvents: XdpDropRingEvent[];
+}
+
+export interface RustL7PolicyConfig {
+  enabled: boolean;
+  blockDnsAny: boolean;
+  blockDnsTunnel: boolean;
+  emitEvents: boolean;
+  dnsMaxLabelLen: number;
+  dnsEntropyMin: number;
+  maxEventsPerSec: number;
+}
+
+export interface RustL7StatsSummary {
+  inspectedPackets: number;
+  dnsQueries: number;
+  dnsAnyDrops: number;
+  dnsTunnelDrops: number;
+  dnsDomainDrops: number;
+  tlsClientHellos: number;
+  tlsSniDrops: number;
+  quicInitials: number;
+  httpRequests: number;
+  malformedL7Drops: number;
+  ringbufEvents: number;
+  ringbufDrops: number;
+  xdpPass: number;
+}
+
+export interface RustL7DomainBlockEntry {
+  domain: string;
+  dropPackets: number;
+  dropBytes: number;
+  reasonCode: number;
+  reason: string;
+  expiresAt?: string;
+}
+
+export interface RustL7RingEvent {
+  timestamp: string;
+  eventType: string;
+  verdict: string;
+  family: number;
+  protocol: string;
+  srcIp: string;
+  dstIp: string;
+  srcPort: number;
+  dstPort: number;
+  qtype?: number;
+  pktLen: number;
+  reasonCode?: number;
+  domain?: string;
+}
+
+export interface RustL7GuardTelemetry {
+  loaded: boolean;
+  tailCallChained: boolean;
+  language: string;
+  policy: RustL7PolicyConfig;
+  stats: RustL7StatsSummary;
+  blockedDomains: RustL7DomainBlockEntry[];
+  recentEvents: RustL7RingEvent[];
+}
+
+export interface XdpPacketSimRequest {
+  family: 4 | 6;
+  srcIp: string;
+  dstIp: string;
+  protocol: 'tcp' | 'udp' | 'icmp';
+  srcPort?: number;
+  dstPort?: number;
+  vlanId?: number;
+  tcpFlags?: string;
+  l7Preset?: 'none' | 'tls_sni' | 'dns_query' | 'dns_any' | 'dns_tunnel' | 'quic_initial' | 'http_get';
+  l7Target?: string;
+  repeat?: number;
+  applyActiveRules?: boolean;
+}
+
+export interface XdpPacketSimStageResult {
+  name: string;
+  language: string;
+  executed: boolean;
+  verdict: string;
+  returnCode: number;
+  durationNs: number;
+  note?: string;
+}
+
+export interface XdpPacketSimResult {
+  timestamp: string;
+  privileged: boolean;
+  sandboxIsolated: boolean;
+  packetBytes: number;
+  packetHexPreview: string;
+  repeat: number;
+  appliedActiveRules: boolean;
+  combinedVerdict: string;
+  totalDurationNs: number;
+  stages: XdpPacketSimStageResult[];
+  error?: string;
+}
+
 export interface EbpfOverviewTelemetry {
   daemonDown?: boolean;
   dataplane: {
@@ -467,6 +597,8 @@ export interface EbpfOverviewTelemetry {
     blockedIps: XdpBlockedEntry[];
     topFlowsCount: number;
   };
+  fastPath?: XdpFastPathTelemetry;
+  rustL7?: RustL7GuardTelemetry;
   bpfLsm: {
     attached: boolean;
     attachedHooks: string[];
@@ -959,6 +1091,95 @@ export function normalizeEbpfOverviewResponse(raw: any): EbpfOverviewTelemetry {
       }
     : createEmptyKernelSocketTelemetry();
 
+  const rawFp = raw?.fastPath;
+  const fastPath: XdpFastPathTelemetry | undefined = rawFp
+    ? {
+        activeFlags: num(rawFp?.activeFlags),
+        blockV4Active: Boolean(rawFp?.blockV4Active),
+        cidrV4Active: Boolean(rawFp?.cidrV4Active),
+        blockV6Active: Boolean(rawFp?.blockV6Active),
+        cidrV6Active: Boolean(rawFp?.cidrV6Active),
+        synFloodActive: Boolean(rawFp?.synFloodActive),
+        ringbufActive: Boolean(rawFp?.ringbufActive),
+        l7TailCallActive: Boolean(rawFp?.l7TailCallActive),
+        recentDropEvents: Array.isArray(rawFp?.recentDropEvents)
+          ? rawFp.recentDropEvents.map((e: any) => ({
+              timestamp: String(e?.timestamp ?? ''),
+              family: num(e?.family, 4),
+              protocol: String(e?.protocol ?? ''),
+              srcIp: String(e?.srcIp ?? ''),
+              ...(e?.dstIp ? { dstIp: String(e.dstIp) } : {}),
+              ...(e?.srcPort ? { srcPort: num(e.srcPort) } : {}),
+              ...(e?.dstPort ? { dstPort: num(e.dstPort) } : {}),
+              ...(e?.vlanId ? { vlanId: num(e.vlanId) } : {}),
+              pktLen: num(e?.pktLen),
+              reasonCode: num(e?.reasonCode),
+              reason: String(e?.reason ?? ''),
+            }))
+          : [],
+      }
+    : undefined;
+
+  const rawR7 = raw?.rustL7;
+  const rustL7: RustL7GuardTelemetry | undefined = rawR7
+    ? {
+        loaded: Boolean(rawR7?.loaded),
+        tailCallChained: Boolean(rawR7?.tailCallChained),
+        language: String(rawR7?.language ?? 'rust-no-std'),
+        policy: {
+          enabled: rawR7?.policy?.enabled ?? true,
+          blockDnsAny: rawR7?.policy?.blockDnsAny ?? true,
+          blockDnsTunnel: Boolean(rawR7?.policy?.blockDnsTunnel),
+          emitEvents: rawR7?.policy?.emitEvents ?? true,
+          dnsMaxLabelLen: num(rawR7?.policy?.dnsMaxLabelLen, 44),
+          dnsEntropyMin: num(rawR7?.policy?.dnsEntropyMin, 20),
+          maxEventsPerSec: num(rawR7?.policy?.maxEventsPerSec, 64),
+        },
+        stats: {
+          inspectedPackets: num(rawR7?.stats?.inspectedPackets),
+          dnsQueries: num(rawR7?.stats?.dnsQueries),
+          dnsAnyDrops: num(rawR7?.stats?.dnsAnyDrops),
+          dnsTunnelDrops: num(rawR7?.stats?.dnsTunnelDrops),
+          dnsDomainDrops: num(rawR7?.stats?.dnsDomainDrops),
+          tlsClientHellos: num(rawR7?.stats?.tlsClientHellos),
+          tlsSniDrops: num(rawR7?.stats?.tlsSniDrops),
+          quicInitials: num(rawR7?.stats?.quicInitials),
+          httpRequests: num(rawR7?.stats?.httpRequests),
+          malformedL7Drops: num(rawR7?.stats?.malformedL7Drops),
+          ringbufEvents: num(rawR7?.stats?.ringbufEvents),
+          ringbufDrops: num(rawR7?.stats?.ringbufDrops),
+          xdpPass: num(rawR7?.stats?.xdpPass),
+        },
+        blockedDomains: Array.isArray(rawR7?.blockedDomains)
+          ? rawR7.blockedDomains.map((d: any) => ({
+              domain: String(d?.domain ?? ''),
+              dropPackets: num(d?.dropPackets),
+              dropBytes: num(d?.dropBytes),
+              reasonCode: num(d?.reasonCode),
+              reason: String(d?.reason ?? ''),
+              ...(d?.expiresAt ? { expiresAt: String(d.expiresAt) } : {}),
+            }))
+          : [],
+        recentEvents: Array.isArray(rawR7?.recentEvents)
+          ? rawR7.recentEvents.map((ev: any) => ({
+              timestamp: String(ev?.timestamp ?? ''),
+              eventType: String(ev?.eventType ?? ''),
+              verdict: String(ev?.verdict ?? ''),
+              family: num(ev?.family, 4),
+              protocol: String(ev?.protocol ?? ''),
+              srcIp: String(ev?.srcIp ?? ''),
+              dstIp: String(ev?.dstIp ?? ''),
+              srcPort: num(ev?.srcPort),
+              dstPort: num(ev?.dstPort),
+              ...(ev?.qtype ? { qtype: num(ev.qtype) } : {}),
+              pktLen: num(ev?.pktLen),
+              ...(ev?.reasonCode ? { reasonCode: num(ev.reasonCode) } : {}),
+              ...(ev?.domain ? { domain: String(ev.domain) } : {}),
+            }))
+          : [],
+      }
+    : undefined;
+
   return {
     daemonDown: Boolean(raw?.daemonDown),
     dataplane: {
@@ -979,6 +1200,8 @@ export function normalizeEbpfOverviewResponse(raw: any): EbpfOverviewTelemetry {
         tcpSynPackets: num(rawStats?.tcpSynPackets),
         lpmCidrDrops: num(rawStats?.lpmCidrDrops),
         synFloodDrops: num(rawStats?.synFloodDrops),
+        ...(rawStats?.fastPathBypasses != null ? { fastPathBypasses: num(rawStats.fastPathBypasses) } : {}),
+        ...(rawStats?.l7TailCalls != null ? { l7TailCalls: num(rawStats.l7TailCalls) } : {}),
       },
       perCpuStats: Array.isArray(dp?.perCpuStats) ? dp.perCpuStats : [],
       totalFlowCount: dp?.totalFlowCount != null ? num(dp.totalFlowCount) : topFlows.length,
@@ -992,6 +1215,8 @@ export function normalizeEbpfOverviewResponse(raw: any): EbpfOverviewTelemetry {
       blockedIps,
       topFlowsCount: dp?.topFlowsCount != null ? num(dp.topFlowsCount) : num(dp?.totalFlowCount, topFlows.length),
     },
+    ...(fastPath ? { fastPath } : {}),
+    ...(rustL7 ? { rustL7 } : {}),
     bpfLsm: {
       attached: Boolean(rawLsm?.attached),
       attachedHooks: Array.isArray(rawLsm?.attachedHooks) ? rawLsm.attachedHooks.map(String) : [],

@@ -52,8 +52,11 @@ type EdgeBootConfig struct {
 	IMDSEnabled       bool                `json:"imdsEnabled,omitempty"`
 	IMDSDisabled      bool                `json:"imdsDisabled,omitempty"`
 	CloudInitSource   string              `json:"cloudInitSource,omitempty"`
-	Interfaces        []EdgeInterfaceSpec `json:"interfaces,omitempty"`
-	Routes            []EdgeRouteSpec     `json:"routes,omitempty"`
+	Interfaces         []EdgeInterfaceSpec `json:"interfaces,omitempty"`
+	Routes             []EdgeRouteSpec     `json:"routes,omitempty"`
+	Vrrp               *EdgeVrrpSpec       `json:"vrrp,omitempty"`
+	EnabledCompanions  []string            `json:"enabledCompanions,omitempty"`
+	DisabledCompanions []string            `json:"disabledCompanions,omitempty"`
 }
 
 // DefaultHardenedSysctls defines the kernel network and security parameters enforced on the edge NGFW.
@@ -121,6 +124,12 @@ func ParseKernelCmdline(cmdline string) EdgeBootConfig {
 			cfg.SkuProfile = val
 		case "axonwall.slot":
 			cfg.UkiSlot = val
+		case "axonwall.companions":
+			for _, part := range strings.Split(val, ",") {
+				if clean := strings.TrimSpace(part); clean != "" {
+					cfg.EnabledCompanions = append(cfg.EnabledCompanions, clean)
+				}
+			}
 		case "axonwall.insecure_bootstrap":
 			cfg.InsecureBootstrap = (val == "1" || strings.EqualFold(val, "true"))
 		case "axonwall.imds":

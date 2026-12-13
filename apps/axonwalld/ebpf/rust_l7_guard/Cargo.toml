@@ -1,0 +1,17 @@
+[package]
+name = "axonwall_l7_guard"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "Axonwall memory-safe #![no_std] Rust eBPF L7 protocol & SNI/DNS XDP security guard"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = false

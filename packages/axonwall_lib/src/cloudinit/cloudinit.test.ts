@@ -608,4 +608,72 @@ axonwall:
     expect(findPxModeAfter('user-data')).toBe(0o100600);
     expect(findPxModeAfter('meta-data')).toBe(0o100644);
   });
+
+  it('parses k3s pairing fields under axonwall.k3s and axonwall.k3s_storage and keeps k3sPairCode out of world-readable env', () => {
+    const sha = 'a'.repeat(64);
+    const yamlText = `#cloud-config
+hostname: k3s-worker-02
+axonwall:
+  edition: k3s-storage
+  k3s_storage:
+    role: agent
+  k3s:
+    pair_server: https://10.10.20.1:2966
+    pair_code: "482-917"
+    pair_tls_sha256: "${sha}"
+`;
+    const parsed = parseCloudInitYaml(yamlText);
+    expect(parsed.axonwall?.k3s).toEqual({
+      pair_server: 'https://10.10.20.1:2966',
+      pair_code: '482-917',
+      pair_tls_sha256: sha,
+    });
+
+    const choices = cloudInitStorageToInstallerChoices(
+      CloudInitStorageSchema.parse({}),
+      parsed.axonwall
+    );
+    expect(choices.K3S_ROLE).toBe('agent');
+    expect(choices.K3S_PAIR_SERVER).toBe('https://10.10.20.1:2966');
+    expect(choices.K3S_PAIR_CODE).toBe('482-917');
+    expect(choices.K3S_PAIR_TLS_SHA256).toBe(sha);
+
+    const envStr = formatInstallerChoicesEnv(choices);
+    expect(envStr).toContain("K3S_PAIR_SERVER='https://10.10.20.1:2966'");
+    expect(envStr).toContain(`K3S_PAIR_TLS_SHA256='${sha}'`);
+    expect(envStr).not.toContain('K3S_PAIR_CODE');
+    expect(envStr).not.toContain('482-917');
+
+    const secrets = formatInstallerSecretFiles(choices);
+    expect(secrets.k3sPairCode).toBe('482-917');
+
+    // Also supports pair fields directly under k3s_storage
+    const legacyPlacedYaml = `#cloud-config
+axonwall:
+  k3s_storage:
+    role: agent
+    pair_server: 10.10.20.1:2966
+    pair_code: "654321"
+`;
+    const parsedLegacy = parseCloudInitYaml(legacyPlacedYaml);
+    const legacyChoices = cloudInitStorageToInstallerChoices(
+      CloudInitStorageSchema.parse({}),
+      parsedLegacy.axonwall
+    );
+    expect(legacyChoices.K3S_PAIR_SERVER).toBe('10.10.20.1:2966');
+    expect(legacyChoices.K3S_PAIR_CODE).toBe('654321');
+    expect(formatInstallerSecretFiles(legacyChoices).k3sPairCode).toBe('654321');
+    expect(formatInstallerChoicesEnv(legacyChoices)).not.toContain('654321');
+
+    // Rejects malformed or newline-injected pair_code / pair_tls_sha256
+    expect(() =>
+      parseCloudInitYaml('#cloud-config\naxonwall:\n  k3s:\n    pair_code: "not-a-code"\n')
+    ).toThrow(/Pair code must be a 6-digit code/);
+    expect(() =>
+      parseCloudInitYaml('#cloud-config\naxonwall:\n  k3s:\n    pair_code: "123-456\\nEVIL"\n')
+    ).toThrow(/Pair code cannot contain newlines or null bytes/);
+    expect(() =>
+      parseCloudInitYaml('#cloud-config\naxonwall:\n  k3s:\n    pair_tls_sha256: "xyz"\n')
+    ).toThrow(/64-character hex digest/);
+  });
 });

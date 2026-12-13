@@ -244,4 +244,15 @@ describe('High Availability & Distributed SQLite Sync Compilers', () => {
     expect(ka).toContain('vrrp_script chk_edge_down_VI_LAN_EDGE_FAILOVER');
     expect(ka).toContain('10.11.5.3');
   });
+
+  it('emits chk_k3s_api vrrp_script only when k3sEnabled option is set', () => {
+    const withoutK3s = compileKeepalived(baseHaConfig, 'klaxon');
+    expect(withoutK3s).not.toContain('chk_k3s_api');
+
+    const withK3s = compileKeepalived(baseHaConfig, 'klaxon', undefined, { k3sEnabled: true });
+    expect(withK3s).toContain('vrrp_script chk_k3s_api {');
+    expect(withK3s).toContain('https://127.0.0.1:6443/readyz');
+    expect(withK3s).toContain('weight -30');
+    expect(withK3s).toContain('chk_k3s_api');
+  });
 });

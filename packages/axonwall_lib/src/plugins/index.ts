@@ -406,6 +406,10 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       path: '/system/ups',
       icon: 'BatteryCharging',
     },
+    edgeUki: {
+      description: 'USB HID UPS monitoring kernel support for Edge UKI appliances',
+      kconfig: ['CONFIG_USB_HID=y', 'CONFIG_USB_HIDDEV=y', 'CONFIG_HIDRAW=y'],
+    },
   },
   {
     id: 'headscale',
@@ -874,6 +878,27 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       },
     ],
     binDirs: ['bin'],
+    edgeUki: {
+      description: 'Bundles static rosenpass PQ WireGuard PSK exchange binary and PID 1 companion service',
+      kconfig: ['CONFIG_WIREGUARD=y', 'CONFIG_CRYPTO_CHACHA20POLY1305=y'],
+      binaries: [
+        {
+          name: 'rosenpass',
+          fromBundledBinary: 'rosenpass',
+          destPath: '/usr/bin/rosenpass',
+          sha256: '53158a8c339e3be1a9520b91c33a9e83eab05ea49af346cdb7e6eec522f2318b',
+        },
+      ],
+      services: [
+        {
+          id: 'rosenpass-pq',
+          binary: '/usr/bin/rosenpass',
+          args: ['exchange-config', '/etc/axonwall/rosenpass.toml'],
+          restart: 'on-failure',
+          autoStart: false,
+        },
+      ],
+    },
     menuEntry: {
       title: 'Post-Quantum (Rosenpass)',
       path: '/vpn/rosenpass',
@@ -1079,6 +1104,16 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       title: 'eBPF & K3s Observability',
       path: '/reporting/ebpf',
       icon: 'Cpu',
+    },
+    edgeUki: {
+      description: 'Enables BPF syscall, JIT hardening, CO-RE BTF, and XDP sockets in the monolithic UKI kernel',
+      kconfig: [
+        'CONFIG_BPF_SYSCALL=y',
+        'CONFIG_BPF_JIT=y',
+        'CONFIG_BPF_JIT_ALWAYS_ON=y',
+        'CONFIG_DEBUG_INFO_BTF=y',
+        'CONFIG_XDP_SOCKETS=y',
+      ],
     },
   },
   {
@@ -1332,6 +1367,15 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       title: 'Dynamic Routing (FRR)',
       path: '/routing/dynamic',
       icon: 'Compass',
+    },
+    edgeUki: {
+      description: 'Enables policy routing multiple tables, ECMP multipath, and VRF kernel support in Edge UKI builds',
+      kconfig: [
+        'CONFIG_IP_MULTIPLE_TABLES=y',
+        'CONFIG_IP_ROUTE_MULTIPATH=y',
+        'CONFIG_IPV6_MULTIPLE_TABLES=y',
+        'CONFIG_NET_VRF=y',
+      ],
     },
   },
   {

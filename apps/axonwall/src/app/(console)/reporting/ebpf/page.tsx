@@ -35,22 +35,20 @@ import {
   Sparkles,
   KeyRound,
   Trash2,
+  FlaskConical,
 } from 'lucide-react';
 import {
   getNetworkInsightTelemetry,
-  getK3sRuntimeStatus,
   getHostRootkitAuditStatus,
   getEbpfOverviewTelemetry,
   manageBpfTokenProfileAction,
   manageXdpFastDropAction,
-  getXdpSynLimitAction,
   setXdpSynLimitAction,
   toggleKernelBpfStatsAction,
   renderK3sBpfTokenManifestAction,
   getCurrentDesiredState,
   applyDesiredStateAction,
   type NetworkInsightTelemetry,
-  type K3sRuntimeStatus,
   type HostRootkitAuditApiResponse,
   type EbpfOverviewTelemetry,
 } from '@/server/agent';
@@ -76,6 +74,7 @@ import { EbpfSocketAndServiceVisualizer } from '@/components/ebpf/EbpfSocketAndS
 import { EbpfXdpPipelineVisualizer } from '@/components/ebpf/EbpfXdpPipelineVisualizer';
 import { EbpfCrossDutyVisualizer } from '@/components/ebpf/EbpfCrossDutyVisualizer';
 import { EbpfLsmAndTokenVisualizer } from '@/components/ebpf/EbpfSecurityVisualizer';
+import EbpfRustL7AndPacketLab from '@/components/ebpf/EbpfRustL7AndPacketLab';
 import {
   Bar,
   BarChart,
@@ -124,6 +123,19 @@ const EBPF_PROBE_CATALOG: EbpfProbeSpec[] = [
       'Peels up to 2 layers of 802.1Q/802.1ad QinQ VLAN tags and parses dual-stack IPv4/IPv6 + TCP/UDP/ICMP headers at the NIC driver ring before sk_buff allocation, updating LRU 5-tuple flow maps, TCP SYN/RST flags, and enforcing monotonic TTL-bounded XDP_DROP blocklists.',
     k8sUseCase:
       'Zero-overhead dual-stack node & pod ingress accounting, VLAN trunk visibility, and line-rate DDoS XDP_DROP filtering prior to netfilter.',
+  },
+  {
+    id: 'xdp-rust-l7-guard',
+    hook: 'SEC("xdp") [Rust #![no_std]]',
+    domain: 'network',
+    attachType: 'XDP Tail-Call Chain from xdp_flow_tracker',
+    kernelSymbol: 'xdp_l7_guard (l7_domain_block_map + l7_events_rb)',
+    telemetryPillar: 'Logs + Enforcement',
+    overheadNs: '~24 ns/pkt',
+    description:
+      'Memory-safe panic-free Rust #![no_std] L7 packet guard invoked via bpf_tail_call: inspects DNS QNAME/ANY/tunneling heuristics, TLS ClientHello SNI, QUIC v1/v2 Initial, and HTTP/1.x methods with rate-limited ringbuf telemetry.',
+    k8sUseCase:
+      'Blocking malicious TLS SNI beacons and DNS ANY amplification or exfiltration tunnels right in the NIC RX ring before socket allocation.',
   },
   {
     id: 'coroot-l7-dissector',
@@ -339,6 +351,7 @@ kubectl logs -n kube-system -l app.kubernetes.io/name=tetragon -c export-stdout 
 function EbpfObservabilityConsolePageContent() {
   const [activeTab, setActiveTab] = useState<
     | 'live-visuals'
+    | 'rust-l7-lab'
     | 'pillars'
     | 'service-map-l7'
     | 'rca-inspections'
@@ -376,11 +389,12 @@ function EbpfObservabilityConsolePageContent() {
 
   // Live telemetry states
   const [insight, setInsight] = useState<NetworkInsightTelemetry | null>(null);
-  const [k3sStatus, setK3sStatus] = useState<K3sRuntimeStatus | null>(null);
   const [rootkitStatus, setRootkitStatus] = useState<HostRootkitAuditApiResponse | null>(null);
   const [ebpfOverview, setEbpfOverview] = useState<EbpfOverviewTelemetry | null>(null);
   const [desiredState, setDesiredState] = useState<DesiredState | null>(null);
   const [loading, setLoading] = useState(true);
+  const [autoRefreshPaused, setAutoRefreshPaused] = useState(false);
+  const [tabHidden, setTabHidden] = useState(false);
   const [rateHistory, setRateHistory] = useState<DataplaneRateSample[]>([]);
   const [bpfProgramDeltas, setBpfProgramDeltas] = useState<BpfProgramRuntimeDelta[]>([]);
   const [bpfRuntimeHistory, setBpfRuntimeHistory] = useState<Array<Record<string, number | string>>>([]);
@@ -391,6 +405,9 @@ function EbpfObservabilityConsolePageContent() {
   const prevBpfProgsRef = useRef<BpfProgramInventoryItem[]>([]);
   const prevSoftnetRef = useRef<KernelSoftnetTelemetry | null>(null);
   const prevPollAtRef = useRef<number>(0);
+  const synInitLoadedRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   // Interactive Linux 6.9+ BPF_TOKEN, XDP Fast-Drop & K3s Manifest Workbench state
   const [tokenName, setTokenName] = useState('k3s-net-safe');
@@ -417,63 +434,66 @@ function EbpfObservabilityConsolePageContent() {
   // Interactive overhead calculator state (pod count)
   const [clusterPodCount, setClusterPodCount] = useState(120);
 
-  const fetchAllTelemetry = async () => {
+  const applyOverviewTelemetry = (ovData: EbpfOverviewTelemetry) => {
+    setEbpfOverview(ovData);
+    if (!synInitLoadedRef.current && typeof ovData.dataplane?.synFloodLimitPps === 'number') {
+      synInitLoadedRef.current = true;
+      setSynLimitPps(ovData.dataplane.synFloodLimitPps);
+    }
+    if (!ovData.daemonDown) {
+      const nowMs = Date.now();
+      const timeLabel = new Date(nowMs).toLocaleTimeString();
+      const curStats = ovData.dataplane.xdpStats;
+      const curProgs = ovData.bpfInventory?.programs || [];
+      const curSoftnet = ovData.softnet || null;
+      const elapsedSec = prevPollAtRef.current > 0 ? (nowMs - prevPollAtRef.current) / 1000 : 0;
+
+      if (prevStatsRef.current && elapsedSec > 0) {
+        const point = computeDataplaneRatePoint(prevStatsRef.current, curStats, elapsedSec, timeLabel);
+        setRateHistory((prev) => [...prev.slice(-39), point]);
+      }
+
+      const progDeltas = computeBpfProgramRuntimeDeltas(prevBpfProgsRef.current, curProgs, elapsedSec);
+      setBpfProgramDeltas(progDeltas);
+
+      if (prevBpfProgsRef.current.length > 0 && elapsedSec > 0.1) {
+        const top5 = progDeltas.slice(0, 5);
+        const palette = ['#10b981', '#38bdf8', '#f59e0b', '#a855f7', '#f43f5e'];
+        const sampleRow: Record<string, number | string> = { time: timeLabel };
+        for (const d of progDeltas.slice(0, 8)) {
+          sampleRow[`prog_${d.id}`] = d.cpuUsPerSec;
+        }
+        setBpfRuntimeHistory((prev) => [...prev.slice(-39), sampleRow]);
+        setTopProgramSeries(
+          top5.map((d, i) => ({
+            key: `prog_${d.id}`,
+            label: `${d.name} (#${d.id})`,
+            color: palette[i % palette.length],
+          }))
+        );
+      }
+
+      setSoftnetDeltas(computeSoftnetDeltas(prevSoftnetRef.current, curSoftnet, elapsedSec));
+
+      prevStatsRef.current = curStats;
+      prevBpfProgsRef.current = curProgs;
+      prevSoftnetRef.current = curSoftnet;
+      prevPollAtRef.current = nowMs;
+    }
+  };
+
+  // Full refresh (mount + explicit manual Refresh button): loads config, rootkit, conntrack & fresh overview
+  const fetchAllTelemetry = async (fresh = false) => {
     try {
-      const [netData, k3sData, rkData, ovData, stateData, synData] = await Promise.all([
+      const [netData, rkData, ovData, stateData] = await Promise.all([
         getNetworkInsightTelemetry().catch(() => null),
-        getK3sRuntimeStatus().catch(() => null),
         getHostRootkitAuditStatus().catch(() => null),
-        getEbpfOverviewTelemetry().catch(() => null),
+        getEbpfOverviewTelemetry(fresh ? { fresh: true } : undefined).catch(() => null),
         getCurrentDesiredState().catch(() => null),
-        getXdpSynLimitAction().catch(() => null),
       ]);
       if (netData) setInsight(netData);
-      if (k3sData) setK3sStatus(k3sData);
       if (rkData) setRootkitStatus(rkData);
-      if (ovData) {
-        setEbpfOverview(ovData);
-        if (!ovData.daemonDown) {
-          const nowMs = Date.now();
-          const timeLabel = new Date(nowMs).toLocaleTimeString();
-          const curStats = ovData.dataplane.xdpStats;
-          const curProgs = ovData.bpfInventory?.programs || [];
-          const curSoftnet = ovData.softnet || null;
-          const elapsedSec = prevPollAtRef.current > 0 ? (nowMs - prevPollAtRef.current) / 1000 : 0;
-
-          if (prevStatsRef.current && elapsedSec > 0) {
-            const point = computeDataplaneRatePoint(prevStatsRef.current, curStats, elapsedSec, timeLabel);
-            setRateHistory((prev) => [...prev.slice(-39), point]);
-          }
-
-          const progDeltas = computeBpfProgramRuntimeDeltas(prevBpfProgsRef.current, curProgs, elapsedSec);
-          setBpfProgramDeltas(progDeltas);
-
-          if (prevBpfProgsRef.current.length > 0 && elapsedSec > 0.1) {
-            const top5 = progDeltas.slice(0, 5);
-            const palette = ['#10b981', '#38bdf8', '#f59e0b', '#a855f7', '#f43f5e'];
-            const sampleRow: Record<string, number | string> = { time: timeLabel };
-            for (const d of progDeltas.slice(0, 8)) {
-              sampleRow[`prog_${d.id}`] = d.cpuUsPerSec;
-            }
-            setBpfRuntimeHistory((prev) => [...prev.slice(-39), sampleRow]);
-            setTopProgramSeries(
-              top5.map((d, i) => ({
-                key: `prog_${d.id}`,
-                label: `${d.name} (#${d.id})`,
-                color: palette[i % palette.length],
-              }))
-            );
-          }
-
-          setSoftnetDeltas(computeSoftnetDeltas(prevSoftnetRef.current, curSoftnet, elapsedSec));
-
-          prevStatsRef.current = curStats;
-          prevBpfProgsRef.current = curProgs;
-          prevSoftnetRef.current = curSoftnet;
-          prevPollAtRef.current = nowMs;
-        }
-      }
-      if (synData && typeof synData.maxSynPps === 'number') setSynLimitPps(synData.maxSynPps);
+      if (ovData) applyOverviewTelemetry(ovData);
       if (stateData) {
         setDesiredState(stateData);
         if (stateData.observability?.ebpfApm) {
@@ -493,6 +513,17 @@ function EbpfObservabilityConsolePageContent() {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Lightweight periodic tick: single coalesced eBPF overview RPC (plus conntrack only on Pillars tab)
+  const fetchLiveOverviewTick = async () => {
+    const needInsight = activeTabRef.current === 'pillars';
+    const [ovData, netData] = await Promise.all([
+      getEbpfOverviewTelemetry().catch(() => null),
+      needInsight ? getNetworkInsightTelemetry().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (ovData) applyOverviewTelemetry(ovData);
+    if (netData) setInsight(netData);
   };
 
   const handleCreateTokenProfile = async (e: React.FormEvent) => {
@@ -735,10 +766,24 @@ function EbpfObservabilityConsolePageContent() {
   };
 
   useEffect(() => {
-    fetchAllTelemetry();
-    const interval = setInterval(fetchAllTelemetry, 4000);
-    return () => clearInterval(interval);
+    void fetchAllTelemetry();
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVis = () => setTabHidden(document.visibilityState === 'hidden');
+    onVis();
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  useEffect(() => {
+    if (autoRefreshPaused || tabHidden) return;
+    const interval = setInterval(() => {
+      void fetchLiveOverviewTick();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [autoRefreshPaused, tabHidden]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -748,8 +793,10 @@ function EbpfObservabilityConsolePageContent() {
     return () => clearInterval(timer);
   }, []);
 
+  const sseTabActive = activeTab === 'live-visuals' || activeTab === 'pillars';
+
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isStreaming || tabHidden || !sseTabActive) return;
 
     setStreamNotice(null);
     const sse = new EventSource('/api/v1/events/packets');
@@ -778,7 +825,7 @@ function EbpfObservabilityConsolePageContent() {
     return () => {
       sse.close();
     };
-  }, [isStreaming]);
+  }, [isStreaming, tabHidden, sseTabActive]);
 
   const copyCode = (id: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -853,7 +900,7 @@ function EbpfObservabilityConsolePageContent() {
           id: 'cpu-cgroup-throttle',
           category: 'CPU & Cgroup',
           title: 'Container Cgroup CFS Quota Throttling Audit',
-          target: k3sStatus?.enabled ? `K3s Pods (${k3sStatus.podsRunning} active)` : 'Host SystemdSlices',
+          target: ebpfOverview?.k3s?.serviceActive ? 'K3s Pods (active)' : 'Host SystemdSlices',
           status: 'UNKNOWN',
           metricReading: 'No daemon telemetry',
           threshold: '< 5.0% nr_throttled',
@@ -977,11 +1024,23 @@ function EbpfObservabilityConsolePageContent() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={fetchAllTelemetry}
+            onClick={() => void fetchAllTelemetry(true)}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-400' : 'text-slate-400'}`} />
             Refresh Telemetry
+          </button>
+          <button
+            onClick={() => setAutoRefreshPaused((p) => !p)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition ${
+              autoRefreshPaused
+                ? 'bg-amber-950/40 border-amber-500/40 text-amber-300'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+            title="Automatically pauses when browser tab is hidden"
+          >
+            {autoRefreshPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            {autoRefreshPaused ? 'Resume Auto-Poll' : 'Pause Auto-Poll'}
           </button>
           <Link
             href="/system/plugins"
@@ -1215,6 +1274,17 @@ function EbpfObservabilityConsolePageContent() {
           Live Dataplane &amp; Topology
         </button>
         <button
+          onClick={() => setActiveTab('rust-l7-lab')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition ${
+            activeTab === 'rust-l7-lab'
+              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
+              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
+          }`}
+        >
+          <FlaskConical className="w-4 h-4" />
+          C + Rust L7 &amp; Packet Lab
+        </button>
+        <button
           onClick={() => setActiveTab('pillars')}
           className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition ${
             activeTab === 'pillars'
@@ -1327,6 +1397,14 @@ function EbpfObservabilityConsolePageContent() {
             onBlockIp={(ip) => void handleQuickXdpDrop(ip)}
           />
         </div>
+      )}
+
+      {/* TAB 0B: C FAST-PATH + RUST L7 XDP GUARD + INTERACTIVE BPF_PROG_TEST_RUN LAB */}
+      {activeTab === 'rust-l7-lab' && (
+        <EbpfRustL7AndPacketLab
+          overview={ebpfOverview}
+          onRefresh={() => fetchAllTelemetry(true)}
+        />
       )}
 
       {/* TAB 1: THREE PILLARS & OVERHEAD */}

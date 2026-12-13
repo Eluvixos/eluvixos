@@ -3,7 +3,12 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,11 +112,23 @@ type InstallerConfig struct {
 	AdminUser      string   // default "admin"
 	AdminPassword  string   // plaintext or scrypt hash for installed appliance
 	KeepPartitions bool     // preserve pre-partitioned disk layout created in root shell
-	K3sRole        string   // "server" (default) or "agent"
-	K3sServerURL   string   // control plane URL (e.g. https://10.0.0.1:6443) when K3sRole == "agent" or HA join
-	K3sJoinToken   string   // cluster join token
-	ZfsArcMaxMB    int      // 0 = auto-tuned from host RAM
-	StarterPacks   []string // optional starter pack IDs seeded on first boot (axonwall edition only)
+	K3sRole           string   // "server" (default) or "agent"
+	K3sServerURL      string   // control plane URL (e.g. https://10.0.0.1:6443) when K3sRole == "agent" or HA join
+	K3sJoinToken      string   // cluster join token
+	K3sPairServer     string   // Axonwall control-plane host:port used for LAN pairing
+	K3sPairBundlePath string   // path to mode-0600 /run/axonwall/k3s-pair-*.json bundle
+	K3sPairSummary    string   // human-readable pairing summary for TUI display
+	ZfsArcMaxMB       int      // 0 = auto-tuned from host RAM
+	StarterPacks      []string // optional starter pack IDs seeded on first boot (axonwall edition only)
+	UkiSku            string   // hardware UKI SKU: sku-vm-virtio, sku-x86-intel-n100-i226, etc.
+	UkiSourceMode     string   // "network" or "local" (attached USB/block device or filesystem path)
+	UkiSourcePath     string   // local path or /dev/part:/rel/path.efi
+	UkiDownloadURL    string   // optional explicit https:// URL for network download
+	UkiExpectedSHA256 string   // optional/paired 64-char hex digest for .efi verification
+	UkiPairServer     string   // Axonwall Hub host:port used for Edge UKI pairing
+	UkiPairBundlePath string   // path to mode-0600 /run/axonwall/uki-pair-*.json
+	UkiPairSummary    string   // human-readable pairing summary
+	customDiskRoles   bool     // true once operator manually changes disk roles in Step 2
 }
 
 type installerStarterPack struct {
@@ -225,7 +243,7 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 	markerFound := false
 	if data, err := os.ReadFile(editionPath); err == nil {
 		switch strings.TrimSpace(string(data)) {
-		case "axonwall", "minimal", "vault", "k3s-storage":
+		case "axonwall", "minimal", "vault", "k3s-storage", "edge-uki":
 			edition = strings.TrimSpace(string(data))
 			editionFromFile = true
 		}
@@ -253,6 +271,8 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 					edition = "vault"
 				case "axonwall_edition=minimal", "axonwall.edition=minimal":
 					edition = "minimal"
+				case "axonwall_edition=edge-uki", "axonwall.edition=edge-uki":
+					edition = "edge-uki"
 				case "axonwall_edition=axonwall", "axonwall.edition=axonwall":
 					edition = "axonwall"
 				}
@@ -271,6 +291,12 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 		hostname = "axonwall-storage"
 	case "vault":
 		hostname = "axonwall-vault"
+	case "edge-uki":
+		hostname = "axonwall-edge"
+	}
+	installMode := "ab"
+	if edition == "edge-uki" {
+		installMode = "uki-compact"
 	}
 	osFamily := "debian"
 	if _, err := os.Stat("/etc/alpine-release"); err == nil {
@@ -289,7 +315,7 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 	return InstallerConfig{
 		Edition:       edition,
 		OSFamily:      osFamily,
-		InstallMode:   "ab",
+		InstallMode:   installMode,
 		SlotMB:        4096,
 		RootFSType:    "ext4",
 		DataFSType:    "ext4",
@@ -306,10 +332,12 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 		AdminPassword: adminPass,
 		K3sRole:       k3sRole,
 		ZfsArcMaxMB:   0,
+		UkiSku:        "sku-vm-virtio",
+		UkiSourceMode: "network",
 	}
 }
 
-// cycleEdition cycles cfg.Edition through "axonwall" -> "minimal" -> "vault" -> "k3s-storage" -> "axonwall",
+// cycleEdition cycles cfg.Edition through "axonwall" -> "minimal" -> "vault" -> "k3s-storage" -> "edge-uki" -> "axonwall",
 // updating cfg.Hostname when empty or matching one of the factory default hostnames.
 func cycleEdition(cfg *InstallerConfig) {
 	if cfg == nil {
@@ -319,7 +347,8 @@ func cycleEdition(cfg *InstallerConfig) {
 		cfg.Hostname == "axonwall" ||
 		cfg.Hostname == "axonwall-minimal" ||
 		cfg.Hostname == "axonwall-vault" ||
-		cfg.Hostname == "axonwall-storage"
+		cfg.Hostname == "axonwall-storage" ||
+		cfg.Hostname == "axonwall-edge"
 	switch cfg.Edition {
 	case "minimal":
 		cfg.Edition = "vault"
@@ -335,9 +364,26 @@ func cycleEdition(cfg *InstallerConfig) {
 			cfg.K3sRole = "server"
 		}
 	case "k3s-storage":
+		cfg.Edition = "edge-uki"
+		if isDefaultHostname {
+			cfg.Hostname = "axonwall-edge"
+		}
+		if cfg.InstallMode != "uki-compact" && cfg.InstallMode != "uki-dual-esp" {
+			cfg.InstallMode = "uki-compact"
+		}
+		if cfg.UkiSku == "" {
+			cfg.UkiSku = "sku-vm-virtio"
+		}
+		if cfg.UkiSourceMode == "" {
+			cfg.UkiSourceMode = "network"
+		}
+	case "edge-uki":
 		cfg.Edition = "axonwall"
 		if isDefaultHostname {
 			cfg.Hostname = "axonwall"
+		}
+		if cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
+			cfg.InstallMode = "ab"
 		}
 	default:
 		cfg.Edition = "minimal"
@@ -347,6 +393,9 @@ func cycleEdition(cfg *InstallerConfig) {
 	}
 	if cfg.Edition != "axonwall" {
 		cfg.StarterPacks = nil
+	}
+	if cfg.Edition != "edge-uki" && (cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp") {
+		cfg.InstallMode = "ab"
 	}
 }
 
@@ -378,7 +427,7 @@ func diskHasPrecreatedAxonwallPartitions(diskPath string) bool {
 		return false
 	}
 	for _, dir := range []string{"/dev/disk/by-label", "/dev/disk/by-partlabel"} {
-		for _, lbl := range []string{"axon_root_a", "axon_root", "AXON_EFI", "axon_data", "axon_zfs_1", "axon_zfs", "axon_btrfs_1", "axon_btrfs"} {
+		for _, lbl := range []string{"axon_root_a", "axon_root", "AXON_EFI", "AXONWALL_ESP", "AXON_ESP_A", "AXON_ESP_B", "axon_data", "axon_zfs_1", "axon_zfs", "axon_btrfs_1", "axon_btrfs"} {
 			if target, err := filepath.EvalSymlinks(filepath.Join(dir, lbl)); err == nil {
 				if target == diskPath || isPartitionOfDisk(target, diskPath) {
 					return true
@@ -470,6 +519,11 @@ func detectCloudInitSeed() string {
 
 // DiscoverDisks scans /sys/block and returns candidate block storage devices with content metadata.
 func DiscoverDisks() []DiskDevice {
+	return DiscoverDisksForEdition("axonwall")
+}
+
+// DiscoverDisksForEdition scans /sys/block using edition-aware minimum disk sizes (>= 512 MiB for edge-uki).
+func DiscoverDisksForEdition(edition string) []DiskDevice {
 	entries, err := os.ReadDir("/sys/block")
 	if err != nil {
 		return nil
@@ -540,7 +594,7 @@ func DiscoverDisks() []DiskDevice {
 		})
 	}
 
-	candidates := FilterCandidateDisks(raw)
+	candidates := FilterCandidateDisksForEdition(raw, edition)
 	if len(candidates) > 0 {
 		blkidMap := collectBlkidMap()
 		byLabelMap := collectSymlinkLabelMap("/dev/disk/by-label")
@@ -996,7 +1050,7 @@ func collectSymlinkLabelMap(dir string) map[string]string {
 
 func isAxonwallDiskLabel(lbl string) bool {
 	low := strings.ToLower(strings.TrimSpace(lbl))
-	return strings.HasPrefix(low, "axon_") || low == "zbm_esp" || low == "axon_efi"
+	return strings.HasPrefix(low, "axon_") || low == "zbm_esp" || low == "axon_efi" || low == "axonwall_esp"
 }
 
 func hasAxonwallRaidMemberLabel(lbl string) bool {
@@ -1095,6 +1149,8 @@ func ClassifyDiskContent(in DiskProbeInput) (DiskContentKind, string, []string) 
 	// Priority 1: Existing Axonwall Installation
 	axonMatch := false
 	hasRootAB := false
+	hasUkiDual := false
+	hasUkiCompact := false
 	hasZbmEsp := false
 	hasRollingRoot := false
 	hasBtrfsRoot := false
@@ -1107,6 +1163,10 @@ func ClassifyDiskContent(in DiskProbeInput) (DiskContentKind, string, []string) 
 			axonMatch = true
 		}
 		switch {
+		case strings.HasPrefix(low, "axon_esp_a") || strings.HasPrefix(low, "axon_esp_b"):
+			hasUkiDual = true
+		case low == "axonwall_esp":
+			hasUkiCompact = true
 		case strings.HasPrefix(low, "axon_root_a") || strings.HasPrefix(low, "axon_root_b"):
 			hasRootAB = true
 		case low == "zbm_esp":
@@ -1131,6 +1191,10 @@ func ClassifyDiskContent(in DiskProbeInput) (DiskContentKind, string, []string) 
 	if axonMatch {
 		arch := "Axonwall Storage/Data Layout"
 		switch {
+		case hasUkiDual:
+			arch = "Edge UKI Dual-ESP A/B"
+		case hasUkiCompact:
+			arch = "Edge UKI Compact A/B"
 		case hasRootAB:
 			arch = "Dual-Root A/B"
 		case hasZbmEsp || zfsPools["zroot"]:
@@ -1371,6 +1435,15 @@ func formatDiskContentBadge(d DiskDevice) string {
 
 // FilterCandidateDisks filters out pseudo-devices, optical drives, tiny disks (<2 GiB), and mounted live media.
 func FilterCandidateDisks(devices []DiskDevice) []DiskDevice {
+	return FilterCandidateDisksForEdition(devices, "axonwall")
+}
+
+// FilterCandidateDisksForEdition filters candidate disks using >= 512 MiB for "edge-uki" and >= 2048 MiB for full OS editions.
+func FilterCandidateDisksForEdition(devices []DiskDevice, edition string) []DiskDevice {
+	minSizeMB := 2048
+	if edition == "edge-uki" {
+		minSizeMB = 512
+	}
 	var filtered []DiskDevice
 	for _, d := range devices {
 		if strings.HasPrefix(d.Name, "loop") ||
@@ -1383,7 +1456,7 @@ func FilterCandidateDisks(devices []DiskDevice) []DiskDevice {
 			strings.HasPrefix(d.Name, "zram") {
 			continue
 		}
-		if d.SizeMB < 2048 {
+		if d.SizeMB < minSizeMB {
 			continue
 		}
 		if d.Mounted {
@@ -1625,6 +1698,38 @@ func normalizeSlotMBForMode(cfg *InstallerConfig, recommendedSlotGB int, primary
 func RefreshHardwareEval(disks []DiskDevice, cfg *InstallerConfig) HardwareEvaluation {
 	primaryMB := syncDiskRolesAndConfig(disks, cfg)
 
+	if cfg.Edition == "k3s-storage" && !cfg.customDiskRoles && !cfg.KeepPartitions &&
+		len(disks) > 1 && len(cfg.ZfsExtraDisks) == 0 &&
+		len(cfg.ZfsSlogDisks) == 0 && len(cfg.ZfsL2arcDisks) == 0 && len(cfg.ZfsSpareDisks) == 0 {
+		firstSys := -1
+		for i, d := range disks {
+			if d.Role == "system" {
+				firstSys = i
+				break
+			}
+		}
+		if firstSys < 0 {
+			setDiskRole(&disks[0], "system")
+			firstSys = 0
+		}
+		assignedExtra := false
+		for i := range disks {
+			if i == firstSys {
+				continue
+			}
+			if disks[i].Role == "system" || disks[i].Role == "none" || disks[i].Role == "" {
+				setDiskRole(&disks[i], "zfs-data")
+				assignedExtra = true
+			}
+		}
+		if assignedExtra {
+			primaryMB = syncDiskRolesAndConfig(disks, cfg)
+			if cfg.InstallMode != "zbm" && cfg.InstallMode != "btrfs" {
+				cfg.ZfsAllocMode = "none"
+			}
+		}
+	}
+
 	ramMB := detectTotalRAMMB()
 	fwMode := "Legacy BIOS"
 	if hasUEFIFirmware() {
@@ -1679,7 +1784,9 @@ func RefreshHardwareEval(disks []DiskDevice, cfg *InstallerConfig) HardwareEvalu
 
 	layout := ComputePartitionLayout(primaryMB, *cfg)
 	zfsSummary := "Unified on System Disk"
-	if cfg.InstallMode == "zbm" {
+	if cfg.Edition == "edge-uki" {
+		zfsSummary = "Disabled (Stateless RAM UKI + NoCloud cidata)"
+	} else if cfg.InstallMode == "zbm" {
 		if len(cfg.ZfsExtraDisks) > 0 {
 			zfsSummary = fmt.Sprintf("zroot (%s) + Dedicated 'tank' (%s on %s)",
 				strings.ToUpper(resolvedTopo), strings.ToUpper(resolvedTopo), strings.Join(cfg.ZfsExtraDisks, ", "))
@@ -1707,7 +1814,13 @@ func RefreshHardwareEval(disks []DiskDevice, cfg *InstallerConfig) HardwareEvalu
 	}
 
 	slotNote := fmt.Sprintf("%d GB per A/B Slot (%s)", cfg.SlotMB/1024, cfg.RootFSType)
-	if cfg.InstallMode == "zbm" {
+	if cfg.Edition == "edge-uki" {
+		if cfg.InstallMode == "uki-dual-esp" {
+			slotNote = fmt.Sprintf("3-Part Dual-ESP (AXON_ESP_A=%dM + AXON_ESP_B=%dM + cidata=%dM)", layout.EfiMB, layout.SlotBMB, layout.DataMB)
+		} else {
+			slotNote = fmt.Sprintf("2-Part Compact A/B (AXONWALL_ESP=%dM [slot-A/B + BOOTX64] + cidata=%dM)", layout.EfiMB, layout.DataMB)
+		}
+	} else if cfg.InstallMode == "zbm" {
 		slotNote = "ZFS Boot Environments (Copy-on-Write Snapshots, No GRUB)"
 	} else if cfg.InstallMode == "btrfs" {
 		slotNote = fmt.Sprintf("Btrfs + Snapper Subvolumes (@, @snapshots, @var_log — %.1f GB, zstd:1)", float64(layout.BtrfsMB)/1024.0)
@@ -1853,6 +1966,18 @@ func ValidatePartitionLayoutFit(diskMB int, cfg InstallerConfig) error {
 	if diskMB <= 0 {
 		return fmt.Errorf("no valid primary system disk size (%d MiB)", diskMB)
 	}
+	if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
+		if cfg.InstallMode == "uki-dual-esp" {
+			if diskMB < 1024 {
+				return fmt.Errorf("Dual-ESP A/B UKI layout (ESP-A + ESP-B + cidata) requires >= 1024 MiB, disk has %d MiB", diskMB)
+			}
+			return nil
+		}
+		if diskMB < 512 {
+			return fmt.Errorf("Compact A/B UKI layout (ESP + cidata) requires >= 512 MiB, disk has %d MiB", diskMB)
+		}
+		return nil
+	}
 	if cfg.InstallMode == "btrfs" {
 		efiMB := 512
 		dataMB := 0
@@ -1910,6 +2035,37 @@ func ValidatePartitionLayoutFit(diskMB int, cfg InstallerConfig) error {
 func ComputePartitionLayout(diskMB int, cfg InstallerConfig) PartitionLayout {
 	if diskMB <= 0 {
 		diskMB = 32768
+	}
+	if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
+		if cfg.InstallMode == "uki-dual-esp" {
+			espEach := 512
+			if diskMB < 1536 {
+				espEach = 384
+			}
+			cidataMB := diskMB - (espEach * 2) - 16
+			if cidataMB < 128 {
+				cidataMB = 128
+			}
+			return PartitionLayout{
+				TotalMB: diskMB,
+				EfiMB:   espEach, // ESP-A
+				SlotBMB: espEach, // ESP-B
+				DataMB:  cidataMB,
+			}
+		}
+		espMB := 512
+		if diskMB < 1024 {
+			espMB = 320
+		}
+		cidataMB := diskMB - espMB - 16
+		if cidataMB < 128 {
+			cidataMB = 128
+		}
+		return PartitionLayout{
+			TotalMB: diskMB,
+			EfiMB:   espMB,
+			DataMB:  cidataMB,
+		}
 	}
 	if cfg.InstallMode == "zbm" {
 		efiMB := 512
@@ -2058,6 +2214,12 @@ func RenderPartitionBar(layout PartitionLayout, cfg InstallerConfig, width int) 
 			if cfg.InstallMode == "zbm" {
 				return "ZBM-EFI"
 			}
+			if cfg.InstallMode == "uki-dual-esp" {
+				return "ESP-A (Slot A)"
+			}
+			if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" {
+				return "ESP (Slot A+B)"
+			}
 			return "EFI"
 		}(), mb: layout.EfiMB, color: colorBlue + colorBold, char: "█"},
 	}
@@ -2069,14 +2231,20 @@ func RenderPartitionBar(layout PartitionLayout, cfg InstallerConfig, width int) 
 		segments = append(segments, seg{label: slotALabel, mb: layout.SlotAMB, color: colorEmerald + colorBold, char: "█"})
 	}
 	if layout.SlotBMB > 0 {
-		segments = append(segments, seg{label: "Slot B", mb: layout.SlotBMB, color: colorCyan + colorBold, char: "█"})
+		slotBLabel := "Slot B"
+		if cfg.InstallMode == "uki-dual-esp" {
+			slotBLabel = "ESP-B (Slot B)"
+		}
+		segments = append(segments, seg{label: slotBLabel, mb: layout.SlotBMB, color: colorCyan + colorBold, char: "█"})
 	}
 	if layout.LogsMB > 0 && cfg.InstallMode != "zbm" && cfg.InstallMode != "btrfs" {
 		segments = append(segments, seg{label: "Logs", mb: layout.LogsMB, color: colorYellow + colorBold, char: "█"})
 	}
 	if layout.DataMB > 0 {
 		dataLabel := "Data"
-		if cfg.LuksEnabled {
+		if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
+			dataLabel = "cidata (Seed)"
+		} else if cfg.LuksEnabled {
 			dataLabel = "Data[LUKS2]"
 		}
 		segments = append(segments, seg{label: dataLabel, mb: layout.DataMB, color: colorMagenta + colorBold, char: "█"})
@@ -2212,7 +2380,29 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 		fmt.Sprintf("K3S_ROLE=%s", shellQuote(k3sRole)),
 		fmt.Sprintf("K3S_SERVER_URL=%s", shellQuote(cfg.K3sServerURL)),
 		fmt.Sprintf("K3S_JOIN_TOKEN=%s", shellQuote(cfg.K3sJoinToken)),
+		fmt.Sprintf("K3S_PAIR_BUNDLE_PATH=%s", shellQuote(cfg.K3sPairBundlePath)),
 		fmt.Sprintf("ZFS_ARC_MAX_MB=%d", cfg.ZfsArcMaxMB),
+	}
+	if cfg.K3sPairServer != "" {
+		lines = append(lines, fmt.Sprintf("K3S_PAIR_SERVER=%s", shellQuote(cfg.K3sPairServer)))
+	}
+	if edition == "edge-uki" {
+		sku := cfg.UkiSku
+		if sku == "" {
+			sku = "sku-vm-virtio"
+		}
+		srcMode := cfg.UkiSourceMode
+		if srcMode == "" {
+			srcMode = "network"
+		}
+		lines = append(lines,
+			fmt.Sprintf("UKI_SKU=%s", shellQuote(sku)),
+			fmt.Sprintf("UKI_SOURCE_MODE=%s", shellQuote(srcMode)),
+			fmt.Sprintf("UKI_SOURCE_PATH=%s", shellQuote(cfg.UkiSourcePath)),
+			fmt.Sprintf("UKI_DOWNLOAD_URL=%s", shellQuote(cfg.UkiDownloadURL)),
+			fmt.Sprintf("UKI_EXPECTED_SHA256=%s", shellQuote(cfg.UkiExpectedSHA256)),
+			fmt.Sprintf("UKI_PAIR_BUNDLE_PATH=%s", shellQuote(cfg.UkiPairBundlePath)),
+		)
 	}
 	if edition == "axonwall" {
 		if normalized := normalizeStarterPacks(cfg.StarterPacks); len(normalized) > 0 {
@@ -3001,6 +3191,10 @@ func renderInstallerBanner(cfg InstallerConfig, step int) {
 		title = "K3S + ZFS STORAGE HOST INSTALLER"
 		subtitle = "Barebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Host (NGFW/UI bloat stripped)"
 		accent = colorCyan
+	case "edge-uki":
+		title = "AXONWALL EDGE UKI A/B INSTALLER"
+		subtitle = "Zero-Shell Stateless UEFI UKI Appliance (2-Part Compact or 3-Part Dual-ESP + Pairing)"
+		accent = colorBrightCya
 	}
 
 	versionStr := "v0.11.41"
@@ -3172,27 +3366,31 @@ func confirmTargetDiskOverwrite(disks []DiskDevice, cfg InstallerConfig, reader 
 	return strings.EqualFold(strings.TrimSpace(line), "yes")
 }
 
-// printInstallerEditionSelector renders the 4-edition radio row for Step 0 and Step 1.
+// printInstallerEditionSelector renders the 5-edition radio row for Step 0 and Step 1.
 func printInstallerEditionSelector(edition string, withDescription bool) {
-	ngfwBadge := colorDim + "( ) Axonwall NGFW" + colorReset
+	ngfwBadge := colorDim + "( ) NGFW" + colorReset
 	minimalBadge := colorDim + "( ) Minimal" + colorReset
-	vaultBadge := colorDim + "( ) Vault S3" + colorReset
+	vaultBadge := colorDim + "( ) Vault" + colorReset
 	k3sBadge := colorDim + "( ) K3s+ZFS" + colorReset
+	ukiBadge := colorDim + "( ) Edge-UKI" + colorReset
 	editionDesc := "Lean Router/NGFW Core (nftables, WireGuard, Kea DHCP, Unbound DNS) — opt-in plugins & starter packs"
 	switch edition {
 	case "minimal":
 		minimalBadge = colorEmerald + colorBold + "(●) Minimal" + colorReset
 		editionDesc = "Zero-role minimal attack surface: Core Web UI, Local RBAC & /bin/bash fallback — all roles on demand"
 	case "vault":
-		vaultBadge = colorBrightCya + colorBold + "(●) Vault S3" + colorReset
+		vaultBadge = colorBrightCya + colorBold + "(●) Vault" + colorReset
 		editionDesc = "Immutable S3 Object-Lock Backup Appliance (SeaweedFS; firewall stack stripped)"
 	case "k3s-storage":
 		k3sBadge = colorCyan + colorBold + "(●) K3s+ZFS" + colorReset
 		editionDesc = "Barebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Host (NGFW/UI bloat stripped)"
+	case "edge-uki":
+		ukiBadge = colorBrightCya + colorBold + "(●) Edge-UKI" + colorReset
+		editionDesc = "Zero-Shell Stateless Edge UKI (RAM-only /init, ESP A/B Slots + 6-Digit Cluster Pairing)"
 	default:
-		ngfwBadge = colorEmerald + colorBold + "(●) Axonwall NGFW" + colorReset
+		ngfwBadge = colorEmerald + colorBold + "(●) NGFW" + colorReset
 	}
-	fmt.Printf(" %s[E] Edition:%s %s  %s  %s  %s\n", colorBold, colorReset, ngfwBadge, minimalBadge, vaultBadge, k3sBadge)
+	fmt.Printf(" %s[E] Edition:%s %s  %s  %s  %s  %s\n", colorBold, colorReset, ngfwBadge, minimalBadge, vaultBadge, k3sBadge, ukiBadge)
 	if withDescription {
 		fmt.Printf("     %s%s%s\n", colorDim, editionDesc, colorReset)
 	}
@@ -3270,7 +3468,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 	}
 
 	cfg := DefaultInstallerConfig()
-	disks, eval := EvaluateHardwareProfile(DiscoverDisks(), &cfg)
+	disks, eval := EvaluateHardwareProfile(DiscoverDisksForEdition(cfg.Edition), &cfg)
 
 	step := 0
 	archCursor := 0
@@ -3292,31 +3490,51 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			fmt.Println()
 
 			fmt.Printf(" %sSelect Installation Architecture (Hardware-Evaluated):%s\n", colorBold, colorReset)
-			archOptions := []struct {
+			type archOpt struct {
 				mode  string
 				title string
 				desc  string
-			}{
-				{
-					mode:  "ab",
-					title: "Dual-Root A/B Architecture (Recommended)",
-					desc:  "Unbrickable dual OS slots (Slot A + Slot B) with watchdog rollback & persistent data",
-				},
-				{
-					mode:  "zbm",
-					title: "ZFSBootMenu Root-on-ZFS (All-in-ZFS zroot)",
-					desc:  "Copy-on-write ZFS Boot Environments, atomic snapshots & pure ZFSBootMenu boot",
-				},
-				{
-					mode:  "btrfs",
-					title: "Btrfs + Snapper Root (CoW Subvolumes & Snapshots)",
-					desc:  "Btrfs subvolumes (@, @snapshots, @var_log), Snapper pre/post snapshots & GRUB bootable rollback",
-				},
-				{
-					mode:  "rolling",
-					title: "Rolling Standard Linux (Single-Root)",
-					desc:  "Single mutable root partition (axon_root) for compact VMs or standard APT workflow",
-				},
+			}
+			var archOptions []archOpt
+			if cfg.Edition == "edge-uki" {
+				archOptions = []archOpt{
+					{
+						mode:  "uki-compact",
+						title: "Compact Single-ESP A/B + Seed (2 Partitions)",
+						desc:  "ESP (slot-A.efi + slot-B.efi + rollback.efi) + cidata — mirrored across all selected disks (>= 512 MB)",
+					},
+					{
+						mode:  "uki-dual-esp",
+						title: "Hardware Dual-ESP A/B + Seed (3 Partitions)",
+						desc:  "Dedicated AXON_ESP_A + AXON_ESP_B FAT32 partitions + cidata with dual UEFI boot entries (>= 1 GB)",
+					},
+				}
+				if archCursor >= len(archOptions) {
+					archCursor = 0
+				}
+			} else {
+				archOptions = []archOpt{
+					{
+						mode:  "ab",
+						title: "Dual-Root A/B Architecture (Recommended)",
+						desc:  "Unbrickable dual OS slots (Slot A + Slot B) with watchdog rollback & persistent data",
+					},
+					{
+						mode:  "zbm",
+						title: "ZFSBootMenu Root-on-ZFS (All-in-ZFS zroot)",
+						desc:  "Copy-on-write ZFS Boot Environments, atomic snapshots & pure ZFSBootMenu boot",
+					},
+					{
+						mode:  "btrfs",
+						title: "Btrfs + Snapper Root (CoW Subvolumes & Snapshots)",
+						desc:  "Btrfs subvolumes (@, @snapshots, @var_log), Snapper pre/post snapshots & GRUB bootable rollback",
+					},
+					{
+						mode:  "rolling",
+						title: "Rolling Standard Linux (Single-Root)",
+						desc:  "Single mutable root partition (axon_root) for compact VMs or standard APT workflow",
+					},
+				}
 			}
 			for i, opt := range archOptions {
 				selected := cfg.InstallMode == opt.mode
@@ -3371,6 +3589,22 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 						}
 					}
 					fmt.Printf("   • %-22s : %s%s | ARC Cap: %d MiB%s\n", "K3s Role & ARC [G]", colorCyan+colorBold, roleDesc, effArc, colorReset)
+					if cfg.K3sPairSummary != "" {
+						fmt.Printf("   • %-22s : %s%s%s\n", "Cluster Pairing [B]", colorEmerald+colorBold, cfg.K3sPairSummary, colorReset)
+					}
+				} else if cfg.Edition == "edge-uki" {
+					srcSummary := "Network Download (" + cfg.UkiSku + ")"
+					if cfg.UkiSourceMode == "local" {
+						srcSummary = "Attached Device / Local (" + cfg.UkiSourcePath + ")"
+					} else if cfg.UkiDownloadURL != "" {
+						srcSummary = "Network URL (" + cfg.UkiDownloadURL + ")"
+					}
+					fmt.Printf("   • %-22s : %s%s%s\n", "UKI Image Source [U/S]", colorCyan+colorBold, srcSummary, colorReset)
+					pairDisp := colorYellow + "Standalone / Unpaired (Press [B] for 6-Digit Cluster Pairing)" + colorReset
+					if cfg.UkiPairSummary != "" {
+						pairDisp = colorEmerald + colorBold + cfg.UkiPairSummary + colorReset
+					}
+					fmt.Printf("   • %-22s : %s\n", "Cluster Pairing  [B]", pairDisp)
 				}
 				fmt.Printf("   • %-22s : %s\n", "Data Encryption [L]", luksSummary)
 				fmt.Printf("   • %-22s : %s\n\n", "Admin Password  [P]", pwSummary)
@@ -3404,7 +3638,10 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 			}
 			if cfg.Edition == "k3s-storage" {
-				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [G] K3s Role  [1-4/↑/↓] Arch  [P] Pass  [L] LUKS2  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
+				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [B] Pair w/ 6-Digit Code  [G] K3s Role  [1-4/↑/↓] Arch  [P] Pass  [L] LUKS2  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
+					colorDim, colorReset, colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset)
+			} else if cfg.Edition == "edge-uki" {
+				fmt.Printf(" %sControls:%s %s[Enter / I] Install UKI%s  [E] Ed  [B] Pair w/ 6-Digit Code  [U] UKI Source  [S] SKU  [1-2/↑/↓] Layout  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
 					colorDim, colorReset, colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset)
 			} else {
 				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [1-4/↑/↓] Arch  [P] Pass  [L] LUKS2  [X] KeepParts  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
@@ -3427,15 +3664,37 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 			case "1", "2", "3", "4":
 				idx, _ := strconv.Atoi(key)
-				archCursor = idx - 1
-				cfg.InstallMode = archOptions[archCursor].mode
-				normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
+				if idx-1 >= 0 && idx-1 < len(archOptions) {
+					archCursor = idx - 1
+					cfg.InstallMode = archOptions[archCursor].mode
+					normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
+				}
 			case "SPACE":
 				cfg.InstallMode = archOptions[archCursor].mode
 				normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
 			case "E":
+				prevEd := cfg.Edition
 				cycleEdition(&cfg)
-				eval = RefreshHardwareEval(disks, &cfg)
+				if prevEd == "edge-uki" || cfg.Edition == "edge-uki" {
+					disks, eval = EvaluateHardwareProfile(DiscoverDisksForEdition(cfg.Edition), &cfg)
+					archCursor = 0
+				} else {
+					eval = RefreshHardwareEval(disks, &cfg)
+				}
+			case "B":
+				if cfg.Edition == "k3s-storage" {
+					runK3sPairWizard(&cfg, eval, reader)
+				} else if cfg.Edition == "edge-uki" {
+					runFleetUkiPairWizard(&cfg, reader)
+				}
+			case "U":
+				if cfg.Edition == "edge-uki" {
+					runUkiSourceWizard(&cfg, reader)
+				}
+			case "S":
+				if cfg.Edition == "edge-uki" {
+					cycleUkiSku(&cfg)
+				}
 			case "G":
 				if cfg.Edition == "k3s-storage" {
 					if cfg.K3sRole == "agent" {
@@ -3497,7 +3756,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					}
 				}
 			case "R":
-				disks, eval = EvaluateHardwareProfile(DiscoverDisks(), &cfg)
+				disks, eval = EvaluateHardwareProfile(DiscoverDisksForEdition(cfg.Edition), &cfg)
 			case "V":
 				runInstallerLogsScreen(cfg, eval, nil, reader)
 			case "C":
@@ -3531,31 +3790,51 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			fmt.Println("────────────────────────────────────────────────────────────────────────────────")
 			fmt.Printf(" %sSelect Appliance Storage & Boot Architecture:%s\n\n", colorBold, colorReset)
 
-			archOptions := []struct {
+			type archOpt struct {
 				mode  string
 				title string
 				desc  string
-			}{
-				{
-					mode:  "ab",
-					title: "Dual-Root A/B Architecture (Recommended)",
-					desc:  "Unbrickable dual OS slots (Slot A + Slot B) with hardware watchdog rollback & persistent /var/lib/axonwall",
-				},
-				{
-					mode:  "zbm",
-					title: "ZFSBootMenu Root-on-ZFS (All-in-ZFS zroot)",
-					desc:  "Copy-on-write ZFS Boot Environments, atomic pre-upgrade snapshots & 100% OpenZFS root pool boot",
-				},
-				{
-					mode:  "btrfs",
-					title: "Btrfs + Snapper Root (CoW Subvolumes & Snapshots)",
-					desc:  "Btrfs subvolumes (@, @snapshots, @var_log), Snapper pre/post snapshots & GRUB bootable rollback",
-				},
-				{
-					mode:  "rolling",
-					title: "Rolling Standard Linux (Single-Root)",
-					desc:  "Single root partition (axon_root) for compact virtual machines or cloud hypervisors",
-				},
+			}
+			var archOptions []archOpt
+			if cfg.Edition == "edge-uki" {
+				archOptions = []archOpt{
+					{
+						mode:  "uki-compact",
+						title: "Compact Single-ESP A/B + Seed (2 Partitions)",
+						desc:  "ESP (slot-A.efi + slot-B.efi + rollback.efi) + cidata — mirrored across all selected disks (>= 512 MB)",
+					},
+					{
+						mode:  "uki-dual-esp",
+						title: "Hardware Dual-ESP A/B + Seed (3 Partitions)",
+						desc:  "Dedicated AXON_ESP_A + AXON_ESP_B FAT32 partitions + cidata with dual UEFI boot entries (>= 1 GB)",
+					},
+				}
+				if archCursor >= len(archOptions) {
+					archCursor = 0
+				}
+			} else {
+				archOptions = []archOpt{
+					{
+						mode:  "ab",
+						title: "Dual-Root A/B Architecture (Recommended)",
+						desc:  "Unbrickable dual OS slots (Slot A + Slot B) with hardware watchdog rollback & persistent /var/lib/axonwall",
+					},
+					{
+						mode:  "zbm",
+						title: "ZFSBootMenu Root-on-ZFS (All-in-ZFS zroot)",
+						desc:  "Copy-on-write ZFS Boot Environments, atomic pre-upgrade snapshots & 100% OpenZFS root pool boot",
+					},
+					{
+						mode:  "btrfs",
+						title: "Btrfs + Snapper Root (CoW Subvolumes & Snapshots)",
+						desc:  "Btrfs subvolumes (@, @snapshots, @var_log), Snapper pre/post snapshots & GRUB bootable rollback",
+					},
+					{
+						mode:  "rolling",
+						title: "Rolling Standard Linux (Single-Root)",
+						desc:  "Single root partition (axon_root) for compact virtual machines or cloud hypervisors",
+					},
+				}
 			}
 
 			for i, opt := range archOptions {
@@ -3605,8 +3884,14 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			case "V":
 				runInstallerLogsScreen(cfg, eval, nil, reader)
 			case "E":
+				prevEd := cfg.Edition
 				cycleEdition(&cfg)
-				eval = RefreshHardwareEval(disks, &cfg)
+				if prevEd == "edge-uki" || cfg.Edition == "edge-uki" {
+					disks, eval = EvaluateHardwareProfile(DiscoverDisksForEdition(cfg.Edition), &cfg)
+					archCursor = 0
+				} else {
+					eval = RefreshHardwareEval(disks, &cfg)
+				}
 			case "P":
 				if cfg.Edition == "axonwall" {
 					runStarterPacksSelector(&cfg)
@@ -3625,9 +3910,11 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 			case "1", "2", "3", "4":
 				idx, _ := strconv.Atoi(key)
-				archCursor = idx - 1
-				cfg.InstallMode = archOptions[archCursor].mode
-				normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
+				if idx-1 >= 0 && idx-1 < len(archOptions) {
+					archCursor = idx - 1
+					cfg.InstallMode = archOptions[archCursor].mode
+					normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
+				}
 			case "SPACE":
 				cfg.InstallMode = archOptions[archCursor].mode
 				normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
@@ -3779,6 +4066,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			case "SPACE":
 				if len(disks) > 0 && diskCursor < len(disks) {
 					cycleDiskRole(&disks[diskCursor])
+					cfg.customDiskRoles = true
 				}
 			case "S":
 				if len(disks) > 0 && diskCursor < len(disks) {
@@ -3787,6 +4075,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					} else {
 						setDiskRole(&disks[diskCursor], "system")
 					}
+					cfg.customDiskRoles = true
 				}
 			case "D":
 				if len(disks) > 0 && diskCursor < len(disks) {
@@ -3795,6 +4084,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					} else {
 						setDiskRole(&disks[diskCursor], "zfs-data")
 					}
+					cfg.customDiskRoles = true
 				}
 			case "G":
 				if len(disks) > 0 && diskCursor < len(disks) {
@@ -3803,6 +4093,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					} else {
 						setDiskRole(&disks[diskCursor], "zfs-slog")
 					}
+					cfg.customDiskRoles = true
 				}
 			case "C":
 				if len(disks) > 0 && diskCursor < len(disks) {
@@ -3811,6 +4102,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					} else {
 						setDiskRole(&disks[diskCursor], "zfs-l2arc")
 					}
+					cfg.customDiskRoles = true
 				}
 			case "H":
 				if len(disks) > 0 && diskCursor < len(disks) {
@@ -3819,12 +4111,15 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					} else {
 						setDiskRole(&disks[diskCursor], "zfs-spare")
 					}
+					cfg.customDiskRoles = true
 				}
 			case "U":
 				if len(disks) > 0 && diskCursor < len(disks) {
 					setDiskRole(&disks[diskCursor], "none")
+					cfg.customDiskRoles = true
 				}
 			case "A":
+				cfg.customDiskRoles = false
 				disks = AutoAssignDiskRoles(disks)
 				// If all disks are homogeneous and user pressed [A], mirror first 2 as system and rest as zfs-data
 				sysCount := 0
@@ -3848,8 +4143,10 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				if idx >= 1 && idx <= len(disks) {
 					diskCursor = idx - 1
 					cycleDiskRole(&disks[diskCursor])
+					cfg.customDiskRoles = true
 				}
 			case "R":
+				cfg.customDiskRoles = false
 				disks = AutoAssignDiskRoles(DiscoverDisks())
 				diskCursor = 0
 			case "W":
@@ -4323,7 +4620,13 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			}
 
 			archSummary := fmt.Sprintf("%s (Slot=%d GB, FS=%s)", strings.ToUpper(cfg.InstallMode), cfg.SlotMB/1024, cfg.RootFSType)
-			if cfg.InstallMode == "zbm" {
+			if cfg.Edition == "edge-uki" {
+				if cfg.InstallMode == "uki-dual-esp" {
+					archSummary = fmt.Sprintf("Dual-ESP A/B UKI (%dM ESP-A + %dM ESP-B + cidata)", layout.EfiMB, layout.SlotBMB)
+				} else {
+					archSummary = fmt.Sprintf("Compact A/B UKI (%dM Shared ESP + cidata)", layout.EfiMB)
+				}
+			} else if cfg.InstallMode == "zbm" {
 				archSummary = "ZBM All-in-ZFS Root (zroot Boot Environments, lz4)"
 			} else if cfg.InstallMode == "btrfs" {
 				archSummary = "Btrfs + Snapper Root (@, @snapshots, @var_log, zstd:1 + GRUB Rollback)"
@@ -4501,6 +4804,15 @@ func executeLiveInstallation(cfg InstallerConfig, eval HardwareEvaluation, insta
 	_ = tmpFile.Close()
 	defer func() {
 		_ = os.Remove(cfgPath)
+		if cfg.K3sPairBundlePath != "" {
+			_ = os.Remove(cfg.K3sPairBundlePath)
+		}
+		if cfg.UkiPairBundlePath != "" {
+			_ = os.Remove(cfg.UkiPairBundlePath)
+		}
+		if strings.HasPrefix(cfg.UkiSourcePath, "/run/axonwall/uki-staged-") {
+			_ = os.Remove(cfg.UkiSourcePath)
+		}
 	}()
 
 	phases := []string{
@@ -4513,7 +4825,15 @@ func executeLiveInstallation(cfg InstallerConfig, eval HardwareEvaluation, insta
 		"Bootstrapping OpenZFS storage pool (tank)",
 		"Finalizing installation & flushing storage caches",
 	}
-	if cfg.InstallMode == "zbm" {
+	if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
+		phases = []string{
+			"Acquiring & fail-closed SHA-256/PE verifying Edge UKI (.efi)",
+			"Partitioning target disk(s) (GPT + UEFI ESP A/B + cidata)",
+			"Imaging verified UKI onto A/B slots across target disk(s)",
+			"Seeding Cloud-Init mTLS identity, VRRP & network configuration",
+			"Registering redundant UEFI boot entries & flushing caches",
+		}
+	} else if cfg.InstallMode == "zbm" {
 		phases = []string{
 			"Partitioning target disk(s) (GPT + ZFSBootMenu ESP + OpenZFS zroot)",
 			"Formatting ZBM ESP & creating OpenZFS Root Pool (zroot)",
@@ -4683,8 +5003,8 @@ func executeLiveInstallation(cfg InstallerConfig, eval HardwareEvaluation, insta
 		suppressConsoleNoise()
 		drawProgress("Installation completed! Remove installation media and reboot.", true, false)
 		fmt.Printf("\n  %s[✓] Axonwall OS has been installed to %s.%s\n", colorGreen+colorBold, strings.Join(cfg.SystemDisks, ", "), colorReset)
-		fmt.Printf("  Press %s[R]%s to reboot now, %s[V]%s to view/save Logs & Diagnostics, or %s[Enter]%s for Console: ",
-			colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset, colorBold, colorReset)
+		fmt.Printf("  Press %s[R]%s to reboot now, %s[S]%s to shut down, %s[V]%s to view/save Logs & Diagnostics, or %s[Enter]%s for Console: ",
+			colorEmerald+colorBold, colorReset, colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset, colorBold, colorReset)
 
 		key := readRawKey()
 		if key == "V" {
@@ -4696,6 +5016,15 @@ func executeLiveInstallation(cfg InstallerConfig, eval HardwareEvaluation, insta
 			_ = exec.Command("systemctl", "--no-ask-password", "reboot").Run()
 			_ = exec.Command("/sbin/reboot").Run()
 			_ = exec.Command("reboot").Run()
+			for {
+				time.Sleep(1 * time.Second)
+			}
+		}
+		if key == "S" {
+			fmt.Println("\n  Shutting down appliance...")
+			_ = exec.Command("systemctl", "--no-ask-password", "poweroff").Run()
+			_ = exec.Command("/sbin/poweroff").Run()
+			_ = exec.Command("poweroff").Run()
 			for {
 				time.Sleep(1 * time.Second)
 			}
@@ -4722,4 +5051,790 @@ func RunUnattendedInstall() error {
 	cmd.Stdout = io.Writer(os.Stdout)
 	cmd.Stderr = io.Writer(os.Stderr)
 	return cmd.Run()
+}
+
+type k3sPairRedeemRequest struct {
+	Code                  string `json:"code"`
+	ObservedTlsCertSha256 string `json:"observedTlsCertSha256"`
+	Hostname              string `json:"hostname"`
+	NodeIp                string `json:"nodeIp"`
+	Arch                  string `json:"arch"`
+	HasZfsPool            bool   `json:"hasZfsPool"`
+}
+
+type k3sPairRedeemResponse struct {
+	SessionID              string   `json:"sessionId"`
+	ClusterName            string   `json:"clusterName"`
+	Role                   string   `json:"role"`
+	Preset                 string   `json:"preset"`
+	ServerUrl              string   `json:"serverUrl"`
+	JoinToken              string   `json:"joinToken"`
+	K3sBinarySha256        string   `json:"k3sBinarySha256"`
+	BinaryTicket           string   `json:"binaryTicket"`
+	ClusterCidrs           []string `json:"clusterCidrs"`
+	NodeLabels             []string `json:"nodeLabels"`
+	NodeTaints             []string `json:"nodeTaints"`
+	EnableServiceLb        bool     `json:"enableServiceLb"`
+	AdminSshAuthorizedKeys []string `json:"adminSshAuthorizedKeys"`
+	Error                  string   `json:"error,omitempty"`
+	Message                string   `json:"message,omitempty"`
+}
+
+func parseDefaultGatewayFromProcNetRoute(r io.Reader) string {
+	scanner := bufio.NewScanner(r)
+	first := true
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if first {
+			first = false
+			if strings.HasPrefix(line, "Iface") {
+				continue
+			}
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[1] != "00000000" || fields[2] == "00000000" || len(fields[2]) != 8 {
+			continue
+		}
+		val, err := strconv.ParseUint(fields[2], 16, 32)
+		if err != nil {
+			continue
+		}
+		ip := net.IPv4(byte(val&0xff), byte((val>>8)&0xff), byte((val>>16)&0xff), byte((val>>24)&0xff))
+		return ip.String()
+	}
+	return ""
+}
+
+func detectDefaultIPv4Gateway() string {
+	f, err := os.Open("/proc/net/route")
+	if err == nil {
+		defer f.Close()
+		if gw := parseDefaultGatewayFromProcNetRoute(f); gw != "" {
+			return gw
+		}
+	}
+	out, err := exec.Command("ip", "-4", "route", "show", "default").Output()
+	if err == nil {
+		fields := strings.Fields(string(out))
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "via" && net.ParseIP(fields[i+1]) != nil {
+				return fields[i+1]
+			}
+		}
+	}
+	return ""
+}
+
+func detectPrimaryNodeIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
+			continue
+		}
+		if ip4 := ipNet.IP.To4(); ip4 != nil && !ip4.IsLinkLocalUnicast() {
+			return ip4.String()
+		}
+	}
+	return ""
+}
+
+func normalizePairServerTarget(raw string) (string, string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", fmt.Errorf("control-plane address is required")
+	}
+	if strings.ContainsAny(s, " \t\r\n") {
+		return "", "", fmt.Errorf("control-plane address must not contain whitespace")
+	}
+	if strings.HasPrefix(strings.ToLower(s), "http://") {
+		return "", "", fmt.Errorf("plaintext http:// is forbidden for pairing; use https:// or host[:port]")
+	}
+	if strings.HasPrefix(strings.ToLower(s), "https://") {
+		s = s[len("https://"):]
+	}
+	if slash := strings.IndexByte(s, '/'); slash >= 0 {
+		s = s[:slash]
+	}
+	if s == "" {
+		return "", "", fmt.Errorf("empty host in control-plane address")
+	}
+	if h, p, err := net.SplitHostPort(s); err == nil {
+		if h == "" {
+			return "", "", fmt.Errorf("empty host in %q", raw)
+		}
+		pNum, pErr := strconv.Atoi(p)
+		if pErr != nil || pNum < 1 || pNum > 65535 {
+			return "", "", fmt.Errorf("invalid port %q", p)
+		}
+		return strings.Trim(h, "[]"), p, nil
+	}
+	return strings.Trim(s, "[]"), "", nil
+}
+
+func normalizePairingCode6(raw string) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	cleaned = strings.ReplaceAll(cleaned, "-", "")
+	cleaned = strings.ReplaceAll(cleaned, " ", "")
+	if len(cleaned) != 6 {
+		return "", fmt.Errorf("pairing code must be exactly 6 digits (e.g. 123-456)")
+	}
+	for i := 0; i < 6; i++ {
+		if cleaned[i] < '0' || cleaned[i] > '9' {
+			return "", fmt.Errorf("pairing code must contain only digits")
+		}
+	}
+	return cleaned[:3] + "-" + cleaned[3:], nil
+}
+
+func computeCertSHA256AndSAS(cert *x509.Certificate) (string, string) {
+	if cert == nil {
+		return "", ""
+	}
+	sum := sha256.Sum256(cert.Raw)
+	hexStr := hex.EncodeToString(sum[:])
+	upper := strings.ToUpper(hexStr)
+	sas := upper[:4] + "-" + upper[4:8]
+	return hexStr, sas
+}
+
+func probeK3sPairServerTLS(rawServer string) (string, *x509.Certificate, string, string, error) {
+	host, port, err := normalizePairServerTarget(rawServer)
+	if err != nil {
+		return "", nil, "", "", err
+	}
+	ports := []string{"443", "3000", "2966"}
+	if port != "" {
+		ports = []string{port}
+	}
+	var lastErr error
+	for _, p := range ports {
+		addr := net.JoinHostPort(host, p)
+		tlsCfg := &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // probing leaf cert for explicit SAS verification and pinning
+			MinVersion:         tls.VersionTLS12,
+		}
+		if net.ParseIP(host) == nil {
+			tlsCfg.ServerName = host
+		}
+		conn, dialErr := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", addr, tlsCfg)
+		if dialErr != nil {
+			lastErr = dialErr
+			continue
+		}
+		certs := conn.ConnectionState().PeerCertificates
+		_ = conn.Close()
+		if len(certs) == 0 {
+			lastErr = fmt.Errorf("no peer certificate presented by %s", addr)
+			continue
+		}
+		shaHex, sas := computeCertSHA256AndSAS(certs[0])
+		return addr, certs[0], shaHex, sas, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no TLS ports responded")
+	}
+	return "", nil, "", "", fmt.Errorf("failed TLS handshake with %s: %w", host, lastErr)
+}
+
+func buildPinnedTLSClient(pinnedCert *x509.Certificate) *http.Client {
+	expectedRaw := append([]byte(nil), pinnedCert.Raw...)
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // verified explicitly below via pinned leaf certificate comparison
+			MinVersion:         tls.VersionTLS12,
+			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) == 0 || !bytes.Equal(rawCerts[0], expectedRaw) {
+					return fmt.Errorf("TLS leaf certificate changed during pairing (possible MITM)")
+				}
+				return nil
+			},
+		},
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   20 * time.Second,
+	}
+}
+
+func redeemK3sPairCode(client *http.Client, baseURL string, req k3sPairRedeemRequest) ([]byte, k3sPairRedeemResponse, error) {
+	bodyBytes, err := json.Marshal(req)
+	if err != nil {
+		return nil, k3sPairRedeemResponse{}, err
+	}
+	httpReq, err := http.NewRequest(http.MethodPost, strings.TrimRight(baseURL, "/")+"/api/v1/k3s/pair/redeem", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, k3sPairRedeemResponse{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, k3sPairRedeemResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return nil, k3sPairRedeemResponse{}, err
+	}
+	var parsed k3sPairRedeemResponse
+	_ = json.Unmarshal(respBytes, &parsed)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := parsed.Error
+		if msg == "" {
+			msg = parsed.Message
+		}
+		if msg == "" {
+			msg = resp.Status
+		}
+		return nil, k3sPairRedeemResponse{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+	}
+	if parsed.ServerUrl == "" || parsed.JoinToken == "" {
+		return nil, k3sPairRedeemResponse{}, fmt.Errorf("pairing response missing serverUrl or joinToken")
+	}
+	if parsed.Role == "" {
+		parsed.Role = "agent"
+	}
+	return respBytes, parsed, nil
+}
+
+func writeK3sPairBundleFile(dir string, rawJSON []byte, pairServer string, observedSHA256 string) (string, error) {
+	if dir == "" {
+		dir = "/run/axonwall"
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	payload := map[string]any{}
+	if err := json.Unmarshal(rawJSON, &payload); err != nil {
+		return "", fmt.Errorf("invalid bundle JSON: %w", err)
+	}
+	if _, exists := payload["pairServer"]; !exists && pairServer != "" {
+		payload["pairServer"] = pairServer
+	}
+	if _, exists := payload["observedTlsCertSha256"]; !exists && observedSHA256 != "" {
+		payload["observedTlsCertSha256"] = observedSHA256
+	}
+	outBytes, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "k3s-pair-*.json")
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if _, err := f.Write(outBytes); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+func runK3sPairWizard(cfg *InstallerConfig, eval HardwareEvaluation, reader *bufio.Reader) {
+	if cfg == nil {
+		return
+	}
+	defaultSrv := cfg.K3sPairServer
+	if defaultSrv == "" {
+		defaultSrv = detectDefaultIPv4Gateway()
+	}
+	if defaultSrv == "" {
+		defaultSrv = "192.168.1.1"
+	}
+
+	fmt.Printf("\n %s=== K3s Cluster LAN Pairing (6-Digit Single-Use Code) ===%s\n", colorCyan+colorBold, colorReset)
+	fmt.Printf(" Enter Axonwall control-plane IP/hostname [%s]: ", defaultSrv)
+	srvLine, _ := reader.ReadString('\n')
+	srvLine = strings.TrimSpace(srvLine)
+	if srvLine == "" {
+		srvLine = defaultSrv
+	}
+
+	fmt.Printf(" Probing TLS certificate on %s...\n", srvLine)
+	resolvedAddr, leafCert, shaHex, sas, err := probeK3sPairServerTLS(srvLine)
+	if err != nil {
+		fmt.Printf(" %s[!] %v%s\n", colorRed+colorBold, err, colorReset)
+		pause(reader)
+		return
+	}
+
+	fmt.Printf("\n   Endpoint   : %shttps://%s%s\n", colorCyan+colorBold, resolvedAddr, colorReset)
+	fmt.Printf("   TLS SAS    : %s%s%s\n", colorEmerald+colorBold, sas, colorReset)
+	fmt.Printf("   SHA-256    : %s%s%s\n\n", colorDim, shaHex, colorReset)
+	fmt.Print(" Confirm TLS SAS matches Axonwall Web UI [y/N]: ")
+	confirmLine, _ := reader.ReadString('\n')
+	if !strings.EqualFold(strings.TrimSpace(confirmLine), "y") && !strings.EqualFold(strings.TrimSpace(confirmLine), "yes") {
+		fmt.Printf(" %s[!] Pairing cancelled (TLS SAS not confirmed).%s\n", colorYellow, colorReset)
+		pause(reader)
+		return
+	}
+
+	fmt.Print(" Enter 6-digit pairing code (NNN-NNN): ")
+	codeLine, _ := reader.ReadString('\n')
+	normCode, codeErr := normalizePairingCode6(codeLine)
+	if codeErr != nil {
+		fmt.Printf(" %s[!] %v%s\n", colorRed+colorBold, codeErr, colorReset)
+		pause(reader)
+		return
+	}
+
+	hn := strings.TrimSpace(cfg.Hostname)
+	if hn == "" {
+		hn, _ = os.Hostname()
+	}
+	if hn == "" {
+		hn = "axonwall-storage"
+	}
+	hasZfs := len(cfg.ZfsExtraDisks) > 0 || cfg.ZfsAllocMode != "none" || cfg.InstallMode == "zbm" || eval.ZfsPoolSummary != ""
+
+	client := buildPinnedTLSClient(leafCert)
+	rawJSON, parsed, err := redeemK3sPairCode(client, "https://"+resolvedAddr, k3sPairRedeemRequest{
+		Code:                  normCode,
+		ObservedTlsCertSha256: shaHex,
+		Hostname:              hn,
+		NodeIp:                detectPrimaryNodeIPv4(),
+		Arch:                  runtime.GOARCH,
+		HasZfsPool:            hasZfs,
+	})
+	if err != nil {
+		fmt.Printf(" %s[!] Pairing failed: %v%s\n", colorRed+colorBold, err, colorReset)
+		pause(reader)
+		return
+	}
+
+	runDir := "/run/axonwall"
+	if err := os.MkdirAll(runDir, 0700); err != nil {
+		runDir = os.TempDir()
+	}
+	bundlePath, err := writeK3sPairBundleFile(runDir, rawJSON, resolvedAddr, shaHex)
+	if err != nil {
+		fmt.Printf(" %s[!] Failed to stage pairing bundle: %v%s\n", colorRed+colorBold, err, colorReset)
+		pause(reader)
+		return
+	}
+	if cfg.K3sPairBundlePath != "" && cfg.K3sPairBundlePath != bundlePath {
+		_ = os.Remove(cfg.K3sPairBundlePath)
+	}
+
+	role := strings.ToLower(strings.TrimSpace(parsed.Role))
+	if role != "server" {
+		role = "agent"
+	}
+	cfg.K3sRole = role
+	cfg.K3sServerURL = parsed.ServerUrl
+	cfg.K3sJoinToken = parsed.JoinToken
+	cfg.K3sPairServer = resolvedAddr
+	cfg.K3sPairBundlePath = bundlePath
+	cfg.K3sPairSummary = fmt.Sprintf("Paired -> %s (%s, SAS %s)", parsed.ServerUrl, role, sas)
+
+	fmt.Printf("\n %s[✓] %s%s\n", colorGreen+colorBold, cfg.K3sPairSummary, colorReset)
+	pause(reader)
+}
+
+func cycleUkiSku(cfg *InstallerConfig) {
+	skus := []string{
+		"sku-vm-virtio",
+		"sku-x86-intel-n100-i226",
+		"sku-x86-enterprise-10g-25g",
+		"sku-arm64-router",
+	}
+	for i, s := range skus {
+		if cfg.UkiSku == s {
+			cfg.UkiSku = skus[(i+1)%len(skus)]
+			return
+		}
+	}
+	cfg.UkiSku = skus[0]
+}
+
+// discoverAttachedEfiFiles scans attached non-target block partitions and /mnt /media mounts for custom `.efi` builds.
+func discoverAttachedEfiFiles(excludeDisks []string) []string {
+	excl := make(map[string]bool)
+	for _, d := range excludeDisks {
+		excl[filepath.Clean(d)] = true
+	}
+	var results []string
+	seen := make(map[string]bool)
+	scanDir := func(dir, prefixLabel string) {
+		for _, sub := range []string{"", "efi", "EFI", "axonwall"} {
+			search := dir
+			if sub != "" {
+				search = filepath.Join(dir, sub)
+			}
+			matches, err := filepath.Glob(filepath.Join(search, "*.efi"))
+			if err != nil {
+				continue
+			}
+			for _, m := range matches {
+				spec := m
+				if prefixLabel != "" {
+					rel, _ := filepath.Rel(dir, m)
+					spec = prefixLabel + ":" + "/" + filepath.ToSlash(rel)
+				}
+				if !seen[spec] {
+					seen[spec] = true
+					results = append(results, spec)
+				}
+			}
+		}
+	}
+
+	for _, root := range []string{"/media", "/mnt"} {
+		if entries, err := os.ReadDir(root); err == nil {
+			for _, ent := range entries {
+				if ent.IsDir() {
+					scanDir(filepath.Join(root, ent.Name()), "")
+				}
+			}
+		}
+	}
+
+	lsblkOut, err := exec.Command("lsblk", "-ln", "-p", "-o", "NAME,TYPE,MOUNTPOINT").Output()
+	if err == nil {
+		for _, line := range strings.Split(string(lsblkOut), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[1] != "part" {
+				continue
+			}
+			partDev := fields[0]
+			isTarget := false
+			for td := range excl {
+				if partDev == td || isPartitionOfDisk(partDev, td) {
+					isTarget = true
+					break
+				}
+			}
+			if isTarget {
+				continue
+			}
+			if len(fields) >= 3 && fields[2] != "" {
+				scanDir(fields[2], "")
+				continue
+			}
+			tmpMnt, mErr := os.MkdirTemp("", "uki-scan-")
+			if mErr != nil {
+				continue
+			}
+			if exec.Command("mount", "-o", "ro", partDev, tmpMnt).Run() == nil {
+				scanDir(tmpMnt, partDev)
+				_ = exec.Command("umount", tmpMnt).Run()
+			}
+			_ = os.RemoveAll(tmpMnt)
+		}
+	}
+	return results
+}
+
+func runUkiSourceWizard(cfg *InstallerConfig, reader *bufio.Reader) {
+	if cfg == nil {
+		return
+	}
+	clearScreen()
+	fmt.Printf("\n %s=== Edge UKI Image Acquisition Source ===%s\n\n", colorCyan+colorBold, colorReset)
+	fmt.Println("  [1] Network Download / Paired Hub (requires live network interface)")
+	fmt.Println("      Downloads official v<ver> GitHub SKU .efi or custom HTTPS URL,")
+	fmt.Println("      or streams a custom Hub-built UKI during 6-digit cluster pairing.")
+	fmt.Println("  [2] Attached Device / Custom Local .efi File (USB, ISO, local partition)")
+	fmt.Println("      Uses a custom monolithic UKI built via build-edge-uki.sh / UKI Studio.")
+	fmt.Print("\n Choice [1-2]: ")
+	choice, _ := reader.ReadString('\n')
+	switch strings.TrimSpace(choice) {
+	case "2":
+		cfg.UkiSourceMode = "local"
+		found := discoverAttachedEfiFiles(cfg.SystemDisks)
+		if len(found) > 0 {
+			fmt.Println("\n Discovered .efi files on attached media:")
+			for i, p := range found {
+				fmt.Printf("   [%d] %s\n", i+1, p)
+			}
+		}
+		fmt.Printf("\n Enter index [1-%d] or path (/path/to/uki.efi or /dev/sdXN:/uki.efi): ", len(found))
+		raw, _ := reader.ReadString('\n')
+		raw = strings.TrimSpace(raw)
+		if idx, err := strconv.Atoi(raw); err == nil && idx >= 1 && idx <= len(found) {
+			cfg.UkiSourcePath = found[idx-1]
+		} else if raw != "" {
+			cfg.UkiSourcePath = raw
+		}
+		fmt.Print(" Optional expected SHA-256 (Enter to check <file>.sha256 or skip if unsigned local): ")
+		shaLine, _ := reader.ReadString('\n')
+		cfg.UkiExpectedSHA256 = strings.ToLower(strings.TrimSpace(shaLine))
+	case "1":
+		cfg.UkiSourceMode = "network"
+		cfg.UkiSourcePath = ""
+		fmt.Print("\n Custom HTTPS URL (Enter for Paired Hub stream or official release): ")
+		urlLine, _ := reader.ReadString('\n')
+		cfg.UkiDownloadURL = strings.TrimSpace(urlLine)
+		if cfg.UkiDownloadURL != "" {
+			fmt.Print(" Optional expected SHA-256 (Enter to fetch <url>.sha256): ")
+			shaLine, _ := reader.ReadString('\n')
+			cfg.UkiExpectedSHA256 = strings.ToLower(strings.TrimSpace(shaLine))
+		}
+	}
+}
+
+type fleetUkiPairRedeemResponse struct {
+	SessionID          string `json:"sessionId"`
+	NodeID             string `json:"nodeId"`
+	EdgeRole           string `json:"edgeRole"`
+	SkuProfile         string `json:"skuProfile"`
+	HubURL             string `json:"hubUrl"`
+	ZtpToken           string `json:"ztpToken"`
+	CaCertPem          string `json:"caCertPem"`
+	ClientCertPem      string `json:"clientCertPem"`
+	ClientKeyPem       string `json:"clientKeyPem"`
+	UkiBinaryAvailable bool   `json:"ukiBinaryAvailable"`
+	UkiBinaryTicket    string `json:"ukiBinaryTicket,omitempty"`
+	UkiSha256          string `json:"ukiSha256,omitempty"`
+	UkiFilename        string `json:"ukiFilename,omitempty"`
+	OfficialReleaseURL string `json:"officialReleaseUrl"`
+	Error              string `json:"error,omitempty"`
+}
+
+func redeemFleetUkiPairCode(client *http.Client, baseURL string, req k3sPairRedeemRequest) ([]byte, fleetUkiPairRedeemResponse, error) {
+	bodyBytes, err := json.Marshal(req)
+	if err != nil {
+		return nil, fleetUkiPairRedeemResponse{}, err
+	}
+	httpReq, err := http.NewRequest(http.MethodPost, strings.TrimRight(baseURL, "/")+"/api/v1/fleet/pair/redeem", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fleetUkiPairRedeemResponse{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fleetUkiPairRedeemResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return nil, fleetUkiPairRedeemResponse{}, err
+	}
+	var parsed fleetUkiPairRedeemResponse
+	_ = json.Unmarshal(respBytes, &parsed)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := parsed.Error
+		if msg == "" {
+			msg = resp.Status
+		}
+		return nil, fleetUkiPairRedeemResponse{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+	}
+	if parsed.HubURL == "" || parsed.ZtpToken == "" {
+		return nil, fleetUkiPairRedeemResponse{}, fmt.Errorf("pairing response missing hubUrl or ztpToken")
+	}
+	return respBytes, parsed, nil
+}
+
+func streamFleetUkiBinary(client *http.Client, baseURL, ticket, expectedSha256, runDir string) (string, string, error) {
+	if runDir == "" {
+		runDir = "/run/axonwall"
+	}
+	if err := os.MkdirAll(runDir, 0700); err != nil {
+		return "", "", err
+	}
+	httpReq, err := http.NewRequest(http.MethodGet, strings.TrimRight(baseURL, "/")+"/api/v1/fleet/pair/uki", nil)
+	if err != nil {
+		return "", "", err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+ticket)
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("UKI binary download failed with HTTP %d", resp.StatusCode)
+	}
+
+	tmpF, err := os.CreateTemp(runDir, "uki-staged-*.efi")
+	if err != nil {
+		return "", "", err
+	}
+	outPath := tmpF.Name()
+	_ = tmpF.Chmod(0600)
+
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmpF, h), io.LimitReader(resp.Body, 512*1024*1024)); err != nil {
+		_ = tmpF.Close()
+		_ = os.Remove(outPath)
+		return "", "", err
+	}
+	_ = tmpF.Close()
+
+	hdr := make([]byte, 2)
+	if rf, rErr := os.Open(outPath); rErr == nil {
+		_, _ = rf.Read(hdr)
+		_ = rf.Close()
+	}
+	if hdr[0] != 'M' || hdr[1] != 'Z' {
+		_ = os.Remove(outPath)
+		return "", "", fmt.Errorf("downloaded UKI failed PE 'MZ' header verification")
+	}
+
+	actualSha := hex.EncodeToString(h.Sum(nil))
+	headerSha := strings.ToLower(strings.TrimSpace(resp.Header.Get("X-Axonwall-UKI-SHA256")))
+	if expectedSha256 != "" && !strings.EqualFold(actualSha, expectedSha256) {
+		_ = os.Remove(outPath)
+		return "", "", fmt.Errorf("UKI SHA-256 mismatch: expected %s, got %s", expectedSha256, actualSha)
+	}
+	if headerSha != "" && !strings.EqualFold(actualSha, headerSha) {
+		_ = os.Remove(outPath)
+		return "", "", fmt.Errorf("UKI SHA-256 mismatch against X-Axonwall-UKI-SHA256 header")
+	}
+	return outPath, actualSha, nil
+}
+
+func runFleetUkiPairWizard(cfg *InstallerConfig, reader *bufio.Reader) {
+	if cfg == nil {
+		return
+	}
+	defaultSrv := cfg.UkiPairServer
+	if defaultSrv == "" {
+		defaultSrv = detectDefaultIPv4Gateway()
+	}
+	if defaultSrv == "" {
+		defaultSrv = "192.168.1.1"
+	}
+
+	fmt.Printf("\n %s=== Edge UKI Cluster Pairing (6-Digit Single-Use Code) ===%s\n", colorCyan+colorBold, colorReset)
+	fmt.Printf(" Enter Axonwall Hub IP/hostname [%s]: ", defaultSrv)
+	srvLine, _ := reader.ReadString('\n')
+	srvLine = strings.TrimSpace(srvLine)
+	if srvLine == "" {
+		srvLine = defaultSrv
+	}
+
+	fmt.Printf(" Probing TLS certificate on %s...\n", srvLine)
+	resolvedAddr, leafCert, shaHex, sas, err := probeK3sPairServerTLS(srvLine)
+	if err != nil {
+		fmt.Printf(" %s[!] %v%s\n", colorRed+colorBold, err, colorReset)
+		pause(reader)
+		return
+	}
+	sas12 := sas
+	if len(shaHex) >= 12 {
+		up := strings.ToUpper(shaHex)
+		sas12 = up[0:4] + "-" + up[4:8] + "-" + up[8:12]
+	}
+
+	fmt.Printf("\n   Endpoint   : %shttps://%s%s\n", colorCyan+colorBold, resolvedAddr, colorReset)
+	fmt.Printf("   TLS SAS    : %s%s%s\n", colorEmerald+colorBold, sas12, colorReset)
+	fmt.Printf("   SHA-256    : %s%s%s\n\n", colorDim, shaHex, colorReset)
+	fmt.Print(" Confirm TLS SAS matches Axonwall Web UI [y/N]: ")
+	confirmLine, _ := reader.ReadString('\n')
+	if !strings.EqualFold(strings.TrimSpace(confirmLine), "y") && !strings.EqualFold(strings.TrimSpace(confirmLine), "yes") {
+		fmt.Printf(" %s[!] Pairing cancelled (TLS SAS not confirmed).%s\n", colorYellow, colorReset)
+		pause(reader)
+		return
+	}
+
+	fmt.Print(" Enter 6-digit pairing code (NNN-NNN): ")
+	codeLine, _ := reader.ReadString('\n')
+	normCode, codeErr := normalizePairingCode6(codeLine)
+	if codeErr != nil {
+		fmt.Printf(" %s[!] %v%s\n", colorRed+colorBold, codeErr, colorReset)
+		pause(reader)
+		return
+	}
+
+	hn := strings.TrimSpace(cfg.Hostname)
+	if hn == "" {
+		hn, _ = os.Hostname()
+	}
+	if hn == "" {
+		hn = "axonwall-edge"
+	}
+
+	client := buildPinnedTLSClient(leafCert)
+	baseURL := "https://" + resolvedAddr
+	rawJSON, parsed, err := redeemFleetUkiPairCode(client, baseURL, k3sPairRedeemRequest{
+		Code:                  normCode,
+		ObservedTlsCertSha256: shaHex,
+		Hostname:              hn,
+		NodeIp:                detectPrimaryNodeIPv4(),
+		Arch:                  runtime.GOARCH,
+	})
+	if err != nil {
+		fmt.Printf(" %s[!] Pairing failed: %v%s\n", colorRed+colorBold, err, colorReset)
+		pause(reader)
+		return
+	}
+
+	runDir := "/run/axonwall"
+	if err := os.MkdirAll(runDir, 0700); err != nil {
+		runDir = os.TempDir()
+	}
+	f, err := os.CreateTemp(runDir, "uki-pair-*.json")
+	if err != nil {
+		fmt.Printf(" %s[!] Failed creating pairing bundle file: %v%s\n", colorRed+colorBold, err, colorReset)
+		pause(reader)
+		return
+	}
+	bundlePath := f.Name()
+	_ = f.Chmod(0600)
+	_, wErr := f.Write(rawJSON)
+	_ = f.Close()
+	if wErr != nil {
+		_ = os.Remove(bundlePath)
+		fmt.Printf(" %s[!] Failed writing pairing bundle: %v%s\n", colorRed+colorBold, wErr, colorReset)
+		pause(reader)
+		return
+	}
+	if cfg.UkiPairBundlePath != "" && cfg.UkiPairBundlePath != bundlePath {
+		_ = os.Remove(cfg.UkiPairBundlePath)
+	}
+
+	if parsed.SkuProfile != "" {
+		cfg.UkiSku = parsed.SkuProfile
+	}
+	if parsed.NodeID != "" {
+		cfg.Hostname = parsed.NodeID
+	}
+	cfg.UkiPairServer = resolvedAddr
+	cfg.UkiPairBundlePath = bundlePath
+
+	if parsed.UkiBinaryAvailable && parsed.UkiBinaryTicket != "" {
+		fmt.Printf(" Streaming verified Hub UKI (%s)...\n", parsed.UkiFilename)
+		stagedPath, stagedSha, sErr := streamFleetUkiBinary(client, baseURL, parsed.UkiBinaryTicket, parsed.UkiSha256, runDir)
+		if sErr != nil {
+			fmt.Printf(" %s[!] Failed streaming Hub UKI (.efi): %v%s\n", colorRed+colorBold, sErr, colorReset)
+			pause(reader)
+			return
+		}
+		if strings.HasPrefix(cfg.UkiSourcePath, "/run/axonwall/uki-staged-") && cfg.UkiSourcePath != stagedPath {
+			_ = os.Remove(cfg.UkiSourcePath)
+		}
+		cfg.UkiSourceMode = "local"
+		cfg.UkiSourcePath = stagedPath
+		cfg.UkiExpectedSHA256 = stagedSha
+		cfg.UkiPairSummary = fmt.Sprintf("Paired -> %s (%s, Hub UKI streamed, SAS %s)", parsed.NodeID, parsed.EdgeRole, sas)
+	} else {
+		cfg.UkiSourceMode = "network"
+		cfg.UkiDownloadURL = parsed.OfficialReleaseURL
+		cfg.UkiPairSummary = fmt.Sprintf("Paired -> %s (%s, GitHub release download, SAS %s)", parsed.NodeID, parsed.EdgeRole, sas)
+	}
+
+	fmt.Printf("\n %s[✓] %s%s\n", colorGreen+colorBold, cfg.UkiPairSummary, colorReset)
+	pause(reader)
 }

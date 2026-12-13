@@ -89,34 +89,69 @@ type FlowTrackerXdpBlockVal struct {
 }
 
 type FlowTrackerXdpDatastats struct {
-	_             structs.HostLayout
-	RxPackets     uint64
-	RxBytes       uint64
-	XdpPass       uint64
-	XdpDrop       uint64
-	Ipv4Packets   uint64
-	Ipv6Packets   uint64
-	VlanPackets   uint64
-	TcpSynPackets uint64
-	LpmCidrDrops  uint64
-	SynFloodDrops uint64
+	_                structs.HostLayout
+	RxPackets        uint64
+	RxBytes          uint64
+	XdpPass          uint64
+	XdpDrop          uint64
+	Ipv4Packets      uint64
+	Ipv6Packets      uint64
+	VlanPackets      uint64
+	TcpSynPackets    uint64
+	LpmCidrDrops     uint64
+	SynFloodDrops    uint64
+	FastPathBypasses uint64
+	L7TailCalls      uint64
+}
+
+type FlowTrackerXdpDropEvent struct {
+	_          structs.HostLayout
+	TsNs       uint64
+	SrcV4      uint32
+	DstV4      uint32
+	SrcIp6     [16]uint8
+	SrcPort    uint16
+	DstPort    uint16
+	PktLen     uint32
+	ReasonCode uint32
+	Family     uint8
+	Protocol   uint8
+	VlanId     uint16
+}
+
+type FlowTrackerXdpRbRateState struct {
+	_        structs.HostLayout
+	WindowNs uint64
+	Emitted  uint32
+	Dropped  uint32
+}
+
+type FlowTrackerXdpRuntimeCfg struct {
+	_           structs.HostLayout
+	Initialized uint32
+	ActiveFlags uint32
 }
 
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	FlowTrackerMapBlocklist6Map   = "blocklist6_map"
-	FlowTrackerMapBlocklistMap    = "blocklist_map"
-	FlowTrackerMapCidrBlock4Map   = "cidr_block4_map"
-	FlowTrackerMapCidrBlock6Map   = "cidr_block6_map"
-	FlowTrackerMapFlow6Map        = "flow6_map"
-	FlowTrackerMapFlowMap         = "flow_map"
-	FlowTrackerMapSynFloodCfgMap  = "syn_flood_cfg_map"
-	FlowTrackerMapSynMeter4Map    = "syn_meter4_map"
-	FlowTrackerMapSynMeter6Map    = "syn_meter6_map"
-	FlowTrackerMapXdpStatsMap     = "xdp_stats_map"
-	FlowTrackerProgXdpFlowTracker = "xdp_flow_tracker"
+	FlowTrackerMapBlocklist6Map      = "blocklist6_map"
+	FlowTrackerMapBlocklistMap       = "blocklist_map"
+	FlowTrackerMapCidrBlock4Map      = "cidr_block4_map"
+	FlowTrackerMapCidrBlock6Map      = "cidr_block6_map"
+	FlowTrackerMapFlow6Map           = "flow6_map"
+	FlowTrackerMapFlowMap            = "flow_map"
+	FlowTrackerMapSynFloodCfgMap     = "syn_flood_cfg_map"
+	FlowTrackerMapSynMeter4Map       = "syn_meter4_map"
+	FlowTrackerMapSynMeter6Map       = "syn_meter6_map"
+	FlowTrackerMapXdpEventsRb        = "xdp_events_rb"
+	FlowTrackerMapXdpNextProgMap     = "xdp_next_prog_map"
+	FlowTrackerMapXdpRbRateMap       = "xdp_rb_rate_map"
+	FlowTrackerMapXdpRuntimeCfgMap   = "xdp_runtime_cfg_map"
+	FlowTrackerMapXdpStatsMap        = "xdp_stats_map"
+	FlowTrackerProgXdpFlowTracker    = "xdp_flow_tracker"
+	FlowTrackerVarUnusedXdpDropEvent = "unused_xdp_drop_event"
 )
 
 // LoadFlowTracker returns the embedded CollectionSpec for FlowTracker.
@@ -168,22 +203,27 @@ type FlowTrackerProgramSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type FlowTrackerMapSpecs struct {
-	Blocklist6Map  *ebpf.MapSpec `ebpf:"blocklist6_map"`
-	BlocklistMap   *ebpf.MapSpec `ebpf:"blocklist_map"`
-	CidrBlock4Map  *ebpf.MapSpec `ebpf:"cidr_block4_map"`
-	CidrBlock6Map  *ebpf.MapSpec `ebpf:"cidr_block6_map"`
-	Flow6Map       *ebpf.MapSpec `ebpf:"flow6_map"`
-	FlowMap        *ebpf.MapSpec `ebpf:"flow_map"`
-	SynFloodCfgMap *ebpf.MapSpec `ebpf:"syn_flood_cfg_map"`
-	SynMeter4Map   *ebpf.MapSpec `ebpf:"syn_meter4_map"`
-	SynMeter6Map   *ebpf.MapSpec `ebpf:"syn_meter6_map"`
-	XdpStatsMap    *ebpf.MapSpec `ebpf:"xdp_stats_map"`
+	Blocklist6Map    *ebpf.MapSpec `ebpf:"blocklist6_map"`
+	BlocklistMap     *ebpf.MapSpec `ebpf:"blocklist_map"`
+	CidrBlock4Map    *ebpf.MapSpec `ebpf:"cidr_block4_map"`
+	CidrBlock6Map    *ebpf.MapSpec `ebpf:"cidr_block6_map"`
+	Flow6Map         *ebpf.MapSpec `ebpf:"flow6_map"`
+	FlowMap          *ebpf.MapSpec `ebpf:"flow_map"`
+	SynFloodCfgMap   *ebpf.MapSpec `ebpf:"syn_flood_cfg_map"`
+	SynMeter4Map     *ebpf.MapSpec `ebpf:"syn_meter4_map"`
+	SynMeter6Map     *ebpf.MapSpec `ebpf:"syn_meter6_map"`
+	XdpEventsRb      *ebpf.MapSpec `ebpf:"xdp_events_rb"`
+	XdpNextProgMap   *ebpf.MapSpec `ebpf:"xdp_next_prog_map"`
+	XdpRbRateMap     *ebpf.MapSpec `ebpf:"xdp_rb_rate_map"`
+	XdpRuntimeCfgMap *ebpf.MapSpec `ebpf:"xdp_runtime_cfg_map"`
+	XdpStatsMap      *ebpf.MapSpec `ebpf:"xdp_stats_map"`
 }
 
 // FlowTrackerVariableSpecs contains global variables before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type FlowTrackerVariableSpecs struct {
+	UnusedXdpDropEvent *ebpf.VariableSpec `ebpf:"unused_xdp_drop_event"`
 }
 
 // FlowTrackerObjects contains all objects after they have been loaded into the kernel.
@@ -206,16 +246,20 @@ func (o *FlowTrackerObjects) Close() error {
 //
 // It can be passed to LoadFlowTrackerObjects or ebpf.CollectionSpec.LoadAndAssign.
 type FlowTrackerMaps struct {
-	Blocklist6Map  *ebpf.Map `ebpf:"blocklist6_map"`
-	BlocklistMap   *ebpf.Map `ebpf:"blocklist_map"`
-	CidrBlock4Map  *ebpf.Map `ebpf:"cidr_block4_map"`
-	CidrBlock6Map  *ebpf.Map `ebpf:"cidr_block6_map"`
-	Flow6Map       *ebpf.Map `ebpf:"flow6_map"`
-	FlowMap        *ebpf.Map `ebpf:"flow_map"`
-	SynFloodCfgMap *ebpf.Map `ebpf:"syn_flood_cfg_map"`
-	SynMeter4Map   *ebpf.Map `ebpf:"syn_meter4_map"`
-	SynMeter6Map   *ebpf.Map `ebpf:"syn_meter6_map"`
-	XdpStatsMap    *ebpf.Map `ebpf:"xdp_stats_map"`
+	Blocklist6Map    *ebpf.Map `ebpf:"blocklist6_map"`
+	BlocklistMap     *ebpf.Map `ebpf:"blocklist_map"`
+	CidrBlock4Map    *ebpf.Map `ebpf:"cidr_block4_map"`
+	CidrBlock6Map    *ebpf.Map `ebpf:"cidr_block6_map"`
+	Flow6Map         *ebpf.Map `ebpf:"flow6_map"`
+	FlowMap          *ebpf.Map `ebpf:"flow_map"`
+	SynFloodCfgMap   *ebpf.Map `ebpf:"syn_flood_cfg_map"`
+	SynMeter4Map     *ebpf.Map `ebpf:"syn_meter4_map"`
+	SynMeter6Map     *ebpf.Map `ebpf:"syn_meter6_map"`
+	XdpEventsRb      *ebpf.Map `ebpf:"xdp_events_rb"`
+	XdpNextProgMap   *ebpf.Map `ebpf:"xdp_next_prog_map"`
+	XdpRbRateMap     *ebpf.Map `ebpf:"xdp_rb_rate_map"`
+	XdpRuntimeCfgMap *ebpf.Map `ebpf:"xdp_runtime_cfg_map"`
+	XdpStatsMap      *ebpf.Map `ebpf:"xdp_stats_map"`
 }
 
 func (m *FlowTrackerMaps) Close() error {
@@ -229,6 +273,10 @@ func (m *FlowTrackerMaps) Close() error {
 		m.SynFloodCfgMap,
 		m.SynMeter4Map,
 		m.SynMeter6Map,
+		m.XdpEventsRb,
+		m.XdpNextProgMap,
+		m.XdpRbRateMap,
+		m.XdpRuntimeCfgMap,
 		m.XdpStatsMap,
 	)
 }
@@ -237,6 +285,7 @@ func (m *FlowTrackerMaps) Close() error {
 //
 // It can be passed to LoadFlowTrackerObjects or ebpf.CollectionSpec.LoadAndAssign.
 type FlowTrackerVariables struct {
+	UnusedXdpDropEvent *ebpf.Variable `ebpf:"unused_xdp_drop_event"`
 }
 
 // FlowTrackerPrograms contains all programs after they have been loaded into the kernel.

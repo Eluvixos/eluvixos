@@ -6,7 +6,7 @@ import * as https from 'node:https';
 import * as path from 'node:path';
 import { getSession } from './auth';
 import { assertActionPermitted } from './auth-guard';
-import { getAgentToken } from './agent-client';
+import { callAgentApiDetailed, getAgentToken } from './agent-client';
 import { getEtcConfigDir, getStateDir } from './dev-paths';
 import { getDesiredStateInternal } from './desired-state-internal';
 import { assertPluginEnabled } from './plugin-guard';
@@ -39,6 +39,8 @@ export interface LiveFleetSatellite {
     pid1Mode?: boolean;
     kernelVersion?: string;
     skuProfile?: string;
+    vrrpState?: 'MASTER' | 'BACKUP' | 'DISABLED';
+    vrrpMasterIp?: string;
   };
 }
 
@@ -367,4 +369,124 @@ export async function fetchControllerMcpAudit(limit = 100): Promise<
     'GET',
     `/api/v1/mcp/audit?limit=${safeLimit}`
   );
+}
+
+export interface FleetPairSessionView {
+  id: string;
+  code: string;
+  edgeRole: 'primary' | 'standby' | 'break-glass' | 'standalone';
+  nodeId?: string;
+  skuProfile: string;
+  ukiBuildId?: string;
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+  ttlRemainingSeconds: number;
+  failedAttempts: number;
+  maxAttempts: number;
+  allowRemoteSource: boolean;
+  tlsSas: string;
+  tlsFingerprints: string[];
+  hubUrl: string;
+  wanInterface: string;
+  lanInterface: string;
+  syncInterface?: string;
+  vrrp?: {
+    enabled: boolean;
+    vrid: number;
+    interface?: string;
+    priority: number;
+    nopreempt?: boolean;
+    advertIntSec?: number;
+    virtualIps: string[];
+  };
+  clonePortForwardsFrom?: string;
+  redeemedByHostname?: string;
+  redeemedByIp?: string;
+  redeemedAt?: string;
+}
+
+export interface CreateFleetPairSessionInput {
+  edgeRole: 'primary' | 'standby' | 'break-glass' | 'standalone';
+  nodeId?: string;
+  skuProfile?: string;
+  ukiBuildId?: string;
+  hubUrl?: string;
+  wanInterface?: string;
+  lanInterface?: string;
+  syncInterface?: string;
+  wanAddress?: string;
+  wanGateway?: string;
+  lanAddress?: string;
+  syncAddress?: string;
+  vrrp?: {
+    enabled: boolean;
+    vrid: number;
+    interface?: string;
+    priority: number;
+    nopreempt?: boolean;
+    advertIntSec?: number;
+    virtualIps: string[];
+  };
+  clonePortForwardsFrom?: string;
+  ttlSeconds?: number;
+  allowRemoteSource?: boolean;
+}
+
+function extractAgentErr(res: { kind: string; message?: string }, fallback: string): string {
+  return res.kind === 'http_error' && res.message ? res.message : fallback;
+}
+
+export async function listFleetPairSessionsAction(): Promise<FleetPairSessionView[]> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  await assertPluginEnabled('fleet-controller');
+  const res = await callAgentApiDetailed<{ sessions?: FleetPairSessionView[] }>(
+    '/v1/fleet/pair/sessions',
+    'GET',
+    undefined,
+    8_000
+  );
+  if (res.kind !== 'ok') {
+    throw new Error(extractAgentErr(res, 'Failed to load Edge UKI pairing sessions'));
+  }
+  return res.data.sessions ?? [];
+}
+
+export async function createFleetPairSessionAction(
+  input: CreateFleetPairSessionInput
+): Promise<FleetPairSessionView> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const res = await callAgentApiDetailed<{ session?: FleetPairSessionView; error?: string }>(
+    '/v1/fleet/pair/sessions',
+    'POST',
+    { ...input, requestedBy: session?.username || 'admin' },
+    10_000
+  );
+  if (res.kind !== 'ok' || !res.data.session) {
+    throw new Error(
+      res.kind === 'ok'
+        ? res.data.error || 'Pairing creation failed'
+        : extractAgentErr(res, 'Pairing creation failed')
+    );
+  }
+  return res.data.session;
+}
+
+export async function revokeFleetPairSessionAction(id: string): Promise<FleetPairSessionView> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const res = await callAgentApiDetailed<{ session?: FleetPairSessionView }>(
+    `/v1/fleet/pair/sessions?id=${encodeURIComponent(id)}`,
+    'DELETE',
+    undefined,
+    8_000
+  );
+  if (res.kind !== 'ok' || !res.data.session) {
+    throw new Error(res.kind === 'ok' ? 'Failed to revoke pairing session' : extractAgentErr(res, 'Failed to revoke pairing session'));
+  }
+  return res.data.session;
 }

@@ -1161,6 +1161,7 @@ export const PENDING_COMMAND_SHORT_STALE_MS = 60 * 1000;
 const SHORT_STALE_COMMANDS = new Set([
   'PROMOTE',
   'DEMOTE',
+  'SYNC_VRRP',
   'BLOCK_TARGET',
   'UNBLOCK_TARGET',
   'KEXEC_UPDATE',
@@ -2219,7 +2220,8 @@ export async function startControllerServer(opts?: {
             ? hostedEdge.wan.ipv4Address
             : 'dhcp');
         const wanGateway =
-          hostedEdge?.wan?.ipv4Mode === 'static' ? hostedEdge.wan.ipv4Gateway : undefined;
+          fleetNode?.wanGateway ||
+          (hostedEdge?.wan?.ipv4Mode === 'static' ? hostedEdge.wan.ipv4Gateway : undefined);
         const lanAddress =
           fleetNode?.lanAddress || hostedEdge?.lan?.edgeAddress || '10.0.0.1/24';
 
@@ -2243,13 +2245,38 @@ export async function startControllerServer(opts?: {
           },
         ];
 
+        if (fleetNode?.syncInterface && fleetNode?.syncAddress) {
+          interfaces.push({
+            name: 'sync',
+            device: fleetNode.syncInterface,
+            address: fleetNode.syncAddress,
+            ipv6Mode: 'disabled',
+            mtu: 1500,
+            enabled: true,
+          });
+        }
+
         enabledRoutes = (localState?.routes ?? [])
           .filter((r) => r.enabled)
-          .map((r) => ({
-            destination: r.network,
-            gateway: r.gateway,
-            ...(r.interface ? { device: r.interface } : {}),
-          }));
+          .map((r) => {
+            const rawIf = r.interface?.trim();
+            let mappedDev = rawIf;
+            if (rawIf === 'lan') mappedDev = resolvedLanInterface;
+            else if (rawIf === 'wan') mappedDev = resolvedWanInterface;
+            else if (rawIf === 'keepalivenet' && fleetNode?.syncInterface) mappedDev = fleetNode.syncInterface;
+            else if (rawIf) {
+              const matchedIf = (localState?.interfaces ?? []).find(
+                (i) => i.name === rawIf || i.role === rawIf
+              );
+              if (matchedIf?.role === 'lan' || matchedIf?.name === 'lan') mappedDev = resolvedLanInterface;
+              else if (matchedIf?.role === 'wan' || matchedIf?.name === 'wan') mappedDev = resolvedWanInterface;
+            }
+            return {
+              destination: r.network,
+              gateway: r.gateway,
+              ...(mappedDev ? { device: mappedDev } : {}),
+            };
+          });
       }
 
       if (Array.isArray(mergedNode.zones)) {
@@ -2268,6 +2295,24 @@ export async function startControllerServer(opts?: {
       }
 
       sendToSatellite(sat, 'SYNC_INTERFACES', { interfaces });
+
+      if (fleetNode?.vrrp) {
+        sendToSatellite(
+          sat,
+          'SYNC_VRRP',
+          {
+            enabled: Boolean(fleetNode.vrrp.enabled),
+            vrid: fleetNode.vrrp.vrid ?? 51,
+            interface: fleetNode.vrrp.interface || resolvedWanInterface,
+            priority: fleetNode.vrrp.priority ?? 100,
+            nopreempt: Boolean(fleetNode.vrrp.nopreempt),
+            advertIntSec: fleetNode.vrrp.advertIntSec ?? 1,
+            ...(fleetNode.vrrp.authPassword ? { authPassword: fleetNode.vrrp.authPassword } : {}),
+            virtualIps: fleetNode.vrrp.virtualIps ?? [],
+          },
+          { revision }
+        );
+      }
 
       const routesToDelete = computeRoutesToDelete(sat.lastSyncedRoutes ?? [], enabledRoutes);
       if (sendToSatellite(sat, 'SYNC_ROUTES', { routes: enabledRoutes, routesToDelete }) !== null) {

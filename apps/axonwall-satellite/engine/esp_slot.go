@@ -11,8 +11,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,14 +28,26 @@ var (
 	espCandidatePaths = []string{
 		"/dev/disk/by-partlabel/EFI System Partition",
 		"/dev/disk/by-partlabel/EFI-SYSTEM",
+		"/dev/disk/by-partlabel/AXONWALL_ESP",
+		"/dev/disk/by-partlabel/AXON_ESP_A",
+		"/dev/disk/by-partlabel/AXON_ESP_B",
 		"/dev/disk/by-partlabel/ESP",
 		"/dev/disk/by-partlabel/efi",
 		"/dev/disk/by-label/AXONWALL_ESP",
+		"/dev/disk/by-label/AXON_EFI",
+		"/dev/disk/by-label/AXON_ESP_A",
+		"/dev/disk/by-label/AXON_ESP_B",
 		"/dev/disk/by-label/ESP",
 		"/dev/disk/by-label/EFI",
 	}
 	espMountFn   = defaultMountVFAT
 	espUnmountFn = defaultUnmountESP
+	blkidListFn  = defaultBlkidScan
+)
+
+const (
+	ESPLayoutCompact = "uki-compact"
+	ESPLayoutDualESP = "uki-dual-esp"
 )
 
 // PendingESPSlotRecord tracks an A/B UKI image written to the hardware EFI System
@@ -47,11 +61,111 @@ type PendingESPSlotRecord struct {
 // CommittedESPSlotResult is returned in COMMAND_ACK when COMMIT_UKI_SLOT promotes
 // a staged slot onto /EFI/BOOT/BOOTX64.EFI (or BOOTAA64.EFI on arm64).
 type CommittedESPSlotResult struct {
-	Committed bool   `json:"committed"`
-	Slot      string `json:"slot,omitempty"`
-	Sha256    string `json:"sha256,omitempty"`
-	BootPath  string `json:"bootPath,omitempty"`
-	Note      string `json:"note,omitempty"`
+	Committed    bool     `json:"committed"`
+	Layout       string   `json:"layout,omitempty"`
+	Slot         string   `json:"slot,omitempty"`
+	Sha256       string   `json:"sha256,omitempty"`
+	BootPath     string   `json:"bootPath,omitempty"`
+	MirroredDevs []string `json:"mirroredDevs,omitempty"`
+	Note         string   `json:"note,omitempty"`
+}
+
+func defaultBlkidScan() string {
+	out, err := exec.Command("blkid").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+func parseBlkidLabelMatches(blkidOutput string, wantedLabels map[string]bool) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, rawLine := range strings.Split(blkidOutput, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		colon := strings.IndexByte(line, ':')
+		if colon <= 0 {
+			continue
+		}
+		dev := strings.TrimSpace(line[:colon])
+		meta := strings.ToUpper(line[colon+1:])
+		matched := false
+		for lbl := range wantedLabels {
+			if strings.Contains(meta, `LABEL="`+lbl+`"`) || strings.Contains(meta, `PARTLABEL="`+lbl+`"`) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(dev); err == nil {
+			dev = resolved
+		}
+		if !seen[dev] {
+			seen[dev] = true
+			out = append(out, dev)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DetectHardwareESPTargets discovers all physical EFI System Partitions for A/B UKI staging/commit
+// across single-disk or multi-disk mirrored layouts, supporting both uki-compact (shared ESP)
+// and uki-dual-esp (dedicated AXON_ESP_A + AXON_ESP_B partitions).
+func DetectHardwareESPTargets(targetSlot string) (string, []string) {
+	if envDev := strings.TrimSpace(os.Getenv("AXONWALL_ESP_DEVICE")); envDev != "" {
+		if st, err := os.Stat(envDev); err == nil && !st.IsDir() {
+			return ESPLayoutCompact, []string{envDev}
+		}
+	}
+
+	normSlot := strings.ToUpper(strings.TrimSpace(targetSlot))
+	if normSlot != "A" && normSlot != "B" {
+		normSlot = "A"
+	}
+
+	blkidOut := blkidListFn()
+	dualLabel := "AXON_ESP_" + normSlot
+	dualDevs := parseBlkidLabelMatches(blkidOut, map[string]bool{dualLabel: true})
+	// Fallback to udev symlinks when blkid binary is unavailable in stripped initramfs.
+	if len(dualDevs) == 0 {
+		for _, cand := range []string{
+			"/dev/disk/by-partlabel/" + dualLabel,
+			"/dev/disk/by-label/" + dualLabel,
+		} {
+			if resolved, err := filepath.EvalSymlinks(cand); err == nil {
+				if st, sErr := os.Stat(resolved); sErr == nil && !st.IsDir() {
+					dualDevs = append(dualDevs, resolved)
+					break
+				}
+			}
+		}
+	}
+	if len(dualDevs) > 0 {
+		return ESPLayoutDualESP, dualDevs
+	}
+
+	compactLabels := map[string]bool{
+		"AXONWALL_ESP":         true,
+		"AXON_EFI":             true,
+		"EFI SYSTEM PARTITION": true,
+		"EFI-SYSTEM":           true,
+		"ESP":                  true,
+	}
+	compactDevs := parseBlkidLabelMatches(blkidOut, compactLabels)
+	if len(compactDevs) > 0 {
+		return ESPLayoutCompact, compactDevs
+	}
+
+	if single := DetectHardwareESPDevice(); single != "" {
+		return ESPLayoutCompact, []string{single}
+	}
+	return "", nil
 }
 
 func defaultMountVFAT(dev, target string) error {
@@ -127,37 +241,72 @@ func stageVerifiedUKIOnESPWithRoot(verifiedImagePath, expectedSha256, targetSlot
 		return false, "", errors.New("expectedSha256 must be a 64-character hex digest")
 	}
 
-	mountRoot := mountedRootOverride
-	if mountRoot == "" {
-		espDev := DetectHardwareESPDevice()
-		if espDev == "" {
-			return false, "", nil
+	if mountedRootOverride != "" {
+		if err := stageOnMountedESPRoot(mountedRootOverride, verifiedImagePath, expectedSha, slot, ESPLayoutCompact, runtime.GOARCH); err != nil {
+			return false, "", err
 		}
-		if err := os.MkdirAll(defaultESPMountDir, 0o700); err != nil {
-			return false, "", fmt.Errorf("mkdir ESP mount dir: %w", err)
-		}
+		_ = os.MkdirAll("/run/axonwall", 0o700)
+		_ = os.WriteFile("/run/axonwall/pending-esp-slot", []byte(slot), 0o600)
+		slog.Info("Staged verified UKI image onto hardware ESP A/B slot (awaiting post-kexec COMMIT_UKI_SLOT)", "slot", slot, "sha256", expectedSha)
+		return true, slot, nil
+	}
+
+	layout, espDevs := DetectHardwareESPTargets(slot)
+	if len(espDevs) == 0 {
+		return false, "", nil
+	}
+	if err := os.MkdirAll(defaultESPMountDir, 0o700); err != nil {
+		return false, "", fmt.Errorf("mkdir ESP mount dir: %w", err)
+	}
+	for _, espDev := range espDevs {
 		if err := espMountFn(espDev, defaultESPMountDir); err != nil {
 			return false, "", fmt.Errorf("mount ESP %s: %w", espDev, err)
 		}
-		defer func() {
-			_ = espUnmountFn(defaultESPMountDir)
-		}()
-		mountRoot = defaultESPMountDir
+		stageErr := stageOnMountedESPRoot(defaultESPMountDir, verifiedImagePath, expectedSha, slot, layout, runtime.GOARCH)
+		_ = espUnmountFn(defaultESPMountDir)
+		if stageErr != nil {
+			return false, "", fmt.Errorf("stage ESP %s: %w", espDev, stageErr)
+		}
 	}
 
+	_ = os.MkdirAll("/run/axonwall", 0o700)
+	_ = os.WriteFile("/run/axonwall/pending-esp-slot", []byte(slot), 0o600)
+	_ = os.WriteFile("/run/axonwall/pending-esp-layout", []byte(layout), 0o600)
+
+	slog.Info("Staged verified UKI image onto hardware ESP A/B slot(s)", "layout", layout, "slot", slot, "devices", espDevs, "sha256", expectedSha)
+	return true, slot, nil
+}
+
+func stageOnMountedESPRoot(mountRoot, verifiedImagePath, expectedSha, slot, layout, goarch string) error {
 	slotDir := filepath.Join(mountRoot, "EFI", "axonwall")
 	if err := os.MkdirAll(slotDir, 0o755); err != nil {
-		return false, "", fmt.Errorf("mkdir %s: %w", slotDir, err)
+		return fmt.Errorf("mkdir %s: %w", slotDir, err)
 	}
 
 	dstSlotPath := filepath.Join(slotDir, fmt.Sprintf("slot-%s.efi", slot))
 	actualSha, err := copyAndVerifyFileAtomic(verifiedImagePath, dstSlotPath)
 	if err != nil {
-		return false, "", err
+		return err
 	}
 	if actualSha != expectedSha {
 		_ = os.Remove(dstSlotPath)
-		return false, "", fmt.Errorf("ESP staged slot digest mismatch: expected %s, got %s", expectedSha, actualSha)
+		return fmt.Errorf("ESP staged slot digest mismatch: expected %s, got %s", expectedSha, actualSha)
+	}
+
+	// In uki-dual-esp mode, each dedicated ESP holds its own BOOTX64.EFI independently.
+	if layout == ESPLayoutDualESP {
+		bootRel := efiBootBinaryRelPath(goarch)
+		bootDstPath := filepath.Join(mountRoot, bootRel)
+		if err := os.MkdirAll(filepath.Dir(bootDstPath), 0o755); err != nil {
+			return fmt.Errorf("mkdir %s: %w", filepath.Dir(bootDstPath), err)
+		}
+		bootSha, err := copyAndVerifyFileAtomic(dstSlotPath, bootDstPath)
+		if err != nil {
+			return fmt.Errorf("write dual-ESP %s: %w", bootRel, err)
+		}
+		if bootSha != expectedSha {
+			return fmt.Errorf("dual-ESP boot binary digest mismatch: expected %s, got %s", expectedSha, bootSha)
+		}
 	}
 
 	rec := PendingESPSlotRecord{
@@ -168,13 +317,9 @@ func stageVerifiedUKIOnESPWithRoot(verifiedImagePath, expectedSha256, targetSlot
 	recBytes, _ := json.Marshal(rec)
 	pendingPath := filepath.Join(slotDir, "pending-slot.json")
 	if err := writeBytesAtomicSync(pendingPath, recBytes, 0o600); err != nil {
-		return false, "", fmt.Errorf("write pending-slot.json: %w", err)
+		return fmt.Errorf("write pending-slot.json: %w", err)
 	}
-	_ = os.MkdirAll("/run/axonwall", 0o700)
-	_ = os.WriteFile("/run/axonwall/pending-esp-slot", []byte(slot), 0o600)
-
-	slog.Info("Staged verified UKI image onto hardware ESP A/B slot (awaiting post-kexec COMMIT_UKI_SLOT)", "slot", slot, "sha256", expectedSha)
-	return true, slot, nil
+	return nil
 }
 
 // ReadPendingESPSlotHint returns any cached pending ESP slot hint without mounting block devices.
@@ -196,33 +341,91 @@ func commitPendingUKISlotWithRoot(mountedRootOverride, goarch string) (Committed
 	espMu.Lock()
 	defer espMu.Unlock()
 
-	mountRoot := mountedRootOverride
-	if mountRoot == "" {
-		espDev := DetectHardwareESPDevice()
-		if espDev == "" {
-			return CommittedESPSlotResult{
-				Committed: false,
-				Note:      "no bare-metal EFI System Partition detected (diskless/VM runtime)",
-			}, nil
+	if mountedRootOverride != "" {
+		res, err := commitOnMountedESPRoot(mountedRootOverride, ESPLayoutCompact, goarch)
+		if err == nil && res.Committed {
+			_ = os.Remove("/run/axonwall/pending-esp-slot")
 		}
-		if err := os.MkdirAll(defaultESPMountDir, 0o700); err != nil {
-			return CommittedESPSlotResult{}, fmt.Errorf("mkdir ESP mount dir: %w", err)
+		return res, err
+	}
+
+	hintSlot := ReadPendingESPSlotHint()
+	if hintSlot == "" {
+		cmdlineBytes, _ := os.ReadFile("/proc/cmdline")
+		hintSlot = strings.ToUpper(strings.TrimSpace(ParseKernelCmdline(string(cmdlineBytes)).UkiSlot))
+	}
+
+	// Probe both Dual-ESP slots if hintSlot is empty so any pending Dual-ESP slot is found.
+	var layout string
+	var espDevs []string
+	if hintSlot == "A" || hintSlot == "B" {
+		layout, espDevs = DetectHardwareESPTargets(hintSlot)
+	} else {
+		_, aDevs := DetectHardwareESPTargets("A")
+		_, bDevs := DetectHardwareESPTargets("B")
+		seen := make(map[string]bool)
+		for _, d := range append(aDevs, bDevs...) {
+			if !seen[d] {
+				seen[d] = true
+				espDevs = append(espDevs, d)
+			}
 		}
+		if strings.Contains(strings.Join(espDevs, ","), "AXON_ESP_") {
+			layout = ESPLayoutDualESP
+		} else if len(espDevs) > 0 {
+			layout = ESPLayoutCompact
+		}
+	}
+	if len(espDevs) == 0 {
+		return CommittedESPSlotResult{
+			Committed: false,
+			Note:      "no bare-metal EFI System Partition detected (diskless/VM runtime)",
+		}, nil
+	}
+	if err := os.MkdirAll(defaultESPMountDir, 0o700); err != nil {
+		return CommittedESPSlotResult{}, fmt.Errorf("mkdir ESP mount dir: %w", err)
+	}
+
+	var firstCommitted CommittedESPSlotResult
+	var committedDevs []string
+	for _, espDev := range espDevs {
 		if err := espMountFn(espDev, defaultESPMountDir); err != nil {
 			return CommittedESPSlotResult{}, fmt.Errorf("mount ESP %s: %w", espDev, err)
 		}
-		defer func() {
-			_ = espUnmountFn(defaultESPMountDir)
-		}()
-		mountRoot = defaultESPMountDir
+		res, cErr := commitOnMountedESPRoot(defaultESPMountDir, layout, goarch)
+		_ = espUnmountFn(defaultESPMountDir)
+		if cErr != nil {
+			return CommittedESPSlotResult{}, fmt.Errorf("commit ESP %s: %w", espDev, cErr)
+		}
+		if res.Committed {
+			if !firstCommitted.Committed {
+				firstCommitted = res
+			}
+			committedDevs = append(committedDevs, espDev)
+		}
 	}
 
+	if !firstCommitted.Committed {
+		_ = os.Remove("/run/axonwall/pending-esp-slot")
+		return CommittedESPSlotResult{
+			Committed: false,
+			Layout:    layout,
+			Note:      "no pending staged UKI slot on ESP",
+		}, nil
+	}
+	_ = os.Remove("/run/axonwall/pending-esp-slot")
+	_ = os.Remove("/run/axonwall/pending-esp-layout")
+	firstCommitted.Layout = layout
+	firstCommitted.MirroredDevs = committedDevs
+	return firstCommitted, nil
+}
+
+func commitOnMountedESPRoot(mountRoot, layout, goarch string) (CommittedESPSlotResult, error) {
 	slotDir := filepath.Join(mountRoot, "EFI", "axonwall")
 	pendingPath := filepath.Join(slotDir, "pending-slot.json")
 	pendingRaw, err := os.ReadFile(pendingPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			_ = os.Remove("/run/axonwall/pending-esp-slot")
 			return CommittedESPSlotResult{
 				Committed: false,
 				Note:      "no pending staged UKI slot on ESP",
@@ -251,10 +454,12 @@ func commitPendingUKISlotWithRoot(mountedRootOverride, goarch string) (Committed
 		return CommittedESPSlotResult{}, fmt.Errorf("mkdir %s: %w", filepath.Dir(bootDstPath), err)
 	}
 
-	// Preserve previous UEFI boot binary as rollback.efi before promoting the new slot.
-	if _, statErr := os.Stat(bootDstPath); statErr == nil {
-		rollbackPath := filepath.Join(slotDir, "rollback.efi")
-		_, _ = copyAndVerifyFileAtomic(bootDstPath, rollbackPath)
+	if layout != ESPLayoutDualESP {
+		// Preserve previous UEFI boot binary as rollback.efi before promoting the new slot.
+		if _, statErr := os.Stat(bootDstPath); statErr == nil {
+			rollbackPath := filepath.Join(slotDir, "rollback.efi")
+			_, _ = copyAndVerifyFileAtomic(bootDstPath, rollbackPath)
+		}
 	}
 
 	actualSha, err := copyAndVerifyFileAtomic(stagedSlotPath, bootDstPath)
@@ -267,16 +472,17 @@ func commitPendingUKISlotWithRoot(mountedRootOverride, goarch string) (Committed
 
 	activeBytes, _ := json.Marshal(map[string]any{
 		"slot":        slot,
+		"layout":      layout,
 		"sha256":      expectedSha,
 		"committedAt": time.Now().Unix(),
 	})
 	_ = writeBytesAtomicSync(filepath.Join(slotDir, "active-slot.json"), activeBytes, 0o600)
 	_ = os.Remove(pendingPath)
-	_ = os.Remove("/run/axonwall/pending-esp-slot")
 
-	slog.Info("Committed verified UKI slot onto hardware EFI System Partition", "slot", slot, "bootPath", "/"+bootRel, "sha256", expectedSha)
+	slog.Info("Committed verified UKI slot onto hardware EFI System Partition", "layout", layout, "slot", slot, "bootPath", "/"+bootRel, "sha256", expectedSha)
 	return CommittedESPSlotResult{
 		Committed: true,
+		Layout:    layout,
 		Slot:      slot,
 		Sha256:    expectedSha,
 		BootPath:  "/" + filepath.ToSlash(bootRel),

@@ -7,26 +7,59 @@ import {
   triggerK3sHaAutoJoin,
   getK3sEtcdSnapshotsAction,
   manageK3sEtcdSnapshotAction,
+  createK3sPairSession,
+  listK3sPairSessions,
+  revokeK3sPairSession,
 } from '@/server/agent';
 
-export async function GET() {
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+
+function resolveErrorStatus(err: unknown): number {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (msg.includes('Unauthorized')) return 401;
+  if (msg.includes('Forbidden') || msg.toLowerCase().includes('admin')) return 403;
+  if (msg.startsWith('Invalid ')) return 400;
+  return 500;
+}
+
+export async function GET(): Promise<NextResponse>;
+export async function GET(req: Request): Promise<NextResponse>;
+export async function GET(req?: Request): Promise<NextResponse> {
   try {
     const session = await getSession();
     assertActionPermitted(session);
+
+    const searchParams = req?.url ? new URL(req.url).searchParams : null;
+    const includePairing =
+      searchParams?.get('pairing') === '1' || searchParams?.get('pairing') === 'true';
+    if (includePairing) {
+      assertActionPermitted(session, 'admin');
+    }
+
     const guard = await checkPluginApiGuard('core-k3s');
     if (guard) return guard;
 
-    const [status, etcdSnapshots] = await Promise.all([
+    const [status, etcdSnapshots, pairRes] = await Promise.all([
       getK3sRuntimeStatus(),
       getK3sEtcdSnapshotsAction().catch(() => []),
+      includePairing ? listK3sPairSessions() : Promise.resolve(null),
     ]);
-    return NextResponse.json({ ...status, etcdSnapshots });
+    return NextResponse.json(
+      {
+        ...status,
+        etcdSnapshots,
+        ...(includePairing
+          ? {
+              pairingSessions: pairRes?.sessions ?? [],
+              pairingDaemonDown: Boolean(pairRes?.daemonDown),
+              ...(pairRes?.error ? { pairingError: pairRes.error } : {}),
+            }
+          : {}),
+      },
+      includePairing ? { headers: NO_STORE_HEADERS } : undefined
+    );
   } catch (err: any) {
-    const status = err?.message?.includes('Unauthorized')
-      ? 401
-      : err?.message?.includes('Forbidden') || err?.message?.toLowerCase().includes('admin')
-        ? 403
-        : 500;
+    const status = resolveErrorStatus(err);
     return NextResponse.json({ error: err?.message || 'Failed to fetch K3s status' }, { status });
   }
 }
@@ -50,13 +83,30 @@ export async function POST(req: Request) {
       );
       return NextResponse.json(res);
     }
+    if (body.action === 'pair-create') {
+      const res = await createK3sPairSession({
+        preset: body.preset,
+        propagateSshKeys: body.propagateSshKeys,
+        propagateAdminSshKeys: body.propagateAdminSshKeys,
+        configureRegistryMirror: body.configureRegistryMirror,
+        enableServiceLb: body.enableServiceLb,
+        allowRemoteSource: body.allowRemoteSource,
+        ttlSeconds: body.ttlSeconds,
+        label: body.label,
+      });
+      return NextResponse.json(res, { headers: NO_STORE_HEADERS });
+    }
+    if (body.action === 'pair-list') {
+      const res = await listK3sPairSessions();
+      return NextResponse.json(res, { headers: NO_STORE_HEADERS });
+    }
+    if (body.action === 'pair-revoke') {
+      const res = await revokeK3sPairSession(body.sessionId ?? body.id ?? '');
+      return NextResponse.json(res, { headers: NO_STORE_HEADERS });
+    }
     return NextResponse.json({ error: 'Unknown K3s action' }, { status: 400 });
   } catch (err: any) {
-    const status = err?.message?.includes('Unauthorized')
-      ? 401
-      : err?.message?.includes('Forbidden') || err?.message?.toLowerCase().includes('admin')
-        ? 403
-        : 500;
+    const status = resolveErrorStatus(err);
     return NextResponse.json({ error: err?.message || 'K3s action failed' }, { status });
   }
 }
