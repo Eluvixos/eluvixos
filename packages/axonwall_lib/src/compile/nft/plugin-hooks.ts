@@ -139,6 +139,7 @@ import {
   compileFreeIpa,
   freeIpaManagedConfig,
 } from '../freeipa/index.js';
+import { compileFreeIpaExposure } from '../freeipa/exposure.js';
 
 export type { DnsRecordDeclaration };
 
@@ -853,13 +854,20 @@ const observabilityHook: NftPluginHook = {
 const haproxyHook: NftPluginHook = {
   pluginId: 'haproxy',
   source: BUILTIN_PLUGIN_SOURCE,
-  compileFiles(_state, ctx) {
+  compileFiles(state, ctx) {
     if (!ctx?.haproxyConfig) return EMPTY_FILES;
+    // FreeIPA TCP fronting (4.6) rides the one haproxy.cfg; there is
+    // no conf.d include to fragment into.
+    const freeIpaExposure = state.freeipa?.enabled
+      ? compileFreeIpaExposure(state).haproxyTcp
+      : '';
     return {
       files: [
         {
           path: '/etc/haproxy/haproxy.cfg',
-          content: compileHaProxy(ctx.haproxyConfig),
+          content:
+            compileHaProxy(ctx.haproxyConfig) +
+            (freeIpaExposure ? `\n${freeIpaExposure}` : ''),
           fileMode: 0o640,
         },
       ],
@@ -1158,6 +1166,7 @@ const freeIpaHook: NftPluginHook = {
     const requested = Boolean(state.plugins?.some((p) => p.id === 'freeipa' && p.enabled));
     if (!(state.freeipa || requested)) return EMPTY_FILES;
     const compiled = compileFreeIpa(state);
+    const exposure = compileFreeIpaExposure(state, undefined, compiled);
     return {
       files: [
         {
@@ -1165,9 +1174,24 @@ const freeIpaHook: NftPluginHook = {
           content: JSON.stringify(freeIpaManagedConfig(compiled), null, 2) + '\n',
           fileMode: 0o600,
         },
+        ...(exposure.unboundOverrides
+          ? [
+              {
+                path: '/etc/unbound/unbound.conf.d/freeipa.conf',
+                content: exposure.unboundOverrides,
+                fileMode: 0o644,
+              },
+            ]
+          : []),
       ],
-      warnings: compiled.warnings,
+      warnings: [...compiled.warnings, ...exposure.warnings],
     };
+  },
+  compileRecordDeclarations(state) {
+    // SRV/TXT/CNAME/A declarations (4.6) through the 1.3 collector:
+    // host BIND when FreeIPA DNS is off, enterprise backend otherwise.
+    const exposure = compileFreeIpaExposure(state);
+    return { declarations: exposure.recordDeclarations, warnings: [] };
   },
 };
 

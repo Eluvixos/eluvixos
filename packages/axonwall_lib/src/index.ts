@@ -6,6 +6,7 @@ export * from './compile/kea/index.js';
 export * from './compile/records/index.js';
 export * from './compile/dns-authority/index.js';
 export * from './compile/freeipa/index.js';
+export * from './compile/freeipa/exposure.js';
 export * from './compile/unbound/index.js';
 export * from './compile/wireguard/index.js';
 export * from './compile/rosenpass/index.js';
