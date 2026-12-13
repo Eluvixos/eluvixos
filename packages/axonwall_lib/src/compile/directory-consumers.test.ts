@@ -54,7 +54,8 @@ describe('directory consumer provider shapes (2.4)', () => {
     const ipa = compileEluvixBundle(stateWith('freeipa'));
     const json = JSON.stringify(ipa);
     expect(json).toContain('cn=users,cn=accounts,dc=example,dc=org');
-    expect(json).toContain('ldaps://127.0.0.1:636');
+    // SAN-valid server FQDN URI (4.6/4.8), never loopback.
+    expect(json).toContain('ldaps://ipa.example.org:636');
     const ldap = compileEluvixBundle(stateWith('openldap'));
     expect(JSON.stringify(ldap)).toContain('ou=users,dc=example,dc=org');
   });

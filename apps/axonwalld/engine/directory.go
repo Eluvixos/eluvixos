@@ -134,6 +134,8 @@ type DirectoryManager struct {
 	// freeIpa is the configured FreeIPA provider (slice 4.8); nil
 	// until a freeipa bundle configures it.
 	freeIpa *freeIPAProvider
+	// bindingRegenerator overrides binding regeneration in tests.
+	bindingRegenerator func(provider DirectoryProvider) error
 }
 
 // SetVigilSyncCoordinator attaches the VigilSOC SCIM 2.0 reconciler to trigger
