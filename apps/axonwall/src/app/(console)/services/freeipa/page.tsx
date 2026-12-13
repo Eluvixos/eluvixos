@@ -11,9 +11,12 @@ import {
 } from 'lucide-react';
 import {
   applyFreeIpaWizardAction,
+  freeIpaMigrationTransitionAction,
   getFreeIpaBreakGlassAction,
+  getFreeIpaMigrationAction,
   getFreeIpaStatusAction,
   type FreeIpaBreakGlassSnapshot,
+  type FreeIpaMigrationSnapshot,
   type FreeIpaStatusSnapshot,
   type FreeIpaWizardInput,
 } from '@/server/agent';
@@ -44,6 +47,8 @@ export default function FreeIpaPage() {
     caLessLeafSecretName: '',
     dnsEnabled: true,
   });
+  const [migration, setMigration] = useState<FreeIpaMigrationSnapshot | null>(null);
+  const [migrationMsg, setMigrationMsg] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [applyResult, setApplyResult] = useState<string | null>(null);
 
@@ -53,6 +58,7 @@ export default function FreeIpaPage() {
     try {
       const next = await getFreeIpaStatusAction();
       setStatus(next);
+      setMigration(await getFreeIpaMigrationAction().catch(() => null));
       if (next.domain) {
         setWizard((w) => (w.domain ? w : { ...w, domain: next.domain ?? '' }));
       }
@@ -86,6 +92,16 @@ export default function FreeIpaPage() {
       setApplying(false);
     }
   }, [wizard, load]);
+
+  const transition = useCallback(
+    async (action: string, username?: string) => {
+      const res = await freeIpaMigrationTransitionAction(action, username);
+      setMigrationMsg(res.message);
+      if (res.status) setMigration(res.status);
+      await load();
+    },
+    [load],
+  );
 
   const realm = wizard.domain.trim().toUpperCase();
 
@@ -299,6 +315,48 @@ export default function FreeIpaPage() {
           Apply FreeIPA configuration
         </button>
         {applyResult && <p className="text-sm text-slate-300">{applyResult}</p>}
+      </section>
+
+      <section className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+        <h2 className="text-base font-semibold text-slate-100">Migration from OpenLDAP</h2>
+        <p className="text-sm text-slate-400">
+          Freeze (read-only) → migrate-ds import → consumer cutover → first-login key tracking →
+          rollback window ({migration?.rollbackWindowHours ?? 72}h, OpenLDAP frozen-intact) →
+          complete (directory-ldap disable, slapd ports released). migrate-ds execution is
+          spike-gated on the 0B lab proof and refuses until then. See
+          docs/freeipa-migration-runbook.md.
+        </p>
+        <p className="text-sm text-slate-200">
+          State: <code>{migration?.state ?? 'unknown'}</code>
+          {migration?.rollbackDeadline ? (
+            <> · rollback until {migration.rollbackDeadline}</>
+          ) : null}
+          {migration && migration.firstLoginPending.length > 0 ? (
+            <> · first-login pending: {migration.firstLoginPending.join(', ')}</>
+          ) : null}
+        </p>
+        {migration?.detail && <p className="text-xs text-slate-500">{migration.detail}</p>}
+        <div className="flex flex-wrap gap-2">
+          {['freeze', 'migrate', 'cutover', 'rollback', 'complete', 'reset'].map((action) => (
+            <button
+              key={action}
+              onClick={() => void transition(action)}
+              className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm text-slate-200 hover:bg-slate-700 capitalize"
+            >
+              {action}
+            </button>
+          ))}
+          {(migration?.firstLoginPending ?? []).map((user) => (
+            <button
+              key={user}
+              onClick={() => void transition('first-login', user)}
+              className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm text-slate-200 hover:bg-slate-700"
+            >
+              First login: {user}
+            </button>
+          ))}
+        </div>
+        {migrationMsg && <p className="text-sm text-slate-300">{migrationMsg}</p>}
       </section>
 
       <section className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">

@@ -4439,6 +4439,7 @@ func main() {
 	agentServer.SetMailGatewayManager(mailGatewayManager)
 	freeIpaManager := engine.NewFreeIpaManager(filepath.Join(etcDir, "freeipa"))
 	agentServer.SetFreeIpaManager(freeIpaManager)
+	freeIpaManager.SetMigrationHooks(directoryManager, nil)
 	freeIpaManager.SetOnApply(func(bundle *engine.FreeIpaRuntimeBundle) {
 		if bundle.Enabled {
 			directoryManager.SetFreeIpaProviderConfig(bundle.ProviderConfig())
@@ -6372,6 +6373,36 @@ func main() {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(creds)
+		})
+
+		// FreeIPA migration state machine (slice 4.10). Transitions
+		// are admin-gated by the console action; migrate-ds
+		// execution is spike-gated on the 0B proof.
+		mux.HandleFunc("/v1/freeipa/migration", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(freeIpaManager.MigrationStatus())
+				return
+			}
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Action   string `json:"action"`
+				Username string `json:"username"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "invalid migration request", http.StatusBadRequest)
+				return
+			}
+			status, err := freeIpaManager.MigrationTransition(req.Action, req.Username)
+			if err != nil {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "status": status})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(status)
 		})
 
 		// DNS authority (BIND9) status

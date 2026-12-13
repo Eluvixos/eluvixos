@@ -97,6 +97,9 @@ type FreeIpaManager struct {
 	// onApply reconfigures dependent subsystems (directory provider)
 	// after a successful apply; set by main wiring.
 	onApply func(bundle *FreeIpaRuntimeBundle)
+	// Migration hooks (slice 4.10).
+	directoryManager *DirectoryManager
+	migrateRunner    migrationRunner
 }
 
 func NewFreeIpaManager(configDir string) *FreeIpaManager {

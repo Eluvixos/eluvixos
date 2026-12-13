@@ -7837,6 +7837,55 @@ export async function applyFreeIpaWizardAction(
   }
 }
 
+export interface FreeIpaMigrationSnapshot {
+  state: string;
+  frozenAt?: string;
+  cutoverAt?: string;
+  rollbackDeadline?: string;
+  rollbackWindowHours: number;
+  migratedUsers: string[];
+  firstLoginDone: string[];
+  firstLoginPending: string[];
+  directoryLdapDisabled: boolean;
+  slapdPortsReleased: boolean;
+  detail?: string;
+  spikeGated: boolean;
+}
+
+/** Migration state machine surface (slice 4.10). */
+export async function getFreeIpaMigrationAction(): Promise<FreeIpaMigrationSnapshot | null> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  const res = await callAgentApiDetailed<FreeIpaMigrationSnapshot>(
+    '/v1/freeipa/migration',
+    'GET',
+    undefined,
+    8_000,
+  );
+  return res.kind === 'ok' && res.data ? res.data : null;
+}
+
+export async function freeIpaMigrationTransitionAction(
+  action: string,
+  username?: string,
+): Promise<{ ok: boolean; message: string; status?: FreeIpaMigrationSnapshot }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  const res = await callAgentApiDetailed<FreeIpaMigrationSnapshot>(
+    '/v1/freeipa/migration',
+    'POST',
+    { action, username: username ?? '' },
+    30_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return { ok: true, message: res.data.detail ?? `Migration state: ${res.data.state}`, status: res.data };
+  }
+  return {
+    ok: false,
+    message: res.kind === 'http_error' ? res.message : 'axonwalld daemon unreachable.',
+  };
+}
+
 export interface QuickCertsRegistryEntrySnapshot {
   names: string[];
   serial: string;

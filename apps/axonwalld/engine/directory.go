@@ -136,6 +136,23 @@ type DirectoryManager struct {
 	freeIpa *freeIPAProvider
 	// bindingRegenerator overrides binding regeneration in tests.
 	bindingRegenerator func(provider DirectoryProvider) error
+	// readOnly is the migration freeze (slice 4.10, N8 default:
+	// console-enforced read-only directory during freeze).
+	readOnly bool
+}
+
+// SetDirectoryReadOnly toggles the migration freeze. While frozen,
+// directory mutations are refused loudly; reads and auth continue.
+func (d *DirectoryManager) SetDirectoryReadOnly(readOnly bool) {
+	d.mu.Lock()
+	d.readOnly = readOnly
+	d.mu.Unlock()
+}
+
+func (d *DirectoryManager) DirectoryReadOnly() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.readOnly
 }
 
 // SetVigilSyncCoordinator attaches the VigilSOC SCIM 2.0 reconciler to trigger
@@ -731,6 +748,9 @@ func (d *DirectoryManager) SetHAState(enabled bool, role string, serverID int, p
 func (d *DirectoryManager) checkWritePermitted() error {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	if d.readOnly {
+		return fmt.Errorf("directory is frozen read-only for FreeIPA migration (slice 4.10); mutations resume at cutover or rollback")
+	}
 	// A-M18: allowlist, not denylist. The old guard blocked only
 	// BACKUP, so a node in FAULT — VRRP failed, NAS and SQLite
 	// already demoted to backup behaviour — still accepted identity

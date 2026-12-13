@@ -4237,6 +4237,15 @@ export const FreeIpaConfigSchema = z.object({
   // signing a sub-CA); renewal is manual and expiry-monitored.
   caLessLeafSource: z.enum(['operator', 'mkcert']).default('operator'),
   exposure: FreeIpaExposureSchema.prefault({}),
+  migration: z
+    .object({
+      // N8 default: freeze is console-enforced read-only.
+      freezeReadOnly: z.boolean().default(true),
+      // Rollback window after cutover before directory-ldap disable
+      // and slapd port release (slice 4.10).
+      rollbackWindowHours: z.number().int().min(1).max(24 * 30).default(72),
+    })
+    .prefault({}),
 });
 export type FreeIpaConfig = z.infer<typeof FreeIpaConfigSchema>;
 
