@@ -46,14 +46,14 @@ type PluginSource struct {
 }
 
 type PluginDefinition struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Version          string   `json:"version"`
-	Category         string   `json:"category"`
-	Description      string   `json:"description"`
-	Author           string   `json:"author"`
-	DefaultEnabled   bool     `json:"defaultEnabled"`
-	Dependencies     []string `json:"dependencies,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Category       string   `json:"category"`
+	Description    string   `json:"description"`
+	Author         string   `json:"author"`
+	DefaultEnabled bool     `json:"defaultEnabled"`
+	Dependencies   []string `json:"dependencies,omitempty"`
 	// Provides/Conflicts are the capability-program manifest fields
 	// (slice 1.2, design D5/D6), mirroring the TS PluginManifestSchema
 	// and the axonwall/plugins catalog contract: Provides names
@@ -1903,7 +1903,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 				},
 			},
 		},
-			// quick-certs (capability program slices 1.9-1.11): mkcert
+		// quick-certs (capability program slices 1.9-1.11): mkcert
 		// quick certificates, daemon-custodied root. Mirrors the TS
 		// manifest literal; mkcert already ships in the flavor
 		// package lists.
@@ -1924,7 +1924,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			ArchPackages:     []string{"mkcert", "nss"},
 			RequiredBinaries: []string{"mkcert"},
 		},
-	// dns-authority (capability program slice 1.4). Canonical
+		// dns-authority (capability program slice 1.4). Canonical
 		// manifest: axonwall/plugins plugins/dns-authority/plugin.json;
 		// the submodule pin predates it, so this literal mirrors it
 		// exactly until the pin bump moves it into the generated

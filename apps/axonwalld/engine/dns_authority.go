@@ -80,18 +80,18 @@ type DnsAuthorityZoneStatus struct {
 }
 
 type DnsAuthorityStatus struct {
-	Enabled         bool                     `json:"enabled"`
-	Backend         string                   `json:"backend"`
-	ListenPort      int                      `json:"listenPort"`
-	BindRunning     bool                     `json:"bindRunning"`
-	KeaDdnsRunning  bool                     `json:"keaDdnsRunning"`
-	TsigKeyName     string                   `json:"tsigKeyName,omitempty"`
-	TsigConfigured  bool                     `json:"tsigConfigured"`
-	Zones           []DnsAuthorityZoneStatus `json:"zones"`
-	DynamicRecords  int                      `json:"dynamicRecords"`
-	Healthy         bool                     `json:"healthy"`
-	StatusError     string                   `json:"statusError,omitempty"`
-	Warnings        []string                 `json:"warnings,omitempty"`
+	Enabled        bool                     `json:"enabled"`
+	Backend        string                   `json:"backend"`
+	ListenPort     int                      `json:"listenPort"`
+	BindRunning    bool                     `json:"bindRunning"`
+	KeaDdnsRunning bool                     `json:"keaDdnsRunning"`
+	TsigKeyName    string                   `json:"tsigKeyName,omitempty"`
+	TsigConfigured bool                     `json:"tsigConfigured"`
+	Zones          []DnsAuthorityZoneStatus `json:"zones"`
+	DynamicRecords int                      `json:"dynamicRecords"`
+	Healthy        bool                     `json:"healthy"`
+	StatusError    string                   `json:"statusError,omitempty"`
+	Warnings       []string                 `json:"warnings,omitempty"`
 }
 
 type DnsAuthorityManager struct {
