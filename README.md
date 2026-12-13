@@ -155,13 +155,15 @@ axonwall/
 
 ---
 
-## 🛠️ Installation & Quickstart (`v0.16.4`)
+## 🛠️ Installation & Quickstart (latest release)
+
+Download links below always resolve to the newest tagged release: the ISO, cloud image, and Edge UKI asset names are unversioned, so they use GitHub's `releases/latest/download/` pattern (the `.deb` file names carry the version and are resolved from the latest tag). Continuous `main` builds are published separately as the `rolling-latest` pre-release.
 
 ### Option 1: Bare-Metal / VM Unified UEFI ISO (`axonwall`, `minimal`, `vault`, or `k3s-storage` Edition)
 
 ```bash
-wget https://github.com/axonwall/axonwall/releases/download/v0.16.4/axonwall-debian13-amd64.iso
-wget https://github.com/axonwall/axonwall/releases/download/v0.16.4/axonwall-debian13-amd64.iso.sha256
+wget https://github.com/axonwall/axonwall/releases/latest/download/axonwall-debian13-amd64.iso
+wget https://github.com/axonwall/axonwall/releases/latest/download/axonwall-debian13-amd64.iso.sha256
 sha256sum -c axonwall-debian13-amd64.iso.sha256
 
 # Flash to USB drive:
@@ -176,14 +178,15 @@ sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fs
 
 ### Option 2: Cloud QCOW2 Image, Edge UEFI UKI, or `.deb` Packages
 
-- **KVM / Proxmox Cloud Image:** [`axonwall-debian13-amd64-cloud.qcow2`](https://github.com/axonwall/axonwall/releases/download/v0.16.4/axonwall-debian13-amd64-cloud.qcow2)
-- **Zero-Shell Edge NGFW UKI:** [`axonwall-edge-sku-vm-virtio.efi`](https://github.com/axonwall/axonwall/releases/download/v0.16.4/axonwall-edge-sku-vm-virtio.efi)
-- **Debian 12/13 & Ubuntu 24.04 Packages:**
+- **KVM / Proxmox Cloud Image:** [`axonwall-debian13-amd64-cloud.qcow2`](https://github.com/axonwall/axonwall/releases/latest/download/axonwall-debian13-amd64-cloud.qcow2)
+- **Zero-Shell Edge NGFW UKI:** [`axonwall-edge-sku-vm-virtio.efi`](https://github.com/axonwall/axonwall/releases/latest/download/axonwall-edge-sku-vm-virtio.efi)
+- **Debian 12/13 & Ubuntu 24.04 Packages:** (`.deb` asset names embed the version, so resolve the latest tag first)
   ```bash
-  wget https://github.com/axonwall/axonwall/releases/download/v0.16.4/axonwall_0.16.4_amd64.deb
-  sudo apt-get update && sudo apt-get install -y ./axonwall_0.16.4_amd64.deb
+  VERSION="$(curl -fsSL https://api.github.com/repos/axonwall/axonwall/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
+  wget "https://github.com/axonwall/axonwall/releases/download/v${VERSION}/axonwall_${VERSION}_amd64.deb"
+  sudo apt-get update && sudo apt-get install -y "./axonwall_${VERSION}_amd64.deb"
   # Edition packages also published per release:
-  #   axonwall-minimal_0.16.4_amd64.deb | axonwall-vault_0.16.4_amd64.deb | axonwall-k3s-storage_0.16.4_amd64.deb
+  #   axonwall-minimal_${VERSION}_amd64.deb | axonwall-vault_${VERSION}_amd64.deb | axonwall-k3s-storage_${VERSION}_amd64.deb
   ```
 
 ### Option 3: Local Developer Setup
