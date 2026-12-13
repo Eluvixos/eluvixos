@@ -18,13 +18,15 @@ func testDnsAuthorityManager(t *testing.T) (*DnsAuthorityManager, string) {
 	t.Helper()
 	root := t.TempDir()
 	m := &DnsAuthorityManager{
-		stateDir:          filepath.Join(root, "state"),
-		managedConfigPath: filepath.Join(root, "managed", "dns_authority_config.json"),
-		namedConfPath:     filepath.Join(root, "bind", "named.conf"),
-		zoneDir:           filepath.Join(root, "zones"),
-		dynamicDir:        filepath.Join(root, "dynamic"),
-		keaDdnsConfPath:   filepath.Join(root, "kea", "kea-dhcp-ddns.conf"),
-		unitActive:        func(unit string) bool { return true },
+		stateDir:              filepath.Join(root, "state"),
+		managedConfigPath:     filepath.Join(root, "managed", "dns_authority_config.json"),
+		namedConfPath:         filepath.Join(root, "bind", "named.conf"),
+		zoneDir:               filepath.Join(root, "zones"),
+		dynamicDir:            filepath.Join(root, "dynamic"),
+		keaDdnsConfPath:       filepath.Join(root, "kea", "kea-dhcp-ddns.conf"),
+		mailManagedConfigPath: filepath.Join(root, "managed", "mail_gateway_config.json"),
+		mailDkimDir:           filepath.Join(root, "mail-gateway", "dkim"),
+		unitActive:            func(unit string) bool { return true },
 	}
 	for _, dir := range []string{
 		filepath.Dir(m.managedConfigPath), filepath.Dir(m.namedConfPath), m.zoneDir,
@@ -64,7 +66,9 @@ func testDnsAuthorityManager(t *testing.T) (*DnsAuthorityManager, string) {
 	zone := "; Zone home.arpa\n$ORIGIN home.arpa.\n$TTL 3600\n" +
 		"@ IN SOA ns1.home.arpa. hostmaster.home.arpa. ( 1 3600 600 604800 300 )\n" +
 		"@ 3600 IN NS ns1.home.arpa.\n" +
-		"nas 3600 IN A 192.168.1.10\n"
+		"nas 3600 IN A 192.168.1.10\n" +
+		"; BEGIN axonwall mediated records (daemon-managed)\n" +
+		"; END axonwall mediated records\n"
 	if err := os.WriteFile(filepath.Join(m.zoneDir, "db.home.arpa"), []byte(zone), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -262,5 +266,129 @@ func TestDnsAuthorityStatusFailClosed(t *testing.T) {
 	status = m.GetStatus(context.Background())
 	if status.Healthy || !strings.Contains(status.StatusError, "dead side port") {
 		t.Fatalf("bind-down status = %+v", status)
+	}
+}
+
+// DKIM TXT mediation: the daemon-generated public key lands in the
+// static zone's mediated block, rotation replaces it and bumps the
+// serial, disabling DKIM clears it, an operator record wins, and a
+// malformed sidecar is never published.
+func TestDnsAuthorityMediatesDkimTxtRecord(t *testing.T) {
+	m, _ := testDnsAuthorityManager(t)
+	if err := os.WriteFile(m.managedConfigPath, testManagedConfig(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zonePath := filepath.Join(m.zoneDir, "db.home.arpa")
+	writeMail := func(enabled bool, selector, txt string) {
+		t.Helper()
+		mail := MailGatewayManagedConfig{
+			Enabled: true, MyHostname: "mail.home.arpa", MyDomain: "home.arpa",
+			DKIMEnabled: enabled, DKIMSelector: selector,
+		}
+		data, _ := json.Marshal(mail)
+		if err := os.WriteFile(m.mailManagedConfigPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if txt != "" {
+			if err := os.MkdirAll(m.mailDkimDir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			sidecar := filepath.Join(m.mailDkimDir, "home.arpa."+selector+".txt")
+			if err := os.WriteFile(sidecar, []byte(txt+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	serial := func() string {
+		t.Helper()
+		data, _ := os.ReadFile(zonePath)
+		match := soaSerialRe.FindStringSubmatch(string(data))
+		if match == nil {
+			t.Fatalf("no SOA serial in zone:\n%s", data)
+		}
+		return match[2]
+	}
+
+	// Negative control: no mail config -> empty block, no record.
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	zone, _ := os.ReadFile(zonePath)
+	if strings.Contains(string(zone), "_domainkey") {
+		t.Fatalf("DKIM record published without mail config:\n%s", zone)
+	}
+	firstSerial := serial()
+
+	// DKIM enabled + persisted public key -> selector TXT mediated.
+	pub := "v=DKIM1; k=rsa; p=" + strings.Repeat("A", 392)
+	writeMail(true, "axonwall", pub)
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	zone, _ = os.ReadFile(zonePath)
+	if !strings.Contains(string(zone), "axonwall._domainkey 3600 IN TXT ( \"v=DKIM1; k=rsa; p=") {
+		t.Fatalf("DKIM TXT not mediated into zone:\n%s", zone)
+	}
+	if serial() == firstSerial {
+		t.Fatal("serial did not bump when DKIM record appeared")
+	}
+	mediatedSerial := serial()
+
+	// Idempotent re-apply: same zone, same serial.
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := os.ReadFile(zonePath)
+	if string(again) != string(zone) || serial() != mediatedSerial {
+		t.Fatal("DKIM mediation is not idempotent")
+	}
+
+	// Rotation: new selector replaces the record and bumps serial.
+	writeMail(true, "mail2027", "v=DKIM1; k=rsa; p="+strings.Repeat("B", 392))
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	zone, _ = os.ReadFile(zonePath)
+	if !strings.Contains(string(zone), "mail2027._domainkey") || strings.Contains(string(zone), "axonwall._domainkey") {
+		t.Fatalf("rotation did not replace mediated record:\n%s", zone)
+	}
+	if serial() == mediatedSerial {
+		t.Fatal("serial did not bump on selector rotation")
+	}
+
+	// Negative control: DKIM disabled clears the mediated record.
+	writeMail(false, "mail2027", "")
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	zone, _ = os.ReadFile(zonePath)
+	if strings.Contains(string(zone), "_domainkey") {
+		t.Fatalf("stale DKIM record survived DKIM disable:\n%s", zone)
+	}
+
+	// Negative control: malformed sidecar is refused, never rendered.
+	writeMail(true, "axonwall", "v=DKIM1; k=rsa; p=short\ninjected 3600 IN A 6.6.6.6")
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	zone, _ = os.ReadFile(zonePath)
+	if strings.Contains(string(zone), "_domainkey") || strings.Contains(string(zone), "6.6.6.6") {
+		t.Fatalf("malformed DKIM sidecar published:\n%s", zone)
+	}
+
+	// Operator-declared selector record wins over mediation.
+	zoneText := strings.Replace(string(zone),
+		"; BEGIN axonwall mediated records",
+		"axonwall._domainkey 3600 IN TXT \"v=DKIM1; k=rsa; p=OPERATOR\"\n; BEGIN axonwall mediated records", 1)
+	if err := os.WriteFile(zonePath, []byte(zoneText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeMail(true, "axonwall", pub)
+	if err := m.ApplyConfig(testManagedConfig()); err != nil {
+		t.Fatal(err)
+	}
+	zone, _ = os.ReadFile(zonePath)
+	if strings.Count(string(zone), "axonwall._domainkey") != 1 || !strings.Contains(string(zone), "p=OPERATOR") {
+		t.Fatalf("operator DKIM record not preserved exclusively:\n%s", zone)
 	}
 }

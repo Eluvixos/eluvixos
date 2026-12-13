@@ -55,6 +55,19 @@ describe('compileDnsAuthority', () => {
     expect(zone.content).toContain('@ IN SOA ns1.home.arpa. hostmaster.home.arpa. ( 42 ');
     expect(zone.content).toContain('nas 3600 IN A 192.168.1.10');
     expect(zone.content).toContain('@ 3600 IN MX 10 mail.home.arpa.');
+    // Daemon-mediated records block (DKIM selector TXT): present and
+    // empty at compile time -- the public key is daemon-generated.
+    expect(zone.content).toContain(
+      '; BEGIN axonwall mediated records (daemon-managed)\n; END axonwall mediated records\n',
+    );
+    expect(zone.content).not.toContain('_domainkey');
+  });
+
+  it('mediated-records marker never lands in journal-owned seed zones (negative control)', () => {
+    const compiled = compileDnsAuthority(config(), { serial: 42, tsigSecret: SECRET })!;
+    for (const seed of compiled.seedZoneFiles) {
+      expect(seed.content).not.toContain('mediated records');
+    }
   });
 
   it('journal preservation: dynamic zones are seeds in a separate tree, never static files', () => {

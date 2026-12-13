@@ -1036,7 +1036,9 @@ const openvpnHook: NftPluginHook = {
 // FreeIPA backend before its provider lands) = no submission
 // listener, with a compiler warning. Record declarations (3.4)
 // flow through the slice 1.3 collector to the active DNS backend;
-// the DKIM TXT waits for the daemon-generated public key.
+// the DKIM selector TXT is mediated daemon-side into the
+// dns-authority static zone (the public key is daemon-generated,
+// so the console compile can never render it).
 const mailGatewayHook: NftPluginHook = {
   pluginId: 'mail-gateway',
   source: OFFICIAL_PLUGINS_SOURCE,

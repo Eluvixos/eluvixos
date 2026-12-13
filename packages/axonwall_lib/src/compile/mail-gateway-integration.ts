@@ -43,6 +43,16 @@ export function compileMailGateway(
   );
 }
 
+/**
+ * DNS records this plugin owns (slice 3.4), for the record-declaration
+ * collector to render into whichever DNS backend is active. The DKIM
+ * TXT declaration is emitted only when the public key is supplied --
+ * never a placeholder key. The console compile never has the key
+ * (daemon-generated), so on the host-BIND backend the daemon
+ * mediates the selector TXT into the dns-authority static zone's
+ * mediated-records block at apply time (engine/dns_authority.go);
+ * this declaration path serves backends that receive the key.
+ */
 export function compileMailRecordDeclarations(
   config?: MailGatewayCompilerConfig,
   opts: { dkimPublicKey?: string } = {},
@@ -53,7 +63,13 @@ export function compileMailRecordDeclarations(
   );
   return {
     declarations: out.declarations as MailRecordDeclaration[],
-    warnings: out.warnings,
+    // The pinned plugin compiler's warning predates daemon DKIM
+    // mediation; reword so operators are not told the TXT is lost.
+    warnings: out.warnings.map((w) =>
+      w.includes('DKIM TXT declaration not emitted')
+        ? 'DKIM enabled but no valid DKIM public key was supplied at compile time; DKIM TXT declaration not emitted (daemon mediates it into the dns-authority zone at apply time)'
+        : w,
+    ),
   };
 }
 
@@ -99,7 +115,7 @@ export interface MailGatewayManagedConfig {
   relaySecretRef: string;
   tlsCertPath: string;
   tlsKeyPath: string;
-  /** Record declarations this gateway owns (DKIM TXT pending daemon key). */
+  /** Record declarations this gateway owns (DKIM TXT mediated daemon-side). */
   recordDeclarations: MailRecordDeclaration[];
   warnings: string[];
 }

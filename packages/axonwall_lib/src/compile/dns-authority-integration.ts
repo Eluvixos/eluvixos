@@ -19,6 +19,9 @@
  *   engine/dns_authority.go fills with the key + update-policy at
  *   apply time. Empty blocks are valid named.conf (DDNS fail-closed)
  *   until the daemon mediates.
+ * - Mediated-records marker block in static zone files: the DKIM
+ *   selector TXT value is daemon-generated, so the daemon fills the
+ *   block at apply time (engine/dns_authority.go).
  * - The secret-free managed config the daemon mediates from, and the
  *   Kea D2 config builder.
  */
@@ -39,6 +42,20 @@ export type { CompiledDnsFile, DnsRecordDeclaration };
 
 export const DNS_AUTHORITY_MANAGED_CONFIG_PATH =
   '/etc/axonwall/managed/dns_authority_config.json';
+
+/**
+ * Daemon-mediated record block markers for static zone files. Some
+ * record values only exist daemon-side at apply time (the DKIM
+ * public key is daemon-generated, so the console compiler can never
+ * render the selector TXT); the compiler leaves this marker block
+ * and engine/dns_authority.go fills it from the mail-gateway managed
+ * config + persisted public TXT, the same marker pattern as the
+ * TSIG/update-policy blocks in named.conf. Empty block = nothing
+ * mediated (DKIM disabled, key not yet provisioned, or the mail
+ * domain is not a static zone here).
+ */
+export const MEDIATED_RECORDS_BEGIN = '; BEGIN axonwall mediated records (daemon-managed)';
+export const MEDIATED_RECORDS_END = '; END axonwall mediated records';
 
 export interface DnsAuthorityCompileOptions {
   /** Record declarations from other plugins (record-declaration contract). */
@@ -167,6 +184,26 @@ export function compileDnsAuthority(
     );
   }
 
+  // Mediated-records marker block in static zone files only:
+  // dynamic/reverse seeds are journal-owned and must never carry
+  // daemon-rewritten content. Appended here (integration layer)
+  // because the pinned plugin compiler does not emit it yet;
+  // idempotent so the plugins pin bump that carries the marker in
+  // the submodule compiler cannot double-emit.
+  const staticZoneFiles = compiled.staticZoneFiles.map((file) =>
+    file.content.includes(MEDIATED_RECORDS_BEGIN)
+      ? file
+      : {
+          ...file,
+          content:
+            file.content.replace(/\n?$/, '\n') +
+            MEDIATED_RECORDS_BEGIN +
+            '\n' +
+            MEDIATED_RECORDS_END +
+            '\n',
+        },
+  );
+
   const reverseZones: string[] = [];
   for (const raw of config.reverseZones ?? []) {
     const zone = normalizeZoneName(String(raw));
@@ -177,6 +214,7 @@ export function compileDnsAuthority(
   return {
     ...compiled,
     namedConf,
+    staticZoneFiles,
     reverseZones,
     listenPort:
       Number.isInteger(config.listenPort) && config.listenPort >= 1 && config.listenPort <= 65535
@@ -249,6 +287,8 @@ export function dnsAuthorityManagedConfig(
     enabled: true,
     backend: config.backend,
     listenPort: compiled.listenPort,
+    // TTL for daemon-mediated records (DKIM selector TXT).
+    defaultTtl: Math.min(86400, Math.max(60, config.defaultTtl || 3600)),
     staticZones: compiled.staticZones,
     dynamicZones: compiled.dynamicZones,
     reverseZones: compiled.reverseZones,
