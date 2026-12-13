@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DesiredStateSchema, DnsAuthorityConfigSchema } from '../../schemas/index.js';
-import { compileDnsAuthority } from './index.js';
-import { compileUnbound } from '../unbound/index.js';
-import { compileKeaDhcp4 } from '../kea/index.js';
-import { compileNftables } from '../nft/index.js';
+import { DesiredStateSchema, DnsAuthorityConfigSchema } from '../schemas/index.js';
+import { compileDnsAuthority } from './dns-authority-integration.js';
+import { compileUnbound } from './unbound/index.js';
+import { compileKeaDhcp4 } from './kea/index.js';
+import { compileNftables } from './nft/index.js';
 
 // Capability program slices 1.5-1.6: BIND9 authoritative compiler
 // integration, Unbound forwarding, Kea D2. Goldens + fail-closed

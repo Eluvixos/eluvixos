@@ -6,7 +6,7 @@ import { compileNftables } from '../compile/nft/index.js';
 import { compileAcme } from '../compile/acme/index.js';
 import { compileNetbootPxe } from '../compile/netboot-pxe/index.js';
 import { findPluginById } from '../plugins/index.js';
-import { decknexusHook } from '../compile/decknexus/index.js';
+import { decknexusHook } from '../compile/decknexus-integration.js';
 
 const PRIVKEY = 'cGxhY2Vob2xkZXJwcml2YXRla2V5MTIzNDU2Nzg5MDE=';
 const PUBKEY = 'cGxhY2Vob2xkZXJwdWJsaWNrZXkxMjM0NTY3ODkwMTI=';

@@ -4,7 +4,7 @@ export * from './schemas/index.js';
 export * from './compile/nft/index.js';
 export * from './compile/kea/index.js';
 export * from './compile/records/index.js';
-export * from './compile/dns-authority/index.js';
+export * from './compile/dns-authority-integration.js';
 export * from './compile/freeipa/index.js';
 export * from './compile/freeipa/exposure.js';
 export * from './compile/freeipa/dns-secondary.js';

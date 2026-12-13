@@ -4,8 +4,10 @@
     "rootDir": "src",
     "outDir": "dist",
     "types": ["node"],
-    // Batch 1 M1: `src/compile/reverse-proxy-waf/` is a symlink to the
-    // `axonwall/plugins` submodule's `plugins/reverse-proxy-waf/compile/`.
+    // Batch 1 pattern: `src/compile/<plugin>/` for the moved plugins
+    // (caching-proxy, decknexus, dns-authority, mail-gateway,
+    // netboot-pxe, reverse-proxy-waf) is a symlink to the
+    // `axonwall/plugins` submodule's `plugins/<plugin>/compile/`.
     // Without this, tsc resolves the symlink to its real path outside
     // rootDir (TS6059) and the compiler's `../../schemas/index.js` type
     // import stops resolving to the lib's schemas (TS2307). Scoped to

@@ -6,7 +6,7 @@ import { compileEluvixBundle } from './eluvix/index.js';
 import { compileNetBoxBundle } from './netbox/index.js';
 import { compileLibreNmsBundle } from './librenms/index.js';
 import { compileVowBundle } from './vow/index.js';
-import { decknexusHook } from './decknexus/index.js';
+import { decknexusHook } from './decknexus-integration.js';
 import { compileFreeRadiusLdapModule } from './freeradius/index.js';
 
 // Slice 2.4: every directory consumer compiles from the active

@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { MailGatewayConfigSchema } from '../../schemas/index.js';
-import { freeIpaShape, openLdapShape } from '../../ldap/index.js';
-import { compileDnsAuthority } from '../dns-authority/index.js';
-import { DnsAuthorityConfigSchema } from '../../schemas/index.js';
+import { MailGatewayConfigSchema } from '../schemas/index.js';
+import { freeIpaShape, openLdapShape } from '../ldap/index.js';
+import { compileDnsAuthority } from './dns-authority-integration.js';
+import { DnsAuthorityConfigSchema } from '../schemas/index.js';
 import {
   compileMailGateway,
   compileMailRecordDeclarations,
   mailBindingFromShape,
   mailGatewayManagedConfig,
-} from './index.js';
+} from './mail-gateway-integration.js';
 
 // Capability program Phase 3 (slices 3.1-3.4), monorepo integration
 // of the axonwall/plugins mail-gateway contract: master.cf +

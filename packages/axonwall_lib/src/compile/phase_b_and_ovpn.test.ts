@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { DesiredStateSchema } from '../schemas/index.js';
 import { compileNftables } from './nft/index.js';
 import { compileOpenVpn } from './openvpn/index.js';
-import { compileMailGateway } from './mail-gateway/index.js';
+import { compileMailGateway } from './mail-gateway-integration.js';
 import { compileCachingProxy } from './caching-proxy/index.js';
 import { compileNetbootPxe } from './netboot-pxe/index.js';
 import { compileReverseProxyWaf } from './reverse-proxy-waf/index.js';
