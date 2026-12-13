@@ -33,6 +33,7 @@ const EXPECTED_PLUGIN_IDS = [
   'openvpn',
   'mail-gateway',
   'dns-authority',
+    'freeipa',
   'caching-proxy',
   'netboot-pxe',
   'reverse-proxy-waf',

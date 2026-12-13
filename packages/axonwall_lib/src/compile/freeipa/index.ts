@@ -1,0 +1,311 @@
+import {
+  FreeIpaConfigSchema,
+  deriveBaseDn,
+  deriveRealm,
+  identityDomainProblem,
+  normalizeIdentityDomain,
+  type DesiredState,
+  type FreeIpaConfig,
+} from '../../schemas/index.js';
+import { isPluginEnabled } from '../../plugins/index.js';
+import { indentMultiline, yamlStr } from '../k3s/helpers.js';
+
+/**
+ * FreeIPA HelmChart CR compiler (capability program Phase 4, slice
+ * 4.5). DesiredState `freeipa:` -> one k3s HelmChart CR per server
+ * (master + replicas; replication is application-level multi-master,
+ * never replicas:N) against the axonwall/charts `freeipa` chart.
+ *
+ * Chart contract (axonwall/charts charts/freeipa/values.yaml, chart
+ * 0.1.0 / appVersion 4.13.4): values keys rendered here match that
+ * file exactly. The image pin (quay.io/freeipa/freeipa-server
+ * almalinux-10-4.13.4 @ sha256:b2428a76...) is the chart's default and
+ * is deliberately NOT rendered into values: the bundle validator
+ * forbids `image` overrides in Helm values, and the digest pin makes
+ * the chart default the only bytes that can run.
+ *
+ * Secrets never pass through values or DesiredState: values carry
+ * Secret REFERENCES (freeipa-dm / freeipa-admin, key `password`);
+ * the daemon manager (engine/freeipa.go) generates+persist the
+ * credentials and writes the Secret objects alongside the CRs.
+ * Disable = the manager removes the manifest file; PVCs and Secrets
+ * are retained (identity data is never auto-deleted).
+ *
+ * SPIKE-GATED (D18): chart runtime under hostUsers:false on Axonwall
+ * k3s is unverified until the hardware spike reads out. Compiling a
+ * CR is intent, not proof of a running FreeIPA.
+ */
+
+export const FREEIPA_CHART_REPO = 'oci://ghcr.io/axonwall/charts';
+export const FREEIPA_CHART_NAME = 'freeipa';
+export const FREEIPA_CHART_VERSION = '0.1.0';
+export const FREEIPA_APP_VERSION = '4.13.4';
+export const FREEIPA_IMAGE_REPOSITORY = 'quay.io/freeipa/freeipa-server';
+export const FREEIPA_IMAGE_TAG = 'almalinux-10-4.13.4';
+export const FREEIPA_IMAGE_DIGEST =
+  'sha256:b2428a767e13e1faea3c8159defdcbfad47773666f36529c644dcf2ab1ed1cff';
+export const FREEIPA_DM_SECRET_NAME = 'freeipa-dm';
+export const FREEIPA_ADMIN_SECRET_NAME = 'freeipa-admin';
+export const FREEIPA_MANAGED_CONFIG_PATH = '/etc/axonwall/managed/freeipa_config.json';
+
+export interface FreeIpaServerPlan {
+  /** Helm release / HelmChart CR name (freeipa, freeipa-2, ...). */
+  releaseName: string;
+  /** Permanent server FQDN (chart `fqdn`, SAN identity). */
+  fqdn: string;
+  chartMode: 'master' | 'replica';
+  /** Replica join source (chart replica.masterFqdn); '' for master. */
+  masterFqdn: string;
+  setupCa: boolean;
+}
+
+export interface CompiledFreeIpa {
+  enabled: boolean;
+  k3sDependencyMet: boolean;
+  config: FreeIpaConfig;
+  namespace: string;
+  domain: string;
+  realm: string;
+  baseDn: string;
+  topology: string;
+  /** True only for the explicitly-labelled degraded 2-node shape. */
+  degraded: boolean;
+  servers: FreeIpaServerPlan[];
+  /** HelmChart CR documents ('' when disabled/invalid). */
+  helmChartYaml: string;
+  warnings: string[];
+  spikeGated: true;
+}
+
+export function resolveFreeIpaConfig(
+  state?: Partial<DesiredState> | null,
+): FreeIpaConfig {
+  const parsed = FreeIpaConfigSchema.parse(state?.freeipa ?? {});
+  return { ...parsed, enabled: isPluginEnabled('freeipa', state) && parsed.enabled };
+}
+
+/** Effective identity domain for the FreeIPA section, or ''. */
+export function freeIpaDomain(state?: Partial<DesiredState> | null): string {
+  const domain =
+    state?.freeipa?.domain ?? state?.identity?.domain ?? state?.system?.domain ?? '';
+  return identityDomainProblem(domain) === null ? normalizeIdentityDomain(domain) : '';
+}
+
+/**
+ * Permanent server FQDNs: explicit declarations first, then the
+ * deterministic derivation ipa.<domain>, ipa2.<domain>, ... so a
+ * section without declarations still compiles to stable names (the
+ * wizard surfaces them before first install; they cannot rename).
+ */
+export function freeIpaServerFqdns(
+  config: Pick<FreeIpaConfig, 'serverFqdns' | 'replicas'>,
+  domain: string,
+): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < config.replicas; i++) {
+    const declared = config.serverFqdns[i];
+    out.push(
+      declared
+        ? normalizeIdentityDomain(declared)
+        : `${i === 0 ? 'ipa' : `ipa${i + 1}`}.${domain}`,
+    );
+  }
+  return out;
+}
+
+function chartValuesYaml(
+  config: FreeIpaConfig,
+  domain: string,
+  realm: string,
+  server: FreeIpaServerPlan,
+  antiAffinity: string,
+): string {
+  const lines: string[] = [
+    `mode: ${server.chartMode}`,
+    `realm: ${yamlStr(realm)}`,
+    `domain: ${yamlStr(domain)}`,
+    `fqdn: ${yamlStr(server.fqdn)}`,
+    'secrets:',
+    '  dm:',
+    `    name: ${FREEIPA_DM_SECRET_NAME}`,
+    '    key: password',
+    '  admin:',
+    `    name: ${FREEIPA_ADMIN_SECRET_NAME}`,
+    '    key: password',
+    'replica:',
+    `  masterFqdn: ${yamlStr(server.masterFqdn)}`,
+    '  otpSecretRef:',
+    // Slice 4.11 wires the per-replica OTP Secret reference; the OTP
+    // value itself never appears in values, manifests, or logs.
+    `    name: ${yamlStr(server.chartMode === 'replica' ? `${server.releaseName}-otp` : '')}`,
+    '    key: otp',
+    `  setupCa: ${server.setupCa ? 'true' : 'false'}`,
+    'dns:',
+    `  enabled: ${config.dnsEnabled ? 'true' : 'false'}`,
+    `  forwarders: [${config.dnsForwarders.map((f) => yamlStr(f)).join(', ')}]`,
+    'ca:',
+    `  mode: ${config.caMode}`,
+    '  external:',
+    `    signer: ${yamlStr(config.caExternalSigner)}`,
+    `    chainSecretName: ${yamlStr(config.caExternalChainSecretName)}`,
+    '  caLess:',
+    `    leafSecretName: ${yamlStr(config.caLessLeafSecretName)}`,
+    'persistence:',
+    `  size: ${config.pvcSizeGiB}Gi`,
+    `  storageClass: ${yamlStr(config.storageClass)}`,
+    '  accessMode: ReadWriteOnce',
+    'resources:',
+    '  requests:',
+    `    cpu: ${yamlStr(config.resources.cpuRequest)}`,
+    `    memory: ${config.resources.memoryRequestGiB}Gi`,
+    '  limits:',
+    `    cpu: ${yamlStr(config.resources.cpuLimit)}`,
+    `    memory: ${config.resources.memoryLimitGiB}Gi`,
+    'affinity:',
+    `  antiAffinity: ${antiAffinity}`,
+    'topologySpread:',
+    '  enabled: true',
+    '  maxSkew: 1',
+    `  whenUnsatisfiable: ${antiAffinity === 'required' ? 'DoNotSchedule' : 'ScheduleAnyway'}`,
+    'service:',
+    '  type: ClusterIP',
+    'networkPolicy:',
+    '  enabled: false',
+    'backup:',
+    // Slice 4.12 wires operator destination/key; disabled until then
+    // (N6 default: no default destination exists).
+    '  enabled: false',
+    '  schedule: "17 3 * * *"',
+    '  destination: ""',
+    '  encryptionKeySecretRef:',
+    '    name: ""',
+    '    key: passphrase',
+    '  retention: 7',
+  ];
+  return lines.join('\n');
+}
+
+export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFreeIpa {
+  const config = resolveFreeIpaConfig(state);
+  const k3sDependencyMet = isPluginEnabled('core-k3s', state);
+  const domain = freeIpaDomain(state);
+  const realm = domain ? deriveRealm(domain) : '';
+  const topology = state?.identity?.topology ?? (config.mode === 'ha' ? '' : 'single');
+  const degraded = topology === 'degraded-2-node';
+  const warnings: string[] = [
+    'FreeIPA runtime is spike-gated (D18): chart behaviour under hostUsers:false on Axonwall k3s is unverified until the hardware spike reads out.',
+  ];
+  if (degraded) {
+    warnings.push(
+      'Degraded 2-node topology: 2-member etcd loses quorum on either death and 2 FreeIPA replicas leave the CA as a single point of failure. This is labelled degraded, not HA (D3/N5: warn, do not block).',
+    );
+  }
+  if (config.caMode === 'ca-less') {
+    warnings.push(
+      'CA-less mode: leaf certificate renewal is manual and untracked by certmonger; expiry monitoring in status is mandatory.',
+    );
+  }
+  if (config.caMode === 'external') {
+    warnings.push(
+      'External CA mode: the IPA CA certificate cannot auto-renew; renewal is an operator CSR round-trip with the external signer.',
+    );
+  }
+  if (!config.dnsEnabled) {
+    warnings.push(
+      'FreeIPA DNS off: Axonwall publishes the identity SRV records into host BIND (record declarations).',
+    );
+  }
+
+  const enabled = config.enabled && k3sDependencyMet && domain !== '';
+  if (config.enabled && !k3sDependencyMet) {
+    warnings.push('freeipa.enabled but core-k3s is disabled: no HelmChart CR is emitted.');
+  }
+  if (config.enabled && domain === '') {
+    warnings.push(
+      'freeipa.enabled but no valid identity domain (freeipa.domain/identity.domain): no HelmChart CR is emitted (fail-closed).',
+    );
+  }
+
+  const fqdns = domain ? freeIpaServerFqdns(config, domain) : [];
+  const servers: FreeIpaServerPlan[] = fqdns.map((fqdn, i) => ({
+    releaseName: i === 0 ? 'freeipa' : `freeipa-${i + 1}`,
+    fqdn,
+    chartMode: i === 0 ? 'master' : 'replica',
+    masterFqdn: i === 0 ? '' : fqdns[0]!,
+    // HA needs >=2 CA replicas; ca-less has no Dogtag to replicate.
+    setupCa: config.caMode !== 'ca-less',
+  }));
+
+  // Anti-affinity hardens to required only for the 3-node super-mode
+  // definition; single/degraded shapes must still schedule (slice
+  // 4.11 makes this an explicit DesiredState knob with this default).
+  const antiAffinity = topology === 'ha-3-node' ? 'required' : 'preferred';
+
+  const helmChartYaml = enabled
+    ? servers
+        .map((server) =>
+          [
+            'apiVersion: helm.cattle.io/v1',
+            'kind: HelmChart',
+            'metadata:',
+            `  name: ${server.releaseName}`,
+            '  namespace: kube-system',
+            '  labels:',
+            '    app.kubernetes.io/managed-by: axonwall',
+            '    axonwall.io/freeipa: "true"',
+            'spec:',
+            `  repo: ${FREEIPA_CHART_REPO}`,
+            `  chart: ${FREEIPA_CHART_NAME}`,
+            `  version: ${yamlStr(FREEIPA_CHART_VERSION)}`,
+            `  targetNamespace: ${config.namespace}`,
+            '  createNamespace: true',
+            '  valuesContent: |-',
+            indentMultiline(chartValuesYaml(config, domain, realm, server, antiAffinity), 4),
+          ].join('\n'),
+        )
+        .join('\n---\n') + '\n'
+    : '';
+
+  return {
+    enabled,
+    k3sDependencyMet,
+    config,
+    namespace: config.namespace,
+    domain,
+    realm,
+    baseDn: domain ? deriveBaseDn(domain) : '',
+    topology,
+    degraded,
+    servers,
+    helmChartYaml,
+    warnings,
+    spikeGated: true,
+  };
+}
+
+/**
+ * Managed config the daemon mediates from (engine/freeipa.go):
+ * secret-free and regenerable. Emitted whenever the section exists
+ * so disable propagates (manifest removal, data retained).
+ */
+export function freeIpaManagedConfig(compiled: CompiledFreeIpa): Record<string, unknown> {
+  return {
+    enabled: compiled.enabled,
+    k3sDependencyMet: compiled.k3sDependencyMet,
+    namespace: compiled.namespace,
+    domain: compiled.domain,
+    realm: compiled.realm,
+    baseDn: compiled.baseDn,
+    mode: compiled.config.mode,
+    replicas: compiled.config.replicas,
+    topology: compiled.topology,
+    degraded: compiled.degraded,
+    dnsEnabled: compiled.config.dnsEnabled,
+    caMode: compiled.config.caMode,
+    exposure: compiled.config.exposure,
+    servers: compiled.servers,
+    helmChartYaml: compiled.helmChartYaml,
+    warnings: compiled.warnings,
+    spikeGated: true,
+  };
+}

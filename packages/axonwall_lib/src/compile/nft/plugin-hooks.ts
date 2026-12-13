@@ -134,6 +134,11 @@ import {
   compileDnsAuthority,
   dnsAuthorityManagedConfig,
 } from '../dns-authority/index.js';
+import {
+  FREEIPA_MANAGED_CONFIG_PATH,
+  compileFreeIpa,
+  freeIpaManagedConfig,
+} from '../freeipa/index.js';
 
 export type { DnsRecordDeclaration };
 
@@ -1136,6 +1141,36 @@ const dnsAuthorityHook: NftPluginHook = {
   },
 };
 
+// freeipa (Phase 4, slice 4.5). The hook emits only the secret-free
+// managed config; the daemon manager (engine/freeipa.go) owns DM/
+// admin secret generation+persistence and the atomic HelmChart
+// manifest write to the k3s manifests dir. Emitted whenever the
+// section exists so disable propagates (manifest removed, PVCs and
+// Secrets retained). No nft rules here: exposure fronting is slice
+// 4.6. SPIKE-GATED runtime (D18).
+const freeIpaHook: NftPluginHook = {
+  pluginId: 'freeipa',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state) {
+    const requested = Boolean(state.plugins?.some((p) => p.id === 'freeipa' && p.enabled));
+    if (!(state.freeipa || requested)) return EMPTY_FILES;
+    const compiled = compileFreeIpa(state);
+    return {
+      files: [
+        {
+          path: FREEIPA_MANAGED_CONFIG_PATH,
+          content: JSON.stringify(freeIpaManagedConfig(compiled), null, 2) + '\n',
+          fileMode: 0o600,
+        },
+      ],
+      warnings: compiled.warnings,
+    };
+  },
+};
+
 const cachingProxyHook: NftPluginHook = {
   pluginId: 'caching-proxy',
   source: OFFICIAL_PLUGINS_SOURCE,
@@ -1311,6 +1346,7 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   openvpnHook,
   mailGatewayHook,
   dnsAuthorityHook,
+  freeIpaHook,
   cachingProxyHook,
   netbootPxeHook,
   reverseProxyWafHook,
