@@ -6305,8 +6305,8 @@ func main() {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			w.Header().Set("Content-Type", "application/x-pem-file")
-			_, _ = w.Write([]byte(pem))
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"rootCaPem": pem})
 		})
 		mux.HandleFunc("/v1/quickcerts/mint", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

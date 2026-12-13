@@ -7482,6 +7482,124 @@ export async function getDnsAuthorityStatusAction(): Promise<DnsAuthorityStatusS
   };
 }
 
+export interface QuickCertsRegistryEntrySnapshot {
+  names: string[];
+  serial: string;
+  expiresAt: string;
+  requester: string;
+  issuedAt: string;
+}
+
+export interface QuickCertsStatusSnapshot {
+  daemonDown?: boolean;
+  rootExists: boolean;
+  rootExpiresAt?: string;
+  issued: QuickCertsRegistryEntrySnapshot[];
+  expiringSoon: number;
+  warnings?: string[];
+}
+
+export interface QuickCertsMintResultSnapshot {
+  names: string[];
+  serial: string;
+  expiresAt: string;
+  certPem: string;
+  keyPem: string;
+  warnings?: string[];
+}
+
+async function assertQuickCertsAdmin(): Promise<string> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  if (!isAdminSession(session)) {
+    throw new Error('Forbidden: quick-certs requires an admin session');
+  }
+  return session?.username || 'admin';
+}
+
+export async function getQuickCertsStatusAction(): Promise<QuickCertsStatusSnapshot> {
+  await assertQuickCertsAdmin();
+  const res = await callAgentApiDetailed<QuickCertsStatusSnapshot>(
+    '/v1/quickcerts/status',
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return { ...res.data, daemonDown: false, issued: res.data.issued ?? [] };
+  }
+  return {
+    daemonDown: true,
+    rootExists: false,
+    issued: [],
+    expiringSoon: 0,
+    warnings: ['axonwalld daemon unreachable; quick-certs status unknown.'],
+  };
+}
+
+/**
+ * Mint a quick cert (slice 1.10/1.11). Admin-only. SAN policy comes
+ * from DesiredState, never from the request: the console cannot
+ * widen policy by asking nicely.
+ */
+export async function mintQuickCertAction(
+  names: string[],
+): Promise<QuickCertsMintResultSnapshot> {
+  const requester = await assertQuickCertsAdmin();
+  const state = await getCurrentDesiredState().catch(() => null);
+  const cfg = state?.quickCerts;
+  if (!cfg?.enabled) {
+    throw new Error('Forbidden: quick-certs plugin is not enabled');
+  }
+  const res = await callAgentApiDetailed<QuickCertsMintResultSnapshot>(
+    '/v1/quickcerts/mint',
+    'POST',
+    {
+      names,
+      requester,
+      purpose: 'leaf',
+      sanPolicy: cfg.sanPolicy ?? 'internal',
+      internalDomain: cfg.internalDomain ?? '',
+      widenedAcknowledged: Boolean(cfg.widenedAcknowledged),
+    },
+    30_000,
+  );
+  if (res.kind === 'ok' && res.data) return res.data;
+  throw new Error(
+    res.kind === 'http_error' ? res.message : 'axonwalld daemon unreachable; mint failed.',
+  );
+}
+
+export async function downloadQuickCertsRootCaAction(): Promise<string> {
+  await assertQuickCertsAdmin();
+  const res = await callAgentApiDetailed<{ rootCaPem?: string }>(
+    '/v1/quickcerts/root-ca',
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data?.rootCaPem?.includes('BEGIN CERTIFICATE')) {
+    return res.data.rootCaPem;
+  }
+  throw new Error('axonwalld daemon unreachable; root CA download failed.');
+}
+
+export async function rotateQuickCertsRootAction(): Promise<QuickCertsStatusSnapshot> {
+  await assertQuickCertsAdmin();
+  const res = await callAgentApiDetailed<QuickCertsStatusSnapshot>(
+    '/v1/quickcerts/rotate',
+    'POST',
+    {},
+    30_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return { ...res.data, daemonDown: false, issued: res.data.issued ?? [] };
+  }
+  throw new Error(
+    res.kind === 'http_error' ? res.message : 'axonwalld daemon unreachable; rotation failed.',
+  );
+}
+
 async function validateServiceOverrideUrl(
   rawOverride: string,
   serviceLabel: string,
