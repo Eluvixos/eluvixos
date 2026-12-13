@@ -432,9 +432,9 @@ func TestBuildSSSDConfigWithBind(t *testing.T) {
 func TestBuildSlapdBootstrapConfigLDIF_ACLs(t *testing.T) {
 	ldif := BuildSlapdBootstrapConfigLDIF("dc=axonwall,dc=local", 1, "{SSHA}dummy")
 	for _, want := range []string{
-		`olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by anonymous auth by * none`,
-		`olcAccess: {1}to dn.subtree="ou=users,dc=axonwall,dc=local" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none`,
-		`olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by * none`,
+		`olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,dc=axonwall,dc=local" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by anonymous auth by * none`,
+		`olcAccess: {1}to dn.subtree="ou=users,dc=axonwall,dc=local" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,dc=axonwall,dc=local" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none`,
+		`olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,dc=axonwall,dc=local" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by * none`,
 	} {
 		if !strings.Contains(ldif, want) {
 			t.Fatalf("missing expected ACL rule %q in LDIF:\n%s", want, ldif)

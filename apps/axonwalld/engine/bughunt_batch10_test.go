@@ -444,6 +444,14 @@ func TestBatch10EnsurePluginLDAPIntegrationBindingWriteFailure(t *testing.T) {
 
 // A-L32: with writable dirs the binding files must actually exist.
 func TestBatch10EnsurePluginLDAPIntegrationWritesBinding(t *testing.T) {
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
+	binDir := t.TempDir()
+	for _, name := range []string{"ldapadd", "ldapmodify"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 	dir := t.TempDir()
 	oldClients, oldSecrets := ldapPluginClientsDir, ldapPluginSecretsDir
 	ldapPluginClientsDir = filepath.Join(dir, "clients")
@@ -468,6 +476,7 @@ func TestBatch10EnsurePluginLDAPIntegrationWritesBinding(t *testing.T) {
 // A-L32: a failed password rotation on an existing service account
 // must be an error, not a discarded ldapmodify.
 func TestBatch10EnsurePluginLDAPIntegrationRotationFailure(t *testing.T) {
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
 	binDir := t.TempDir()
 	ldapadd := "#!/bin/sh\necho \"Already exists\"\nexit 1\n"
 	ldapmodify := "#!/bin/sh\nexit 1\n"
