@@ -6,6 +6,66 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## Unreleased — Capability program: two-tier identity, DNS authority, mail gateway
+
+Merged in PR #290 (monorepo), with axonwall/charts#1 and
+axonwall/plugins#1. Full reference: `docs/capability-program.md`.
+Items marked spike-gated are implemented as intent/configuration
+surfaces only and are not live-verified; they are not shipped
+services.
+
+### Highlights
+- **Two-tier capability model**: DesiredState backend enums
+  (`identity.backend: openldap | freeipa`,
+  `dnsAuthority.backend: bind9 | freeipa`,
+  `mailGateway.backend: mail-gateway | enterprise`), manifest
+  `provides`/`conflicts`, cross-field validation fencing illegal
+  combinations, a directory-provider abstraction behind the
+  existing consumer binding-file contract, and per-capability DNS
+  record declarations (first-wins + warning on conflict) rendered
+  into whichever DNS backend is active.
+- **FreeIPA enterprise identity (spike-gated runtime)**: `freeipa`
+  plugin deploying FreeIPA strictly as a Helm chart in k3s
+  (chart 0.1.0, one release per server), super mode defined as a
+  3-node cluster with 2-node explicitly labelled degraded,
+  operator-optional integrated DNS and CA (`integrated` Dogtag /
+  `external` sub-CA / `ca-less` leafs; mkcert refused as external
+  signer), HAProxy exposure with SRV declarations, OTP replica
+  join, backup wiring, and the `enterprise-identity` starter
+  pack. Runtime under `hostUsers: false` on bundled k3s is
+  unverified until the hardware spike reads out.
+- **Migration in v1 (spike-gated execution)**: OpenLDAP → FreeIPA
+  state machine with freeze, verified consumer cutover with
+  automatic flip-back, first-login Kerberos key tracking, and a
+  72h default rollback window. `migrate-ds` execution is refused
+  until the lab proof (SSHA bind-through, pinned uid/gid, realm
+  change) lands.
+- **Naming policy**: new identity uses a real subdomain or
+  `home.arpa`, never `.local`; realm/domain/base DN are permanent
+  and schema-enforced. No lightweight Kerberos (Kerberos is
+  FreeIPA-only, NFS `sec=krb5` super-mode-only); VOIP is not part
+  of this program. RADIUS is EAP-TTLS/PAP + EAP-TLS bind-as-user;
+  MS-CHAPv2 is deliberately not configured.
+- **DNS authority**: `dns-authority` BIND9 authoritative-only
+  plugin on side port 5354 with Kea D2 DDNS into a journalled
+  dynamic subdomain; Unbound remains the client-facing resolver.
+  Host BIND can second the FreeIPA identity zone.
+- **Mail gateway extension**: authenticated submission (587/465,
+  SASL `auth_bind` against the active directory, sender-login
+  fencing, fail-closed), DKIM signing in Rspamd, smart-host
+  relayhost with daemon-custodied credentials, ACME TLS wiring,
+  and the `smtpPort` listener fix. No lightweight mailboxes; the
+  gateway stays the edge MX filter in the enterprise tier.
+  `enterprise-mail` is a scaffold only — engine spike-gated,
+  compiler emits no deployable chart (`deployable: false`).
+- **Quick certs**: `quick-certs` mkcert facility with
+  daemon-custodied root and internal-only SAN policy by default.
+  Name-unconstrained root, no revocation — not a production CA,
+  and mkcert cannot sign a FreeIPA external CA.
+- **Alpine ISO builds stopped**: `BUILD_ALPINE_ISO` is `false` in
+  CI; Alpine builder code is retained but no new Alpine ISOs are
+  built until re-enabled. Debian 13 remains the published image.
+
 ## `v0.16.5` (2026-11-30) — Ring-0 eBPF Verifier Engineering, LLVM Barriers, Vault Edition & Route53 DDNS
 
 ### Highlights
