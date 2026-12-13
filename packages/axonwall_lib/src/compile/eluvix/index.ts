@@ -4,6 +4,7 @@ import {
   type EluvixConfig,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
+import { directoryShapeFromState } from '../../ldap/index.js';
 
 export interface EluvixHarnessMetadata {
   id: 'opencode' | 'trueforge' | 'acp' | 'openhands' | 'mastra' | 'letta' | 'a2a' | 'hermes';
@@ -497,8 +498,16 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
   const domain = state.system?.domain || 'axonwall.local';
   const derivedBaseDn = deriveBaseDn(domain);
   const baseDn = config.ldapAuth.baseDn || derivedBaseDn;
-  const userSearchBase = config.ldapAuth.userSearchBase || `ou=users,${baseDn}`;
-  const groupSearchBase = config.ldapAuth.groupSearchBase || `ou=groups,${baseDn}`;
+  // Provider shape (slice 2.4): search bases/filters/group
+  // semantics follow identity.backend; explicit eluvix ldapAuth
+  // overrides still win.
+  const shape = directoryShapeFromState({ ...state, identity: { ...state.identity, baseDn } });
+  const userSearchBase = config.ldapAuth.userSearchBase || shape.userSearchBase;
+  const groupSearchBase = config.ldapAuth.groupSearchBase || shape.groupSearchBase;
+  const ldapUrl =
+    config.ldapAuth.url && config.ldapAuth.url !== 'ldap://127.0.0.1:389'
+      ? config.ldapAuth.url
+      : shape.uri;
 
   const lanIface = (state.interfaces ?? []).find((i) => i.name === 'lan' || i.role === 'lan');
   const lanIp = lanIface?.ipv4Address?.split('/')[0] || '192.168.1.1';
@@ -531,10 +540,14 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
         autoBindLocalLdap: config.ldapAuth.autoBindLocalLdap,
         allowLocalBreakGlass: config.ldapAuth.allowLocalBreakGlass,
         bindingFile: '/etc/axonwall/ldap-plugins/eluvix.json',
-        url: config.ldapAuth.url,
+        url: ldapUrl,
+        backend: shape.backend,
         baseDn,
         userSearchBase,
         groupSearchBase,
+        userSearchFilter: shape.userSearchFilter,
+        groupSearchFilter: shape.groupSearchFilter,
+        groupMemberAttr: shape.groupMemberAttr,
         adminGroups: config.ldapAuth.adminGroups,
         operatorGroups: config.ldapAuth.operatorGroups,
         readonlyGroups: config.ldapAuth.readonlyGroups,
@@ -624,8 +637,12 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
     `auth:`,
     `  ldap:`,
     `    enabled: ${config.ldapAuth.enabled}`,
-    `    url: ${yamlScalar(config.ldapAuth.url)}`,
+    `    url: ${yamlScalar(ldapUrl)}`,
+    `    backend: ${yamlScalar(shape.backend)}`,
     `    baseDn: ${yamlScalar(baseDn)}`,
+    `    userSearchBase: ${yamlScalar(userSearchBase)}`,
+    `    groupSearchBase: ${yamlScalar(groupSearchBase)}`,
+    `    groupMemberAttr: ${yamlScalar(shape.groupMemberAttr)}`,
     `    allowLocalBreakGlass: ${config.ldapAuth.allowLocalBreakGlass}`,
     ``,
   ].join('\n');

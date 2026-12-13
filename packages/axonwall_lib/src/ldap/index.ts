@@ -479,3 +479,31 @@ export function directoryShapeForBackend(
 export function groupDnForShape(shape: DirectoryProviderShape, cn: string): string {
   return `cn=${cn},${shape.groupSearchBase}`;
 }
+
+/**
+ * Provider shape from DesiredState identity selection (slice 2.4).
+ * Consumer compilers call this instead of hardcoding the OpenLDAP
+ * DIT: identity.backend selects the shape, identity.baseDn (or the
+ * identity/system domain derivation) supplies the base. Explicit
+ * per-consumer overrides in their own config still win at the call
+ * site.
+ */
+export function directoryShapeFromState(state: {
+  identity?: { backend?: string; baseDn?: string; domain?: string };
+  system?: { domain?: string };
+}): DirectoryProviderShape {
+  const domain = state.identity?.domain || state.system?.domain || 'axonwall.local';
+  const derivedBaseDn = domain
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, '')
+    .split('.')
+    .filter(Boolean)
+    .map((label) => `dc=${label}`)
+    .join(',');
+  const baseDn = state.identity?.baseDn?.trim() || derivedBaseDn;
+  return directoryShapeForBackend(
+    state.identity?.backend === 'freeipa' ? 'freeipa' : 'openldap',
+    baseDn,
+  );
+}
