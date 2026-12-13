@@ -63,7 +63,7 @@ describe('populated capability holders', () => {
     const providers = capabilityProviders();
     // Two-tier directory row (Phase 4): lightweight + FreeIPA providers.
     expect(providers.get('directory')).toEqual(['directory-ldap', 'freeipa']);
-    expect(providers.get('mail')).toEqual(['mail-gateway']);
+    expect(providers.get('mail')).toEqual(['enterprise-mail', 'mail-gateway']);
   });
 
   it('directory-ldap is shadowed under the FreeIPA backend, not otherwise', () => {

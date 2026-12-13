@@ -36,6 +36,7 @@ import {
   DeckNexusConfigSchema,
   DnsAuthorityConfigSchema,
   QuickCertsConfigSchema,
+  EnterpriseMailConfigSchema,
   FreeIpaConfigSchema,
   type PluginManifest,
   type DesiredState,
@@ -1759,6 +1760,29 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     privileges: ['system.users', 'system.config.write'],
     menuEntry: { title: 'FreeIPA Identity', path: '/services/freeipa', icon: 'KeyRound' },
   },
+  // enterprise-mail (capability program Phase 5 scaffold): mailbox
+  // stack as a Helm chart in k3s behind the mail-gateway edge
+  // (D16). Engine SPIKE-GATED on the 0C spike (mailcow vs
+  // docker-mailserver deliberately unchosen); the manifest and
+  // DesiredState section record intent, the compiler emits no
+  // deployable chart reference until 5.1 lands. No conflicts:
+  // mail-gateway remains the edge MX filter in this tier.
+  {
+    id: 'enterprise-mail',
+    name: 'Enterprise Mail (scaffold)',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    provides: ['mail'],
+    conflicts: [],
+    description:
+      'Enterprise mailbox stack in k3s behind the mail-gateway edge. SCAFFOLD: engine selection is spike-gated (0C) and no chart deploys yet; enabling records intent only.',
+    author: 'Axonwall Core',
+    systemdUnits: [],
+    privileges: ['services.mail', 'system.config.write'],
+    menuEntry: { title: 'Enterprise Mail', path: '/services/enterprise-mail', icon: 'Mail' },
+  },
   // Capability overlay: the plugins-repo manifest now declares
   // provides: ['mail'] (capability program), but the submodule pin
   // predates it. Fill it in only when the canonical manifest does not
@@ -2082,6 +2106,9 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'freeipa') {
     return isServiceExtensionEnabled(state.freeipa?.enabled, state.plugins, 'freeipa');
   }
+  if (pluginId === 'enterprise-mail') {
+    return isServiceExtensionEnabled(state.enterpriseMail?.enabled, state.plugins, 'enterprise-mail');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2299,6 +2326,13 @@ export function enablePluginWithDependencies(
       next.quickCerts = next.quickCerts
         ? { ...next.quickCerts, enabled: true }
         : QuickCertsConfigSchema.parse({ enabled: true });
+    } else if (id === 'enterprise-mail') {
+      // Scaffold: arming the section records intent; mailGateway
+      // backend flip is the operator's explicit enum change and
+      // nothing deploys until the 0C spike winner chart lands.
+      next.enterpriseMail = next.enterpriseMail
+        ? { ...next.enterpriseMail, enabled: true }
+        : EnterpriseMailConfigSchema.parse({ enabled: true });
     } else if (id === 'freeipa') {
       // Enabling the plugin only arms the section; the wizard must
       // still supply the permanent realm/domain and topology, and

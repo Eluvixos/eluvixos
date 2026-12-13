@@ -141,6 +141,11 @@ import {
 } from '../freeipa/index.js';
 import { compileFreeIpaExposure } from '../freeipa/exposure.js';
 import { compileDnsSecondaryArrangement } from '../freeipa/dns-secondary.js';
+import {
+  ENTERPRISE_MAIL_MANAGED_CONFIG_PATH,
+  compileEnterpriseMail,
+  enterpriseMailManagedConfig,
+} from '../enterprise-mail/index.js';
 
 export type { DnsRecordDeclaration };
 
@@ -1209,6 +1214,34 @@ const freeIpaHook: NftPluginHook = {
   },
 };
 
+
+// enterprise-mail (Phase 5 scaffold): emits only the secret-free
+// managed config recording intent + wiring shape. No HelmChart, no
+// record declarations published, nothing deployable until the 0C
+// spike winner chart lands (5.1).
+const enterpriseMailHook: NftPluginHook = {
+  pluginId: 'enterprise-mail',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state) {
+    const requested = Boolean(state.plugins?.some((p) => p.id === 'enterprise-mail' && p.enabled));
+    if (!(state.enterpriseMail || requested)) return EMPTY_FILES;
+    const compiled = compileEnterpriseMail(state);
+    return {
+      files: [
+        {
+          path: ENTERPRISE_MAIL_MANAGED_CONFIG_PATH,
+          content: JSON.stringify(enterpriseMailManagedConfig(compiled), null, 2) + '\n',
+          fileMode: 0o600,
+        },
+      ],
+      warnings: compiled.warnings,
+    };
+  },
+};
+
 const cachingProxyHook: NftPluginHook = {
   pluginId: 'caching-proxy',
   source: OFFICIAL_PLUGINS_SOURCE,
@@ -1385,6 +1418,7 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   mailGatewayHook,
   dnsAuthorityHook,
   freeIpaHook,
+  enterpriseMailHook,
   cachingProxyHook,
   netbootPxeHook,
   reverseProxyWafHook,

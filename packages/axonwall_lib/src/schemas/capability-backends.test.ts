@@ -164,6 +164,9 @@ describe('backend enums + cross-field validation (slice 1.1)', () => {
     const ok = DesiredStateSchema.safeParse({
       k3s: { enabled: true },
       mailGateway: { enabled: true, backend: 'enterprise' },
+      // Phase 5 scaffold: the enterprise backend requires its
+      // section declared (enum/section must agree).
+      enterpriseMail: { enabled: true },
     });
     expect(ok.success).toBe(true);
   });

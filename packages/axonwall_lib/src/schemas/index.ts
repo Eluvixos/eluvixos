@@ -931,7 +931,7 @@ export const HighAvailabilityConfigSchema = z.object({
   enabled: z.boolean().default(false),
   // Local node identity within `nodes` (slice 4.13).
   nodeId: z.string().max(63).optional(),
-  nodes: z.array(HaNodeSchema).max(7).default([]),
+  nodes: z.array(HaNodeSchema).max(7).optional(),
   nodeRole: z.enum(['master', 'backup']).default('master'),
   role: z.enum(['master', 'backup']).optional(),
   peerAddress: z.string().default(''),
@@ -4016,6 +4016,26 @@ export const MailGatewayConfigSchema = z.object({
 });
 export type MailGatewayConfig = z.infer<typeof MailGatewayConfigSchema>;
 
+// Enterprise mail scaffold (capability program Phase 5, slices
+// 5.2-5.5). The engine (mailcow vs docker-mailserver) is
+// SPIKE-GATED on the 0C spike and deliberately NOT chosen here:
+// this section records operator intent only. The compiler emits no
+// deployable chart reference until the spike winner lands (5.1);
+// enabling describes intent, it does not deploy mailboxes.
+export const EnterpriseMailConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  namespace: z
+    .string()
+    .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, 'namespace must be a Kubernetes namespace label')
+    .default('enterprise-mail'),
+  // Mail domain; defaults to mailGateway.mydomain at compile time.
+  domain: z.string().optional(),
+  mailboxStorageGiB: z.number().int().min(1).max(10000).default(50),
+  // DKIM selector for the enterprise stack (gateway edge flip, 5.4).
+  dkimSelector: z.string().regex(/^[a-z0-9-]+$/).default('enterprise'),
+});
+export type EnterpriseMailConfig = z.infer<typeof EnterpriseMailConfigSchema>;
+
 // ---------------------------------------------------------------------------
 // DNS authority (capability program slices 1.4-1.6, design D9).
 //
@@ -4458,6 +4478,7 @@ interface CapabilityBackendState {
     relaySecretRef?: string;
   };
   dnsAuthority?: { enabled?: boolean; backend?: string; listenPort?: number };
+  enterpriseMail?: { enabled?: boolean };
   dns?: { enabled?: boolean; listenPort?: number };
   quickCerts?: { sanPolicy?: string; widenedAcknowledged?: boolean };
   freeipa?: {
@@ -4473,6 +4494,9 @@ interface CapabilityBackendState {
     caExternalChainSecretName?: string;
     caLessLeafSecretName?: string;
     exposure?: { ldap?: boolean; ldaps?: boolean };
+    antiAffinity?: string;
+    backup?: { enabled?: boolean; destination?: string; encryptionKeySecretName?: string };
+    dnsSecondary?: { enabled?: boolean; primaryServers?: string[] };
   };
   plugins?: Array<{ id: string; enabled?: boolean }>;
 }
@@ -4928,6 +4952,26 @@ export function validateCapabilityBackends(
       message: 'mailGateway.backend enterprise requires core-k3s enabled (the enterprise mail stack is a Helm chart in k3s)',
     });
   }
+  // Enterprise mail scaffold wiring (Phase 5): the section and the
+  // mail backend enum must tell the same story. The engine itself
+  // is spike-gated (0C); these fences keep intent legible until
+  // the chart lands.
+  if (state.enterpriseMail?.enabled && state.mailGateway?.backend !== 'enterprise') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['enterpriseMail', 'enabled'],
+      message:
+        'enterpriseMail.enabled requires mailGateway.backend enterprise (the mail enum selects the enterprise tier; the gateway stays as edge filter)',
+    });
+  }
+  if (state.mailGateway?.backend === 'enterprise' && !state.enterpriseMail?.enabled) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['enterpriseMail', 'enabled'],
+      message:
+        'mailGateway.backend enterprise requires enterpriseMail.enabled: the selected backend must have its section declared, or mail is unbound',
+    });
+  }
 }
 
 /**
@@ -5000,6 +5044,7 @@ export const DesiredStateBaseSchema = z.object({
   dnsAuthority: DnsAuthorityConfigSchema.optional(),
   quickCerts: QuickCertsConfigSchema.optional(),
   freeipa: FreeIpaConfigSchema.optional(),
+  enterpriseMail: EnterpriseMailConfigSchema.optional(),
   cachingProxy: CachingProxyConfigSchema.optional(),
   netbootPxe: NetbootPxeConfigSchema.optional(),
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),

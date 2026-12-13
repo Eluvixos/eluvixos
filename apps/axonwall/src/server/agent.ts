@@ -7837,6 +7837,39 @@ export async function applyFreeIpaWizardAction(
   }
 }
 
+export interface EnterpriseMailStatusSnapshot {
+  enabled: boolean;
+  backend: string;
+  domain: string;
+  namespace: string;
+  deployable: false;
+  spikeGated: true;
+  warnings: string[];
+}
+
+/**
+ * Enterprise mail placeholder status (Phase 5 scaffold, 5.5):
+ * DesiredState-derived only. The engine is spike-gated (0C); no
+ * chart deploys and no mailbox/queue/DKIM truth exists to report.
+ */
+export async function getEnterpriseMailStatusAction(): Promise<EnterpriseMailStatusSnapshot> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  const state = await getDesiredStateInternal().catch(() => null);
+  const section = state?.enterpriseMail;
+  return {
+    enabled: Boolean(section?.enabled),
+    backend: state?.mailGateway?.backend ?? 'mail-gateway',
+    domain: section?.domain ?? state?.mailGateway?.mydomain ?? '',
+    namespace: section?.namespace ?? 'enterprise-mail',
+    deployable: false,
+    spikeGated: true,
+    warnings: [
+      'Scaffold only: engine selection is spike-gated (0C) and no enterprise mail chart deploys yet.',
+    ],
+  };
+}
+
 export interface FreeIpaMigrationSnapshot {
   state: string;
   frozenAt?: string;

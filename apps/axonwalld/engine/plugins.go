@@ -2021,6 +2021,28 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			ArchPackages:     []string{},
 			RequiredBinaries: []string{},
 		},
+		// enterprise-mail (capability program Phase 5 scaffold):
+		// mailbox stack in k3s behind the mail-gateway edge (D16).
+		// Engine SPIKE-GATED on the 0C spike; no chart deploys yet.
+		// Mirrors the TS manifest literal; lean-core parity checks.
+		{
+			ID:               "enterprise-mail",
+			Name:             "Enterprise Mail (scaffold)",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{"core-k3s"},
+			Provides:         []string{"mail"},
+			Conflicts:        []string{},
+			Description:      "Enterprise mailbox stack in k3s behind the mail-gateway edge. SCAFFOLD: engine selection is spike-gated (0C) and no chart deploys yet; enabling records intent only.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"services.mail", "system.config.write"},
+			DebianPackages:   []string{},
+			AlpinePackages:   []string{},
+			ArchPackages:     []string{},
+			RequiredBinaries: []string{},
+		},
 	}
 	// Batch 1 completion: the nft four (mail-gateway, caching-proxy,
 	// netboot-pxe, reverse-proxy-waf) have no literals here anymore.
