@@ -87,6 +87,10 @@ type FreeIpaRuntimeBundle struct {
 type freeIpaHostSecrets struct {
 	DM    string `json:"dm"`
 	Admin string `json:"admin"`
+	// ReplicaOTPs holds one-time join passwords per replica release
+	// (slice 4.11). Values live only here (0600) and in the rendered
+	// k8s Secret; never in Helm values, logs, or status.
+	ReplicaOTPs map[string]string `json:"replicaOtps,omitempty"`
 }
 
 type FreeIpaManager struct {
@@ -179,6 +183,93 @@ func (m *FreeIpaManager) ensureSecretsLocked() (*freeIpaHostSecrets, error) {
 		return nil, fmt.Errorf("failed to persist freeipa secrets: %w", err)
 	}
 	return sec, nil
+}
+
+func (m *FreeIpaManager) persistSecretsLocked(sec *freeIpaHostSecrets) error {
+	encoded, err := json.MarshalIndent(sec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFilesAtomic([]atomicFileWrite{
+		{path: filepath.Join(m.configDir, "secrets.json"), content: string(encoded) + "\n", perm: 0600},
+	})
+}
+
+// ensureReplicaOTPsLocked generates a one-time join password per
+// replica release exactly once (slice 4.11). Existing OTPs are
+// retained across applies (a replica mid-join must not have its
+// OTP rotated under it); rotation is the explicit operator action
+// RotateReplicaOTP. An OTP equal to DM/admin is refused.
+func (m *FreeIpaManager) ensureReplicaOTPsLocked(sec *freeIpaHostSecrets, bundle *FreeIpaRuntimeBundle) error {
+	if sec.ReplicaOTPs == nil {
+		sec.ReplicaOTPs = map[string]string{}
+	}
+	changed := false
+	for _, srv := range bundle.Servers {
+		if srv.ChartMode != "replica" {
+			continue
+		}
+		if existing := sec.ReplicaOTPs[srv.ReleaseName]; existing != "" {
+			if existing == sec.DM || existing == sec.Admin {
+				return fmt.Errorf("freeipa replica OTP for %s collides with DM/admin credential; refusing to apply", srv.ReleaseName)
+			}
+			continue
+		}
+		otp, err := randomHexToken(24)
+		if err != nil {
+			return err
+		}
+		if otp == sec.DM || otp == sec.Admin {
+			return fmt.Errorf("generated freeipa replica OTP collided with DM/admin credential; refusing to apply")
+		}
+		sec.ReplicaOTPs[srv.ReleaseName] = otp
+		changed = true
+	}
+	if changed {
+		return m.persistSecretsLocked(sec)
+	}
+	return nil
+}
+
+// RotateReplicaOTP replaces one replica's join OTP (re-join after a
+// failed install). The new value is never returned or logged; the
+// next ApplyConfig renders it into the replica's Secret.
+func (m *FreeIpaManager) RotateReplicaOTP(releaseName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sec, err := m.ensureSecretsLocked()
+	if err != nil {
+		return err
+	}
+	if sec.ReplicaOTPs == nil || sec.ReplicaOTPs[releaseName] == "" {
+		return fmt.Errorf("no replica OTP provisioned for release %q", releaseName)
+	}
+	otp, err := randomHexToken(24)
+	if err != nil {
+		return err
+	}
+	sec.ReplicaOTPs[releaseName] = otp
+	if err := m.persistSecretsLocked(sec); err != nil {
+		return err
+	}
+	slog.Info("Rotated FreeIPA replica join OTP", "release", releaseName)
+	return nil
+}
+
+func renderFreeIpaOtpSecretManifest(namespace, releaseName, value string) string {
+	return strings.Join([]string{
+		"apiVersion: v1",
+		"kind: Secret",
+		"metadata:",
+		"  name: " + releaseName + "-otp",
+		"  namespace: " + namespace,
+		"  labels:",
+		"    app.kubernetes.io/managed-by: axonwall",
+		"    axonwall.io/freeipa: \"true\"",
+		"type: Opaque",
+		"stringData:",
+		"  otp: " + strconv.Quote(value),
+	}, "\n")
 }
 
 func validateFreeIpaBundle(bundle *FreeIpaRuntimeBundle) error {
@@ -287,12 +378,20 @@ func (m *FreeIpaManager) ApplyConfig(rawJSON []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := m.ensureReplicaOTPsLocked(secrets, &bundle); err != nil {
+		return err
+	}
 	docs := []string{
 		renderFreeIpaNamespaceManifest(bundle.Namespace),
 		renderFreeIpaSecretManifest(bundle.Namespace, freeIpaDmSecret, secrets.DM),
 		renderFreeIpaSecretManifest(bundle.Namespace, freeIpaAdminSecret, secrets.Admin),
-		strings.TrimRight(bundle.HelmChartYaml, "\n"),
 	}
+	for _, srv := range bundle.Servers {
+		if srv.ChartMode == "replica" {
+			docs = append(docs, renderFreeIpaOtpSecretManifest(bundle.Namespace, srv.ReleaseName, secrets.ReplicaOTPs[srv.ReleaseName]))
+		}
+	}
+	docs = append(docs, strings.TrimRight(bundle.HelmChartYaml, "\n"))
 	rendered := strings.Join(docs, "\n---\n") + "\n"
 
 	// Security invariant: validate the rendered manifest (allowlisted

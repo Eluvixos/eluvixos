@@ -4237,6 +4237,9 @@ export const FreeIpaConfigSchema = z.object({
   // signing a sub-CA); renewal is manual and expiry-monitored.
   caLessLeafSource: z.enum(['operator', 'mkcert']).default('operator'),
   exposure: FreeIpaExposureSchema.prefault({}),
+  // Anti-affinity knob (slice 4.11): unset derives from topology;
+  // ha-3-node requires 'required' (validated cross-field).
+  antiAffinity: z.enum(['preferred', 'required', 'none']).optional(),
   migration: z
     .object({
       // N8 default: freeze is console-enforced read-only.
@@ -4720,6 +4723,16 @@ export function validateCapabilityBackends(
           path: ['freeipa', 'replicas'],
           message:
             'identity.topology ha-3-node requires freeipa.mode ha with exactly 3 replicas (super mode is defined as 3-node)',
+        });
+      }
+      // Anti-affinity (4.11): ha-3-node hardens to required; an
+      // explicit weaker knob would silently co-locate the quorum.
+      if (topology === 'ha-3-node' && ipa.antiAffinity && ipa.antiAffinity !== 'required') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'antiAffinity'],
+          message:
+            'identity.topology ha-3-node requires freeipa.antiAffinity required: co-located replicas defeat the 3-node quorum definition',
         });
       }
       // Note: directory-ldap may stay enabled while FreeIPA installs

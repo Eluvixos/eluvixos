@@ -330,3 +330,25 @@ describe('realm/domain permanence (4.4)', () => {
     expect(freeIpaPermanenceProblems(undefined, prev)).toEqual([]);
   });
 });
+
+describe('freeipa anti-affinity knob (4.11)', () => {
+  const ha3 = (extra: Record<string, unknown>) => ({
+    capabilities: { k3sEnabled: true },
+    identity: { domain: 'id.example.org', topology: 'ha-3-node', superMode: true },
+    freeipa: { enabled: true, mode: 'ha', replicas: 3, ...extra },
+  });
+  it('ha-3-node refuses a weaker explicit antiAffinity', () => {
+    expect(() => DesiredStateSchema.parse(ha3({ antiAffinity: 'preferred' }))).toThrow(
+      /antiAffinity required/,
+    );
+    expect(() => DesiredStateSchema.parse(ha3({ antiAffinity: 'none' }))).toThrow(
+      /antiAffinity required/,
+    );
+  });
+  it('ha-3-node accepts required or unset (derived)', () => {
+    expect(DesiredStateSchema.parse(ha3({ antiAffinity: 'required' })).freeipa?.antiAffinity).toBe(
+      'required',
+    );
+    expect(DesiredStateSchema.parse(ha3({})).freeipa?.antiAffinity).toBeUndefined();
+  });
+});

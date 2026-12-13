@@ -236,10 +236,12 @@ export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFr
     setupCa: config.caMode !== 'ca-less',
   }));
 
-  // Anti-affinity hardens to required only for the 3-node super-mode
-  // definition; single/degraded shapes must still schedule (slice
-  // 4.11 makes this an explicit DesiredState knob with this default).
-  const antiAffinity = topology === 'ha-3-node' ? 'required' : 'preferred';
+  // Anti-affinity (4.11): explicit DesiredState knob wins; unset
+  // derives required for ha-3-node, preferred otherwise (single /
+  // degraded shapes must still schedule). Validation refuses a
+  // weaker explicit knob under ha-3-node.
+  const antiAffinity =
+    config.antiAffinity ?? (topology === 'ha-3-node' ? 'required' : 'preferred');
 
   const helmChartYaml = enabled
     ? servers
