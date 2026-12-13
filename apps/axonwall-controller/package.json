@@ -1,6 +1,6 @@
 {
   "name": "axonwall-controller",
-  "version": "0.19.5",
+  "version": "0.20.0",
   "private": true,
   "license": "GPL-2.0-or-later",
   "engines": {
