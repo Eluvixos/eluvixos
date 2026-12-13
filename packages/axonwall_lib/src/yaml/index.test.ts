@@ -1,15 +1,25 @@
 import { describe, it, expect } from 'vitest';
 import {
+  AXONWALL_YAML_DOMAINS,
   AXONWALL_YAML_FILENAMES,
   serializeDesiredStateToYamlFiles,
   serializeDesiredStateToSingleYaml,
   parseDesiredStateFromYamlFiles,
   validateYamlConfigFiles,
 } from './index.js';
-import { DesiredStateSchema } from '../schemas/index.js';
+import { DesiredStateBaseSchema, DesiredStateSchema } from '../schemas/index.js';
 
 describe('Axonwall YAML Configuration Engine (/etc/axonwall/*.yaml)', () => {
-  it('round-trips a full DesiredState across all 10 domain YAML files losslessly', () => {
+  it('assigns every DesiredState section to exactly one YAML domain file', () => {
+    // A section missing from AXONWALL_YAML_DOMAINS is silently dropped
+    // by serializeDesiredStateToYamlFiles, so coverage must be total:
+    // adding a DesiredState section without a domain entry fails here.
+    const assigned = AXONWALL_YAML_DOMAINS.flatMap((d) => d.keys);
+    expect([...assigned].sort()).toEqual(Object.keys(DesiredStateBaseSchema.shape).sort());
+    expect(new Set(assigned).size).toBe(assigned.length);
+  });
+
+  it('round-trips a full DesiredState across all domain YAML files losslessly', () => {
     const initial = DesiredStateSchema.parse({
       version: 1,
       capabilities: {
@@ -134,6 +144,50 @@ describe('Axonwall YAML Configuration Engine (/etc/axonwall/*.yaml)', () => {
     const singleYaml = serializeDesiredStateToSingleYaml(initial);
     const parsedFromSingle = parseDesiredStateFromYamlFiles({ 'axonwall.yaml': singleYaml });
     expect(parsedFromSingle).toEqual(initial);
+  });
+
+  it('round-trips the capability-program sections through their domain files', () => {
+    const initial = DesiredStateSchema.parse({
+      capabilities: { k3sEnabled: true },
+      identity: { backend: 'freeipa', domain: 'id.example.com', topology: 'single' },
+      freeipa: { enabled: true, domain: 'id.example.com' },
+      quickCerts: { enabled: true, internalDomain: 'id.example.com' },
+      dnsAuthority: {
+        enabled: true,
+        backend: 'bind9',
+        zones: [{ name: 'example.com', records: [{ name: 'www', type: 'A', value: '192.0.2.10' }] }],
+      },
+      mailGateway: { enabled: true, backend: 'enterprise', mydomain: 'example.com' },
+      enterpriseMail: { enabled: true, domain: 'example.com' },
+      cachingProxy: { enabled: true },
+      netbootPxe: { enabled: true },
+      reverseProxyWaf: {
+        enabled: true,
+        upstreams: [{ serverName: 'app.example.com', upstreamUrl: 'http://127.0.0.1:8080' }],
+      },
+      lookingGlass: { enabled: true },
+      decknexus: { enabled: true },
+    });
+
+    const yamlFiles = serializeDesiredStateToYamlFiles(initial);
+    // Identity-tier sections live with identity/acme; network-service
+    // sections live with dns/dhcp.
+    expect(yamlFiles['system.yaml']).toContain('freeipa:');
+    expect(yamlFiles['system.yaml']).toContain('quickCerts:');
+    for (const key of [
+      'dnsAuthority',
+      'mailGateway',
+      'enterpriseMail',
+      'cachingProxy',
+      'netbootPxe',
+      'reverseProxyWaf',
+      'lookingGlass',
+      'decknexus',
+    ]) {
+      expect(yamlFiles['services.yaml']).toContain(`${key}:`);
+    }
+
+    expect(parseDesiredStateFromYamlFiles(yamlFiles)).toEqual(initial);
   });
 
   it('reports file and path details when a YAML file has invalid schema values', () => {
