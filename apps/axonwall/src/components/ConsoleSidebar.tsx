@@ -205,6 +205,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'LibreNMS Monitoring', href: '/services/librenms', icon: Activity, badge: 'SNMP', pluginId: 'librenms' },
       { name: 'Identity Directory', href: '/services/identity', icon: Network, badge: 'LDAP' },
       { name: 'Mail Gateway', href: '/services/mail-gateway', icon: Activity, badge: 'SMTP', pluginId: 'mail-gateway' },
+      { name: 'FreeIPA Identity', href: '/services/freeipa', icon: Network, badge: 'IPA', pluginId: 'freeipa' },
     ],
   },
   {

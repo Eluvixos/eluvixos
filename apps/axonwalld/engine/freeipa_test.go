@@ -187,3 +187,38 @@ func TestFreeIpaManagerFailClosed(t *testing.T) {
 		t.Error("rejected bundles must not write a manifest")
 	}
 }
+
+func TestFreeIpaStatusAndBreakGlass(t *testing.T) {
+	configDir := t.TempDir()
+	manifestDir := t.TempDir()
+	m := &FreeIpaManager{configDir: configDir, manifestDir: manifestDir}
+
+	st := m.GetStatus(t.Context())
+	if st.Enabled || !st.SpikeGated || st.CaExpiryKnown || st.RolesKnown {
+		t.Fatalf("empty status must be disabled + spike-gated unknown: %+v", st)
+	}
+	bg, err := m.GetBreakGlassCredentials(true)
+	if err != nil || bg.Configured || bg.AdminPassword != "" {
+		t.Fatalf("break-glass before install must be unconfigured: %+v err=%v", bg, err)
+	}
+
+	raw, _ := json.Marshal(freeIpaTestBundle())
+	if err := m.ApplyConfig(raw); err != nil {
+		t.Fatal(err)
+	}
+	st = m.GetStatus(t.Context())
+	if !st.Enabled || !st.ManifestPresent || st.Realm != "ID.EXAMPLE.COM" {
+		t.Fatalf("status after apply: %+v", st)
+	}
+	if st.LdapBindProbe.Verified {
+		t.Error("bind probe must not claim verified without a live realm")
+	}
+	bg, err = m.GetBreakGlassCredentials(false)
+	if err != nil || !bg.Configured || bg.AdminPassword != "" {
+		t.Fatalf("break-glass without reveal must hide the credential: %+v", bg)
+	}
+	bg, err = m.GetBreakGlassCredentials(true)
+	if err != nil || bg.AdminPassword == "" || bg.AdminUsername != "admin" {
+		t.Fatalf("break-glass reveal: %+v err=%v", bg, err)
+	}
+}

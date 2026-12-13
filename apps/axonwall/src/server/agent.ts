@@ -6,6 +6,8 @@ import { buildLibreNmsEnrollmentPlan, resolveLibreNmsConfig } from '@axonwall/li
 import { lintRuleset } from '@axonwall/lib/lint';
 import {
   DesiredStateSchema,
+  deriveRealm,
+  freeIpaPermanenceProblems,
   InterfaceSchema,
   ThreatHarvesterConfigSchema,
   inferInterfaceRole,
@@ -7634,6 +7636,205 @@ export async function getMailGatewayStatusAction(): Promise<MailGatewayStatusSna
       ? 'axonwalld daemon unreachable; showing DesiredState only, queue/DKIM state unknown.'
       : undefined,
   };
+}
+
+export interface FreeIpaServerSnapshot {
+  releaseName: string;
+  fqdn: string;
+  chartMode: string;
+  masterFqdn: string;
+  setupCa: boolean;
+}
+
+export interface FreeIpaStatusSnapshot {
+  daemonDown?: boolean;
+  enabled: boolean;
+  k3sDependencyMet: boolean;
+  manifestPresent: boolean;
+  namespace: string;
+  domain?: string;
+  realm?: string;
+  baseDn?: string;
+  mode?: string;
+  topology?: string;
+  degraded: boolean;
+  dnsEnabled: boolean;
+  caMode?: string;
+  servers: FreeIpaServerSnapshot[];
+  pods: Array<{ name: string; phase: string; ready: boolean; node?: string }>;
+  podReadyCount: number;
+  podTotalCount: number;
+  ldapBindProbe: { attempted: boolean; reachable: boolean; verified: boolean; detail?: string };
+  replication: Array<{ from: string; to: string; lagSeconds?: number; known: boolean }>;
+  caCertExpiry?: string;
+  caExpiryKnown: boolean;
+  crlFreshness?: string;
+  crlKnown: boolean;
+  caRenewalMaster?: string;
+  crlMaster?: string;
+  rolesKnown: boolean;
+  healthy: boolean;
+  spikeGated: boolean;
+  warnings: string[];
+  statusError?: string;
+}
+
+/**
+ * FreeIPA status (slice 4.7): daemon truth when reachable; otherwise
+ * a DesiredState-derived snapshot with daemonDown set. Replication/
+ * CA/CRL/role fields are spike-gated unknown (D18), never invented.
+ */
+export async function getFreeIpaStatusAction(): Promise<FreeIpaStatusSnapshot> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  const res = await callAgentApiDetailed<FreeIpaStatusSnapshot>(
+    '/v1/freeipa/status',
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return {
+      ...res.data,
+      daemonDown: false,
+      servers: Array.isArray(res.data.servers) ? res.data.servers : [],
+      pods: Array.isArray(res.data.pods) ? res.data.pods : [],
+      replication: Array.isArray(res.data.replication) ? res.data.replication : [],
+      warnings: Array.isArray(res.data.warnings) ? res.data.warnings : [],
+    };
+  }
+  const state = await getCurrentDesiredState().catch(() => null);
+  const cfg = state?.freeipa;
+  const domain = cfg?.domain ?? state?.identity?.domain ?? '';
+  return {
+    daemonDown: true,
+    enabled: Boolean(cfg?.enabled),
+    k3sDependencyMet: Boolean(state?.capabilities?.k3sEnabled ?? state?.k3s?.enabled),
+    manifestPresent: false,
+    namespace: cfg?.namespace ?? 'freeipa',
+    domain: domain || undefined,
+    realm: domain ? deriveRealm(domain) : undefined,
+    mode: cfg?.mode,
+    topology: state?.identity?.topology,
+    degraded: state?.identity?.topology === 'degraded-2-node',
+    dnsEnabled: cfg?.dnsEnabled ?? true,
+    caMode: cfg?.caMode,
+    servers: [],
+    pods: [],
+    podReadyCount: 0,
+    podTotalCount: 0,
+    ldapBindProbe: { attempted: false, reachable: false, verified: false },
+    replication: [],
+    caExpiryKnown: false,
+    crlKnown: false,
+    rolesKnown: false,
+    healthy: !cfg?.enabled,
+    spikeGated: true,
+    warnings: [
+      'FreeIPA runtime is spike-gated (D18) and unverified until the hardware spike reads out.',
+    ],
+    statusError: cfg?.enabled
+      ? 'axonwalld daemon unreachable; showing DesiredState only, pod/replication state unknown.'
+      : undefined,
+  };
+}
+
+export interface FreeIpaBreakGlassSnapshot {
+  configured: boolean;
+  adminUsername: string;
+  adminPassword?: string;
+  realm?: string;
+  webUiHost?: string;
+}
+
+/** Break-glass admin credential surface (4.7): admin-only reveal. */
+export async function getFreeIpaBreakGlassAction(
+  reveal: boolean,
+): Promise<FreeIpaBreakGlassSnapshot> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  if (!isAdminSession(session)) {
+    throw new Error('Forbidden: FreeIPA break-glass requires an admin session');
+  }
+  const res = await callAgentApiDetailed<FreeIpaBreakGlassSnapshot>(
+    `/v1/freeipa/break-glass${reveal ? '?reveal=true' : ''}`,
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data) return res.data;
+  throw new Error('axonwalld daemon unreachable; break-glass credential unavailable.');
+}
+
+export interface FreeIpaWizardInput {
+  domain: string;
+  topology: 'single' | 'degraded-2-node' | 'ha-3-node';
+  caMode: 'integrated' | 'external' | 'ca-less';
+  caExternalSigner?: string;
+  caExternalChainSecretName?: string;
+  caLessLeafSecretName?: string;
+  dnsEnabled: boolean;
+}
+
+/**
+ * Setup wizard apply (4.7): merges the wizard choices into
+ * DesiredState, fences realm/domain permanence against the current
+ * section, validates the whole document (CA matrix incl. the mkcert
+ * refusal, topology/replica consistency), and runs the normal apply
+ * pipeline. identity.backend does NOT flip here: cutover is slice
+ * 4.9, after migration rehearsal.
+ */
+export async function applyFreeIpaWizardAction(
+  input: FreeIpaWizardInput,
+): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  try {
+    const session = await getSession();
+    assertActionPermitted(session, 'admin');
+    const current = await getCurrentDesiredState();
+    const replicas =
+      input.topology === 'ha-3-node' ? 3 : input.topology === 'degraded-2-node' ? 2 : 1;
+    const nextFreeIpa = {
+      ...(current.freeipa ?? {}),
+      enabled: true,
+      mode: replicas === 1 ? ('single' as const) : ('ha' as const),
+      replicas,
+      domain: input.domain,
+      realm: deriveRealm(input.domain),
+      caMode: input.caMode,
+      caExternalSigner: input.caExternalSigner ?? '',
+      caExternalChainSecretName: input.caExternalChainSecretName ?? '',
+      caLessLeafSecretName: input.caLessLeafSecretName ?? '',
+      dnsEnabled: input.dnsEnabled,
+    };
+    const permanence = freeIpaPermanenceProblems(current.freeipa, nextFreeIpa);
+    if (permanence.length > 0) {
+      return { ok: false, error: permanence.join(' ') };
+    }
+    const plugins = [...(current.plugins ?? [])];
+    for (const id of ['core-k3s', 'freeipa']) {
+      const idx = plugins.findIndex((p) => p.id === id);
+      if (idx >= 0) plugins[idx] = { ...plugins[idx]!, enabled: true };
+      else plugins.push({ id, enabled: true, installedAt: new Date().toISOString() });
+    }
+    const next = DesiredStateSchema.parse({
+      ...current,
+      capabilities: { ...(current.capabilities ?? {}), k3sEnabled: true },
+      k3s: { ...(current.k3s ?? {}), enabled: true },
+      identity: {
+        ...(current.identity ?? {}),
+        domain: input.domain,
+        realm: deriveRealm(input.domain),
+        topology: input.topology,
+        superMode: input.topology !== 'single',
+      },
+      freeipa: nextFreeIpa,
+      plugins,
+    });
+    const result = await applyDesiredState(next);
+    return { ok: true, message: result.message };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'FreeIPA wizard apply failed' };
+  }
 }
 
 export interface QuickCertsRegistryEntrySnapshot {

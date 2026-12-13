@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // FreeIPA daemon manager (capability program Phase 4, slice 4.5).
@@ -305,4 +307,196 @@ func (m *FreeIpaManager) ApplyConfig(rawJSON []byte) error {
 		"namespace", bundle.Namespace, "realm", bundle.Realm,
 		"servers", len(bundle.Servers), "spikeGated", true)
 	return nil
+}
+
+// --- Status surface (slice 4.7) -------------------------------------
+//
+// Pods and manifest presence are daemon truth. Replication lag, CA
+// expiry, CRL freshness, and role ownership require a live FreeIPA
+// (ipa-replica-manage / Dogtag APIs): the fields exist with explicit
+// Known=false until the D18 spike proves the probe shapes against a
+// real realm. Unknown is reported as unknown, never invented.
+
+type FreeIpaLdapBindProbe struct {
+	Attempted bool `json:"attempted"`
+	Reachable bool `json:"reachable"`
+	// Verified means an authenticated bind succeeded. The TCP/TLS
+	// reachability shape below cannot set it; the authenticated
+	// probe lands with the provider (4.8) against a live realm.
+	Verified bool   `json:"verified"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type FreeIpaReplicationAgreement struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	LagSeconds *int   `json:"lagSeconds,omitempty"`
+	Known      bool   `json:"known"`
+}
+
+type FreeIpaStatus struct {
+	Enabled          bool   `json:"enabled"`
+	K3sDependencyMet bool   `json:"k3sDependencyMet"`
+	ManifestPresent  bool   `json:"manifestPresent"`
+	Namespace        string `json:"namespace"`
+	Domain           string `json:"domain,omitempty"`
+	Realm            string `json:"realm,omitempty"`
+	BaseDN           string `json:"baseDn,omitempty"`
+	Mode             string `json:"mode,omitempty"`
+	Topology         string `json:"topology,omitempty"`
+	// Degraded is the D3/N5 label: warn, do not block.
+	Degraded        bool                          `json:"degraded"`
+	DNSEnabled      bool                          `json:"dnsEnabled"`
+	CAMode          string                        `json:"caMode,omitempty"`
+	Servers         []FreeIpaServerPlan           `json:"servers"`
+	Pods            []K3sAppPodStatus             `json:"pods"`
+	PodReadyCount   int                           `json:"podReadyCount"`
+	PodTotalCount   int                           `json:"podTotalCount"`
+	LdapBindProbe   FreeIpaLdapBindProbe          `json:"ldapBindProbe"`
+	Replication     []FreeIpaReplicationAgreement `json:"replication"`
+	CaCertExpiry    string                        `json:"caCertExpiry,omitempty"`
+	CaExpiryKnown   bool                          `json:"caExpiryKnown"`
+	CrlFreshness    string                        `json:"crlFreshness,omitempty"`
+	CrlKnown        bool                          `json:"crlKnown"`
+	CaRenewalMaster string                        `json:"caRenewalMaster,omitempty"`
+	CrlMaster       string                        `json:"crlMaster,omitempty"`
+	RolesKnown      bool                          `json:"rolesKnown"`
+	Healthy         bool                          `json:"healthy"`
+	SpikeGated      bool                          `json:"spikeGated"`
+	Warnings        []string                      `json:"warnings"`
+	StatusError     string                        `json:"statusError,omitempty"`
+}
+
+func (m *FreeIpaManager) GetStatus(ctx context.Context) FreeIpaStatus {
+	st := FreeIpaStatus{
+		Namespace:   "freeipa",
+		Servers:     []FreeIpaServerPlan{},
+		Pods:        []K3sAppPodStatus{},
+		Replication: []FreeIpaReplicationAgreement{},
+		SpikeGated:  true,
+		Warnings: []string{
+			"FreeIPA runtime is spike-gated (D18): replication lag, CA expiry, CRL freshness, and role ownership are unverified until the hardware spike proves the probes against a live realm.",
+		},
+	}
+	if _, err := os.Stat(m.manifestPath()); err == nil {
+		st.ManifestPresent = true
+	}
+	m.mu.Lock()
+	bundle, loadErr := m.loadSavedBundle()
+	m.mu.Unlock()
+	if loadErr != nil {
+		if !os.IsNotExist(loadErr) {
+			st.StatusError = fmt.Sprintf("saved freeipa config unreadable: %v", loadErr)
+		}
+		st.Healthy = !st.ManifestPresent
+		return st
+	}
+	st.Enabled = bundle.Enabled
+	st.K3sDependencyMet = bundle.K3sDependencyMet
+	st.Namespace = bundle.Namespace
+	st.Domain = bundle.Domain
+	st.Realm = bundle.Realm
+	st.BaseDN = bundle.BaseDN
+	st.Mode = bundle.Mode
+	st.Topology = bundle.Topology
+	st.Degraded = bundle.Degraded
+	st.DNSEnabled = bundle.DNSEnabled
+	st.CAMode = bundle.CAMode
+	st.Servers = bundle.Servers
+	st.Warnings = append(st.Warnings, bundle.Warnings...)
+	if st.Degraded {
+		st.Warnings = append(st.Warnings,
+			"Degraded 2-node topology (D3/N5): labelled degraded, not HA — 2-member etcd loses quorum on either death.")
+	}
+	// Replication agreement shape: bilateral between every pair.
+	for _, from := range bundle.Servers {
+		for _, to := range bundle.Servers {
+			if from.FQDN != to.FQDN {
+				st.Replication = append(st.Replication, FreeIpaReplicationAgreement{
+					From: from.FQDN, To: to.FQDN, Known: false,
+				})
+			}
+		}
+	}
+	if bundle.Enabled {
+		pods, _ := inspectK3sAppPodsAndService(ctx, m.kubectlRunner, bundle.Namespace, "freeipa")
+		st.Pods = pods
+		st.PodTotalCount = len(pods)
+		for _, pod := range pods {
+			if pod.Ready {
+				st.PodReadyCount++
+			}
+		}
+		st.LdapBindProbe = m.probeLdap(ctx, bundle)
+	}
+	st.Healthy = !bundle.Enabled ||
+		(st.ManifestPresent && st.PodTotalCount > 0 && st.PodReadyCount == st.PodTotalCount)
+	return st
+}
+
+// probeLdap is the bind-probe SHAPE: TCP reachability of the first
+// server's LDAPS port. Authenticated bind verification requires the
+// provider credential path against a live realm (4.8/D18) and is
+// reported Verified=false until then.
+func (m *FreeIpaManager) probeLdap(ctx context.Context, bundle *FreeIpaRuntimeBundle) FreeIpaLdapBindProbe {
+	if len(bundle.Servers) == 0 {
+		return FreeIpaLdapBindProbe{Detail: "no servers planned"}
+	}
+	port := 636
+	if !bundle.Exposure.LDAPS && bundle.Exposure.LDAP {
+		port = 389
+	}
+	target := net.JoinHostPort(bundle.Servers[0].FQDN, strconv.Itoa(port))
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", target)
+	if err != nil {
+		return FreeIpaLdapBindProbe{
+			Attempted: true,
+			Detail:    fmt.Sprintf("LDAPS endpoint %s unreachable: %v (authenticated bind unverified, spike-gated)", target, err),
+		}
+	}
+	_ = conn.Close()
+	return FreeIpaLdapBindProbe{
+		Attempted: true,
+		Reachable: true,
+		Detail:    "TCP reachable; authenticated bind not yet verified (spike-gated)",
+	}
+}
+
+type FreeIpaBreakGlass struct {
+	Configured    bool   `json:"configured"`
+	AdminUsername string `json:"adminUsername"`
+	// AdminPassword is populated only on explicit reveal; the
+	// console action is admin-gated and the daemon never logs it.
+	AdminPassword string `json:"adminPassword,omitempty"`
+	Realm         string `json:"realm,omitempty"`
+	WebUIHost     string `json:"webUiHost,omitempty"`
+}
+
+func (m *FreeIpaManager) GetBreakGlassCredentials(reveal bool) (*FreeIpaBreakGlass, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := &FreeIpaBreakGlass{AdminUsername: "admin"}
+	if bundle, err := m.loadSavedBundle(); err == nil {
+		out.Realm = bundle.Realm
+		if len(bundle.Servers) > 0 {
+			out.WebUIHost = bundle.Servers[0].FQDN
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(m.configDir, "secrets.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return nil, err
+	}
+	var sec freeIpaHostSecrets
+	if err := json.Unmarshal(raw, &sec); err != nil {
+		return nil, fmt.Errorf("freeipa secrets file is corrupt; break-glass unavailable")
+	}
+	out.Configured = sec.Admin != ""
+	if reveal && out.Configured {
+		out.AdminPassword = sec.Admin
+	}
+	return out, nil
 }

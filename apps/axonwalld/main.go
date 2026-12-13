@@ -48,7 +48,7 @@ type AgentServer struct {
 	// only take s.mu, so they stay live during an apply (Confirm and
 	// Rollback fail fast while one is in progress — see
 	// applyInProgress — instead of acting on state mid-apply).
-	applyMu            sync.Mutex
+	applyMu sync.Mutex
 	// applyInProgress is set under s.mu for the whole of ApplyBundle
 	// (including the windows where s.mu itself is released) so
 	// Confirm, Rollback, and the auto-rollback timer can tell an
@@ -56,46 +56,47 @@ type AgentServer struct {
 	applyInProgress    bool
 	rollbackInProgress bool
 	bundleDir          string
-	activeHash      string
-	lastGoodHash    string
-	lastGoodScript  string
-	candidateScript string
-	pendingConfirm  bool
-	pendingJobID    string
-	confirmDeadline time.Time
-	rollbackTimer   *time.Timer
+	activeHash         string
+	lastGoodHash       string
+	lastGoodScript     string
+	candidateScript    string
+	pendingConfirm     bool
+	pendingJobID       string
+	confirmDeadline    time.Time
+	rollbackTimer      *time.Timer
 	// rollbackGen counts every arming of the auto-rollback timer (M2).
 	// The timer callback captures the generation it was armed with
 	// and refuses to roll back unless it still matches: Timer.Stop
 	// cannot stop a callback that already started, so without this a
 	// stale callback could fire into a newer bundle's apply window
 	// and roll back the wrong bundle.
-	rollbackGen            uint64
-	nodeId                 string
-	startTime              time.Time
-	iapManager             *engine.IAPManager
-	haEngine               *HAEngine
-	sdwanProber            *SDWanProber
-	pcapManager            *engine.PacketCaptureManager
-	watchdog               *engine.WatchdogEngine
-	nasManager             *engine.NasManager
-	k3sManager             *engine.K3sManager
-	virtManager            *engine.VirtManager
-	vigilanteManager       *engine.VigilanteManager
-	threatHarvesterManager *engine.ThreatHarvesterManager
-	netboxManager          *engine.NetBoxManager
-	librenmsManager        *engine.LibreNMSManager
-	topologyManager        *engine.TopologyManager
-	netflowManager         *engine.NetFlowManager
-	observabilityManager   *engine.ObservabilityManager
-	etckeeperManager       *engine.EtckeeperManager
-	directoryManager       *engine.DirectoryManager
+	rollbackGen             uint64
+	nodeId                  string
+	startTime               time.Time
+	iapManager              *engine.IAPManager
+	haEngine                *HAEngine
+	sdwanProber             *SDWanProber
+	pcapManager             *engine.PacketCaptureManager
+	watchdog                *engine.WatchdogEngine
+	nasManager              *engine.NasManager
+	k3sManager              *engine.K3sManager
+	virtManager             *engine.VirtManager
+	vigilanteManager        *engine.VigilanteManager
+	threatHarvesterManager  *engine.ThreatHarvesterManager
+	netboxManager           *engine.NetBoxManager
+	librenmsManager         *engine.LibreNMSManager
+	topologyManager         *engine.TopologyManager
+	netflowManager          *engine.NetFlowManager
+	observabilityManager    *engine.ObservabilityManager
+	etckeeperManager        *engine.EtckeeperManager
+	directoryManager        *engine.DirectoryManager
 	pluginManager           *engine.PluginManager
 	ddnsManager             *engine.DdnsManager
 	acmeManager             *engine.AcmeManager
 	headscaleWanGateManager *engine.HeadscaleWanGateManager
-	dnsAuthorityManager    *engine.DnsAuthorityManager
-	mailGatewayManager     *engine.MailGatewayManager
+	dnsAuthorityManager     *engine.DnsAuthorityManager
+	mailGatewayManager      *engine.MailGatewayManager
+	freeIpaManager          *engine.FreeIpaManager
 }
 
 func (s *AgentServer) SetHeadscaleWanGateManager(m *engine.HeadscaleWanGateManager) {
@@ -132,6 +133,12 @@ func (s *AgentServer) SetMailGatewayManager(m *engine.MailGatewayManager) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mailGatewayManager = m
+}
+
+func (s *AgentServer) SetFreeIpaManager(m *engine.FreeIpaManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.freeIpaManager = m
 }
 
 func (s *AgentServer) SetNetBoxManager(nm *engine.NetBoxManager) {
@@ -1455,6 +1462,17 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			})
 		}
 
+		if filepath.Base(cleanPath) == "freeipa_config.json" && s.freeIpaManager != nil {
+			content := []byte(f.Content)
+			fm := s.freeIpaManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "FreeIPA config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error { return fm.ApplyConfig(content) })
+				},
+			})
+		}
+
 		if filepath.Base(cleanPath) == "dns_authority_config.json" && s.dnsAuthorityManager != nil {
 			content := []byte(f.Content)
 			dm := s.dnsAuthorityManager
@@ -1752,8 +1770,8 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 // so a later Confirm for the previous job's ID promoted the failed
 // candidate script to last-known-good).
 var (
-	postApplyProbeMu     sync.Mutex
-	postApplyProbeCancel context.CancelFunc
+	postApplyProbeMu           sync.Mutex
+	postApplyProbeCancel       context.CancelFunc
 	runBridgeForwardingProbeFn = engine.RunBridgeClientForwardingProbe
 	repairSubordinateEdgeFn    = func(ctx context.Context, vm *engine.VirtManager) error {
 		log.Printf("[SubordinateHeal] Attempting encrypted mTLS self-repair of Hosted Edge UKI subordinate...")
@@ -2208,6 +2226,9 @@ func (s *AgentServer) reapplyRestoredSubsystemsImpl(includeNetdev bool) error {
 	}
 	if s.mailGatewayManager != nil {
 		applyOrDisable("mail_gateway_config.json", func(b []byte) error { return s.mailGatewayManager.ApplyConfig(b) }, nil)
+	}
+	if s.freeIpaManager != nil {
+		applyOrDisable("freeipa_config.json", func(b []byte) error { return s.freeIpaManager.ApplyConfig(b) }, disabledJSON)
 	}
 	if s.topologyManager != nil {
 		applyOrDisable("topology_config.json", func(b []byte) error { return s.topologyManager.ApplyConfig(b) }, nil)
@@ -4414,6 +4435,8 @@ func main() {
 	agentServer.SetDnsAuthorityManager(dnsAuthorityManager)
 	mailGatewayManager := engine.NewMailGatewayManager()
 	agentServer.SetMailGatewayManager(mailGatewayManager)
+	freeIpaManager := engine.NewFreeIpaManager(filepath.Join(etcDir, "freeipa"))
+	agentServer.SetFreeIpaManager(freeIpaManager)
 	quickCertsManager := engine.NewQuickCertsManager("")
 	topologyManager := engine.NewTopologyManager(filepath.Join(etcDir, "topology"), k3sManager, virtManager, hardwareMgr, netboxManager, librenmsManager)
 	agentServer.SetTopologyManager(topologyManager)
@@ -4479,6 +4502,11 @@ func main() {
 		if data, err := readManagedOrRootConfig(etcDir, "netbox_config.json"); err == nil {
 			if err := netboxManager.ApplyConfig(data); err != nil {
 				log.Printf("[Agent] Startup NetBox config load warning: %v", err)
+			}
+		}
+		if data, err := readManagedOrRootConfig(etcDir, "freeipa_config.json"); err == nil {
+			if err := freeIpaManager.ApplyConfig(data); err != nil {
+				log.Printf("[Agent] Startup FreeIPA config load warning: %v", err)
 			}
 		}
 		if data, err := readManagedOrRootConfig(etcDir, "librenms_config.json"); err == nil {
@@ -6312,6 +6340,31 @@ func main() {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(mailGatewayManager.GetStatus())
+		})
+
+		// FreeIPA status + break-glass (slice 4.7). Reveal is
+		// admin-gated by the console action; the daemon never logs
+		// the credential. Runtime spike-gated (D18).
+		mux.HandleFunc("/v1/freeipa/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(freeIpaManager.GetStatus(r.Context()))
+		})
+		mux.HandleFunc("/v1/freeipa/break-glass", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			creds, err := freeIpaManager.GetBreakGlassCredentials(r.URL.Query().Get("reveal") == "true")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(creds)
 		})
 
 		// DNS authority (BIND9) status
