@@ -7400,6 +7400,88 @@ export async function getNetBoxStatusAction(): Promise<NetBoxStatusSnapshot> {
   };
 }
 
+export interface DnsAuthorityZoneStatusSnapshot {
+  name: string;
+  kind: string;
+  serial?: number;
+  records: number;
+  journalBytes?: number;
+  lastUpdate?: string;
+}
+
+export interface DnsAuthorityStatusSnapshot {
+  daemonDown?: boolean;
+  enabled: boolean;
+  backend: string;
+  listenPort: number;
+  bindRunning: boolean;
+  keaDdnsRunning: boolean;
+  tsigKeyName?: string;
+  tsigConfigured: boolean;
+  zones: DnsAuthorityZoneStatusSnapshot[];
+  dynamicRecords: number;
+  healthy: boolean;
+  statusError?: string;
+  warnings?: string[];
+}
+
+/**
+ * DNS authority status (slice 1.8): daemon truth when reachable;
+ * otherwise a DesiredState-derived snapshot with daemonDown set, so
+ * the console never presents invented zone state as live.
+ */
+export async function getDnsAuthorityStatusAction(): Promise<DnsAuthorityStatusSnapshot> {
+  const session = await getSession();
+  assertActionPermitted(session);
+
+  const res = await callAgentApiDetailed<DnsAuthorityStatusSnapshot>(
+    '/v1/dns-authority/status',
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return {
+      ...res.data,
+      daemonDown: false,
+      zones: Array.isArray(res.data.zones) ? res.data.zones : [],
+    };
+  }
+
+  const state = await getCurrentDesiredState().catch(() => null);
+  const cfg = state?.dnsAuthority;
+  const zones: DnsAuthorityZoneStatusSnapshot[] = [];
+  if (cfg?.enabled) {
+    for (const zone of cfg.zones ?? []) {
+      zones.push({ name: zone.name, kind: 'static', records: zone.records?.length ?? 0 });
+    }
+    if (cfg.dynamicSubdomain) {
+      for (const zone of cfg.zones ?? []) {
+        zones.push({ name: `${cfg.dynamicSubdomain}.${zone.name}`, kind: 'dynamic', records: 0 });
+      }
+    }
+    for (const zone of cfg.reverseZones ?? []) {
+      zones.push({ name: zone, kind: 'reverse', records: 0 });
+    }
+  }
+  return {
+    daemonDown: true,
+    enabled: Boolean(cfg?.enabled),
+    backend: cfg?.backend ?? 'bind9',
+    listenPort: cfg?.listenPort ?? 5354,
+    bindRunning: false,
+    keaDdnsRunning: false,
+    tsigKeyName: cfg?.tsigKeyName,
+    tsigConfigured: false,
+    zones,
+    dynamicRecords: 0,
+    healthy: !cfg?.enabled,
+    statusError: cfg?.enabled
+      ? 'axonwalld daemon unreachable; showing DesiredState zones only, BIND health unknown.'
+      : undefined,
+  };
+}
+
 async function validateServiceOverrideUrl(
   rawOverride: string,
   serviceLabel: string,

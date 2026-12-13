@@ -32,6 +32,7 @@ import {
   disablePluginWithDependents,
   enableStarterPack,
   arePluginDependenciesMet,
+  shadowedPluginsForState,
   type PluginManifest,
 } from '@axonwall/lib/plugins';
 import { getCurrentDesiredState } from '@/server/agent';
@@ -895,6 +896,26 @@ export default function PluginManagerPage() {
                         </span>
                       );
                     })}
+                    {(plugin.provides ?? []).map((cap) => (
+                      <span
+                        key={`provides-${cap}`}
+                        title={`Provides the ${cap} capability row; the DesiredState backend enum selects the active provider`}
+                        className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                      >
+                        Provides: {cap}
+                      </span>
+                    ))}
+                    {shadowedPluginsForState(state)
+                      .filter((entry) => entry.pluginId === plugin.id)
+                      .map((entry) => (
+                        <span
+                          key={`shadowed-${entry.pluginId}`}
+                          title={entry.reason}
+                          className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-amber-500/15 border-amber-500/30 text-amber-300"
+                        >
+                          Shadowed by {entry.shadowedBy}
+                        </span>
+                      ))}
                     {plugin.systemdUnits.map((u) => (
                       <span
                         key={u}
