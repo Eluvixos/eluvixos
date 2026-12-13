@@ -2951,7 +2951,97 @@ export const PasswordPolicySchema = z.object({
 });
 export type PasswordPolicy = z.infer<typeof PasswordPolicySchema>;
 
+// ---------------------------------------------------------------------------
+// Capability-program naming policy (design D2, plan slice 1.1 / spec 0E).
+//
+// New identity (a FreeIPA realm, a dns-authority zone) must live under a
+// real customer subdomain or the RFC 8375 `home.arpa` fallback -- never
+// `.local`, which collides with mDNS and which FreeIPA rejects as a
+// realm/domain. Existing `.local` installs stay on the lightweight tier
+// (or migrate as a rebuild into a new realm); nothing here rewrites a
+// legacy `system.domain`, so legacy DesiredState documents parse
+// unchanged. The realm is derived from the domain (upper-cased) and is
+// permanent once chosen: an explicitly supplied realm must equal the
+// derivation, so the two can never drift apart silently.
+// ---------------------------------------------------------------------------
+
+const IDENTITY_LABEL_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+
+export function normalizeIdentityDomain(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\.$/, '');
+}
+
+/** Why `raw` cannot name new identity, or null when it can. */
+export function identityDomainProblem(raw: string): string | null {
+  const name = normalizeIdentityDomain(raw);
+  if (!name || !name.includes('.')) {
+    return 'identity domain must be a dotted domain name (a real subdomain or home.arpa)';
+  }
+  if (name === 'local' || name.endsWith('.local')) {
+    return 'identity domain must not be under .local (mDNS collision; use a real subdomain or home.arpa)';
+  }
+  if (name.length > 253) return 'identity domain is too long';
+  for (const label of name.split('.')) {
+    if (!IDENTITY_LABEL_RE.test(label) || label.length > 63) {
+      return `identity domain has invalid label ${JSON.stringify(label)}`;
+    }
+  }
+  return null;
+}
+
+export function isValidIdentityDomain(raw: string): boolean {
+  return identityDomainProblem(raw) === null;
+}
+
+/** Kerberos realm derivation: the identity domain, upper-cased. */
+export function deriveRealm(domain: string): string {
+  return normalizeIdentityDomain(domain).toUpperCase();
+}
+
+/** LDAP base DN derivation: dc= per domain label. */
+export function deriveBaseDn(domain: string): string {
+  return normalizeIdentityDomain(domain)
+    .split('.')
+    .map((label) => `dc=${label}`)
+    .join(',');
+}
+
+export const IdentityBackendSchema = z.enum(['openldap', 'freeipa']);
+export type IdentityBackend = z.infer<typeof IdentityBackendSchema>;
+
+// Super-mode topology (design D3): super mode is DEFINED as a 3-node
+// cluster; a 2-node pair may enter only as explicitly labelled degraded
+// (2-member etcd loses quorum on either death, 2 FreeIPA replicas leave
+// the CA as a single point of failure). `single` is the Phase 4
+// single-instance entry point and makes no HA claim at all.
+export const IdentityTopologySchema = z.enum(['single', 'degraded-2-node', 'ha-3-node']);
+export type IdentityTopology = z.infer<typeof IdentityTopologySchema>;
+
 export const IdentityConfigSchema = z.object({
+  // Active directory backend (capability program slice 1.1). Defaults to
+  // the lightweight host OpenLDAP so legacy documents parse unchanged;
+  // 'freeipa' is the enterprise tier and is fenced by the DesiredState
+  // cross-field validation below (core-k3s + topology + naming).
+  backend: IdentityBackendSchema.default('openldap'),
+  // Identity domain for new identity (real subdomain or home.arpa,
+  // never .local). Optional on the lightweight tier, where the legacy
+  // system.domain still rules; required in effect for FreeIPA (the
+  // cross-field validation accepts a valid system.domain instead).
+  domain: z
+    .string()
+    .refine((v) => identityDomainProblem(v) === null, {
+      message: 'identity.domain must be a real subdomain or home.arpa, never .local',
+    })
+    .optional(),
+  // Kerberos realm. Derived from the identity domain when omitted; when
+  // supplied it must equal the derivation (checked cross-field, where
+  // system.domain is visible). Permanent once chosen.
+  realm: z.string().min(1).optional(),
+  topology: IdentityTopologySchema.optional(),
+  // Mode flag (design D5/D6): super mode is a runtime mode + starter
+  // pack, not an edition. Only meaningful with a topology that can
+  // carry it (ha-3-node, or degraded-2-node explicitly labelled).
+  superMode: z.boolean().default(false),
   ldapEnabled: z.boolean().optional(),
   baseDn: z.string().optional(), // Derived from system.domain on first bootstrap
   disableRootSshWhenAdminExists: z.boolean().default(true),
@@ -3819,8 +3909,16 @@ export const HostedEdgeConfigSchema = z.object({
 });
 export type HostedEdgeConfig = z.infer<typeof HostedEdgeConfigSchema>;
 
+// Mail backend selection (capability program slice 1.1): the lightweight
+// mail-gateway (edge MX filter in both tiers, design D15/D16) or the
+// enterprise mailbox stack (Phase 5, chart in k3s). Defaults to the
+// gateway so legacy documents parse unchanged.
+export const MailBackendSchema = z.enum(['mail-gateway', 'enterprise']);
+export type MailBackend = z.infer<typeof MailBackendSchema>;
+
 export const MailGatewayConfigSchema = z.object({
   enabled: z.boolean().default(false),
+  backend: MailBackendSchema.default('mail-gateway'),
   myhostname: z.string().min(1).default('mail.axonwall.local'),
   mydomain: z.string().min(1).default('axonwall.local'),
   relayDomains: z.array(z.string().min(1)).default([]),
@@ -3901,6 +3999,125 @@ export const DeckNexusConfigSchema = z.object({
 });
 export type DeckNexusConfig = z.infer<typeof DeckNexusConfigSchema>;
 
+// ---------------------------------------------------------------------------
+// Capability-program cross-field validation (plan slice 1.1).
+//
+// The first superRefine on DesiredState: backend enums are only legible
+// if illegal combinations are fenced in one place. Rules:
+// - FreeIPA backend requires core-k3s enabled (it is strictly a Helm
+//   chart in k3s, design D1/D18) and a declared topology (D3: super
+//   mode is 3-node; 2-node only as labelled degraded).
+// - FreeIPA naming: a valid identity domain (identity.domain, or a
+//   system.domain that already satisfies the policy) -- never .local
+//   for new identity (D2). A supplied realm must equal the derivation.
+// - directory-ldap and FreeIPA never both claim host 389/636: with the
+//   FreeIPA backend selected, ldapEnabled and an enabled directory-ldap
+//   plugin record are both rejected (the lightweight directory is
+//   shadowed, not co-resident).
+// - Super mode requires a topology that can carry it.
+// - The enterprise mail backend is a k3s chart (Phase 5), so it also
+//   requires core-k3s.
+// Legacy documents (no backend fields) default to openldap /
+// mail-gateway and trip none of these rules.
+// ---------------------------------------------------------------------------
+
+interface CapabilityBackendState {
+  capabilities?: { k3sEnabled?: boolean };
+  system?: { domain?: string };
+  identity?: {
+    backend?: string;
+    domain?: string;
+    realm?: string;
+    topology?: string;
+    superMode?: boolean;
+    ldapEnabled?: boolean;
+  };
+  k3s?: { enabled?: boolean };
+  mailGateway?: { backend?: string };
+  plugins?: Array<{ id: string; enabled?: boolean }>;
+}
+
+export function validateCapabilityBackends(
+  state: CapabilityBackendState,
+  ctx: z.RefinementCtx,
+): void {
+  const k3sEnabled = Boolean(state.capabilities?.k3sEnabled ?? state.k3s?.enabled);
+  const identity = state.identity;
+  const backend = identity?.backend ?? 'openldap';
+
+  if (identity?.superMode && identity.topology !== 'ha-3-node' && identity.topology !== 'degraded-2-node') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['identity', 'superMode'],
+      message:
+        'super mode requires identity.topology ha-3-node (or degraded-2-node, explicitly labelled degraded)',
+    });
+  }
+
+  if (backend === 'freeipa') {
+    if (!k3sEnabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'backend'],
+        message: 'identity.backend freeipa requires core-k3s enabled (FreeIPA runs strictly as a Helm chart in k3s)',
+      });
+    }
+    if (!identity?.topology) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'topology'],
+        message:
+          'identity.backend freeipa requires identity.topology (single, degraded-2-node, or ha-3-node)',
+      });
+    }
+    const domain = identity?.domain ?? state.system?.domain ?? '';
+    const problem = identityDomainProblem(domain);
+    if (problem) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'domain'],
+        message: `identity.backend freeipa requires a valid identity domain: ${problem}`,
+      });
+    } else if (identity?.realm && identity.realm !== deriveRealm(domain)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'realm'],
+        message: `identity.realm must equal the realm derived from the identity domain (${deriveRealm(domain)}); the realm is permanent once chosen`,
+      });
+    }
+    if (identity?.ldapEnabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'ldapEnabled'],
+        message:
+          'identity.ldapEnabled (host OpenLDAP) cannot be enabled with identity.backend freeipa: directory-ldap and FreeIPA never both claim host 389/636',
+      });
+    }
+    if (state.plugins?.some((p) => p.id === 'directory-ldap' && p.enabled)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['plugins'],
+        message:
+          'the directory-ldap plugin cannot be enabled with identity.backend freeipa: directory-ldap is shadowed in super mode, not co-resident on host 389/636',
+      });
+    }
+  } else if (identity?.realm && identity?.domain && identity.realm !== deriveRealm(identity.domain)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['identity', 'realm'],
+      message: `identity.realm must equal the realm derived from identity.domain (${deriveRealm(identity.domain)})`,
+    });
+  }
+
+  if (state.mailGateway?.backend === 'enterprise' && !k3sEnabled) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['mailGateway', 'backend'],
+      message: 'mailGateway.backend enterprise requires core-k3s enabled (the enterprise mail stack is a Helm chart in k3s)',
+    });
+  }
+}
+
 export const DesiredStateSchema = z.object({
   version: z.number().int().default(1),
   capabilities: CoreCapabilitiesSchema.optional(),
@@ -3967,7 +4184,7 @@ export const DesiredStateSchema = z.object({
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),
   lookingGlass: LookingGlassConfigSchema.optional(),
   decknexus: DeckNexusConfigSchema.optional(),
-});
+}).superRefine(validateCapabilityBackends);
 export type DesiredState = z.infer<typeof DesiredStateSchema>;
 
 
