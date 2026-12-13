@@ -4259,6 +4259,19 @@ export const FreeIpaConfigSchema = z.object({
   // Backup wiring (slice 4.12). N6 default: disabled until the
   // operator supplies destination + encryption key secret; there
   // is no default destination and no default key.
+  // DNS secondary arrangement (slice 4.14): host BIND secondary of
+  // the IPA identity zone. Primaries are IPA server IPs; TSIG key
+  // NAME only (secret daemon-mediated).
+  dnsSecondary: z
+    .object({
+      enabled: z.boolean().default(false),
+      primaryServers: z.array(z.string().min(1)).default([]),
+      tsigKeyName: z
+        .string()
+        .regex(/^[a-z0-9-]+$/)
+        .optional(),
+    })
+    .prefault({}),
   backup: z
     .object({
       enabled: z.boolean().default(false),
@@ -4856,6 +4869,24 @@ export function validateCapabilityBackends(
           path: ['freeipa', 'backup'],
           message:
             'freeipa.backup.enabled requires backup.destination and backup.encryptionKeySecretName (no default destination or key exists)',
+        });
+      }
+      // DNS secondary (4.14) needs IPA DNS authoritative and at
+      // least one primary to transfer from.
+      if (ipa.dnsSecondary?.enabled && ipa.dnsEnabled === false) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'dnsSecondary'],
+          message:
+            'freeipa.dnsSecondary requires freeipa.dnsEnabled: host BIND can only be secondary of a zone IPA actually serves',
+        });
+      }
+      if (ipa.dnsSecondary?.enabled && (ipa.dnsSecondary.primaryServers?.length ?? 0) === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'dnsSecondary', 'primaryServers'],
+          message:
+            'freeipa.dnsSecondary.enabled requires at least one primaryServers IP (the IPA BIND primaries to AXFR from)',
         });
       }
       // Note: directory-ldap may stay enabled while FreeIPA installs

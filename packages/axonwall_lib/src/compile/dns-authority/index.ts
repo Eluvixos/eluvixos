@@ -56,6 +56,15 @@ export interface DnsAuthorityCompileOptions {
    * invent one. Defaults to 1 with a warning.
    */
   serial?: number;
+  /**
+   * Host-BIND secondary arrangement for the FreeIPA identity zone
+   * (slice 4.14), precompiled by compile/freeipa/dns-secondary.
+   * When backend is freeipa and this is present, named.conf carries
+   * ONLY the secondary + dhcp. escape-hatch stanzas (IPA BIND is
+   * authoritative; host BIND secondaries it). With backend bind9
+   * the stanzas append to the normal primary config.
+   */
+  secondaryArrangement?: { namedConfSecondary: string; namedConfDhcpPrimary: string };
 }
 
 export interface CompiledDnsFile {
@@ -133,8 +142,52 @@ export function compileDnsAuthority(
 ): CompiledDnsAuthority | null {
   if (!config || !config.enabled) return null;
   // Enterprise DNS is FreeIPA's integrated BIND; the host compiler
-  // must not also claim the zones.
-  if (config.backend === 'freeipa') return null;
+  // must not also claim the zones as primary. With a secondary
+  // arrangement (4.14) host BIND secondaries the identity zone and
+  // keeps the dhcp. dynamic primary; without one it stays out.
+  if (config.backend === 'freeipa' && !opts.secondaryArrangement) return null;
+  if (config.backend === 'freeipa' && opts.secondaryArrangement) {
+    const port =
+      Number.isInteger(config.listenPort) && config.listenPort >= 1 && config.listenPort <= 65535
+        ? config.listenPort
+        : DNS_AUTHORITY_DEFAULT_PORT;
+    const conf = [
+      '// /etc/bind/named.conf - managed by Axonwall dns-authority plugin. Do not edit.',
+      '// FreeIPA integrated BIND is authoritative for the identity zone;',
+      '// host BIND is its secondary plus the dhcp. dynamic primary (4.14).',
+      'options {',
+      `\tlisten-on port ${port} { any; };`,
+      `\tlisten-on-v6 port ${port} { any; };`,
+      '\trecursion no;',
+      '\tallow-recursion { none; };',
+      '\tallow-query-cache { none; };',
+      '\tallow-query { localhost; localnets; };',
+      '\tdnssec-validation no;',
+      '\tauth-nxdomain no;',
+      '\tversion "none";',
+      '\thostname "none";',
+      `\tdirectory "${DNS_AUTHORITY_ZONE_DIR}";`,
+      '};',
+      '',
+      opts.secondaryArrangement.namedConfSecondary,
+      opts.secondaryArrangement.namedConfDhcpPrimary,
+    ].join('\n');
+    return {
+      namedConf: conf,
+      staticZoneFiles: [],
+      seedZoneFiles: [],
+      keaDdnsConf: null,
+      warnings: [
+        'dnsAuthority.backend freeipa with host-BIND secondary arrangement (4.14); AXFR/NOTIFY live behaviour spike-gated (D18)',
+      ],
+      staticZones: [],
+      dynamicZones: [],
+      reverseZones: [],
+      listenPort: port,
+      tsigKeyName: config.tsigKeyName ?? 'axonwall-ddns',
+      dynamicSubdomain: config.dynamicSubdomain ?? 'dhcp',
+    };
+  }
   const warnings: string[] = [];
   const port =
     Number.isInteger(config.listenPort) && config.listenPort >= 1 && config.listenPort <= 65535

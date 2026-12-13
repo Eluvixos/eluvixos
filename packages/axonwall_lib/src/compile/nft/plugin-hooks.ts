@@ -140,6 +140,7 @@ import {
   freeIpaManagedConfig,
 } from '../freeipa/index.js';
 import { compileFreeIpaExposure } from '../freeipa/exposure.js';
+import { compileDnsSecondaryArrangement } from '../freeipa/dns-secondary.js';
 
 export type { DnsRecordDeclaration };
 
@@ -1125,8 +1126,17 @@ const dnsAuthorityHook: NftPluginHook = {
     if (!(isPluginEnabled('dns-authority', state) && state.dnsAuthority?.enabled)) {
       return EMPTY_FILES;
     }
+    const secondary = compileDnsSecondaryArrangement(state);
     const compiled = compileDnsAuthority(state.dnsAuthority, {
       declarations: ctx?.recordDeclarations ?? [],
+      ...(secondary.enabled
+        ? {
+            secondaryArrangement: {
+              namedConfSecondary: secondary.namedConfSecondary,
+              namedConfDhcpPrimary: secondary.namedConfDhcpPrimary,
+            },
+          }
+        : {}),
     });
     if (!compiled) return EMPTY_FILES;
     return {
@@ -1167,6 +1177,10 @@ const freeIpaHook: NftPluginHook = {
     if (!(state.freeipa || requested)) return EMPTY_FILES;
     const compiled = compileFreeIpa(state);
     const exposure = compileFreeIpaExposure(state, undefined, compiled);
+    const secondary = compileDnsSecondaryArrangement(state);
+    const unboundContent = [exposure.unboundOverrides, secondary.unboundForward]
+      .filter(Boolean)
+      .join('\n');
     return {
       files: [
         {
@@ -1174,17 +1188,17 @@ const freeIpaHook: NftPluginHook = {
           content: JSON.stringify(freeIpaManagedConfig(compiled), null, 2) + '\n',
           fileMode: 0o600,
         },
-        ...(exposure.unboundOverrides
+        ...(unboundContent
           ? [
               {
                 path: '/etc/unbound/unbound.conf.d/freeipa.conf',
-                content: exposure.unboundOverrides,
+                content: unboundContent,
                 fileMode: 0o644,
               },
             ]
           : []),
       ],
-      warnings: [...compiled.warnings, ...exposure.warnings],
+      warnings: [...compiled.warnings, ...exposure.warnings, ...secondary.warnings],
     };
   },
   compileRecordDeclarations(state) {
