@@ -392,43 +392,89 @@ func GetCoreVigilanteLDAPSpec() PluginLDAPSpec {
 	}
 }
 
-// ensurePluginLDAP provisions the plugin's OpenLDAP integration
-// (groups/roles in directory-ldap) when the plugin declares one.
-// It returns nil when LDAP is not applicable (directory-ldap
-// disabled, no directory manager wired, or no LdapIntegration
-// declared) and returns the provisioning error when integration was
-// attempted and failed — R5-A-L11: callers must surface that error
-// in their response instead of logging it and claiming success.
+// ensurePluginLDAP provisions the plugin's directory integration
+// (service account, groups/roles, binding files) through the active
+// directory provider when the plugin declares one.
+//
+// Slice 2.1 anti-silent-skip: it returns nil ONLY when the plugin
+// declares no directory integration. A declared consumer whose
+// backend is disabled, absent, or not yet available (FreeIPA before
+// Phase 4) is a loud error -- the consumer is unbound and the caller
+// must surface that (R5-A-L11) instead of the old behaviour of
+// logging a skip and claiming success with no groups/roles bound.
 func (pm *PluginManager) ensurePluginLDAP(pluginID string) error {
-	if pluginID != "directory-ldap" && !pm.IsPluginEnabled("directory-ldap") {
-		log.Printf("[Plugins] Skipping OpenLDAP integration for %s because directory-ldap plugin is disabled.", pluginID)
+	var spec *PluginLDAPSpec
+	bindingID := pluginID
+	if pluginID == "core-vigilante" || pluginID == "vigilante" {
+		s := GetCoreVigilanteLDAPSpec()
+		spec = &s
+		bindingID = "core-vigilante"
+	} else {
+		for _, d := range GetExtensionPluginDefinitions() {
+			if d.ID == pluginID && d.LdapIntegration != nil {
+				spec = d.LdapIntegration
+				break
+			}
+		}
+	}
+	if spec == nil {
 		return nil
 	}
 	pm.mu.RLock()
 	dm := pm.dirMgr
 	pm.mu.RUnlock()
 	if dm == nil {
-		return nil
+		return fmt.Errorf("directory integration for %s cannot be provisioned: no directory manager is wired; the consumer is unbound", pluginID)
 	}
-	if pluginID == "core-vigilante" || pluginID == "vigilante" {
-		spec := GetCoreVigilanteLDAPSpec()
-		if _, err := dm.EnsurePluginLDAPIntegration("core-vigilante", spec); err != nil {
-			log.Printf("[Plugins] Warning: failed to ensure LDAP integration for %s: %v", pluginID, err)
-			return err
-		}
-		return nil
+	if err := dm.SetBackend(pm.ResolveIdentityBackend()); err != nil {
+		return fmt.Errorf("directory integration for %s cannot be provisioned: %w", pluginID, err)
 	}
-	defs := GetExtensionPluginDefinitions()
-	for _, d := range defs {
-		if d.ID == pluginID && d.LdapIntegration != nil {
-			if _, err := dm.EnsurePluginLDAPIntegration(pluginID, *d.LdapIntegration); err != nil {
-				log.Printf("[Plugins] Warning: failed to ensure LDAP integration for %s: %v", pluginID, err)
-				return err
-			}
-			break
-		}
+	provider, err := dm.Provider()
+	if err != nil {
+		log.Printf("[Plugins] Directory integration for %s unbound: %v", pluginID, err)
+		return fmt.Errorf("directory integration for %s is unbound: %w", pluginID, err)
+	}
+	if provider.Backend() == DirectoryBackendOpenLDAP && !pm.IsPluginEnabled("directory-ldap") {
+		err := fmt.Errorf("directory integration for %s is unbound: identity backend is openldap but the directory-ldap plugin is disabled; enable directory-ldap or select another backend", pluginID)
+		log.Printf("[Plugins] %v", err)
+		return err
+	}
+	if _, err := provider.EnsureServiceBinding(bindingID, *spec); err != nil {
+		log.Printf("[Plugins] Warning: failed to ensure directory integration for %s: %v", pluginID, err)
+		return err
 	}
 	return nil
+}
+
+// ResolveIdentityBackend reads DesiredState identity.backend from
+// the state document (slice 2.1). Absent or unreadable state means
+// the lightweight default, openldap; an unrecognised value is
+// returned as-is so SetBackend rejects it loudly.
+func (pm *PluginManager) ResolveIdentityBackend() DirectoryBackend {
+	candidates := []string{
+		filepath.Join(pm.baseDataDir, "state.json"),
+		"/etc/axonwall/state.json",
+		"/var/lib/axonwall/state.json",
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Identity struct {
+				Backend string `json:"backend"`
+			} `json:"identity"`
+		}
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		if b := strings.TrimSpace(doc.Identity.Backend); b != "" {
+			return DirectoryBackend(b)
+		}
+		return DirectoryBackendOpenLDAP
+	}
+	return DirectoryBackendOpenLDAP
 }
 
 // GetCorePluginDefinitions returns the Go-side definitions for the

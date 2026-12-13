@@ -393,3 +393,89 @@ export async function verifyToken(
     return null;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Directory provider shape (capability program slices 2.1/2.4).
+//
+// TS mirror of the daemon's DirectoryProviderShape
+// (apps/axonwalld/engine/directory_provider.go): everything a
+// consumer compiler needs to bind to the active directory without
+// hardcoding a DIT. OpenLDAP (ou=users, posixGroup/memberUid) and
+// FreeIPA (cn=users,cn=accounts, POSIX groups with member/memberOf,
+// ipaSshPubKey) differ in bases, filters, and group semantics, so
+// consumer compilers take a shape and default to the OpenLDAP shape
+// derived from their existing baseDn -- byte-identical output until
+// a FreeIPA shape is supplied (Phase 4 supplies the real URI/CA).
+// ---------------------------------------------------------------------------
+
+export type DirectoryBackend = 'openldap' | 'freeipa';
+
+export interface DirectoryProviderShape {
+  backend: DirectoryBackend;
+  uri: string;
+  baseDn: string;
+  userSearchBase: string;
+  userSearchFilter: string;
+  groupSearchBase: string;
+  groupSearchFilter: string;
+  /** Group membership attribute: memberUid (uid values) or member (DN values). */
+  groupMemberAttr: 'memberUid' | 'member';
+  groupObjectClass: string;
+  userObjectClasses: string[];
+  sshKeyAttr: string;
+  serviceAccountBase: string;
+  /** User DN template containing %u, for auth_bind consumers. */
+  userDnTemplate: string;
+  tlsCaFile?: string;
+}
+
+export function openLdapShape(baseDn: string, opts: { uri?: string; tlsCaFile?: string } = {}): DirectoryProviderShape {
+  return {
+    backend: 'openldap',
+    uri: opts.uri ?? 'ldap://127.0.0.1:389',
+    baseDn,
+    userSearchBase: `ou=users,${baseDn}`,
+    userSearchFilter: '(uid={username})',
+    groupSearchBase: `ou=groups,${baseDn}`,
+    groupSearchFilter: '(|(memberUid={username})(member={userDn}))',
+    groupMemberAttr: 'memberUid',
+    groupObjectClass: 'posixGroup',
+    userObjectClasses: ['inetOrgPerson', 'posixAccount'],
+    sshKeyAttr: 'sshPublicKey',
+    serviceAccountBase: `ou=services,${baseDn}`,
+    userDnTemplate: `uid=%u,ou=users,${baseDn}`,
+    ...(opts.tlsCaFile ? { tlsCaFile: opts.tlsCaFile } : {}),
+  };
+}
+
+export function freeIpaShape(baseDn: string, opts: { uri?: string; tlsCaFile?: string } = {}): DirectoryProviderShape {
+  return {
+    backend: 'freeipa',
+    uri: opts.uri ?? 'ldaps://127.0.0.1:636',
+    baseDn,
+    userSearchBase: `cn=users,cn=accounts,${baseDn}`,
+    userSearchFilter: '(uid={username})',
+    groupSearchBase: `cn=groups,cn=accounts,${baseDn}`,
+    groupSearchFilter: '(member={userDn})',
+    groupMemberAttr: 'member',
+    groupObjectClass: 'posixGroup',
+    userObjectClasses: ['inetOrgPerson', 'posixAccount'],
+    sshKeyAttr: 'ipaSshPubKey',
+    serviceAccountBase: `cn=sysaccounts,cn=etc,${baseDn}`,
+    userDnTemplate: `uid=%u,cn=users,cn=accounts,${baseDn}`,
+    ...(opts.tlsCaFile ? { tlsCaFile: opts.tlsCaFile } : {}),
+  };
+}
+
+export function directoryShapeForBackend(
+  backend: DirectoryBackend | undefined,
+  baseDn: string,
+  opts: { uri?: string; tlsCaFile?: string } = {},
+): DirectoryProviderShape {
+  return backend === 'freeipa' ? freeIpaShape(baseDn, opts) : openLdapShape(baseDn, opts);
+}
+
+/** Group DN for a group cn under the shape's group search base. */
+export function groupDnForShape(shape: DirectoryProviderShape, cn: string): string {
+  return `cn=${cn},${shape.groupSearchBase}`;
+}

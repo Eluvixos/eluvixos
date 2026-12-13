@@ -4364,7 +4364,14 @@ func main() {
 	haEngine.SetDirectoryManager(directoryManager)
 	haEngine.SetPluginManager(pluginManager)
 
-	if runtimeMode == engine.ModeAppliance && pluginManager.IsPluginEnabled("directory-ldap") {
+	if err := directoryManager.SetBackend(pluginManager.ResolveIdentityBackend()); err != nil {
+		log.Printf("[Directory] ERROR: %v; directory consumers will report unbound", err)
+	}
+	if runtimeMode == engine.ModeAppliance && directoryManager.Backend() == engine.DirectoryBackendFreeIPA {
+		// Explicit, not silent: the FreeIPA provider lands in
+		// Phase 4; until then consumers report unbound (slice 2.1).
+		log.Printf("[Directory] ERROR: identity.backend is freeipa but the FreeIPA directory provider is not yet available (capability program Phase 4); OpenLDAP bootstrap skipped and directory consumers are unbound")
+	} else if runtimeMode == engine.ModeAppliance && pluginManager.IsPluginEnabled("directory-ldap") {
 		domain, serverID := pluginManager.ResolveDirectoryBootstrapParams()
 		go func(dom string, sid int) {
 			if err := directoryManager.Bootstrap(dom, sid); err != nil {
@@ -7492,9 +7499,10 @@ func main() {
 		})
 
 		mux.HandleFunc("/v1/system/directory/status", func(w http.ResponseWriter, r *http.Request) {
-			if !requirePluginEnabled(w, "directory-ldap") {
-				return
-			}
+			// No plugin gate (slice 2.6): status is the
+			// anti-silent-skip surface and must report the
+			// backend/provider/consumers even when directory-ldap
+			// is disabled or identity.backend is freeipa.
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryManager.GetStatus())
 		})

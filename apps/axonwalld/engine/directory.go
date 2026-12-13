@@ -110,6 +110,9 @@ type DirectoryManager struct {
 	// adminSeedError records the last break-glass admin seeding failure
 	// (A-M32); surfaced in GetStatus so a box with no admin is visible.
 	adminSeedError string
+	// backend is the DesiredState identity.backend selection
+	// (slice 2.1); empty means openldap.
+	backend DirectoryBackend
 }
 
 // SetVigilSyncCoordinator attaches the VigilSOC SCIM 2.0 reconciler to trigger
