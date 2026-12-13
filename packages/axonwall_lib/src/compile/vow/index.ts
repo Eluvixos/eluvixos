@@ -11,7 +11,7 @@ import {
   directoryShapeForBackend,
   directoryShapeFromState,
   type DirectoryProviderShape,
-} from '../../ldap/index.js';
+} from '../../ldap/shape.js';
 
 export type VowAppCategory =
   | 'DevOps & GitOps'

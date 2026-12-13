@@ -4,7 +4,7 @@ import {
   type LibreNmsConfig,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
-import { directoryShapeFromState } from '../../ldap/index.js';
+import { directoryShapeFromState } from '../../ldap/shape.js';
 import {
   buildUnboundLocalDataOverride,
   deriveBaseDn,

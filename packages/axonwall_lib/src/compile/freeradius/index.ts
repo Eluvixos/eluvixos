@@ -54,7 +54,7 @@ export function compileFreeRadiusClients(config: FreeRadiusPluginConfig): string
   return lines.join('\n');
 }
 
-import type { DirectoryProviderShape } from '../../ldap/index.js';
+import type { DirectoryProviderShape } from '../../ldap/shape.js';
 
 /**
  * Compiles the rlm_ldap module configuration

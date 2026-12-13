@@ -4,7 +4,7 @@ import {
   type NetBoxConfig,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
-import { directoryShapeFromState, groupDnForShape } from '../../ldap/index.js';
+import { directoryShapeFromState, groupDnForShape } from '../../ldap/shape.js';
 import {
   buildUnboundLocalDataOverride,
   deriveBaseDn,

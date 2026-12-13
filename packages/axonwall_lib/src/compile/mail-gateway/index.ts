@@ -10,7 +10,7 @@
  * edit the submodule copy from here.
  */
 import type { MailGatewayConfig } from '../../schemas/index.js';
-import type { DirectoryProviderShape } from '../../ldap/index.js';
+import type { DirectoryProviderShape } from '../../ldap/shape.js';
 import type { DnsRecordDeclaration } from '../records/index.js';
 
 /**

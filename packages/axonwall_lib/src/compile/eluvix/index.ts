@@ -4,7 +4,7 @@ import {
   type EluvixConfig,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
-import { directoryShapeFromState } from '../../ldap/index.js';
+import { directoryShapeFromState } from '../../ldap/shape.js';
 
 export interface EluvixHarnessMetadata {
   id: 'opencode' | 'trueforge' | 'acp' | 'openhands' | 'mastra' | 'letta' | 'a2a' | 'hermes';

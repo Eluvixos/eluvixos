@@ -3,7 +3,7 @@ import {
   type DesiredState,
   type EnterpriseMailConfig,
 } from '../../schemas/index.js';
-import { directoryShapeFromState } from '../../ldap/index.js';
+import { directoryShapeFromState } from '../../ldap/shape.js';
 import type { DnsRecordDeclaration } from '../records/index.js';
 
 // Enterprise mail scaffold compiler (capability program Phase 5,

@@ -2,7 +2,7 @@ import { inferInterfaceRole, type DesiredState, type VigilanteConfig } from '../
 import { isPluginEnabled } from '../../plugins/index.js';
 import { resolveApplianceLanIp, rewritePodLdapUrl } from '../k3s/helpers.js';
 import { stringify as stringifyYaml } from 'yaml';
-import { directoryShapeFromState } from '../../ldap/index.js';
+import { directoryShapeFromState } from '../../ldap/shape.js';
 
 export interface CompiledVigilanteBundle {
   k3sDependencyMet: boolean;

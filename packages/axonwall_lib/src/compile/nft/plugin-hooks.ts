@@ -90,7 +90,7 @@ import {
 import {
   directoryShapeForBackend,
   directoryShapeFromState,
-} from '../../ldap/index.js';
+} from '../../ldap/shape.js';
 import { deriveBaseDn } from '../../schemas/index.js';
 // Batch 1 M2: caching-proxy moved to the official `axonwall/plugins`
 // submodule. `../caching-proxy/` is a symlink to the submodule's
