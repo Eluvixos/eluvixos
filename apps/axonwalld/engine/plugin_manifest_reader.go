@@ -1,4 +1,4 @@
-//go:generate go run ../cmd/generate-plugin-manifests -manifests ../../../plugins/plugins -ref 909a58193b64c8622af8a33c2e4ee0eb0749d4ea3d589f80f84c06cfecd1e38d -out plugin_manifests_generated.go
+//go:generate go run ../cmd/generate-plugin-manifests -manifests ../../../plugins/plugins -ref 7508f910ff96892a005271372bba2d29d2029c41 -out plugin_manifests_generated.go
 
 // Plugin manifest reader (Batch 0, wired in Batch 1).
 //
@@ -9,13 +9,13 @@
 //
 // Wiring (Batch 1 completion): the daemon binary ships without a
 // repo checkout, so it cannot read the submodule at runtime. The
-// four moved plugins are therefore carried as embedded copies of
+// moved plugins are therefore carried as embedded copies of
 // their plugin.json in plugin_manifests_generated.go (produced by
 // the go:generate step above, which loads them through
 // LoadPluginManifests), and officialPluginManifestDefinitions()
 // parses them here at startup with parsePluginManifest — the same
 // validation ReadPluginManifest applies to files on disk.
-// GetExtensionPluginDefinitions appends those four to the remaining
+// GetExtensionPluginDefinitions appends those to the remaining
 // literals, and listExtensionPluginDefinitions stays the seam
 // tests override. Regenerate after advancing the submodule pin
 // (and update the -ref in the directive above to the new pin).

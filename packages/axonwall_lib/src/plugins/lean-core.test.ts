@@ -182,7 +182,7 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
   // asserted against plugin.json itself, plus the generated file
   // embedding the same bytes; the remaining literals still compare
   // against plugins.go.
-  const MOVED_PLUGIN_IDS = ['mail-gateway', 'caching-proxy', 'netboot-pxe', 'reverse-proxy-waf'] as const;
+  const MOVED_PLUGIN_IDS = ['mail-gateway', 'caching-proxy', 'netboot-pxe', 'reverse-proxy-waf', 'dns-authority'] as const;
   const sorted = (arr?: string[]) => [...(arr || [])].sort();
   for (const plugin of BUILTIN_PLUGINS) {
     if (CORE_ROLE_PLUGIN_IDS.has(plugin.id) || plugin.id.startsWith('cli-emacs')) continue;

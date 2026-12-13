@@ -60,6 +60,7 @@ import mailGatewayManifest from './catalog/mail-gateway.json' with { type: 'json
 import netbootPxeManifest from './catalog/netboot-pxe.json' with { type: 'json' };
 import reverseProxyWafManifest from './catalog/reverse-proxy-waf.json' with { type: 'json' };
 import decknexusManifest from './catalog/decknexus.json' with { type: 'json' };
+import dnsAuthorityManifest from './catalog/dns-authority.json' with { type: 'json' };
 export type { PluginManifest, PluginStarterPack };
 export { PLUGIN_STARTER_PACKS, findStarterPackById };
 
@@ -1675,40 +1676,6 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   // manifests are validated against PluginManifestSchema at module load
   // so a malformed `plugin.json` fails loudly instead of silently
   // dropping a plugin from the catalog.
-  // dns-authority (capability program slice 1.4, plugin id per N3
-  // default). The canonical manifest lives in axonwall/plugins
-  // (plugins/dns-authority/plugin.json); the submodule pin predates
-  // it, so this literal mirrors that plugin.json exactly until the
-  // pin bump replaces it with the catalog import (Batch 1 pattern).
-  // Keep the two in lockstep -- lean-core parity checks this literal
-  // against the Go definition.
-  {
-    id: 'dns-authority',
-    name: 'BIND9 Authoritative DNS',
-    version: '0.1.0',
-    category: 'extension',
-    defaultEnabled: false,
-    dependencies: [],
-    provides: ['dns-authority'],
-    description:
-      'Authoritative-only BIND9 DNS for internal zones on a side port (5354), with Kea D2 dynamic updates for DHCP hostnames. Unbound stays the client-facing resolver and forwards internal zones here.',
-    author: 'Axonwall Core',
-    systemdUnits: ['bind9', 'kea-dhcp-ddns-server'],
-    privileges: ['services.dns', 'firewall.rules'],
-    packages: {
-      debian: ['bind9', 'kea-dhcp-ddns-server'],
-      alpine: ['bind', 'kea'],
-      arch: ['bind', 'kea'],
-    },
-    cliBinaries: ['named'],
-    menuEntry: { title: 'DNS Authority', path: '/services/dns-authority', icon: 'Network' },
-    source: {
-      repo: 'axonwall/plugins',
-      url: 'https://github.com/axonwall/plugins',
-      official: true,
-      verification: {},
-    },
-  },
   // quick-certs (capability program slices 1.9-1.11): mkcert is
   // already in the Debian/Alpine flavor package lists; this manifest
   // makes the facility a first-class opt-in plugin. The root key is
@@ -1783,18 +1750,12 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     privileges: ['services.mail', 'system.config.write'],
     menuEntry: { title: 'Enterprise Mail', path: '/services/enterprise-mail', icon: 'Mail' },
   },
-  // Capability overlay: the plugins-repo manifest now declares
-  // provides: ['mail'] (capability program), but the submodule pin
-  // predates it. Fill it in only when the canonical manifest does not
-  // declare it yet; the overlay becomes a no-op at the pin bump.
-  (() => {
-    const m = validatePluginManifest(mailGatewayManifest);
-    return m.provides ? m : { ...m, provides: ['mail'] };
-  })(),
+  validatePluginManifest(mailGatewayManifest),
   validatePluginManifest(cachingProxyManifest),
   validatePluginManifest(netbootPxeManifest),
   validatePluginManifest(reverseProxyWafManifest),
   validatePluginManifest(decknexusManifest),
+  validatePluginManifest(dnsAuthorityManifest),
 ];
 
 export function resolveCapabilities(state?: Partial<DesiredState>): CoreCapabilities {

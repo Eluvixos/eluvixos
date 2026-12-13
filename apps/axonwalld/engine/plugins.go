@@ -1970,34 +1970,6 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			ArchPackages:     []string{"mkcert", "nss"},
 			RequiredBinaries: []string{"mkcert"},
 		},
-		// dns-authority (capability program slice 1.4). Canonical
-		// manifest: axonwall/plugins plugins/dns-authority/plugin.json;
-		// the submodule pin predates it, so this literal mirrors it
-		// exactly until the pin bump moves it into the generated
-		// embedding (add "dns-authority" to the generator's want
-		// list then, and delete this literal).
-		{
-			ID:               "dns-authority",
-			Name:             "BIND9 Authoritative DNS",
-			Version:          "0.1.0",
-			Category:         "extension",
-			DefaultEnabled:   false,
-			Dependencies:     []string{},
-			Provides:         []string{"dns-authority"},
-			Description:      "Authoritative-only BIND9 DNS for internal zones on a side port (5354), with Kea D2 dynamic updates for DHCP hostnames. Unbound stays the client-facing resolver and forwards internal zones here.",
-			Author:           "Axonwall Core",
-			SystemdUnits:     []string{"bind9", "kea-dhcp-ddns-server"},
-			Privileges:       []string{"services.dns", "firewall.rules"},
-			DebianPackages:   []string{"bind9", "kea-dhcp-ddns-server"},
-			AlpinePackages:   []string{"bind", "kea"},
-			ArchPackages:     []string{"bind", "kea"},
-			RequiredBinaries: []string{"named"},
-			Source: &PluginSource{
-				Repo:     "axonwall/plugins",
-				URL:      "https://github.com/axonwall/plugins",
-				Official: true,
-			},
-		},
 		// freeipa (capability program Phase 4, slice 4.4, plugin id
 		// per D7): enterprise identity tier, strictly a Helm chart in
 		// k3s (axonwall/charts freeipa 0.1.0). Mirrors the TS manifest
@@ -2044,8 +2016,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			RequiredBinaries: []string{},
 		},
 	}
-	// Batch 1 completion: the nft four (mail-gateway, caching-proxy,
-	// netboot-pxe, reverse-proxy-waf) have no literals here anymore.
+	// Batch 1 completion: the moved plugins (mail-gateway, caching-proxy,
+	// netboot-pxe, reverse-proxy-waf, dns-authority) have no literals here anymore.
 	// Their definitions come from the canonical plugin.json in the
 	// `axonwall/plugins` submodule, embedded verbatim in
 	// plugin_manifests_generated.go (go generate) and parsed by the
@@ -2053,21 +2025,9 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 	// of truth, with source = official / axonwall/plugins. The
 	// daemon binary ships without a repo checkout, so the manifests
 	// are embedded rather than read from the submodule at runtime;
-	// regenerate after advancing the pin. Appended last, so the four
+	// regenerate after advancing the pin. Appended last, so they
 	// keep their position at the end of the list.
-	official := officialPluginManifestDefinitions()
-	for i := range official {
-		// Capability overlay (slice 1.2): the plugins-repo manifest
-		// now declares provides: ["mail"] for mail-gateway, but the
-		// submodule pin predates it. Fill it in only when the
-		// canonical manifest does not declare it yet; the overlay
-		// becomes a no-op at the pin bump. Mirrors the TS overlay in
-		// packages/axonwall_lib/src/plugins/index.ts.
-		if official[i].ID == "mail-gateway" && len(official[i].Provides) == 0 {
-			official[i].Provides = []string{"mail"}
-		}
-	}
-	return append(defs, official...)
+	return append(defs, officialPluginManifestDefinitions()...)
 }
 
 func NewPluginManager(baseDataDir string) *PluginManager {
