@@ -36,6 +36,7 @@ import {
   DeckNexusConfigSchema,
   DnsAuthorityConfigSchema,
   QuickCertsConfigSchema,
+  FreeIpaConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -1733,6 +1734,31 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     cliBinaries: ['mkcert'],
     menuEntry: { title: 'Quick Certificates', path: '/system/quick-certs', icon: 'ShieldCheck' },
   },
+  // freeipa (capability program Phase 4, slice 4.4, plugin id per
+  // D7): enterprise identity tier, strictly a Helm chart in k3s
+  // (axonwall/charts freeipa 0.1.0, one release per server). Provides
+  // the directory/kerberos/dns-authority/ca rows; conflicts with
+  // directory-ldap (shadowed at cutover, never co-resident on host
+  // 389/636 -- the fence is the identity.backend flip, so migration
+  // can install FreeIPA while OpenLDAP stays frozen-intact).
+  // SPIKE-GATED (D18): runtime under hostUsers:false unverified
+  // until the hardware spike reads out; enabling describes intent.
+  {
+    id: 'freeipa',
+    name: 'FreeIPA Enterprise Identity',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    provides: ['directory', 'kerberos', 'dns-authority', 'ca'],
+    conflicts: ['directory-ldap'],
+    description:
+      'FreeIPA directory, Kerberos, integrated DNS, and Dogtag CA as a Helm chart in k3s (super mode). Realm/domain are permanent; CA is operator-optional (integrated Dogtag, external subordinate CA, or ca-less leafs; mkcert cannot sign the external CA). Runtime spike-gated until hardware verification.',
+    author: 'Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.users', 'system.config.write'],
+    menuEntry: { title: 'FreeIPA Identity', path: '/services/freeipa', icon: 'KeyRound' },
+  },
   // Capability overlay: the plugins-repo manifest now declares
   // provides: ['mail'] (capability program), but the submodule pin
   // predates it. Fill it in only when the canonical manifest does not
@@ -2053,6 +2079,9 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'quick-certs') {
     return isServiceExtensionEnabled(state.quickCerts?.enabled, state.plugins, 'quick-certs');
   }
+  if (pluginId === 'freeipa') {
+    return isServiceExtensionEnabled(state.freeipa?.enabled, state.plugins, 'freeipa');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2270,6 +2299,13 @@ export function enablePluginWithDependencies(
       next.quickCerts = next.quickCerts
         ? { ...next.quickCerts, enabled: true }
         : QuickCertsConfigSchema.parse({ enabled: true });
+    } else if (id === 'freeipa') {
+      // Enabling the plugin only arms the section; the wizard must
+      // still supply the permanent realm/domain and topology, and
+      // identity.backend flips at cutover (slice 4.9), not here.
+      next.freeipa = next.freeipa
+        ? { ...next.freeipa, enabled: true }
+        : FreeIpaConfigSchema.parse({ enabled: true });
     }
 
     const plugins = next.plugins || [];
@@ -2449,6 +2485,10 @@ export function disablePluginWithDependents(
       if (next.dnsAuthority) next.dnsAuthority.enabled = false;
     } else if (id === 'quick-certs') {
       if (next.quickCerts) next.quickCerts.enabled = false;
+    } else if (id === 'freeipa') {
+      // Disable removes the HelmChart manifest only; PVCs and
+      // secrets are retained (identity data is never auto-deleted).
+      if (next.freeipa) next.freeipa.enabled = false;
     }
 
     const plugins = next.plugins || [];

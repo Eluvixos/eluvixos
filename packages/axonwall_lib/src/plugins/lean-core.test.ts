@@ -112,8 +112,8 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
     }
   });
 
-  it('validates all 4 Starter Packs and enables every pack member cleanly', () => {
-    expect(PLUGIN_STARTER_PACKS).toHaveLength(4);
+  it('validates all 5 Starter Packs and enables every pack member cleanly', () => {
+    expect(PLUGIN_STARTER_PACKS).toHaveLength(5);
     for (const pack of PLUGIN_STARTER_PACKS) {
       expect(findStarterPackById(pack.id)?.id).toBe(pack.id);
       for (const pid of pack.pluginIds) {

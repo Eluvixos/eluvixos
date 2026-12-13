@@ -52,6 +52,14 @@ export const PLUGIN_STARTER_PACKS: PluginStarterPack[] = [
       'topology-studio',
     ],
   },
+  {
+    id: 'enterprise-identity',
+    name: 'Enterprise Identity Pack',
+    tagline: 'FreeIPA Directory/Kerberos/CA in k3s + DNS Authority',
+    description:
+      'Super-mode identity: FreeIPA (directory, Kerberos, integrated DNS, Dogtag CA) as a Helm chart in k3s, with the DNS-authority row for the identity zone. The setup wizard collects the permanent realm/domain and topology before first install; identity.backend flips at cutover, and directory-ldap is shadowed, not co-resident. Runtime is spike-gated until hardware verification.',
+    pluginIds: ['freeipa', 'dns-authority'],
+  },
 ];
 
 export function findStarterPackById(id: string): PluginStarterPack | undefined {

@@ -4104,6 +4104,181 @@ export const QuickCertsConfigSchema = z.object({
 });
 export type QuickCertsConfig = z.infer<typeof QuickCertsConfigSchema>;
 
+// ---------------------------------------------------------------------------
+// FreeIPA enterprise identity tier (capability program Phase 4, slice
+// 4.4, design D1/D3/D7/D10/D18).
+//
+// FreeIPA runs STRICTLY as a Helm chart in k3s (axonwall/charts
+// `freeipa` chart, one release per server); there is no host-package
+// shape. This section is the DesiredState half of that contract: the
+// HelmChart CR compiler (slice 4.5) renders it into chart values
+// exactly as the chart's values.yaml spells them. Secrets never
+// appear here -- DM/admin credentials are daemon-generated and
+// persisted (or operator-supplied as k8s Secrets); only secret NAMES
+// for the operator-supplied CA material appear, as references.
+//
+// Realm/domain/server FQDNs are PERMANENT (the realm salts every
+// Kerberos key; renaming a server is replica replacement). The schema
+// fences their shape and mutual consistency; permanence against the
+// previously-applied state is `freeIpaPermanenceProblems` below,
+// enforced by the console wizard / daemon apply path, which are the
+// layers that can see both states.
+//
+// CA matrix (D10, operator-optional, fail-closed -- validated in
+// validateCapabilityBackends): integrated Dogtag (default); external
+// subordinate CA signed by a REAL CA (mkcert is refused: leaf-only
+// issuance + root pathlen 0, verified -- it cannot sign a sub-CA);
+// ca-less operator leaf certs (mkcert-minted leaves ARE acceptable
+// there). DNS is orthogonal: integrated BIND for the identity zone,
+// or off with Axonwall publishing SRV records into host BIND.
+//
+// SPIKE-GATED (D18): the chart's runtime behaviour under
+// hostUsers:false on Axonwall k3s is unverified until the hardware
+// spike reads out. This schema describes intent only; nothing here
+// claims a live FreeIPA.
+// ---------------------------------------------------------------------------
+
+export const FreeIpaModeSchema = z.enum(['single', 'ha']);
+export type FreeIpaMode = z.infer<typeof FreeIpaModeSchema>;
+
+export const FreeIpaCaModeSchema = z.enum(['integrated', 'external', 'ca-less']);
+export type FreeIpaCaMode = z.infer<typeof FreeIpaCaModeSchema>;
+
+const k8sDnsLabel = z
+  .string()
+  .min(1)
+  .max(63)
+  .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, 'must be a Kubernetes DNS label');
+const k8sSecretNameOrEmpty = z
+  .string()
+  .max(253)
+  .regex(/^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/, 'must be a Kubernetes Secret name or empty')
+  .default('');
+
+export const FreeIpaResourcesSchema = z
+  .object({
+    // Chart sizing from the spike spec: Dogtag installs fail below
+    // ~4 GiB, so the memory request floor is 4 GiB, not a suggestion.
+    cpuRequest: z.string().regex(/^\d+(\.\d+)?m?$/).default('2'),
+    memoryRequestGiB: z.number().int().min(4).max(256).default(4),
+    cpuLimit: z.string().regex(/^\d+(\.\d+)?m?$/).default('4'),
+    memoryLimitGiB: z.number().int().min(4).max(512).default(8),
+  })
+  .superRefine((v, ctx) => {
+    if (v.memoryLimitGiB < v.memoryRequestGiB) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['memoryLimitGiB'],
+        message: 'freeipa.resources.memoryLimitGiB must be >= memoryRequestGiB',
+      });
+    }
+  });
+export type FreeIpaResources = z.infer<typeof FreeIpaResourcesSchema>;
+
+export const FreeIpaExposureSchema = z.object({
+  // Host-facing exposure via HAProxy TCP fronting on the VRRP VIP
+  // (slice 4.6). Dogtag internal ports (7389/8443/9443) have no
+  // toggle: they are never exposed, by construction.
+  ldap: z.boolean().default(true),
+  ldaps: z.boolean().default(true),
+  kerberos: z.boolean().default(true),
+  kpasswd: z.boolean().default(true),
+  webUi: z.boolean().default(true),
+});
+export type FreeIpaExposure = z.infer<typeof FreeIpaExposureSchema>;
+
+export const FreeIpaConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  namespace: k8sDnsLabel.default('freeipa'),
+  // single = Phase 4 entry point, no HA claim. ha = one Helm release
+  // per replica (never replicas:N); replica count is fenced against
+  // identity.topology cross-field (degraded-2-node = 2, ha-3-node = 3).
+  mode: FreeIpaModeSchema.default('single'),
+  replicas: z.number().int().min(1).max(5).default(1),
+  // Identity domain / realm. Optional here because identity.domain /
+  // identity.realm are the canonical selection; when supplied here
+  // they must agree with it (cross-field). Permanent once chosen.
+  domain: z
+    .string()
+    .refine((v) => identityDomainProblem(v) === null, {
+      message: 'freeipa.domain must be a real subdomain or home.arpa, never .local',
+    })
+    .optional(),
+  realm: z.string().min(1).optional(),
+  // Permanent per-server FQDNs, one per replica, under the identity
+  // domain. Empty = compiler derives ipa.<domain>, ipa2.<domain>, ...
+  // deterministically (stable across applies; the wizard shows them
+  // before first install because they cannot be renamed later).
+  serverFqdns: z.array(z.string().min(1)).max(5).default([]),
+  storageClass: z.string().min(1).default('axonwall-zfs-local'),
+  // Chart enforces >=20Gi per server PVC; fence it here too so the
+  // failure is a DesiredState error, not a Helm render error.
+  pvcSizeGiB: z.number().int().min(20).max(4096).default(20),
+  resources: FreeIpaResourcesSchema.prefault({}),
+  // Integrated BIND authoritative for the identity zone (default).
+  // Off = Axonwall publishes the SRV records itself (host BIND).
+  dnsEnabled: z.boolean().default(true),
+  dnsForwarders: z
+    .array(
+      z.string().refine((v) => isValidIPv4(v) || isValidIPv6(v), {
+        message: 'freeipa.dnsForwarders entries must be IP addresses',
+      }),
+    )
+    .default([]),
+  caMode: FreeIpaCaModeSchema.default('integrated'),
+  // External-CA signer identity, e.g. 'ad-cs', 'step-ca', 'openssl'.
+  // 'mkcert' is refused cross-field with the verified explanation.
+  caExternalSigner: z.string().default(''),
+  // Secret holding ipa-ca.crt + ca-chain.crt (external mode).
+  caExternalChainSecretName: k8sSecretNameOrEmpty,
+  // Secret holding http/ldap leaf certs + ca.crt (ca-less mode).
+  caLessLeafSecretName: k8sSecretNameOrEmpty,
+  // Where ca-less leaves come from. mkcert CAN mint leaves (unlike
+  // signing a sub-CA); renewal is manual and expiry-monitored.
+  caLessLeafSource: z.enum(['operator', 'mkcert']).default('operator'),
+  exposure: FreeIpaExposureSchema.prefault({}),
+});
+export type FreeIpaConfig = z.infer<typeof FreeIpaConfigSchema>;
+
+/**
+ * Permanence fence (slice 4.4): realm, domain, and already-declared
+ * server FQDNs cannot change once a FreeIPA section has been applied
+ * enabled. Returns human-readable problems; empty = the transition
+ * is allowed. Disabling is always allowed (data is retained);
+ * re-enabling with different naming after a disable is still a
+ * rename of retained identity data and is refused the same way --
+ * the operator path is replica replacement / realm rebuild, never
+ * an in-place edit.
+ */
+export function freeIpaPermanenceProblems(
+  prev: Partial<FreeIpaConfig> | null | undefined,
+  next: Partial<FreeIpaConfig> | null | undefined,
+): string[] {
+  if (!prev || !next) return [];
+  const problems: string[] = [];
+  const norm = (v?: string) => (v ? normalizeIdentityDomain(v) : '');
+  if (norm(prev.domain) && norm(next.domain) && norm(prev.domain) !== norm(next.domain)) {
+    problems.push(
+      `freeipa.domain is permanent (${norm(prev.domain)}); changing it to ${norm(next.domain)} is a realm rebuild, not an edit`,
+    );
+  }
+  if (prev.realm && next.realm && prev.realm !== next.realm) {
+    problems.push(
+      `freeipa.realm is permanent (${prev.realm}); it salts every Kerberos key and cannot be renamed to ${next.realm}`,
+    );
+  }
+  const prevFqdns = prev.serverFqdns ?? [];
+  const nextFqdns = next.serverFqdns ?? [];
+  for (let i = 0; i < prevFqdns.length; i++) {
+    if (nextFqdns[i] && norm(nextFqdns[i]) !== norm(prevFqdns[i])) {
+      problems.push(
+        `freeipa.serverFqdns[${i}] is permanent (${norm(prevFqdns[i])}); renaming a FreeIPA server is replica replacement, not an edit`,
+      );
+    }
+  }
+  return problems;
+}
+
 export const CachingProxyConfigSchema = z.object({
   enabled: z.boolean().default(false),
   listenPort: z.number().int().min(1).max(65535).default(3128),
@@ -4226,6 +4401,20 @@ interface CapabilityBackendState {
   dnsAuthority?: { enabled?: boolean; backend?: string; listenPort?: number };
   dns?: { enabled?: boolean; listenPort?: number };
   quickCerts?: { sanPolicy?: string; widenedAcknowledged?: boolean };
+  freeipa?: {
+    enabled?: boolean;
+    mode?: string;
+    replicas?: number;
+    domain?: string;
+    realm?: string;
+    serverFqdns?: string[];
+    dnsEnabled?: boolean;
+    caMode?: string;
+    caExternalSigner?: string;
+    caExternalChainSecretName?: string;
+    caLessLeafSecretName?: string;
+    exposure?: { ldap?: boolean; ldaps?: boolean };
+  };
   plugins?: Array<{ id: string; enabled?: boolean }>;
 }
 
@@ -4372,6 +4561,190 @@ export function validateCapabilityBackends(
     }
   }
 
+  // FreeIPA section (slice 4.4). The CA matrix is fenced whenever the
+  // section is present, enabled or not: an illegal combination must
+  // never persist into DesiredState to be discovered at install time.
+  const ipa = state.freeipa;
+  if (ipa) {
+    const signer = (ipa.caExternalSigner ?? '').trim().toLowerCase();
+    if (signer.includes('mkcert')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'caExternalSigner'],
+        message:
+          'mkcert cannot sign a FreeIPA external CA: it issues leaf certificates only and its root has pathlen 0, so it cannot sign a subordinate CA certificate. Use a real CA (AD CS, step-ca, an openssl lab root), integrated Dogtag, or ca-less mode where mkcert-minted leaves are acceptable.',
+      });
+    }
+    if (ipa.caMode === 'external') {
+      if (!signer) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'caExternalSigner'],
+          message:
+            'freeipa.caMode external requires freeipa.caExternalSigner naming the real CA that signs the IPA subordinate CA certificate',
+        });
+      }
+      if (!ipa.caExternalChainSecretName) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'caExternalChainSecretName'],
+          message:
+            'freeipa.caMode external requires freeipa.caExternalChainSecretName: the Secret holding the signed ipa-ca.crt and ca-chain.crt (fail-closed; install is refused without the chain)',
+        });
+      }
+    }
+    if (ipa.caMode === 'ca-less' && !ipa.caLessLeafSecretName) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'caLessLeafSecretName'],
+        message:
+          'freeipa.caMode ca-less requires freeipa.caLessLeafSecretName: the Secret holding the operator-supplied HTTP/LDAP leaf certificates (fail-closed; install is refused without leafs)',
+      });
+    }
+    const mode = ipa.mode ?? 'single';
+    const replicas = ipa.replicas ?? 1;
+    if (mode === 'single' && replicas !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'replicas'],
+        message: 'freeipa.mode single requires freeipa.replicas 1 (use mode ha for replicas)',
+      });
+    }
+    if (mode === 'ha' && replicas < 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'replicas'],
+        message:
+          'freeipa.mode ha requires at least 2 replicas (one Helm release per server; HA is application-level multi-master, never replicas:N)',
+      });
+    }
+    const fqdns = (ipa.serverFqdns ?? []).map((f) => normalizeIdentityDomain(f));
+    if (new Set(fqdns).size !== fqdns.length) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'serverFqdns'],
+        message: 'freeipa.serverFqdns must be unique (each replica has its own permanent FQDN)',
+      });
+    }
+    if (fqdns.length > replicas) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'serverFqdns'],
+        message: `freeipa.serverFqdns has ${fqdns.length} entries for ${replicas} replica(s); one permanent FQDN per server`,
+      });
+    }
+    const ipaDomain = ipa.domain ?? identity?.domain ?? state.system?.domain ?? '';
+    for (const fqdn of fqdns) {
+      const problem = identityDomainProblem(fqdn);
+      if (problem) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'serverFqdns'],
+          message: `freeipa.serverFqdns entry ${JSON.stringify(fqdn)} is invalid: ${problem}`,
+        });
+      } else if (
+        identityDomainProblem(ipaDomain) === null &&
+        fqdn !== normalizeIdentityDomain(ipaDomain) &&
+        !fqdn.endsWith(`.${normalizeIdentityDomain(ipaDomain)}`)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'serverFqdns'],
+          message: `freeipa.serverFqdns entry ${fqdn} must be under the identity domain ${normalizeIdentityDomain(ipaDomain)} (permanent server identity lives in the realm domain)`,
+        });
+      }
+    }
+    if (ipa.domain && identity?.domain && normalizeIdentityDomain(ipa.domain) !== normalizeIdentityDomain(identity.domain)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'domain'],
+        message:
+          'freeipa.domain must equal identity.domain: one identity domain names the realm, permanently',
+      });
+    }
+    if (ipa.realm && identityDomainProblem(ipaDomain) === null && ipa.realm !== deriveRealm(ipaDomain)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'realm'],
+        message: `freeipa.realm must equal the realm derived from the identity domain (${deriveRealm(ipaDomain)}); the realm is permanent once chosen`,
+      });
+    }
+    if (ipa.enabled) {
+      if (!k3sEnabled) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'enabled'],
+          message:
+            'freeipa.enabled requires core-k3s enabled (FreeIPA runs strictly as a Helm chart in k3s; there is no host-package shape)',
+        });
+      }
+      const problem = identityDomainProblem(ipaDomain);
+      if (problem) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'domain'],
+          message: `freeipa.enabled requires a valid identity domain (freeipa.domain or identity.domain): ${problem}`,
+        });
+      }
+      // Topology consistency (D3): the declared topology and the
+      // replica shape must tell the same story. degraded-2-node is
+      // labelled degraded, never silently HA.
+      const topology = identity?.topology;
+      if (topology === 'single' && mode !== 'single') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'mode'],
+          message: 'identity.topology single requires freeipa.mode single',
+        });
+      }
+      if (topology === 'degraded-2-node' && !(mode === 'ha' && replicas === 2)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'replicas'],
+          message:
+            'identity.topology degraded-2-node requires freeipa.mode ha with exactly 2 replicas (explicitly labelled degraded: 2-member etcd loses quorum on either death)',
+        });
+      }
+      if (topology === 'ha-3-node' && !(mode === 'ha' && replicas === 3)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'replicas'],
+          message:
+            'identity.topology ha-3-node requires freeipa.mode ha with exactly 3 replicas (super mode is defined as 3-node)',
+        });
+      }
+      // Note: directory-ldap may stay enabled while FreeIPA installs
+      // pre-cutover (migration keeps OpenLDAP frozen-intact for
+      // rollback, slice 4.10). The conflicts fence bites at the
+      // identity.backend flip above, where co-residence on host
+      // 389/636 would actually happen.
+    }
+    if (backend === 'freeipa' && !ipa.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'enabled'],
+        message:
+          'identity.backend freeipa requires freeipa.enabled: the selected backend must have its chart deployed, or consumers are unbound',
+      });
+    }
+    if (backend === 'freeipa' && ipa.exposure && ipa.exposure.ldap === false && ipa.exposure.ldaps === false) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'exposure'],
+        message:
+          'identity.backend freeipa requires freeipa.exposure ldap or ldaps: host consumers bind through the HAProxy fronting',
+      });
+    }
+    if (state.dnsAuthority?.backend === 'freeipa' && ipa.dnsEnabled === false) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'dnsEnabled'],
+        message:
+          'dnsAuthority.backend freeipa requires freeipa.dnsEnabled (integrated BIND); with FreeIPA DNS off, Axonwall publishes SRV records into host BIND and dnsAuthority.backend stays bind9',
+      });
+    }
+  }
+
   if (state.mailGateway?.backend === 'enterprise' && !k3sEnabled) {
     ctx.addIssue({
       code: 'custom',
@@ -4450,6 +4823,7 @@ export const DesiredStateBaseSchema = z.object({
   mailGateway: MailGatewayConfigSchema.optional(),
   dnsAuthority: DnsAuthorityConfigSchema.optional(),
   quickCerts: QuickCertsConfigSchema.optional(),
+  freeipa: FreeIpaConfigSchema.optional(),
   cachingProxy: CachingProxyConfigSchema.optional(),
   netbootPxe: NetbootPxeConfigSchema.optional(),
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),

@@ -1998,6 +1998,29 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 				Official: true,
 			},
 		},
+		// freeipa (capability program Phase 4, slice 4.4, plugin id
+		// per D7): enterprise identity tier, strictly a Helm chart in
+		// k3s (axonwall/charts freeipa 0.1.0). Mirrors the TS manifest
+		// literal; lean-core parity checks the two. SPIKE-GATED (D18)
+		// runtime until the hardware spike reads out.
+		{
+			ID:               "freeipa",
+			Name:             "FreeIPA Enterprise Identity",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{"core-k3s"},
+			Provides:         []string{"directory", "kerberos", "dns-authority", "ca"},
+			Conflicts:        []string{"directory-ldap"},
+			Description:      "FreeIPA directory, Kerberos, integrated DNS, and Dogtag CA as a Helm chart in k3s (super mode). Realm/domain are permanent; CA is operator-optional (integrated Dogtag, external subordinate CA, or ca-less leafs; mkcert cannot sign the external CA). Runtime spike-gated until hardware verification.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"system.users", "system.config.write"},
+			DebianPackages:   []string{},
+			AlpinePackages:   []string{},
+			ArchPackages:     []string{},
+			RequiredBinaries: []string{},
+		},
 	}
 	// Batch 1 completion: the nft four (mail-gateway, caching-proxy,
 	// netboot-pxe, reverse-proxy-waf) have no literals here anymore.

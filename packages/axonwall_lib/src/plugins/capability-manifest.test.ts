@@ -61,7 +61,8 @@ describe('populated capability holders', () => {
     expect(findPluginById('core-firewall')?.provides).toContain('dns-resolver');
 
     const providers = capabilityProviders();
-    expect(providers.get('directory')).toEqual(['directory-ldap']);
+    // Two-tier directory row (Phase 4): lightweight + FreeIPA providers.
+    expect(providers.get('directory')).toEqual(['directory-ldap', 'freeipa']);
     expect(providers.get('mail')).toEqual(['mail-gateway']);
   });
 
