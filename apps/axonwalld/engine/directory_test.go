@@ -221,6 +221,8 @@ func TestHAPKICorruptCAMaterialRefusesToReRoot(t *testing.T) {
 func TestLDAPDeleteEntry(t *testing.T) {
 	// A-H5 (round 2): DeleteUser discarded both ldapdelete errors and
 	// reported success while the user still existed.
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
+	dm := &DirectoryManager{baseDN: "dc=example,dc=com"}
 	installFakeLDAPDelete := func(t *testing.T, script string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -232,21 +234,21 @@ func TestLDAPDeleteEntry(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		installFakeLDAPDelete(t, "#!/bin/sh\nexit 0\n")
-		if err := ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
+		if err := dm.ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
 			t.Errorf("expected nil for successful delete, got %v", err)
 		}
 	})
 
 	t.Run("no such object is tolerated", func(t *testing.T) {
 		installFakeLDAPDelete(t, "#!/bin/sh\necho 'ldap_delete: No such object' >&2\nexit 32\n")
-		if err := ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
+		if err := dm.ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
 			t.Errorf("expected nil for missing entry, got %v", err)
 		}
 	})
 
 	t.Run("other failures are errors", func(t *testing.T) {
 		installFakeLDAPDelete(t, "#!/bin/sh\necho 'ldap_sasl_bind: connection refused' >&2\nexit 1\n")
-		if err := ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err == nil {
+		if err := dm.ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err == nil {
 			t.Errorf("expected error when ldapdelete fails, got nil")
 		}
 	})
@@ -287,7 +289,8 @@ func TestRunLDAPModifyAddFallback(t *testing.T) {
 		}
 		return string(b)
 	}
-	d := &DirectoryManager{}
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
+	d := &DirectoryManager{baseDN: "dc=example,dc=com"}
 
 	t.Run("first lock retries as add", func(t *testing.T) {
 		logPath := installFakeLDAPModify(t)

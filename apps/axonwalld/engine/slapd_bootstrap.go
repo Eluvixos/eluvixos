@@ -141,14 +141,20 @@ func EnsureSSSDBindAccount(baseDN, replPass string) error {
 	sssdPass := DeriveSSSDBindPassword(replPass)
 
 	ouLdif := fmt.Sprintf("dn: ou=services,%s\nobjectClass: top\nobjectClass: organizationalUnit\nou: services\n", baseDN)
-	ouCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	ouCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapadd", "-c")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	ouCmd.Stdin = strings.NewReader(ouLdif)
 	if out, err := ouCmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "Already exists") {
 		return fmt.Errorf("failed to ensure ou=services: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 
 	svcDN := fmt.Sprintf("cn=svc-sssd,ou=services,%s", baseDN)
-	checkCmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", svcDN, "-s", "base", "(objectClass=*)", "userPassword")
+	checkCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapsearch", "-LLL", "-b", svcDN, "-s", "base", "(objectClass=*)", "userPassword")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	if out, err := checkCmd.CombinedOutput(); err == nil {
 		entries := ParseLDIFEntries(string(out))
 		if len(entries) > 0 && VerifySSHA(sssdPass, firstAttr(entries[0], "userPassword")) {
@@ -169,7 +175,10 @@ cn: svc-sssd
 description: Axonwall SSSD Read-Only NSS/SSH Bind Account
 userPassword: %s
 `, svcDN, sshaHash)
-	addCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	addCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapadd", "-c")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	addCmd.Stdin = strings.NewReader(addLdif)
 	out, addErr := addCmd.CombinedOutput()
 	if addErr == nil {
@@ -181,7 +190,10 @@ userPassword: %s
 
 	modifyPassword := func(action string) (string, error) {
 		modLdif := fmt.Sprintf("dn: %s\nchangetype: modify\n%s: userPassword\nuserPassword: %s\n", svcDN, action, sshaHash)
-		cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmd, cmdErr := daemonLDAPCommand(baseDN, "ldapmodify")
+		if cmdErr != nil {
+			return "", cmdErr
+		}
 		cmd.Stdin = strings.NewReader(modLdif)
 		modOut, modErr := cmd.CombinedOutput()
 		return string(modOut), modErr
@@ -386,9 +398,10 @@ olcDbIndex: uid,cn eq,sub
 olcDbIndex: uidNumber,gidNumber eq
 olcDbIndex: member,memberUid eq
 olcDbIndex: entryCSN,entryUUID eq
-olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,%s" read by anonymous auth by * none
-olcAccess: {1}to dn.subtree="ou=users,%s" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,%s" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none
-olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,%s" read by users read by * none
+olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,%s" manage by dn.exact="cn=replicator,%s" read by anonymous auth by * none
+olcAccess: {1}to dn.subtree="ou=users,%s" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,%s" manage by dn.exact="cn=replicator,%s" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none
+olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,%s" manage by dn.exact="cn=replicator,%s" read by users read by * none
+olcLimits: dn.exact="cn=svc-axonwalld,ou=services,%s" size=unlimited time=unlimited
 
 dn: olcOverlay={0}syncprov,olcDatabase={1}mdb,cn=config
 objectClass: olcOverlayConfig
@@ -411,7 +424,7 @@ olcOverlay: {2}ppolicy
 olcPPolicyDefault: cn=default,ou=policies,%s
 olcPPolicyHashCleartext: TRUE
 olcPPolicyUseLockout: TRUE
-`, serverID, modulePath, moduleLoads, LDAPDataDir, baseDN, baseDN, adminHash, baseDN, baseDN, baseDN, baseDN, baseDN)
+`, serverID, modulePath, moduleLoads, LDAPDataDir, baseDN, baseDN, adminHash, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN)
 }
 
 // BuildSlapdSeedDITLDIF generates the initial base tree LDIF (organizational units,
@@ -549,7 +562,7 @@ func isSystemdPID1() bool {
 // slapdReadyProbe runs the ldapsearch readiness check for slapd. It
 // is a variable so tests can substitute a fake probe.
 var slapdReadyProbe = func() bool {
-	return exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "cn=config", "-s", "base", "dn").Run() == nil
+	return exec.Command("ldapsearch", "-LLL", "-x", "-H", "ldap://127.0.0.1:389", "-b", "", "-s", "base", "namingContexts").Run() == nil
 }
 
 // waitForSlapdReady polls the slapd readiness probe until it
@@ -569,7 +582,7 @@ func waitForSlapdReady(timeout time.Duration) bool {
 
 func hasRequiredDITOUs(baseDN string) bool {
 	for _, ou := range []string{"users", "groups", "services", "policies", "sudoers"} {
-		out, err := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou="+ou+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
+		out, err := configLDAPCommand("ldapsearch", "-LLL", "-b", "ou="+ou+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "dn:") {
 			return false
 		}
@@ -708,18 +721,24 @@ func EnsureOpenLDAPBootstrapped(domain string, serverID int, policy PasswordPoli
 			return "", err
 		}
 		seedLDIF := BuildSlapdSeedDITLDIF(baseDN, firstDC, replHash, policy)
-		addCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		addCmd := configLDAPCommand("ldapadd", "-c")
 		addCmd.Stdin = strings.NewReader(seedLDIF)
 		out, addErr := addCmd.CombinedOutput()
 		if addErr != nil && !strings.Contains(string(out), "Already exists") {
 			return "", fmt.Errorf("failed to seed LDAP DIT: %s (%w)", string(out), addErr)
 		}
 		for _, reqOU := range []string{"users", "groups"} {
-			verifyOut, verifyErr := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou="+reqOU+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
+			verifyOut, verifyErr := configLDAPCommand("ldapsearch", "-LLL", "-b", "ou="+reqOU+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
 			if verifyErr != nil || !strings.Contains(string(verifyOut), "dn:") {
 				return "", fmt.Errorf("failed to verify seeded OU ou=%s,%s: %s (%v)", reqOU, baseDN, strings.TrimSpace(string(verifyOut)), verifyErr)
 			}
 		}
+	}
+
+	// Slice 2.3: provision the daemon bind identity (credential,
+	// entry, ACL, limits) before anything that binds as it.
+	if err := EnsureDaemonBindIdentity(baseDN); err != nil {
+		return "", fmt.Errorf("failed to provision daemon directory bind identity: %w", err)
 	}
 
 	if err := EnsureSSSDBindAccount(baseDN, replPass); err != nil {
@@ -783,7 +802,7 @@ func collectLocalInterfaceIPStrings(extraIPs []string) []string {
 func EnsureStandaloneSlapdTLS(hostname string, extraIPs []string) (string, error) {
 	// Respect existing HA PKI or operator-provided TLS certificate if present on disk.
 	alreadyConfiguredLocalTLS := false
-	cmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "cn=config", "-s", "base", "olcTLSCertificateFile", "olcTLSCACertificateFile", "olcTLSCertificateKeyFile")
+	cmd := configLDAPCommand("ldapsearch", "-LLL", "-b", "cn=config", "-s", "base", "olcTLSCertificateFile", "olcTLSCACertificateFile", "olcTLSCertificateKeyFile")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		entries := ParseLDIFEntries(string(out))
 		if len(entries) > 0 {
@@ -852,7 +871,7 @@ replace: olcTLSCertificateKeyFile
 olcTLSCertificateKeyFile: %s
 `, LDAPLocalTLSCACert, LDAPLocalTLSCert, LDAPLocalTLSKey)
 
-		modCmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		modCmd := configLDAPCommand("ldapmodify")
 		modCmd.Stdin = strings.NewReader(globalLDIF)
 		if out, err := modCmd.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("failed to configure slapd standalone TLS: %s (%w)", strings.TrimSpace(string(out)), err)

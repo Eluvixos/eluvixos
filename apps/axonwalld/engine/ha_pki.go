@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
@@ -791,7 +790,10 @@ func ConfigureMultiProviderSyncrepl(serverID int, peerIP string, baseDN string) 
 	}
 	modifyReplPassword := func(action string) (string, error) {
 		replLDIF := fmt.Sprintf("dn: cn=replicator,%s\nchangetype: modify\n%s: userPassword\nuserPassword: %s\n", baseDN, action, replHash)
-		cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmd, cmdErr := daemonLDAPCommand(baseDN, "ldapmodify")
+		if cmdErr != nil {
+			return "", cmdErr
+		}
 		cmd.Stdin = strings.NewReader(replLDIF)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -822,7 +824,7 @@ replace: olcTLSCertificateKeyFile
 olcTLSCertificateKeyFile: %s
 `, serverID, HAPKICACertPath, HAPKINodeCertPath, HAPKINodeKeyPath)
 
-	cmdGlobal := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmdGlobal := configLDAPCommand("ldapmodify")
 	cmdGlobal.Stdin = strings.NewReader(globalLDIF)
 	if out, err := cmdGlobal.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to configure slapd TLS/ServerID: %s (%w)", string(out), err)
@@ -844,12 +846,12 @@ replace: olcMultiProvider
 olcMultiProvider: TRUE
 `, syncreplVal)
 
-	cmdMdb := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmdMdb := configLDAPCommand("ldapmodify")
 	cmdMdb.Stdin = strings.NewReader(mdbLDIF)
 	if out, err := cmdMdb.CombinedOutput(); err != nil {
 		// Fallback for older OpenLDAP schemas using olcMirrorMode instead of olcMultiProvider
 		mdbFallback := strings.ReplaceAll(mdbLDIF, "olcMultiProvider", "olcMirrorMode")
-		cmdFallback := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmdFallback := configLDAPCommand("ldapmodify")
 		cmdFallback.Stdin = strings.NewReader(mdbFallback)
 		if out2, err2 := cmdFallback.CombinedOutput(); err2 != nil {
 			return fmt.Errorf("failed to configure slapd syncrepl: %s / %s (%w)", string(out), string(out2), err)
