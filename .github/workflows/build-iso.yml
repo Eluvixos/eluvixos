@@ -6,6 +6,14 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+# Serialize runs per ref (queue, never cancel): overlapping main runs
+# race on the rolling-latest publish/prune and on unversioned asset
+# overwrites, so an older run finishing late could clobber a newer
+# release set. Tag runs get their own group and never block main.
+concurrency:
+  group: build-iso-${{ github.ref }}
+  cancel-in-progress: false
+
 # Default token is read-only. The root build job runs with contents: read and
 # zero access to AXONWALL_RELEASE_SIGNING_KEY; tag signing and publishing are
 # isolated in the dedicated non-root `sign-and-release` job under `environment: release`.
@@ -882,6 +890,30 @@ jobs:
           prerelease: true
           files: |
             release-assets/*
+
+      # Keep-latest-only prune: rolling-latest otherwise accumulates one
+      # versioned asset set per release bump (669 assets by 2026-12-12,
+      # pruned by hand). Delete every asset this run did not just publish.
+      # Runs after publish, so a prune failure cannot harm the artifacts;
+      # it fails the job loudly rather than silently re-accumulating.
+      - name: Prune Stale Rolling Release Assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/rolling-latest" --jq '.id')"
+          ls release-assets > /tmp/current-assets.txt
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?per_page=100" \
+            --jq '.[] | "\(.id)\t\(.name)"' > /tmp/all-assets.txt
+          deleted=0
+          while IFS=$'\t' read -r asset_id asset_name; do
+            if ! grep -qxF "$asset_name" /tmp/current-assets.txt; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
+              echo "pruned stale rolling asset: ${asset_name}"
+              deleted=$((deleted + 1))
+            fi
+          done < /tmp/all-assets.txt
+          echo "Rolling prune complete: ${deleted} stale asset(s) deleted, $(wc -l < /tmp/current-assets.txt) current asset(s) kept."
 
       - name: Trigger APT Repository Rebuild (axonwall/apt)
         continue-on-error: true
