@@ -135,7 +135,7 @@ func (m *IAPManager) ApplyConfig(configJSON []byte) error {
 	}
 	_ = os.MkdirAll(iapRunDir, 0750)
 
-	if err := os.WriteFile(caddyfilePath, []byte(caddyfileContent), 0640); err != nil {
+	if err := writeSecretFile(caddyfilePath, []byte(caddyfileContent), 0640); err != nil {
 		return fmt.Errorf("failed to write Caddyfile: %w", err)
 	}
 

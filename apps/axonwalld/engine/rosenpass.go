@@ -197,7 +197,7 @@ func SaveRosenpassPeerPublicKey(baseDir, peerName string, rawKey []byte) (string
 	}
 
 	targetPath := filepath.Join(peersDir, fmt.Sprintf("%s-pq.pk", peerName))
-	if err := os.WriteFile(targetPath, rawKey, 0600); err != nil {
+	if err := writeSecretFile(targetPath, rawKey, 0600); err != nil {
 		return "", "", 0, fmt.Errorf("failed to write peer public key: %w", err)
 	}
 

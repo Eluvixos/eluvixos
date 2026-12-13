@@ -213,7 +213,7 @@ func NewCryptoPanAnonymizer(salt string, fallbackSaltFile string) (*CryptoPanAno
 			_, _ = rand.Read(rnd)
 			effectiveSalt = hex.EncodeToString(rnd)
 			_ = os.MkdirAll(filepath.Dir(fallbackSaltFile), 0700)
-			_ = os.WriteFile(fallbackSaltFile, []byte(effectiveSalt+"\n"), 0600)
+			_ = writeSecretFile(fallbackSaltFile, []byte(effectiveSalt+"\n"), 0600)
 		}
 	}
 	if effectiveSalt == "" {

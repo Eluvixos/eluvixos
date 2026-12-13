@@ -661,11 +661,11 @@ func (p *freeIPAProvider) EnsureServiceBinding(pluginID string, spec PluginLDAPS
 	if envPrefix == "" {
 		envPrefix = strings.ToUpper(strings.ReplaceAll(pluginID, "-", "_")) + "_LDAP_"
 	}
-	if err := os.WriteFile(filepath.Join(ldapPluginClientsDir, pluginID+".json"),
+	if err := writeSecretFile(filepath.Join(ldapPluginClientsDir, pluginID+".json"),
 		renderPluginBindingJSON(binding), 0640); err != nil {
 		return nil, fmt.Errorf("failed to write plugin LDAP binding %s.json: %w", pluginID, err)
 	}
-	if err := os.WriteFile(filepath.Join(ldapPluginClientsDir, pluginID+".env"),
+	if err := writeSecretFile(filepath.Join(ldapPluginClientsDir, pluginID+".env"),
 		[]byte(renderPluginBindingEnv(binding, envPrefix)), 0640); err != nil {
 		return nil, fmt.Errorf("failed to write plugin LDAP binding %s.env: %w", pluginID, err)
 	}

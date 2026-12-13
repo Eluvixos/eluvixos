@@ -497,7 +497,7 @@ func (m *K3sManager) ApplyConfig(rawJSON []byte) error {
 	if (bundle.Role == "backup" || bundle.Role == "secondary") && bundle.AutoJoinHaPeer && bundle.PeerIp != "" {
 		tok, err := FetchPeerClusterToken(bundle.PeerIp, bundle.SyncPort, bundle.AuthToken)
 		if err == nil && tok != "" {
-			if wErr := os.WriteFile(filepath.Join(k3sStateDir, "k3s-join.token"), []byte(tok+"\n"), 0600); wErr != nil {
+			if wErr := writeSecretFile(filepath.Join(k3sStateDir, "k3s-join.token"), []byte(tok+"\n"), 0600); wErr != nil {
 				slog.Warn("Fetched K3s join token from HA primary peer but failed to persist it", "peerIp", bundle.PeerIp, "error", wErr)
 			} else {
 				tokenFetched = true
@@ -930,7 +930,7 @@ func (m *K3sManager) TriggerAutoJoin(peerIp string, syncPort int, authToken stri
 		return err
 	}
 	_ = os.MkdirAll(k3sStateDir, 0755)
-	if err := os.WriteFile(filepath.Join(k3sStateDir, "k3s-join.token"), []byte(tok+"\n"), 0600); err != nil {
+	if err := writeSecretFile(filepath.Join(k3sStateDir, "k3s-join.token"), []byte(tok+"\n"), 0600); err != nil {
 		return err
 	}
 	// A-M15: only record the join AFTER k3s restarts successfully.

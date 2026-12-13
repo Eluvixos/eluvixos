@@ -221,7 +221,7 @@ func (m *DnsAuthorityManager) ensureTsigSecretLocked() (string, error) {
 		return "", err
 	}
 	secret := base64.StdEncoding.EncodeToString(raw)
-	if err := os.WriteFile(path, []byte(secret+"\n"), 0o600); err != nil {
+	if err := writeSecretFile(path, []byte(secret+"\n"), 0o600); err != nil {
 		return "", err
 	}
 	return secret, nil
@@ -304,7 +304,7 @@ func (m *DnsAuthorityManager) bumpSerialLocked(cfg *DnsAuthorityManagedConfig) e
 	}
 	state.Hash = hash
 	encoded, _ := json.Marshal(state)
-	if err := os.WriteFile(statePath, encoded, 0o600); err != nil {
+	if err := writeSecretFile(statePath, encoded, 0o600); err != nil {
 		return err
 	}
 	for zone, content := range contents {
@@ -354,12 +354,17 @@ func (m *DnsAuthorityManager) mediateNamedConfLocked(cfg *DnsAuthorityManagedCon
 		"\tupdate-policy { grant \"" + keyName + "\" zonesub ANY; };\n" +
 		"\t// END axonwall update-policy"
 	conf = policyBlockRe.ReplaceAllString(conf, policy)
+	// named.conf carries the TSIG secret once mediated (or already
+	// did, when the secret was supplied at compile time and there
+	// are no markers): 0640, bind-readable via group where the
+	// distro arranges it; never world-readable. The mode is
+	// enforced even when the content is unchanged — the compiler
+	// writes this file 0644, and os.WriteFile's perm would not
+	// tighten a pre-existing file.
 	if conf != string(data) {
-		// named.conf now carries the TSIG secret: 0640, bind-readable
-		// via group where the distro arranges it; never world-readable.
-		return os.WriteFile(m.namedConfPath, []byte(conf), 0o640)
+		return writeSecretFile(m.namedConfPath, []byte(conf), 0o640)
 	}
-	return nil
+	return os.Chmod(m.namedConfPath, 0o640)
 }
 
 // writeKeaDdnsConfLocked writes the Kea D2 config (0600: it carries
@@ -418,7 +423,7 @@ func (m *DnsAuthorityManager) writeKeaDdnsConfLocked(cfg *DnsAuthorityManagedCon
 	if err := os.MkdirAll(filepath.Dir(m.keaDdnsConfPath), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(m.keaDdnsConfPath, append(encoded, '\n'), 0o600)
+	return writeSecretFile(m.keaDdnsConfPath, append(encoded, '\n'), 0o600)
 }
 
 // GetStatus reports unit state, zone serials, and dynamic counters.

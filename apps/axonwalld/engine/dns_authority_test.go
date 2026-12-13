@@ -43,6 +43,24 @@ func testDnsAuthorityManager(t *testing.T) (*DnsAuthorityManager, string) {
 	if err := os.WriteFile(m.namedConfPath, []byte(namedConf), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Pin the compiler-emitted mode explicitly: WriteFile's perm is
+	// umask-masked (sandbox umask 0007 turns 0644 into 0640), which
+	// masked the mediation mode bug locally while CI (umask 0022)
+	// caught it. Mediation must tighten 0644 -> 0640 itself.
+	if err := os.Chmod(m.namedConfPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Same precondition for the Kea D2 conf: a pre-existing loose
+	// file must be tightened to 0600 on rewrite.
+	if err := os.MkdirAll(filepath.Dir(m.keaDdnsConfPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.keaDdnsConfPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(m.keaDdnsConfPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	zone := "; Zone home.arpa\n$ORIGIN home.arpa.\n$TTL 3600\n" +
 		"@ IN SOA ns1.home.arpa. hostmaster.home.arpa. ( 1 3600 600 604800 300 )\n" +
 		"@ 3600 IN NS ns1.home.arpa.\n" +

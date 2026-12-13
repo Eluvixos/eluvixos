@@ -1554,7 +1554,7 @@ func ensureHostedEdgeClientMtlsCert(edgeID string) (string, string, error) {
 	keyPEM := strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Key})))
 
 	_ = os.MkdirAll(hostedEdgeClientCertDir, 0700)
-	_ = os.WriteFile(keyPath, []byte(keyPEM+"\n"), 0600)
+	_ = writeSecretFile(keyPath, []byte(keyPEM+"\n"), 0600)
 	_ = os.WriteFile(certPath, []byte(certPEM+"\n"), 0600)
 	return certPEM, keyPEM, nil
 }
