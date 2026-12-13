@@ -4023,6 +4023,39 @@ export const DnsAuthorityConfigSchema = z.object({
 });
 export type DnsAuthorityConfig = z.infer<typeof DnsAuthorityConfigSchema>;
 
+// ---------------------------------------------------------------------------
+// mkcert quick certs (capability program slices 1.9-1.11).
+//
+// Lab/internal quick certs from a daemon-custodied mkcert root:
+// name-unconstrained, no revocation, long-lived leaves -- explicitly
+// NOT the production cert pipeline (ACME/Dogtag/step-ca are that),
+// and mkcert cannot sign a FreeIPA external CA (leaf-only issuance,
+// root pathlen 0; the daemon refuses CA purposes). SAN policy
+// defaults to internal-only (decision N10): the configured internal
+// domain + home.arpa + private IPs; widening to unrestricted
+// requires an explicit acknowledgement (cross-field validation).
+// ---------------------------------------------------------------------------
+
+export const QuickCertsSanPolicySchema = z.enum(['internal', 'unrestricted']);
+export type QuickCertsSanPolicy = z.infer<typeof QuickCertsSanPolicySchema>;
+
+export const QuickCertsConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  sanPolicy: QuickCertsSanPolicySchema.default('internal'),
+  // Internal domain SANs are restricted to under the internal
+  // policy (in addition to home.arpa and private IPs).
+  internalDomain: z
+    .string()
+    .refine((v) => identityDomainProblem(v) === null, {
+      message: 'quickCerts.internalDomain must be a real subdomain or home.arpa, never .local',
+    })
+    .optional(),
+  // Operator acknowledgement that unrestricted minting lets the
+  // name-unconstrained root issue for any name. Required to widen.
+  widenedAcknowledged: z.boolean().default(false),
+});
+export type QuickCertsConfig = z.infer<typeof QuickCertsConfigSchema>;
+
 export const CachingProxyConfigSchema = z.object({
   enabled: z.boolean().default(false),
   listenPort: z.number().int().min(1).max(65535).default(3128),
@@ -4131,6 +4164,7 @@ interface CapabilityBackendState {
   mailGateway?: { backend?: string };
   dnsAuthority?: { enabled?: boolean; backend?: string; listenPort?: number };
   dns?: { enabled?: boolean; listenPort?: number };
+  quickCerts?: { sanPolicy?: string; widenedAcknowledged?: boolean };
   plugins?: Array<{ id: string; enabled?: boolean }>;
 }
 
@@ -4228,6 +4262,18 @@ export function validateCapabilityBackends(
     });
   }
 
+  if (
+    state.quickCerts?.sanPolicy === 'unrestricted' &&
+    !state.quickCerts.widenedAcknowledged
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['quickCerts', 'sanPolicy'],
+      message:
+        'quickCerts.sanPolicy unrestricted requires quickCerts.widenedAcknowledged: the mkcert root is name-unconstrained and can mint for any name',
+    });
+  }
+
   if (state.mailGateway?.backend === 'enterprise' && !k3sEnabled) {
     ctx.addIssue({
       code: 'custom',
@@ -4299,6 +4345,7 @@ export const DesiredStateSchema = z.object({
   mcp: McpServerConfigSchema.optional(),
   mailGateway: MailGatewayConfigSchema.optional(),
   dnsAuthority: DnsAuthorityConfigSchema.optional(),
+  quickCerts: QuickCertsConfigSchema.optional(),
   cachingProxy: CachingProxyConfigSchema.optional(),
   netbootPxe: NetbootPxeConfigSchema.optional(),
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),

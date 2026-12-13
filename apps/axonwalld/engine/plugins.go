@@ -1903,7 +1903,28 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 				},
 			},
 		},
-		// dns-authority (capability program slice 1.4). Canonical
+			// quick-certs (capability program slices 1.9-1.11): mkcert
+		// quick certificates, daemon-custodied root. Mirrors the TS
+		// manifest literal; mkcert already ships in the flavor
+		// package lists.
+		{
+			ID:               "quick-certs",
+			Name:             "mkcert Quick Certificates",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{},
+			Provides:         []string{"quick-certs"},
+			Description:      "Lab/internal quick TLS certificates from a daemon-custodied mkcert root. Name-unconstrained root with no revocation: not a production CA, and it cannot sign a FreeIPA external CA.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"system.certificates"},
+			DebianPackages:   []string{"mkcert", "libnss3-tools"},
+			AlpinePackages:   []string{"mkcert", "nss-tools"},
+			ArchPackages:     []string{"mkcert", "nss"},
+			RequiredBinaries: []string{"mkcert"},
+		},
+	// dns-authority (capability program slice 1.4). Canonical
 		// manifest: axonwall/plugins plugins/dns-authority/plugin.json;
 		// the submodule pin predates it, so this literal mirrors it
 		// exactly until the pin bump moves it into the generated

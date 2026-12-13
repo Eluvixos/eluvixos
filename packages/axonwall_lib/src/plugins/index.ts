@@ -35,6 +35,7 @@ import {
   LookingGlassConfigSchema,
   DeckNexusConfigSchema,
   DnsAuthorityConfigSchema,
+  QuickCertsConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -1706,6 +1707,32 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       verification: {},
     },
   },
+  // quick-certs (capability program slices 1.9-1.11): mkcert is
+  // already in the Debian/Alpine flavor package lists; this manifest
+  // makes the facility a first-class opt-in plugin. The root key is
+  // daemon-custodied (0700 CAROOT, 0600 key, lazy generation, never
+  // in backups) -- see engine/quickcerts.go.
+  {
+    id: 'quick-certs',
+    name: 'mkcert Quick Certificates',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: [],
+    provides: ['quick-certs'],
+    description:
+      'Lab/internal quick TLS certificates from a daemon-custodied mkcert root. Name-unconstrained root with no revocation: not a production CA, and it cannot sign a FreeIPA external CA.',
+    author: 'Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.certificates'],
+    packages: {
+      debian: ['mkcert', 'libnss3-tools'],
+      alpine: ['mkcert', 'nss-tools'],
+      arch: ['mkcert', 'nss'],
+    },
+    cliBinaries: ['mkcert'],
+    menuEntry: { title: 'Quick Certificates', path: '/system/quick-certs', icon: 'ShieldCheck' },
+  },
   // Capability overlay: the plugins-repo manifest now declares
   // provides: ['mail'] (capability program), but the submodule pin
   // predates it. Fill it in only when the canonical manifest does not
@@ -2023,6 +2050,9 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'dns-authority') {
     return isServiceExtensionEnabled(state.dnsAuthority?.enabled, state.plugins, 'dns-authority');
   }
+  if (pluginId === 'quick-certs') {
+    return isServiceExtensionEnabled(state.quickCerts?.enabled, state.plugins, 'quick-certs');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2236,6 +2266,10 @@ export function enablePluginWithDependencies(
       next.dnsAuthority = next.dnsAuthority
         ? { ...next.dnsAuthority, enabled: true }
         : DnsAuthorityConfigSchema.parse({ enabled: true });
+    } else if (id === 'quick-certs') {
+      next.quickCerts = next.quickCerts
+        ? { ...next.quickCerts, enabled: true }
+        : QuickCertsConfigSchema.parse({ enabled: true });
     }
 
     const plugins = next.plugins || [];
@@ -2413,6 +2447,8 @@ export function disablePluginWithDependents(
       if (next.decknexus) next.decknexus.enabled = false;
     } else if (id === 'dns-authority') {
       if (next.dnsAuthority) next.dnsAuthority.enabled = false;
+    } else if (id === 'quick-certs') {
+      if (next.quickCerts) next.quickCerts.enabled = false;
     }
 
     const plugins = next.plugins || [];
