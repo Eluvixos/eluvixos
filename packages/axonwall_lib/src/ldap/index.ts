@@ -393,3 +393,8 @@ export async function verifyToken(
     return null;
   }
 }
+
+
+// Provider shape helpers live in ./shape.js (browser-safe);
+// re-exported here so server callers keep one import site.
+export * from './shape.js';

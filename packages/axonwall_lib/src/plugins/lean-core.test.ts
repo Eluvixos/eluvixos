@@ -112,8 +112,8 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
     }
   });
 
-  it('validates all 4 Starter Packs and enables every pack member cleanly', () => {
-    expect(PLUGIN_STARTER_PACKS).toHaveLength(4);
+  it('validates all 5 Starter Packs and enables every pack member cleanly', () => {
+    expect(PLUGIN_STARTER_PACKS).toHaveLength(5);
     for (const pack of PLUGIN_STARTER_PACKS) {
       expect(findStarterPackById(pack.id)?.id).toBe(pack.id);
       for (const pid of pack.pluginIds) {
@@ -147,6 +147,8 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
         debian: string[];
         alpine: string[];
         arch: string[];
+        provides: string[];
+        conflicts: string[];
       }
     >();
 
@@ -168,6 +170,8 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
         debian: extractSlice('DebianPackages'),
         alpine: extractSlice('AlpinePackages'),
         arch: extractSlice('ArchPackages'),
+        provides: extractSlice('Provides'),
+        conflicts: extractSlice('Conflicts'),
       });
     }
 
@@ -191,6 +195,10 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
     expect(sorted(plugin.packages?.debian), `debian packages mismatch on ${plugin.id}`).toEqual(sorted(g!.debian));
     expect(sorted(plugin.packages?.alpine), `alpine packages mismatch on ${plugin.id}`).toEqual(sorted(g!.alpine));
     expect(sorted(plugin.packages?.arch), `arch packages mismatch on ${plugin.id}`).toEqual(sorted(g!.arch));
+    // Capability fields (slice 1.2): TS/Go drift here would make the
+    // console's provides/shadowing display lie about the daemon.
+    expect(sorted(plugin.provides), `provides mismatch on ${plugin.id}`).toEqual(sorted(g!.provides));
+    expect(sorted(plugin.conflicts), `conflicts mismatch on ${plugin.id}`).toEqual(sorted(g!.conflicts));
   }
 
   const generatedGoPath = path.resolve(
@@ -209,6 +217,8 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
       systemdUnits?: string[];
       packages?: { debian?: string[]; alpine?: string[]; arch?: string[] };
       cliBinaries?: string[];
+      provides?: string[];
+      conflicts?: string[];
       source?: { repo?: string; official?: boolean };
     };
     const plugin = BUILTIN_PLUGINS.find((p) => p.id === id);
@@ -235,6 +245,17 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
     );
     expect(sorted((plugin as { cliBinaries?: string[] }).cliBinaries), `cliBinaries mismatch on ${id}`).toEqual(
       sorted(pj.cliBinaries),
+    );
+    // Capability fields: plugin.json is canonical once the pin carries
+    // them; until then mail-gateway's provides comes from the documented
+    // overlay in plugins/index.ts (mirrored in Go). Either way the TS
+    // manifest must declare exactly the canonical-or-overlay value.
+    const expectedProvides = pj.provides ?? (id === 'mail-gateway' ? ['mail'] : []);
+    expect(sorted(plugin!.provides), `provides mismatch on ${id} (TS vs plugin.json)`).toEqual(
+      sorted(expectedProvides),
+    );
+    expect(sorted(plugin!.conflicts), `conflicts mismatch on ${id} (TS vs plugin.json)`).toEqual(
+      sorted(pj.conflicts),
     );
     // Provenance: the moved manifests carry source = official.
     expect(plugin!.source?.repo, `source.repo mismatch on ${id}`).toBe('axonwall/plugins');

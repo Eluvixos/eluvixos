@@ -2,10 +2,8 @@ package engine
 
 import (
 	"bytes"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -126,29 +124,69 @@ func ensureRandomSecretFile(path string) (string, error) {
 }
 
 // resolveSlapdUserGroup detects the OS service account for OpenLDAP ("openldap" on Debian, "ldap" on Alpine).
-// DeriveSSSDBindPassword deterministically derives the SSSD read-only bind
-// password from the shared HA LDAP replication secret so MASTER and BACKUP
-// agree without syncrepl password conflicts.
-func DeriveSSSDBindPassword(replPass string) string {
-	mac := hmac.New(sha256.New, []byte(strings.TrimSpace(replPass)))
-	mac.Write([]byte("axonwall-sssd-readonly-bind-v1"))
-	return hex.EncodeToString(mac.Sum(nil))
+// LDAPSSSDBindPassFile holds the provider-issued SSSD bind
+// credential (slice 2.5). It replaces the HMAC-derived password
+// trick (DeriveSSSDBindPassword(replSecret)), which had no FreeIPA
+// analogue: the credential is now generated once by the provider,
+// persisted 0600, and agreed between HA peers through the HA
+// enrollment bundle (ha_pki.go), exactly like the daemon bind
+// credential. The syncrepl replicator account stays
+// OpenLDAP-provider-internal and keeps its own secret.
+const LDAPSSSDBindPassFile = "/var/lib/axonwall/secrets/ldap/sssd.pw"
+
+// sssdBindPassFile is a variable so tests can point it at a temp dir.
+var sssdBindPassFile = LDAPSSSDBindPassFile
+
+// EnsureSSSDBindCredential returns the persisted SSSD bind
+// credential, generating and persisting it (0600) on first use.
+func EnsureSSSDBindCredential() (string, error) {
+	cred, err := ensureRandomSecretFile(sssdBindPassFile)
+	if err != nil {
+		return "", fmt.Errorf("provision SSSD bind credential: %w", err)
+	}
+	if err := os.Chmod(sssdBindPassFile, 0600); err != nil {
+		return "", fmt.Errorf("tighten SSSD bind credential permissions: %w", err)
+	}
+	return cred, nil
+}
+
+// SSSDBindCredential reads the persisted SSSD bind credential
+// without generating one (config rendering must not mint secrets).
+func SSSDBindCredential() (string, bool) {
+	data, err := os.ReadFile(sssdBindPassFile)
+	if err != nil {
+		return "", false
+	}
+	cred := strings.TrimSpace(string(data))
+	if len(cred) < 16 {
+		return "", false
+	}
+	return cred, true
 }
 
 // EnsureSSSDBindAccount idempotently ensures cn=svc-sssd,ou=services,<baseDN>
-// exists with the password derived from replPass.
-func EnsureSSSDBindAccount(baseDN, replPass string) error {
-	sssdPass := DeriveSSSDBindPassword(replPass)
+// exists with the provider-issued credential (slice 2.5).
+func EnsureSSSDBindAccount(baseDN string) error {
+	sssdPass, err := EnsureSSSDBindCredential()
+	if err != nil {
+		return err
+	}
 
 	ouLdif := fmt.Sprintf("dn: ou=services,%s\nobjectClass: top\nobjectClass: organizationalUnit\nou: services\n", baseDN)
-	ouCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	ouCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapadd", "-c")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	ouCmd.Stdin = strings.NewReader(ouLdif)
 	if out, err := ouCmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "Already exists") {
 		return fmt.Errorf("failed to ensure ou=services: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 
 	svcDN := fmt.Sprintf("cn=svc-sssd,ou=services,%s", baseDN)
-	checkCmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", svcDN, "-s", "base", "(objectClass=*)", "userPassword")
+	checkCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapsearch", "-LLL", "-b", svcDN, "-s", "base", "(objectClass=*)", "userPassword")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	if out, err := checkCmd.CombinedOutput(); err == nil {
 		entries := ParseLDIFEntries(string(out))
 		if len(entries) > 0 && VerifySSHA(sssdPass, firstAttr(entries[0], "userPassword")) {
@@ -169,7 +207,10 @@ cn: svc-sssd
 description: Axonwall SSSD Read-Only NSS/SSH Bind Account
 userPassword: %s
 `, svcDN, sshaHash)
-	addCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	addCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapadd", "-c")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	addCmd.Stdin = strings.NewReader(addLdif)
 	out, addErr := addCmd.CombinedOutput()
 	if addErr == nil {
@@ -181,7 +222,10 @@ userPassword: %s
 
 	modifyPassword := func(action string) (string, error) {
 		modLdif := fmt.Sprintf("dn: %s\nchangetype: modify\n%s: userPassword\nuserPassword: %s\n", svcDN, action, sshaHash)
-		cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmd, cmdErr := daemonLDAPCommand(baseDN, "ldapmodify")
+		if cmdErr != nil {
+			return "", cmdErr
+		}
 		cmd.Stdin = strings.NewReader(modLdif)
 		modOut, modErr := cmd.CombinedOutput()
 		return string(modOut), modErr
@@ -237,7 +281,7 @@ func ConfigureSlapdSystemPaths() error {
 			_ = os.Symlink("/etc/openldap/schema", "/etc/ldap/schema")
 		}
 	}
-	if (DetectOSFamily() != "arch" || HasAxonwallMarker("/")) {
+	if DetectOSFamily() != "arch" || HasAxonwallMarker("/") {
 		if _, err := os.Stat("/usr/lib/openldap"); err == nil {
 			if _, err := os.Stat("/usr/lib/ldap"); os.IsNotExist(err) {
 				_ = os.Symlink("/usr/lib/openldap", "/usr/lib/ldap")
@@ -386,9 +430,10 @@ olcDbIndex: uid,cn eq,sub
 olcDbIndex: uidNumber,gidNumber eq
 olcDbIndex: member,memberUid eq
 olcDbIndex: entryCSN,entryUUID eq
-olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,%s" read by anonymous auth by * none
-olcAccess: {1}to dn.subtree="ou=users,%s" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,%s" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none
-olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,%s" read by users read by * none
+olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,%s" manage by dn.exact="cn=replicator,%s" read by anonymous auth by * none
+olcAccess: {1}to dn.subtree="ou=users,%s" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,%s" manage by dn.exact="cn=replicator,%s" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none
+olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,%s" manage by dn.exact="cn=replicator,%s" read by users read by * none
+olcLimits: dn.exact="cn=svc-axonwalld,ou=services,%s" size=unlimited time=unlimited
 
 dn: olcOverlay={0}syncprov,olcDatabase={1}mdb,cn=config
 objectClass: olcOverlayConfig
@@ -411,7 +456,7 @@ olcOverlay: {2}ppolicy
 olcPPolicyDefault: cn=default,ou=policies,%s
 olcPPolicyHashCleartext: TRUE
 olcPPolicyUseLockout: TRUE
-`, serverID, modulePath, moduleLoads, LDAPDataDir, baseDN, baseDN, adminHash, baseDN, baseDN, baseDN, baseDN, baseDN)
+`, serverID, modulePath, moduleLoads, LDAPDataDir, baseDN, baseDN, adminHash, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN, baseDN)
 }
 
 // BuildSlapdSeedDITLDIF generates the initial base tree LDIF (organizational units,
@@ -549,7 +594,7 @@ func isSystemdPID1() bool {
 // slapdReadyProbe runs the ldapsearch readiness check for slapd. It
 // is a variable so tests can substitute a fake probe.
 var slapdReadyProbe = func() bool {
-	return exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "cn=config", "-s", "base", "dn").Run() == nil
+	return exec.Command("ldapsearch", "-LLL", "-x", "-H", "ldap://127.0.0.1:389", "-b", "", "-s", "base", "namingContexts").Run() == nil
 }
 
 // waitForSlapdReady polls the slapd readiness probe until it
@@ -569,7 +614,7 @@ func waitForSlapdReady(timeout time.Duration) bool {
 
 func hasRequiredDITOUs(baseDN string) bool {
 	for _, ou := range []string{"users", "groups", "services", "policies", "sudoers"} {
-		out, err := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou="+ou+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
+		out, err := configLDAPCommand("ldapsearch", "-LLL", "-b", "ou="+ou+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "dn:") {
 			return false
 		}
@@ -708,21 +753,27 @@ func EnsureOpenLDAPBootstrapped(domain string, serverID int, policy PasswordPoli
 			return "", err
 		}
 		seedLDIF := BuildSlapdSeedDITLDIF(baseDN, firstDC, replHash, policy)
-		addCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		addCmd := configLDAPCommand("ldapadd", "-c")
 		addCmd.Stdin = strings.NewReader(seedLDIF)
 		out, addErr := addCmd.CombinedOutput()
 		if addErr != nil && !strings.Contains(string(out), "Already exists") {
 			return "", fmt.Errorf("failed to seed LDAP DIT: %s (%w)", string(out), addErr)
 		}
 		for _, reqOU := range []string{"users", "groups"} {
-			verifyOut, verifyErr := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou="+reqOU+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
+			verifyOut, verifyErr := configLDAPCommand("ldapsearch", "-LLL", "-b", "ou="+reqOU+","+baseDN, "-s", "base", "(objectClass=organizationalUnit)", "dn").CombinedOutput()
 			if verifyErr != nil || !strings.Contains(string(verifyOut), "dn:") {
 				return "", fmt.Errorf("failed to verify seeded OU ou=%s,%s: %s (%v)", reqOU, baseDN, strings.TrimSpace(string(verifyOut)), verifyErr)
 			}
 		}
 	}
 
-	if err := EnsureSSSDBindAccount(baseDN, replPass); err != nil {
+	// Slice 2.3: provision the daemon bind identity (credential,
+	// entry, ACL, limits) before anything that binds as it.
+	if err := EnsureDaemonBindIdentity(baseDN); err != nil {
+		return "", fmt.Errorf("failed to provision daemon directory bind identity: %w", err)
+	}
+
+	if err := EnsureSSSDBindAccount(baseDN); err != nil {
 		return "", fmt.Errorf("failed to provision SSSD bind account: %w", err)
 	}
 
@@ -783,7 +834,7 @@ func collectLocalInterfaceIPStrings(extraIPs []string) []string {
 func EnsureStandaloneSlapdTLS(hostname string, extraIPs []string) (string, error) {
 	// Respect existing HA PKI or operator-provided TLS certificate if present on disk.
 	alreadyConfiguredLocalTLS := false
-	cmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "cn=config", "-s", "base", "olcTLSCertificateFile", "olcTLSCACertificateFile", "olcTLSCertificateKeyFile")
+	cmd := configLDAPCommand("ldapsearch", "-LLL", "-b", "cn=config", "-s", "base", "olcTLSCertificateFile", "olcTLSCACertificateFile", "olcTLSCertificateKeyFile")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		entries := ParseLDIFEntries(string(out))
 		if len(entries) > 0 {
@@ -852,7 +903,7 @@ replace: olcTLSCertificateKeyFile
 olcTLSCertificateKeyFile: %s
 `, LDAPLocalTLSCACert, LDAPLocalTLSCert, LDAPLocalTLSKey)
 
-		modCmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		modCmd := configLDAPCommand("ldapmodify")
 		modCmd.Stdin = strings.NewReader(globalLDIF)
 		if out, err := modCmd.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("failed to configure slapd standalone TLS: %s (%w)", strings.TrimSpace(string(out)), err)

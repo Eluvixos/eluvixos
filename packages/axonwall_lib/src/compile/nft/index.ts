@@ -21,6 +21,7 @@ import { isPluginEnabled, resolveCapabilities } from '../../plugins/index.js';
 // (./plugin-hooks.js), which is the single composition root; the core
 // firewall/DHCP/DNS/VPN compilers below are not plugins and stay direct.
 import {
+  collectHookRecordDeclarations,
   getNftPluginHook,
   resolveWafSslCertStem,
   sanitizeHaProxyHostname,
@@ -918,9 +919,32 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
         state.observability?.offload?.logs?.enabled !== false &&
         state.observability?.offload?.logs?.keaDhcp?.enabled !== false),
   );
+  // dns-authority (slices 1.5-1.6): record declarations are collected
+  // across hooks first so the BIND hook renders other plugins'
+  // records; the same shape drives Kea D2 qualifying suffix and
+  // Unbound forwarding below.
+  const dnsAuthorityActive = Boolean(
+    isPluginEnabled('dns-authority', state) &&
+      state.dnsAuthority?.enabled &&
+      state.dnsAuthority.backend !== 'freeipa',
+  );
+  const dnsAuthorityZones = dnsAuthorityActive
+    ? (state.dnsAuthority?.zones ?? []).map((z) => z.name.trim().toLowerCase().replace(/\.$/, ''))
+    : [];
+  const dnsAuthorityDynamicSuffix =
+    dnsAuthorityActive && state.dnsAuthority?.dynamicSubdomain && dnsAuthorityZones.length > 0
+      ? `${state.dnsAuthority.dynamicSubdomain}.${dnsAuthorityZones[0]}`
+      : undefined;
+
   if (capabilities.firewallEnabled && state.dhcp) {
     const lxcEnabled = isPluginEnabled('lxc', state);
-    const kea = compileKeaDhcp4(state.dhcp, state.interfaces, { logLeases: logKeaLeases, lxcEnabled });
+    const kea = compileKeaDhcp4(state.dhcp, state.interfaces, {
+      logLeases: logKeaLeases,
+      lxcEnabled,
+      ...(dnsAuthorityDynamicSuffix
+        ? { ddns: { qualifyingSuffix: dnsAuthorityDynamicSuffix } }
+        : {}),
+    });
     files.push({
       path: '/etc/kea/kea-dhcp4.conf',
       content: kea.keaDhcp4Config,
@@ -967,6 +991,15 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     const unbound = compileUnbound(state.dns, state.headscale, convergedRecords, {
       logQueries: logUnboundQueries,
       allowedSubnets,
+      ...(dnsAuthorityActive
+        ? {
+            authorityZones: [
+              ...dnsAuthorityZones,
+              ...(state.dnsAuthority?.reverseZones ?? []),
+            ],
+            authorityPort: state.dnsAuthority?.listenPort ?? 5354,
+          }
+        : {}),
     });
     files.push({
       path: '/etc/unbound/unbound.conf.d/axonwall.conf',
@@ -989,6 +1022,11 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
 
   // Emit Phase B extension plugin configurations when enabled
   emitHookFiles('mail-gateway');
+  if (dnsAuthorityActive) {
+    const collected = collectHookRecordDeclarations(state);
+    if (collected.warnings) warnings.push(...collected.warnings);
+    emitHookFiles('dns-authority', { recordDeclarations: collected.declarations });
+  }
   emitHookFiles('caching-proxy');
   emitHookFiles('netboot-pxe');
   emitHookFiles('reverse-proxy-waf');
@@ -2144,8 +2182,37 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     }
   }
   if (isPluginEnabled('mail-gateway', state) && state.mailGateway?.enabled) {
+    // Zone-scoped mail listeners (slice 3.1): SMTP is the MX
+    // surface (WAN+LAN, unscoped as before); submission/SMTPS are
+    // authenticated-client surfaces and are LAN-scoped only --
+    // remote submitters arrive via VPN/LAN, never raw WAN. With no
+    // LAN devices the submission ports stay closed (fail-closed).
     const smtpPort = Number.isInteger(state.mailGateway.smtpPort) ? state.mailGateway.smtpPort : 25;
     lines.push(`    tcp dport ${smtpPort} accept comment "mail-gateway-smtp"`);
+    const submissionPorts: number[] = [];
+    if (state.mailGateway.submissionEnabled) {
+      submissionPorts.push(
+        Number.isInteger(state.mailGateway.submissionPort) ? state.mailGateway.submissionPort : 587,
+      );
+    }
+    if (state.mailGateway.smtpsEnabled) {
+      submissionPorts.push(
+        Number.isInteger(state.mailGateway.smtpsPort) ? state.mailGateway.smtpsPort : 465,
+      );
+    }
+    const uniqueSubmissionPorts = Array.from(new Set(submissionPorts)).filter(
+      (port) => port !== smtpPort,
+    );
+    if (uniqueSubmissionPorts.length > 0 && lanDevicesSet.length > 0) {
+      const lanExpr = lanDevicesSet.length === 1 ? lanDevicesSet[0]! : `{ ${lanDevicesSet.join(', ')} }`;
+      const portExpr =
+        uniqueSubmissionPorts.length === 1
+          ? String(uniqueSubmissionPorts[0])
+          : `{ ${uniqueSubmissionPorts.join(', ')} }`;
+      lines.push(
+        `    iifname ${lanExpr} tcp dport ${portExpr} accept comment "mail-gateway-submission"`,
+      );
+    }
   }
   if (isPluginEnabled('caching-proxy', state) && state.cachingProxy?.enabled && lanDevicesSet.length > 0) {
     const lanExpr = lanDevicesSet.length === 1 ? lanDevicesSet[0]! : `{ ${lanDevicesSet.join(', ')} }`;

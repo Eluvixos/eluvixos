@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
@@ -38,6 +37,16 @@ type HAPKIBundle struct {
 	NodeKeyPEM     string `json:"nodeKeyPem,omitempty"`
 	LDAPReplSecret string `json:"ldapReplSecret"`
 	LDAPBaseDN     string `json:"ldapBaseDn"`
+	// Provider-issued credential agreement (slices 2.3/2.5): the
+	// daemon bind and SSSD bind credentials are generated once and
+	// agreed between peers here, replacing derivation tricks. The
+	// syncrepl replicator secret above stays OpenLDAP-internal.
+	// Empty from an older peer = not yet agreed; the receiving node
+	// generates locally at bootstrap and the pair must re-enroll to
+	// converge (status surfaces the disagreement as auth failures,
+	// never silent success).
+	LDAPDaemonSecret   string `json:"ldapDaemonSecret,omitempty"`
+	LDAPSSSDBindSecret string `json:"ldapSssdBindSecret,omitempty"`
 }
 
 type HAPKICSRRequest struct {
@@ -46,11 +55,13 @@ type HAPKICSRRequest struct {
 }
 
 type HAPKICSRResponse struct {
-	CACertPEM         string `json:"caCertPem"`
-	SignedCertPEM     string `json:"signedCertPem"`
-	PeerSignerCertPEM string `json:"peerSignerCertPem"`
-	LDAPReplSecret    string `json:"ldapReplSecret"`
-	LDAPBaseDN        string `json:"ldapBaseDn"`
+	CACertPEM          string `json:"caCertPem"`
+	SignedCertPEM      string `json:"signedCertPem"`
+	PeerSignerCertPEM  string `json:"peerSignerCertPem"`
+	LDAPReplSecret     string `json:"ldapReplSecret"`
+	LDAPBaseDN         string `json:"ldapBaseDn"`
+	LDAPDaemonSecret   string `json:"ldapDaemonSecret,omitempty"`
+	LDAPSSSDBindSecret string `json:"ldapSssdBindSecret,omitempty"`
 }
 
 // HasHAPKI reports whether valid HA PKI mTLS certificates and keys are installed on this node.
@@ -347,14 +358,18 @@ func ExportHAPKIBundle(peerIP string) (*HAPKIBundle, error) {
 	}
 	replPass, _ := os.ReadFile(LDAPReplPassFile)
 	baseDN, _ := os.ReadFile(LDAPBaseDNFile)
+	daemonSecret, _ := os.ReadFile(daemonPassFile)
+	sssdSecret, _ := os.ReadFile(sssdBindPassFile)
 
 	return &HAPKIBundle{
-		CACertPEM:      string(caCertBytes),
-		CAKeyPEM:       "",
-		NodeCertPEM:    string(nodeCertBytes),
-		NodeKeyPEM:     "",
-		LDAPReplSecret: strings.TrimSpace(string(replPass)),
-		LDAPBaseDN:     strings.TrimSpace(string(baseDN)),
+		CACertPEM:          string(caCertBytes),
+		CAKeyPEM:           "",
+		NodeCertPEM:        string(nodeCertBytes),
+		NodeKeyPEM:         "",
+		LDAPReplSecret:     strings.TrimSpace(string(replPass)),
+		LDAPBaseDN:         strings.TrimSpace(string(baseDN)),
+		LDAPDaemonSecret:   strings.TrimSpace(string(daemonSecret)),
+		LDAPSSSDBindSecret: strings.TrimSpace(string(sssdSecret)),
 	}, nil
 }
 
@@ -535,13 +550,17 @@ func SignHAPKICSR(csrPEM []byte, extraIPs []string) (*HAPKICSRResponse, error) {
 	}
 	replPass, _ := os.ReadFile(LDAPReplPassFile)
 	baseDN, _ := os.ReadFile(LDAPBaseDNFile)
+	daemonSecret, _ := os.ReadFile(daemonPassFile)
+	sssdSecret, _ := os.ReadFile(sssdBindPassFile)
 
 	return &HAPKICSRResponse{
-		CACertPEM:         string(caCertBytes),
-		SignedCertPEM:     string(signedPEM),
-		PeerSignerCertPEM: string(primaryNodeCertBytes),
-		LDAPReplSecret:    strings.TrimSpace(string(replPass)),
-		LDAPBaseDN:        strings.TrimSpace(string(baseDN)),
+		CACertPEM:          string(caCertBytes),
+		SignedCertPEM:      string(signedPEM),
+		PeerSignerCertPEM:  string(primaryNodeCertBytes),
+		LDAPReplSecret:     strings.TrimSpace(string(replPass)),
+		LDAPBaseDN:         strings.TrimSpace(string(baseDN)),
+		LDAPDaemonSecret:   strings.TrimSpace(string(daemonSecret)),
+		LDAPSSSDBindSecret: strings.TrimSpace(string(sssdSecret)),
 	}, nil
 }
 
@@ -648,6 +667,9 @@ func InstallHAPKICSRResponse(resp *HAPKICSRResponse) error {
 			return fmt.Errorf("failed to write LDAP replication secret: %w", err)
 		}
 	}
+	if err := installAgreedDirectorySecrets(resp.LDAPDaemonSecret, resp.LDAPSSSDBindSecret); err != nil {
+		return err
+	}
 	if resp.LDAPBaseDN != "" {
 		if err := os.MkdirAll(LDAPBaseDir, 0750); err != nil {
 			return fmt.Errorf("failed to create LDAP base dir: %w", err)
@@ -701,6 +723,9 @@ func ImportHAPKIBundle(bundle HAPKIBundle) error {
 			return fmt.Errorf("failed to write LDAP replication secret: %w", err)
 		}
 	}
+	if err := installAgreedDirectorySecrets(bundle.LDAPDaemonSecret, bundle.LDAPSSSDBindSecret); err != nil {
+		return err
+	}
 	if bundle.LDAPBaseDN != "" {
 		if err := os.MkdirAll(LDAPBaseDir, 0750); err != nil {
 			return fmt.Errorf("failed to create LDAP base dir: %w", err)
@@ -708,6 +733,28 @@ func ImportHAPKIBundle(bundle HAPKIBundle) error {
 		if err := os.WriteFile(LDAPBaseDNFile, []byte(bundle.LDAPBaseDN+"\n"), 0644); err != nil {
 			return fmt.Errorf("failed to write LDAP base DN: %w", err)
 		}
+	}
+	return nil
+}
+
+// installAgreedDirectorySecrets persists the provider-issued
+// daemon/SSSD bind credentials agreed with the HA peer (0600).
+// Empty values (older peer) leave local files untouched.
+func installAgreedDirectorySecrets(daemonSecret, sssdSecret string) error {
+	for _, item := range []struct{ path, value, what string }{
+		{daemonPassFile, daemonSecret, "daemon bind secret"},
+		{sssdBindPassFile, sssdSecret, "SSSD bind secret"},
+	} {
+		if strings.TrimSpace(item.value) == "" {
+			continue
+		}
+		if err := os.MkdirAll(LDAPSecretsDir, 0700); err != nil {
+			return fmt.Errorf("failed to create LDAP secrets dir: %w", err)
+		}
+		if err := os.WriteFile(item.path, []byte(strings.TrimSpace(item.value)+"\n"), 0600); err != nil {
+			return fmt.Errorf("failed to write %s: %w", item.what, err)
+		}
+		_ = os.Chmod(item.path, 0600)
 	}
 	return nil
 }
@@ -791,7 +838,10 @@ func ConfigureMultiProviderSyncrepl(serverID int, peerIP string, baseDN string) 
 	}
 	modifyReplPassword := func(action string) (string, error) {
 		replLDIF := fmt.Sprintf("dn: cn=replicator,%s\nchangetype: modify\n%s: userPassword\nuserPassword: %s\n", baseDN, action, replHash)
-		cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmd, cmdErr := daemonLDAPCommand(baseDN, "ldapmodify")
+		if cmdErr != nil {
+			return "", cmdErr
+		}
 		cmd.Stdin = strings.NewReader(replLDIF)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -822,7 +872,7 @@ replace: olcTLSCertificateKeyFile
 olcTLSCertificateKeyFile: %s
 `, serverID, HAPKICACertPath, HAPKINodeCertPath, HAPKINodeKeyPath)
 
-	cmdGlobal := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmdGlobal := configLDAPCommand("ldapmodify")
 	cmdGlobal.Stdin = strings.NewReader(globalLDIF)
 	if out, err := cmdGlobal.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to configure slapd TLS/ServerID: %s (%w)", string(out), err)
@@ -844,12 +894,12 @@ replace: olcMultiProvider
 olcMultiProvider: TRUE
 `, syncreplVal)
 
-	cmdMdb := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmdMdb := configLDAPCommand("ldapmodify")
 	cmdMdb.Stdin = strings.NewReader(mdbLDIF)
 	if out, err := cmdMdb.CombinedOutput(); err != nil {
 		// Fallback for older OpenLDAP schemas using olcMirrorMode instead of olcMultiProvider
 		mdbFallback := strings.ReplaceAll(mdbLDIF, "olcMultiProvider", "olcMirrorMode")
-		cmdFallback := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmdFallback := configLDAPCommand("ldapmodify")
 		cmdFallback.Stdin = strings.NewReader(mdbFallback)
 		if out2, err2 := cmdFallback.CombinedOutput(); err2 != nil {
 			return fmt.Errorf("failed to configure slapd syncrepl: %s / %s (%w)", string(out), string(out2), err)

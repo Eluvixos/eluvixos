@@ -48,7 +48,7 @@ type AgentServer struct {
 	// only take s.mu, so they stay live during an apply (Confirm and
 	// Rollback fail fast while one is in progress — see
 	// applyInProgress — instead of acting on state mid-apply).
-	applyMu            sync.Mutex
+	applyMu sync.Mutex
 	// applyInProgress is set under s.mu for the whole of ApplyBundle
 	// (including the windows where s.mu itself is released) so
 	// Confirm, Rollback, and the auto-rollback timer can tell an
@@ -56,44 +56,47 @@ type AgentServer struct {
 	applyInProgress    bool
 	rollbackInProgress bool
 	bundleDir          string
-	activeHash      string
-	lastGoodHash    string
-	lastGoodScript  string
-	candidateScript string
-	pendingConfirm  bool
-	pendingJobID    string
-	confirmDeadline time.Time
-	rollbackTimer   *time.Timer
+	activeHash         string
+	lastGoodHash       string
+	lastGoodScript     string
+	candidateScript    string
+	pendingConfirm     bool
+	pendingJobID       string
+	confirmDeadline    time.Time
+	rollbackTimer      *time.Timer
 	// rollbackGen counts every arming of the auto-rollback timer (M2).
 	// The timer callback captures the generation it was armed with
 	// and refuses to roll back unless it still matches: Timer.Stop
 	// cannot stop a callback that already started, so without this a
 	// stale callback could fire into a newer bundle's apply window
 	// and roll back the wrong bundle.
-	rollbackGen            uint64
-	nodeId                 string
-	startTime              time.Time
-	iapManager             *engine.IAPManager
-	haEngine               *HAEngine
-	sdwanProber            *SDWanProber
-	pcapManager            *engine.PacketCaptureManager
-	watchdog               *engine.WatchdogEngine
-	nasManager             *engine.NasManager
-	k3sManager             *engine.K3sManager
-	virtManager            *engine.VirtManager
-	vigilanteManager       *engine.VigilanteManager
-	threatHarvesterManager *engine.ThreatHarvesterManager
-	netboxManager          *engine.NetBoxManager
-	librenmsManager        *engine.LibreNMSManager
-	topologyManager        *engine.TopologyManager
-	netflowManager         *engine.NetFlowManager
-	observabilityManager   *engine.ObservabilityManager
-	etckeeperManager       *engine.EtckeeperManager
-	directoryManager       *engine.DirectoryManager
+	rollbackGen             uint64
+	nodeId                  string
+	startTime               time.Time
+	iapManager              *engine.IAPManager
+	haEngine                *HAEngine
+	sdwanProber             *SDWanProber
+	pcapManager             *engine.PacketCaptureManager
+	watchdog                *engine.WatchdogEngine
+	nasManager              *engine.NasManager
+	k3sManager              *engine.K3sManager
+	virtManager             *engine.VirtManager
+	vigilanteManager        *engine.VigilanteManager
+	threatHarvesterManager  *engine.ThreatHarvesterManager
+	netboxManager           *engine.NetBoxManager
+	librenmsManager         *engine.LibreNMSManager
+	topologyManager         *engine.TopologyManager
+	netflowManager          *engine.NetFlowManager
+	observabilityManager    *engine.ObservabilityManager
+	etckeeperManager        *engine.EtckeeperManager
+	directoryManager        *engine.DirectoryManager
 	pluginManager           *engine.PluginManager
 	ddnsManager             *engine.DdnsManager
 	acmeManager             *engine.AcmeManager
 	headscaleWanGateManager *engine.HeadscaleWanGateManager
+	dnsAuthorityManager     *engine.DnsAuthorityManager
+	mailGatewayManager      *engine.MailGatewayManager
+	freeIpaManager          *engine.FreeIpaManager
 }
 
 func (s *AgentServer) SetHeadscaleWanGateManager(m *engine.HeadscaleWanGateManager) {
@@ -118,6 +121,24 @@ func (s *AgentServer) SetThreatHarvesterManager(thm *engine.ThreatHarvesterManag
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.threatHarvesterManager = thm
+}
+
+func (s *AgentServer) SetDnsAuthorityManager(m *engine.DnsAuthorityManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dnsAuthorityManager = m
+}
+
+func (s *AgentServer) SetMailGatewayManager(m *engine.MailGatewayManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mailGatewayManager = m
+}
+
+func (s *AgentServer) SetFreeIpaManager(m *engine.FreeIpaManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.freeIpaManager = m
 }
 
 func (s *AgentServer) SetNetBoxManager(nm *engine.NetBoxManager) {
@@ -1430,6 +1451,39 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			})
 		}
 
+		if filepath.Base(cleanPath) == "mail_gateway_config.json" && s.mailGatewayManager != nil {
+			content := []byte(f.Content)
+			mm := s.mailGatewayManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "Mail gateway config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error { return mm.ApplyConfig(content) })
+				},
+			})
+		}
+
+		if filepath.Base(cleanPath) == "freeipa_config.json" && s.freeIpaManager != nil {
+			content := []byte(f.Content)
+			fm := s.freeIpaManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "FreeIPA config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error { return fm.ApplyConfig(content) })
+				},
+			})
+		}
+
+		if filepath.Base(cleanPath) == "dns_authority_config.json" && s.dnsAuthorityManager != nil {
+			content := []byte(f.Content)
+			dm := s.dnsAuthorityManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "DNS authority config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error { return dm.ApplyConfig(content) })
+				},
+			})
+		}
+
 		if filepath.Base(cleanPath) == "librenms_config.json" && s.librenmsManager != nil {
 			content := []byte(f.Content)
 			lm := s.librenmsManager
@@ -1716,8 +1770,8 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 // so a later Confirm for the previous job's ID promoted the failed
 // candidate script to last-known-good).
 var (
-	postApplyProbeMu     sync.Mutex
-	postApplyProbeCancel context.CancelFunc
+	postApplyProbeMu           sync.Mutex
+	postApplyProbeCancel       context.CancelFunc
 	runBridgeForwardingProbeFn = engine.RunBridgeClientForwardingProbe
 	repairSubordinateEdgeFn    = func(ctx context.Context, vm *engine.VirtManager) error {
 		log.Printf("[SubordinateHeal] Attempting encrypted mTLS self-repair of Hosted Edge UKI subordinate...")
@@ -2166,6 +2220,15 @@ func (s *AgentServer) reapplyRestoredSubsystemsImpl(includeNetdev bool) error {
 	}
 	if s.librenmsManager != nil {
 		applyOrDisable("librenms_config.json", func(b []byte) error { return s.librenmsManager.ApplyConfig(b) }, nil)
+	}
+	if s.dnsAuthorityManager != nil {
+		applyOrDisable("dns_authority_config.json", func(b []byte) error { return s.dnsAuthorityManager.ApplyConfig(b) }, nil)
+	}
+	if s.mailGatewayManager != nil {
+		applyOrDisable("mail_gateway_config.json", func(b []byte) error { return s.mailGatewayManager.ApplyConfig(b) }, nil)
+	}
+	if s.freeIpaManager != nil {
+		applyOrDisable("freeipa_config.json", func(b []byte) error { return s.freeIpaManager.ApplyConfig(b) }, disabledJSON)
 	}
 	if s.topologyManager != nil {
 		applyOrDisable("topology_config.json", func(b []byte) error { return s.topologyManager.ApplyConfig(b) }, nil)
@@ -4343,7 +4406,16 @@ func main() {
 	haEngine.SetDirectoryManager(directoryManager)
 	haEngine.SetPluginManager(pluginManager)
 
-	if runtimeMode == engine.ModeAppliance && pluginManager.IsPluginEnabled("directory-ldap") {
+	if err := directoryManager.SetBackend(pluginManager.ResolveIdentityBackend()); err != nil {
+		log.Printf("[Directory] ERROR: %v; directory consumers will report unbound", err)
+	}
+	if runtimeMode == engine.ModeAppliance && directoryManager.Backend() == engine.DirectoryBackendFreeIPA {
+		// Explicit, not silent: OpenLDAP bootstrap is skipped; the
+		// FreeIPA provider (slice 4.8, spike-gated live) is
+		// configured from the applied freeipa bundle below, and
+		// consumers report unbound until it is reachable.
+		log.Printf("[Directory] identity.backend is freeipa; OpenLDAP bootstrap skipped, FreeIPA provider is spike-gated (D18) and consumers report unbound until the realm is reachable")
+	} else if runtimeMode == engine.ModeAppliance && pluginManager.IsPluginEnabled("directory-ldap") {
 		domain, serverID := pluginManager.ResolveDirectoryBootstrapParams()
 		go func(dom string, sid int) {
 			if err := directoryManager.Bootstrap(dom, sid); err != nil {
@@ -4361,6 +4433,19 @@ func main() {
 	agentServer.SetNetBoxManager(netboxManager)
 	librenmsManager := engine.NewLibreNMSManager(filepath.Join(etcDir, "librenms"), k3sManager, netboxManager)
 	agentServer.SetLibreNMSManager(librenmsManager)
+	dnsAuthorityManager := engine.NewDnsAuthorityManager(filepath.Join(etcDir, "dns-authority"))
+	agentServer.SetDnsAuthorityManager(dnsAuthorityManager)
+	mailGatewayManager := engine.NewMailGatewayManager()
+	agentServer.SetMailGatewayManager(mailGatewayManager)
+	freeIpaManager := engine.NewFreeIpaManager(filepath.Join(etcDir, "freeipa"))
+	agentServer.SetFreeIpaManager(freeIpaManager)
+	freeIpaManager.SetMigrationHooks(directoryManager, nil)
+	freeIpaManager.SetOnApply(func(bundle *engine.FreeIpaRuntimeBundle) {
+		if bundle.Enabled {
+			directoryManager.SetFreeIpaProviderConfig(bundle.ProviderConfig())
+		}
+	})
+	quickCertsManager := engine.NewQuickCertsManager("")
 	topologyManager := engine.NewTopologyManager(filepath.Join(etcDir, "topology"), k3sManager, virtManager, hardwareMgr, netboxManager, librenmsManager)
 	agentServer.SetTopologyManager(topologyManager)
 	pb.RegisterAgentServiceServer(grpcServer, agentServer)
@@ -4425,6 +4510,11 @@ func main() {
 		if data, err := readManagedOrRootConfig(etcDir, "netbox_config.json"); err == nil {
 			if err := netboxManager.ApplyConfig(data); err != nil {
 				log.Printf("[Agent] Startup NetBox config load warning: %v", err)
+			}
+		}
+		if data, err := readManagedOrRootConfig(etcDir, "freeipa_config.json"); err == nil {
+			if err := freeIpaManager.ApplyConfig(data); err != nil {
+				log.Printf("[Agent] Startup FreeIPA config load warning: %v", err)
 			}
 		}
 		if data, err := readManagedOrRootConfig(etcDir, "librenms_config.json"); err == nil {
@@ -6250,6 +6340,136 @@ func main() {
 
 		mux.HandleFunc("/v1/tasks/log", taskManager.HandleStreamTaskLogSSE)
 
+		// Mail gateway status (slice 3.5)
+		mux.HandleFunc("/v1/mail-gateway/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mailGatewayManager.GetStatus())
+		})
+
+		// FreeIPA status + break-glass (slice 4.7). Reveal is
+		// admin-gated by the console action; the daemon never logs
+		// the credential. Runtime spike-gated (D18).
+		mux.HandleFunc("/v1/freeipa/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(freeIpaManager.GetStatus(r.Context()))
+		})
+		mux.HandleFunc("/v1/freeipa/break-glass", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			creds, err := freeIpaManager.GetBreakGlassCredentials(r.URL.Query().Get("reveal") == "true")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(creds)
+		})
+
+		// FreeIPA migration state machine (slice 4.10). Transitions
+		// are admin-gated by the console action; migrate-ds
+		// execution is spike-gated on the 0B proof.
+		mux.HandleFunc("/v1/freeipa/migration", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(freeIpaManager.MigrationStatus())
+				return
+			}
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Action   string `json:"action"`
+				Username string `json:"username"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "invalid migration request", http.StatusBadRequest)
+				return
+			}
+			status, err := freeIpaManager.MigrationTransition(req.Action, req.Username)
+			if err != nil {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "status": status})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(status)
+		})
+
+		// DNS authority (BIND9) status
+		mux.HandleFunc("/v1/dns-authority/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(dnsAuthorityManager.GetStatus(r.Context()))
+		})
+
+		// mkcert quick certs (slices 1.9-1.10). Admin authorisation
+		// is enforced by the console action; the daemon enforces
+		// purpose + SAN policy for every caller.
+		mux.HandleFunc("/v1/quickcerts/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(quickCertsManager.GetStatus())
+		})
+		mux.HandleFunc("/v1/quickcerts/root-ca", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			pem, err := quickCertsManager.RootCertPEM()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"rootCaPem": pem})
+		})
+		mux.HandleFunc("/v1/quickcerts/mint", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.QuickCertsMintRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+				return
+			}
+			res, err := quickCertsManager.Mint(req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(res)
+		})
+		mux.HandleFunc("/v1/quickcerts/rotate", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if err := quickCertsManager.RotateRoot(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(quickCertsManager.GetStatus())
+		})
+
 		// NetBox DCIM & IPAM APIs
 		mux.HandleFunc("/v1/netbox/status", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
@@ -7403,9 +7623,10 @@ func main() {
 		})
 
 		mux.HandleFunc("/v1/system/directory/status", func(w http.ResponseWriter, r *http.Request) {
-			if !requirePluginEnabled(w, "directory-ldap") {
-				return
-			}
+			// No plugin gate (slice 2.6): status is the
+			// anti-silent-skip surface and must report the
+			// backend/provider/consumers even when directory-ldap
+			// is disabled or identity.backend is freeipa.
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryManager.GetStatus())
 		})

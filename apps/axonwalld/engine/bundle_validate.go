@@ -1237,6 +1237,9 @@ var allowedHelmCharts = map[string]map[string]bool{
 		"falco": true,
 	},
 	"oci://ghcr.io/axonwall/charts": {
+		// freeipa (capability program Phase 4, slice 4.5): the
+		// enterprise identity chart, version-pinned below.
+		"freeipa":       true,
 		"vigilante-soc": true,
 		"vigil":         true,
 		"vigil-soc":     true,
@@ -1268,6 +1271,14 @@ var allowedHelmCharts = map[string]map[string]bool{
 		"kctf":          true,
 		"openvas":       true,
 	},
+}
+
+// pinnedHelmChartVersions fences charts whose version is part of the
+// security contract: an unpinned or differently-versioned CR is
+// refused, so a bundle can never float the FreeIPA chart (identity
+// data + Dogtag) to an unreviewed release. Key: repo + "/" + chart.
+var pinnedHelmChartVersions = map[string]string{
+	"oci://ghcr.io/axonwall/charts/freeipa": "0.1.0",
 }
 
 var helmForbiddenValueSegments = map[string]bool{
@@ -1414,6 +1425,13 @@ func validateAllowedHelmChartSpec(specMap map[string]any) error {
 	}
 	if (repo == "https://charts.vigilante.local" || repo == "oci://ghcr.io/axonwall/charts") && !vigilanteChartNameRe.MatchString(chart) {
 		return fmt.Errorf("k3s manifest: invalid Vigilante HelmChart name %q", chart)
+	}
+
+	if pinned, ok := pinnedHelmChartVersions[repo+"/"+chart]; ok {
+		version, _ := specMap["version"].(string)
+		if strings.TrimSpace(version) != pinned {
+			return fmt.Errorf("k3s manifest: HelmChart %s/%s must pin spec.version %q (got %q); unpinned or floating versions are not permitted", repo, chart, pinned, version)
+		}
 	}
 	isCilium := repo == "https://helm.cilium.io/" && chart == "cilium"
 

@@ -62,6 +62,24 @@ type DirectoryStatus struct {
 	// when set, the box may have no admin account.
 	AdminSeedError string               `json:"adminSeedError,omitempty"`
 	PasswordPolicy PasswordPolicyConfig `json:"passwordPolicy"`
+	// Provider status (slice 2.6): active backend, provider
+	// availability, and per-consumer bound/unbound state. This is
+	// the anti-silent-skip surface: an unbound consumer is listed
+	// with its reason, never omitted.
+	Backend           DirectoryBackend          `json:"backend"`
+	ProviderAvailable bool                      `json:"providerAvailable"`
+	ProviderError     string                    `json:"providerError,omitempty"`
+	Consumers         []DirectoryConsumerStatus `json:"consumers"`
+}
+
+// DirectoryConsumerStatus is one declared consumer's binding state.
+// No credential material: bind DN and URL only.
+type DirectoryConsumerStatus struct {
+	PluginID string `json:"pluginId"`
+	Bound    bool   `json:"bound"`
+	Reason   string `json:"reason,omitempty"`
+	BindDN   string `json:"bindDn,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
 
 type PluginLdapGroupSpec struct {
@@ -110,6 +128,31 @@ type DirectoryManager struct {
 	// adminSeedError records the last break-glass admin seeding failure
 	// (A-M32); surfaced in GetStatus so a box with no admin is visible.
 	adminSeedError string
+	// backend is the DesiredState identity.backend selection
+	// (slice 2.1); empty means openldap.
+	backend DirectoryBackend
+	// freeIpa is the configured FreeIPA provider (slice 4.8); nil
+	// until a freeipa bundle configures it.
+	freeIpa *freeIPAProvider
+	// bindingRegenerator overrides binding regeneration in tests.
+	bindingRegenerator func(provider DirectoryProvider) error
+	// readOnly is the migration freeze (slice 4.10, N8 default:
+	// console-enforced read-only directory during freeze).
+	readOnly bool
+}
+
+// SetDirectoryReadOnly toggles the migration freeze. While frozen,
+// directory mutations are refused loudly; reads and auth continue.
+func (d *DirectoryManager) SetDirectoryReadOnly(readOnly bool) {
+	d.mu.Lock()
+	d.readOnly = readOnly
+	d.mu.Unlock()
+}
+
+func (d *DirectoryManager) DirectoryReadOnly() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.readOnly
 }
 
 // SetVigilSyncCoordinator attaches the VigilSOC SCIM 2.0 reconciler to trigger
@@ -705,6 +748,9 @@ func (d *DirectoryManager) SetHAState(enabled bool, role string, serverID int, p
 func (d *DirectoryManager) checkWritePermitted() error {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	if d.readOnly {
+		return fmt.Errorf("directory is frozen read-only for FreeIPA migration (slice 4.10); mutations resume at cutover or rollback")
+	}
 	// A-M18: allowlist, not denylist. The old guard blocked only
 	// BACKUP, so a node in FAULT — VRRP failed, NAS and SQLite
 	// already demoted to backup behaviour — still accepted identity
@@ -780,7 +826,10 @@ func (d *DirectoryManager) listLDAPGroupsInternal() ([]LocalGroup, map[int]strin
 	gidToName := make(map[int]string)
 	userGroups := make(map[string][]string)
 
-	cmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou=groups,"+baseDN, "(objectClass=posixGroup)")
+	cmd, cmdErr := d.ldapCommand("ldapsearch", "-LLL", "-b", "ou=groups,"+baseDN, "(objectClass=posixGroup)")
+	if cmdErr != nil {
+		return nil, gidToName, userGroups, cmdErr
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, gidToName, userGroups, err
@@ -824,7 +873,10 @@ func (d *DirectoryManager) EnsureLDAPUserEmails() error {
 		return nil
 	}
 
-	cmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou=users,"+baseDN, "(objectClass=inetOrgPerson)", "uid", "mail")
+	cmd, cmdErr := d.ldapCommand("ldapsearch", "-LLL", "-b", "ou=users,"+baseDN, "(objectClass=inetOrgPerson)", "uid", "mail")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return err
@@ -846,7 +898,13 @@ func (d *DirectoryManager) EnsureLDAPUserEmails() error {
 		}
 		email := deriveUserEmail(username, "", baseDN)
 		ldif := fmt.Sprintf("dn: %s\nchangetype: modify\nadd: mail\nmail: %s\n", dn, email)
-		modCmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		modCmd, cmdErr := d.ldapCommand("ldapmodify")
+		if cmdErr != nil {
+			if firstErr == nil {
+				firstErr = cmdErr
+			}
+			continue
+		}
 		modCmd.Stdin = strings.NewReader(ldif)
 		if modOut, modErr := modCmd.CombinedOutput(); modErr != nil && firstErr == nil {
 			firstErr = fmt.Errorf("failed adding mail to %s: %s (%w)", username, strings.TrimSpace(string(modOut)), modErr)
@@ -862,7 +920,10 @@ func (d *DirectoryManager) listLDAPUsersInternal() ([]LocalUser, error) {
 
 	_, gidToName, userGroups, _ := d.listLDAPGroupsInternal()
 
-	cmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", "ou=users,"+baseDN, "(objectClass=posixAccount)", "*", "+")
+	cmd, cmdErr := d.ldapCommand("ldapsearch", "-LLL", "-b", "ou=users,"+baseDN, "(objectClass=posixAccount)", "*", "+")
+	if cmdErr != nil {
+		return nil, cmdErr
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -1042,7 +1103,10 @@ cn: %s
 gidNumber: %d
 `, groupName, baseDN, groupName, gid)
 
-	cmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmd, cmdErr := d.ldapCommand("ldapadd", "-c")
+	if cmdErr != nil {
+		return 0, cmdErr
+	}
 	cmd.Stdin = strings.NewReader(ldif)
 	out, addErr := cmd.CombinedOutput()
 	if addErr != nil && !strings.Contains(string(out), "Already exists") {
@@ -1066,7 +1130,10 @@ changetype: modify
 memberUid: %s
 `, groupName, baseDN, op, username)
 
-	cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmd, cmdErr := d.ldapCommand("ldapmodify")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	cmd.Stdin = strings.NewReader(ldif)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1184,7 +1251,10 @@ loginShell: %s
 %s
 %s`, username, baseDN, username, comment, username, email, comment, uid, gid, homeDir, shell, passAttr, sshLines.String())
 
-	cmd := exec.Command("ldapadd", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmd, cmdErr := d.ldapCommand("ldapadd")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	cmd.Stdin = strings.NewReader(ldif)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to create LDAP user %s: %s (%w)", username, string(out), err)
@@ -1452,7 +1522,10 @@ func (d *DirectoryManager) UpdateUser(username string, req UpdateUserRequest) er
 func (d *DirectoryManager) runLDAPModify(username, baseDN, mod string) error {
 	run := func(ldifMod string) (string, error) {
 		ldif := fmt.Sprintf("dn: uid=%s,ou=users,%s\nchangetype: modify\n%s\n", username, baseDN, ldifMod)
-		cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmd, cmdErr := daemonLDAPCommand(baseDN, "ldapmodify")
+		if cmdErr != nil {
+			return "", cmdErr
+		}
 		cmd.Stdin = strings.NewReader(ldif)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -1575,7 +1648,7 @@ func (d *DirectoryManager) DeleteUser(username string, removeHome bool) error {
 	// used to be discarded and the function unconditionally returned nil,
 	// so a "deleted" user still existed and could still log in.
 	userDN := fmt.Sprintf("uid=%s,ou=users,%s", username, baseDN)
-	if err := ldapDeleteEntry(userDN); err != nil {
+	if err := d.ldapDeleteEntry(userDN); err != nil {
 		errs = append(errs, err.Error())
 		// The entry (and its password/SSH keys) is still there: do not
 		// remove the home directory or sync the NSS mirror as if the
@@ -1583,7 +1656,7 @@ func (d *DirectoryManager) DeleteUser(username string, removeHome bool) error {
 		return fmt.Errorf("failed to delete user '%s': %s", username, strings.Join(errs, "; "))
 	}
 	groupDN := fmt.Sprintf("cn=%s,ou=groups,%s", username, baseDN)
-	if err := ldapDeleteEntry(groupDN); err != nil {
+	if err := d.ldapDeleteEntry(groupDN); err != nil {
 		errs = append(errs, err.Error())
 	}
 
@@ -1607,8 +1680,12 @@ func (d *DirectoryManager) DeleteUser(username string, removeHome bool) error {
 // ldapDeleteEntry deletes one DN with ldapdelete. A missing entry ("No such
 // object", e.g. a personal group that was never created) is not an error;
 // any other failure is, and must fail the caller's delete (A-H5).
-func ldapDeleteEntry(dn string) error {
-	out, err := exec.Command("ldapdelete", "-Y", "EXTERNAL", "-H", "ldapi:///", dn).CombinedOutput()
+func (d *DirectoryManager) ldapDeleteEntry(dn string) error {
+	cmd, cmdErr := d.ldapCommand("ldapdelete", dn)
+	if cmdErr != nil {
+		return cmdErr
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil && !strings.Contains(string(out), "No such object") {
 		return fmt.Errorf("ldapdelete %s: %s (%w)", dn, strings.TrimSpace(string(out)), err)
 	}
@@ -1679,7 +1756,7 @@ func (d *DirectoryManager) Authenticate(req AuthUserRequest) AuthUserResponse {
 	defer os.Remove(tmpPath)
 
 	userDN := fmt.Sprintf("uid=%s,ou=users,%s", username, baseDN)
-	cmd := exec.Command("ldapwhoami", "-x", "-H", "ldapi:///", "-D", userDN, "-y", tmpPath)
+	cmd := exec.Command("ldapwhoami", "-x", "-H", "ldap://127.0.0.1:389", "-D", userDN, "-y", tmpPath)
 	out, bindErr := cmd.CombinedOutput()
 	if bindErr != nil {
 		msg := "Invalid credentials"
@@ -1819,7 +1896,10 @@ replace: pwdMaxAge
 pwdMaxAge: %d
 `, baseDN, policy.MinLength, policy.HistoryCount, policy.MaxFailures, policy.LockoutDurationSeconds, maxAgeSeconds)
 
-	cmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmd, cmdErr := d.ldapCommand("ldapmodify")
+	if cmdErr != nil {
+		return cmdErr
+	}
 	cmd.Stdin = strings.NewReader(ldif)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to update OpenLDAP password policy: %s (%w)", string(out), err)
@@ -2340,7 +2420,11 @@ loginShell: %s
 %s
 %s`, u.Username, baseDN, u.Username, comment, u.Username, email, comment, u.UID, u.GID, u.Username, shell, passAttr, sshLines.String())
 
-		cmd := exec.Command("ldapadd", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		cmd, cmdErr := d.ldapCommand("ldapadd")
+		if cmdErr != nil {
+			log.Printf("[Directory] Failed to migrate local user %s to LDAP: %v", u.Username, cmdErr)
+			continue
+		}
 		cmd.Stdin = strings.NewReader(ldif)
 		if out, err := cmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "Already exists") {
 			log.Printf("[Directory] Failed to migrate local user %s to LDAP: %s", u.Username, string(out))
@@ -2400,11 +2484,13 @@ func (d *DirectoryManager) GetStatus() DirectoryStatus {
 
 	// Check local contextCSN
 	if status.SlapdRunning && status.BaseDN != "" {
-		cmd := exec.Command("ldapsearch", "-LLL", "-Y", "EXTERNAL", "-H", "ldapi:///", "-b", status.BaseDN, "-s", "base", "contextCSN")
-		if out, err := cmd.Output(); err == nil {
-			entries := ParseLDIFEntries(string(out))
-			if len(entries) > 0 {
-				status.ContextCSN = strings.Join(entries[0]["contextcsn"], " | ")
+		cmd, cmdErr := d.ldapCommand("ldapsearch", "-LLL", "-b", status.BaseDN, "-s", "base", "contextCSN")
+		if cmdErr == nil {
+			if out, err := cmd.Output(); err == nil {
+				entries := ParseLDIFEntries(string(out))
+				if len(entries) > 0 {
+					status.ContextCSN = strings.Join(entries[0]["contextcsn"], " | ")
+				}
 			}
 		}
 	}
@@ -2469,6 +2555,18 @@ func (d *DirectoryManager) GetStatus() DirectoryStatus {
 			}
 		}
 	}
+
+	status.Backend = d.Backend()
+	if provider, err := d.Provider(); err != nil {
+		status.ProviderAvailable = false
+		status.ProviderError = err.Error()
+	} else {
+		status.ProviderAvailable = provider.Available() == nil
+		if !status.ProviderAvailable {
+			status.ProviderError = provider.Available().Error()
+		}
+	}
+	status.Consumers = d.ConsumerBindingStatus()
 
 	_ = time.Now()
 	return status
@@ -2541,7 +2639,10 @@ func (d *DirectoryManager) EnsurePluginLDAPIntegration(pluginID string, spec Plu
 
 	// Ensure ou=services,<baseDN> exists
 	ouLdif := fmt.Sprintf("dn: ou=services,%s\nobjectClass: top\nobjectClass: organizationalUnit\nou: services\n", baseDN)
-	ouCmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	ouCmd, cmdErr := d.ldapCommand("ldapadd", "-c")
+	if cmdErr != nil {
+		return nil, cmdErr
+	}
 	ouCmd.Stdin = strings.NewReader(ouLdif)
 	_ = ouCmd.Run()
 
@@ -2552,7 +2653,8 @@ func (d *DirectoryManager) EnsurePluginLDAPIntegration(pluginID string, spec Plu
 	if !isValidPluginServiceCN(svcCN) {
 		return nil, fmt.Errorf("invalid plugin LDAP service account CN %q", svcCN)
 	}
-	svcDN := fmt.Sprintf("cn=%s,ou=services,%s", svcCN, baseDN)
+	shape := OpenLDAPShape(baseDN, "")
+	svcDN := fmt.Sprintf("cn=%s,%s", svcCN, shape.ServiceAccountBase)
 
 	secretFile := filepath.Join(ldapPluginSecretsDir, pluginID+".pw")
 	secret, err := ensureRandomSecretFile(secretFile)
@@ -2574,12 +2676,18 @@ cn: %s
 description: Axonwall Dedicated LDAP Service Account for %s
 userPassword: %s
 `, svcDN, svcCN, pluginID, sshaHash)
-	cmd := exec.Command("ldapadd", "-c", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	cmd, cmdErr := d.ldapCommand("ldapadd", "-c")
+	if cmdErr != nil {
+		return nil, cmdErr
+	}
 	cmd.Stdin = strings.NewReader(addLdif)
 	out, addErr := cmd.CombinedOutput()
 	if addErr != nil && strings.Contains(string(out), "Already exists") {
 		modLdif := fmt.Sprintf("dn: %s\nchangetype: modify\nreplace: userPassword\nuserPassword: %s\n", svcDN, sshaHash)
-		mCmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+		mCmd, cmdErr := d.ldapCommand("ldapmodify")
+		if cmdErr != nil {
+			return nil, cmdErr
+		}
 		mCmd.Stdin = strings.NewReader(modLdif)
 		// A-L32: the password rotation was discarded. If the
 		// service-account entry exists without a userPassword, a
@@ -2620,6 +2728,7 @@ userPassword: %s
 			break
 		}
 	}
+	shape.TLSCaFile = tlsCaFile
 
 	updatedAt := time.Now().UTC().Format(time.RFC3339)
 	jsonPath := filepath.Join(ldapPluginClientsDir, pluginID+".json")
@@ -2628,12 +2737,12 @@ userPassword: %s
 		if json.Unmarshal(existingData, &existing) == nil &&
 			existing.PluginID == pluginID &&
 			existing.Enabled &&
-			existing.URL == "ldap://127.0.0.1:389" &&
+			existing.URL == shape.URI &&
 			existing.BaseDN == baseDN &&
 			existing.BindDN == svcDN &&
 			existing.BindPassword == secret &&
-			existing.UserSearchBase == "ou=users,"+baseDN &&
-			existing.GroupSearchBase == "ou=groups,"+baseDN &&
+			existing.UserSearchBase == shape.UserSearchBase &&
+			existing.GroupSearchBase == shape.GroupSearchBase &&
 			existing.TLSCaFile == tlsCaFile &&
 			len(existing.RoleGroups["vigil"]) == len(roleGroups["vigil"]) &&
 			existing.UpdatedAt != "" {
@@ -2641,21 +2750,7 @@ userPassword: %s
 		}
 	}
 
-	binding := &PluginLDAPBinding{
-		PluginID:          pluginID,
-		Enabled:           true,
-		URL:               "ldap://127.0.0.1:389",
-		BaseDN:            baseDN,
-		BindDN:            svcDN,
-		BindPassword:      secret,
-		UserSearchBase:    "ou=users," + baseDN,
-		UserSearchFilter:  "(uid={username})",
-		GroupSearchBase:   "ou=groups," + baseDN,
-		GroupSearchFilter: "(|(memberUid={username})(member={userDn}))",
-		TLSCaFile:         tlsCaFile,
-		RoleGroups:        roleGroups,
-		UpdatedAt:         updatedAt,
-	}
+	binding := buildPluginBinding(shape, pluginID, svcCN, secret, roleGroups, updatedAt)
 
 	// Write /etc/axonwall/ldap-plugins/<pluginId>.json
 	// A-L32: the binding-file writes were discarded, so a plugin
@@ -2663,8 +2758,7 @@ userPassword: %s
 	// not exist (disk full, read-only dir). The primary files are
 	// errors; the per-plugin mirrors below are best-effort copies
 	// of the same data and only warn on failure.
-	jsonData, _ := json.MarshalIndent(binding, "", "  ")
-	jsonBytes := append(jsonData, '\n')
+	jsonBytes := renderPluginBindingJSON(binding)
 	wroteAny := false
 	writeIfChanged := func(path string, data []byte, perm os.FileMode) error {
 		if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
@@ -2685,28 +2779,10 @@ userPassword: %s
 	if envPrefix == "" {
 		envPrefix = strings.ToUpper(strings.ReplaceAll(pluginID, "-", "_")) + "_LDAP_"
 	}
-	var envBuf strings.Builder
-	envBuf.WriteString(fmt.Sprintf("# Managed by Axonwall Identity Engine for %s\n", pluginID))
-	envBuf.WriteString(fmt.Sprintf("%sENABLED=true\n", envPrefix))
-	envBuf.WriteString(fmt.Sprintf("%sURL=ldap://127.0.0.1:389\n", envPrefix))
-	envBuf.WriteString(fmt.Sprintf("%sBASE_DN=%s\n", envPrefix, baseDN))
-	envBuf.WriteString(fmt.Sprintf("%sBIND_DN=%s\n", envPrefix, svcDN))
-	envBuf.WriteString(fmt.Sprintf("%sBIND_PASSWORD=%s\n", envPrefix, secret))
-	envBuf.WriteString(fmt.Sprintf("%sUSER_SEARCH_BASE=ou=users,%s\n", envPrefix, baseDN))
-	envBuf.WriteString(fmt.Sprintf("%sUSER_SEARCH_FILTER=(uid={username})\n", envPrefix))
-	envBuf.WriteString(fmt.Sprintf("%sGROUP_SEARCH_BASE=ou=groups,%s\n", envPrefix, baseDN))
-	envBuf.WriteString(fmt.Sprintf("%sADMIN_GROUPS=%s\n", envPrefix, strings.Join(roleGroups["admin"], ",")))
-	envBuf.WriteString(fmt.Sprintf("%sOPERATOR_GROUPS=%s\n", envPrefix, strings.Join(roleGroups["operator"], ",")))
-	envBuf.WriteString(fmt.Sprintf("%sREADONLY_GROUPS=%s\n", envPrefix, strings.Join(roleGroups["readonly"], ",")))
-	if len(roleGroups["vigil"]) > 0 {
-		envBuf.WriteString(fmt.Sprintf("%sVIGIL_GROUP=%s\n", envPrefix, strings.Join(roleGroups["vigil"], ",")))
-	}
-	if tlsCaFile != "" {
-		envBuf.WriteString(fmt.Sprintf("%sTLS_CA_FILE=%s\n", envPrefix, tlsCaFile))
-	}
+	envContent := renderPluginBindingEnv(binding, envPrefix)
 
 	envPath := filepath.Join(ldapPluginClientsDir, pluginID+".env")
-	if err := writeIfChanged(envPath, []byte(envBuf.String()), 0640); err != nil {
+	if err := writeIfChanged(envPath, []byte(envContent), 0640); err != nil {
 		return nil, fmt.Errorf("failed to write plugin LDAP binding %s: %w", envPath, err)
 	}
 
@@ -2737,9 +2813,9 @@ userPassword: %s
 	}
 	if pluginID == "core-vigilante" || pluginID == "vigilante" {
 		mirrorWrite(filepath.Join(ldapPluginClientsDir, "vigilante.json"), jsonBytes)
-		mirrorWrite(filepath.Join(ldapPluginClientsDir, "vigilante.env"), []byte(envBuf.String()))
+		mirrorWrite(filepath.Join(ldapPluginClientsDir, "vigilante.env"), []byte(envContent))
 		mirrorWrite(filepath.Join(ldapPluginClientsDir, "core-vigilante.json"), jsonBytes)
-		mirrorWrite(filepath.Join(ldapPluginClientsDir, "core-vigilante.env"), []byte(envBuf.String()))
+		mirrorWrite(filepath.Join(ldapPluginClientsDir, "core-vigilante.env"), []byte(envContent))
 		_ = os.MkdirAll("/etc/axonwall/vigilante", 0755)
 		mirrorWrite("/etc/axonwall/vigilante/ldap.json", jsonBytes)
 		_ = os.MkdirAll("/var/lib/axonwall/vigilante", 0755)

@@ -104,6 +104,8 @@ type pluginManifest struct {
 	Author          string          `json:"author"`
 	DefaultEnabled  bool            `json:"defaultEnabled"`
 	Dependencies    []string        `json:"dependencies"`
+	Provides        []string        `json:"provides"`
+	Conflicts       []string        `json:"conflicts"`
 	SystemdUnits    []string        `json:"systemdUnits"`
 	Privileges      []string        `json:"privileges"`
 	LdapIntegration *PluginLDAPSpec `json:"ldapIntegration"`
@@ -184,6 +186,8 @@ func parsePluginManifest(data []byte, path string, source *PluginSource) (Plugin
 		Author:           m.Author,
 		DefaultEnabled:   m.DefaultEnabled,
 		Dependencies:     m.Dependencies,
+		Provides:         m.Provides,
+		Conflicts:        m.Conflicts,
 		SystemdUnits:     m.SystemdUnits,
 		Privileges:       m.Privileges,
 		Binaries:         m.Binaries,
@@ -221,6 +225,31 @@ func parsePluginManifest(data []byte, path string, source *PluginSource) (Plugin
 func validateManifestDefinition(def PluginDefinition) error {
 	if err := validateBundledBinaryEntries(def); err != nil {
 		return err
+	}
+	// Capability fields (slice 1.2): same shape rules as the TS schema
+	// and the plugins catalog contract -- ^[a-z0-9-]+$ entries, unique,
+	// and a plugin must not conflict with itself. Conflicts entries
+	// need not resolve in this catalog (the conflicting plugin may
+	// live in another repo).
+	for _, field := range []struct {
+		name   string
+		values []string
+	}{{"provides", def.Provides}, {"conflicts", def.Conflicts}} {
+		seen := make(map[string]bool, len(field.values))
+		for _, v := range field.values {
+			if !pluginIDPattern.MatchString(v) {
+				return fmt.Errorf("plugin %q: %s entry %q must match ^[a-z0-9-]+$", def.ID, field.name, v)
+			}
+			if seen[v] {
+				return fmt.Errorf("plugin %q: %s entries must be unique", def.ID, field.name)
+			}
+			seen[v] = true
+		}
+	}
+	for _, c := range def.Conflicts {
+		if c == def.ID {
+			return fmt.Errorf("plugin %q: conflicts must not include the plugin's own id", def.ID)
+		}
 	}
 	if def.LdapIntegration != nil {
 		if def.LdapIntegration.ServiceAccountCN == "" {

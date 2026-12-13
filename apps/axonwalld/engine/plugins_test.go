@@ -315,7 +315,26 @@ func TestLibreNmsPluginDefinitionAndLifecycle(t *testing.T) {
 	k3sServerManifestDir = manifestTmp
 	t.Cleanup(func() { k3sServerManifestDir = origManifestDir })
 
+	// Slice 2.1: a declared LDAP consumer with no directory manager
+	// is a loud unbound failure, never a silent skip. Wire one (with
+	// stubbed ldap tools + daemon bind credential) so provisioning
+	// runs for real.
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
+	binDir := t.TempDir()
+	for _, name := range []string{"ldapadd", "ldapmodify"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	oldClients, oldSecrets := ldapPluginClientsDir, ldapPluginSecretsDir
+	ldapPluginClientsDir = filepath.Join(tmpDir, "ldap-clients")
+	ldapPluginSecretsDir = filepath.Join(tmpDir, "ldap-secrets")
+	t.Cleanup(func() { ldapPluginClientsDir, ldapPluginSecretsDir = oldClients, oldSecrets })
+
 	pm := NewPluginManager(filepath.Join(tmpDir, "plugins"))
+	pm.SetDirectoryManager(&DirectoryManager{baseDN: "dc=axonwall,dc=local", policy: DefaultPasswordPolicyConfig()})
+	pm.installedMap["directory-ldap"] = "2026-12-13T00:00:00Z"
 	resp := pm.ReconfigurePlugin("librenms")
 	if !resp.Success {
 		t.Fatalf("ReconfigurePlugin(librenms) failed: %+v", resp)

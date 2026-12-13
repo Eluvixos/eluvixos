@@ -4,6 +4,7 @@ import {
   type NetBoxConfig,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
+import { directoryShapeFromState, groupDnForShape } from '../../ldap/shape.js';
 import {
   buildUnboundLocalDataOverride,
   deriveBaseDn,
@@ -483,8 +484,12 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
     ldap.baseDn?.trim() ||
     state.identity?.baseDn?.trim() ||
     deriveBaseDn(state.system?.domain || 'axonwall.local');
-  const bindDn = ldap.bindDn?.trim() || `cn=svc-netbox,ou=services,${baseDn}`;
-  const podLdapUrl = rewritePodLdapUrl(ldap.url || 'ldap://127.0.0.1:389', lanIp);
+  const shape = directoryShapeFromState({ ...state, identity: { ...state.identity, baseDn } });
+  const bindDn = ldap.bindDn?.trim() || `cn=svc-netbox,${shape.serviceAccountBase}`;
+  const ldapUrl =
+    ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : shape.uri;
+  const podLdapUrl = rewritePodLdapUrl(ldapUrl, lanIp);
+  const groupTypeClass = shape.groupMemberAttr === 'member' ? 'GroupOfNamesType' : 'PosixGroupType';
 
   const allowedHosts = Array.from(
     new Set(
@@ -517,10 +522,10 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
 
   const ldapConfigPy = ldap.enabled
     ? [
-        '# Axonwall OpenLDAP integration (cn=svc-netbox)',
+        `# Axonwall directory integration (${shape.backend}, cn=svc-netbox)`,
         'import os',
         'import ldap',
-        'from django_auth_ldap.config import LDAPSearch, PosixGroupType',
+        `from django_auth_ldap.config import LDAPSearch, ${groupTypeClass}`,
         '',
         `AUTH_LDAP_SERVER_URI = ${JSON.stringify(podLdapUrl)}`,
         `AUTH_LDAP_BIND_DN = ${JSON.stringify(bindDn)}`,
@@ -529,16 +534,16 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         `AUTH_LDAP_START_TLS = ${Boolean((ldap as { startTls?: boolean }).startTls) ? 'True' : 'False'}`,
         '',
         'AUTH_LDAP_USER_SEARCH = LDAPSearch(',
-        `    ${JSON.stringify(`ou=users,${baseDn}`)},`,
+        `    ${JSON.stringify(shape.userSearchBase)},`,
         '    ldap.SCOPE_SUBTREE,',
         '    "(uid=%(user)s)",',
         ')',
         'AUTH_LDAP_GROUP_SEARCH = LDAPSearch(',
-        `    ${JSON.stringify(`ou=groups,${baseDn}`)},`,
+        `    ${JSON.stringify(shape.groupSearchBase)},`,
         '    ldap.SCOPE_SUBTREE,',
-        '    "(objectClass=posixGroup)",',
+        `    ${JSON.stringify(`(objectClass=${shape.groupObjectClass})`)},`,
         ')',
-        'AUTH_LDAP_GROUP_TYPE = PosixGroupType()',
+        `AUTH_LDAP_GROUP_TYPE = ${groupTypeClass}()`,
         '',
         'AUTH_LDAP_USER_ATTR_MAP = {',
         '    "first_name": "givenName",',
@@ -547,15 +552,15 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         '}',
         '',
         'AUTH_LDAP_USER_FLAGS_BY_GROUP = {',
-        `    "is_active": ${JSON.stringify(`cn=${ldap.readonlyGroups[0] || 'netbox-readonly'},ou=groups,${baseDn}`)},`,
-        `    "is_staff": ${JSON.stringify(`cn=${ldap.operatorGroups[0] || 'netbox-operator'},ou=groups,${baseDn}`)},`,
-        `    "is_superuser": ${JSON.stringify(`cn=${ldap.adminGroups[0] || 'axonwall-admin'},ou=groups,${baseDn}`)},`,
+        `    "is_active": ${JSON.stringify(groupDnForShape(shape, ldap.readonlyGroups[0] || 'netbox-readonly'))},`,
+        `    "is_staff": ${JSON.stringify(groupDnForShape(shape, ldap.operatorGroups[0] || 'netbox-operator'))},`,
+        `    "is_superuser": ${JSON.stringify(groupDnForShape(shape, ldap.adminGroups[0] || 'axonwall-admin'))},`,
         '}',
         'AUTH_LDAP_ALWAYS_UPDATE_USER = True',
         'AUTH_LDAP_FIND_GROUP_PERMS = True',
         '',
       ].join('\n')
-    : '# OpenLDAP authentication disabled in /etc/axonwall/services.yaml\n';
+    : '# Directory authentication disabled in /etc/axonwall/services.yaml\n';
 
   const unboundOverrides =
     enabled && config.syncUnboundDns && lanIp

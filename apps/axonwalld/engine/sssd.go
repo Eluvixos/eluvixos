@@ -15,11 +15,12 @@ import (
 func BuildSSSDConfig(baseDN string, peerLDAPURI string) (string, error) {
 	bindDN := ""
 	bindPassword := ""
-	if data, err := os.ReadFile(LDAPReplPassFile); err == nil {
-		if replPass := strings.TrimSpace(string(data)); replPass != "" {
-			bindDN = fmt.Sprintf("cn=svc-sssd,ou=services,%s", baseDN)
-			bindPassword = DeriveSSSDBindPassword(replPass)
-		}
+	// Provider-issued credential (slice 2.5): read, never derive.
+	// Absent credential = bindless loopback config (bootstrap
+	// provisions the credential + account before SSSD config).
+	if cred, ok := SSSDBindCredential(); ok {
+		bindDN = fmt.Sprintf("cn=svc-sssd,ou=services,%s", baseDN)
+		bindPassword = cred
 	}
 	return BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword)
 }
@@ -44,7 +45,21 @@ func sssdAllowUnverifiedPeerTLS() bool {
 // deliberate lab opt-in (AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS=1)
 // restores the old behavior with a loud log line.
 func BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword string) (string, error) {
-	ldapURI := "ldap://127.0.0.1:389"
+	return BuildSSSDConfigForShape(OpenLDAPShape(baseDN, ""), peerLDAPURI, bindDN, bindPassword)
+}
+
+// BuildSSSDConfigForShape renders sssd.conf from a provider shape
+// (slice 2.4 consumer repointing): search bases, SSH key attribute,
+// and group membership attribute come from the shape instead of
+// hardcoded OpenLDAP DIT. The OpenLDAP shape renders byte-identical
+// to the pre-shape config except the explicit ldap_group_member
+// line, which restates the rfc2307 default (memberUid).
+func BuildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, bindPassword string) (string, error) {
+	baseDN := shape.BaseDN
+	ldapURI := shape.URI
+	if ldapURI == "" {
+		ldapURI = "ldap://127.0.0.1:389"
+	}
 	caCertPath := ""
 	if _, err := os.Stat("/etc/axonwall/pki/ca.crt"); err == nil {
 		caCertPath = "/etc/axonwall/pki/ca.crt"
@@ -54,7 +69,7 @@ func BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword string) (
 
 	var tlsBlock string
 	if peerLDAPURI != "" {
-		ldapURI = fmt.Sprintf("ldap://127.0.0.1:389, %s", peerLDAPURI)
+		ldapURI = fmt.Sprintf("%s, %s", ldapURI, peerLDAPURI)
 		// A-M31 (round 2): the old code forced a tls_cacert path
 		// that does not exist yet when a peer was configured
 		// before HA PKI material existed; with
@@ -120,14 +135,15 @@ chpass_provider = ldap
 ldap_uri = %s
 ldap_search_base = %s
 ldap_schema = rfc2307
-ldap_user_search_base = ou=users,%s
-ldap_group_search_base = ou=groups,%s
-ldap_user_ssh_public_key = sshPublicKey
+ldap_user_search_base = %s
+ldap_group_search_base = %s
+ldap_group_member = %s
+ldap_user_ssh_public_key = %s
 %s%s
 cache_credentials = True
 enumerate = False
 entry_cache_timeout = 30
-`, defaultShell, ldapURI, baseDN, baseDN, baseDN, bindBlock, tlsBlock), nil
+`, defaultShell, ldapURI, baseDN, shape.UserSearchBase, shape.GroupSearchBase, shape.GroupMemberAttr, shape.SSHKeyAttr, bindBlock, tlsBlock), nil
 }
 
 // hasSSSD returns true if the SSSD daemon binary is installed on the host OS (Debian/glibc).

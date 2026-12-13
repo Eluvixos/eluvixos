@@ -67,20 +67,31 @@ import { compileTopologyBundle } from '../topology/index.js';
 import { compileNetFlowBundle, resolveNetFlowConfig } from '../netflow/index.js';
 import { compileObservabilityBundle } from '../observability/index.js';
 import { compileHaProxy } from '../haproxy/index.js';
-import { compileFreeRadiusClients } from '../freeradius/index.js';
+import {
+  compileFreeRadiusClients,
+  compileFreeRadiusLdapModule,
+} from '../freeradius/index.js';
 import { compileSnmpd, compileSnmpdPersistentUsers } from '../snmp/index.js';
 import { compileNutUps } from '../nut/index.js';
 import { compileIpsec, type CompiledIpsec } from '../ipsec/index.js';
 import { compileOpenVpn } from '../openvpn/index.js';
-// Batch 1 M4: mail-gateway moved to the official `axonwall/plugins`
-// submodule. `../mail-gateway/` is a symlink to the submodule's
-// `plugins/mail-gateway/compile/` (the compiler is byte-identical
-// to the monorepo copy it replaces); the import path is unchanged so the
-// file stays under the lib's rootDir and its `../../schemas/index.js`
-// type import keeps resolving to the lib's schemas (see tsconfig
-// `preserveSymlinks`). A direct import of the submodule path breaks
-// `tsc` (TS6059: outside rootDir; TS2307: schemas import unresolvable).
-import { compileMailGateway } from '../mail-gateway/index.js';
+// mail-gateway (Phase 3): the canonical compiler lives in
+// axonwall/plugins (PR #1 submission/DKIM/relay extension); the
+// submodule pin predates it, so ../mail-gateway/ is a monorepo copy
+// of that contract plus integration (see its file header). At the
+// pin bump it returns to the Batch 1 submodule symlink.
+import {
+  compileMailGateway,
+  compileMailRecordDeclarations,
+  mailBindingFromShape,
+  mailGatewayManagedConfig,
+  MAIL_GATEWAY_MANAGED_CONFIG_PATH,
+} from '../mail-gateway/index.js';
+import {
+  directoryShapeForBackend,
+  directoryShapeFromState,
+} from '../../ldap/shape.js';
+import { deriveBaseDn } from '../../schemas/index.js';
 // Batch 1 M2: caching-proxy moved to the official `axonwall/plugins`
 // submodule. `../caching-proxy/` is a symlink to the submodule's
 // `plugins/caching-proxy/compile/` (the compiler is byte-identical
@@ -117,6 +128,26 @@ import {
   type CompiledVirtBundle,
 } from '../virt/index.js';
 import { compileCaptivePortal } from '../../captive/index.js';
+import type { DnsRecordDeclaration } from '../records/index.js';
+import {
+  DNS_AUTHORITY_MANAGED_CONFIG_PATH,
+  compileDnsAuthority,
+  dnsAuthorityManagedConfig,
+} from '../dns-authority/index.js';
+import {
+  FREEIPA_MANAGED_CONFIG_PATH,
+  compileFreeIpa,
+  freeIpaManagedConfig,
+} from '../freeipa/index.js';
+import { compileFreeIpaExposure } from '../freeipa/exposure.js';
+import { compileDnsSecondaryArrangement } from '../freeipa/dns-secondary.js';
+import {
+  ENTERPRISE_MAIL_MANAGED_CONFIG_PATH,
+  compileEnterpriseMail,
+  enterpriseMailManagedConfig,
+} from '../enterprise-mail/index.js';
+
+export type { DnsRecordDeclaration };
 
 // Shared pure helpers that live in plugin compile modules but are used by
 // core orchestration outside the owning plugin's hook (HAProxy hostname
@@ -218,6 +249,18 @@ export interface NftHookContext {
    * compiles the merged result.
    */
   haproxyConfig?: HaProxyPluginConfig;
+  /**
+   * Record declarations collected from every hook's
+   * `compileRecordDeclarations` (slice 1.3), handed to the active DNS
+   * backend hook so it renders other plugins' records into its zones.
+   */
+  recordDeclarations?: DnsRecordDeclaration[];
+}
+
+/** What a plugin contributes as owned DNS records (slice 1.3). */
+export interface RecordDeclarationContribution {
+  declarations: DnsRecordDeclaration[];
+  warnings?: string[];
 }
 
 /**
@@ -232,6 +275,16 @@ export interface NftPluginHook<TBundle = unknown> {
   compileNftRules?: (state: DesiredState, ctx?: NftHookContext) => NftRulesContribution;
   compileFiles?: (state: DesiredState, ctx?: NftHookContext) => NftHookFiles;
   compileBundle?: (state: DesiredState, ctx?: NftHookContext) => TBundle;
+  /**
+   * Owned DNS records for the active DNS backend to publish (slice
+   * 1.3). Collected across all hooks before the DNS hook compiles, so
+   * declaration order is registry order -- first-wins conflict
+   * resolution (N9) is deterministic.
+   */
+  compileRecordDeclarations?: (
+    state: DesiredState,
+    ctx?: NftHookContext,
+  ) => RecordDeclarationContribution;
 }
 
 /** The compiled virt bundle plus the Hosted Edge VM it was merged with. */
@@ -807,13 +860,20 @@ const observabilityHook: NftPluginHook = {
 const haproxyHook: NftPluginHook = {
   pluginId: 'haproxy',
   source: BUILTIN_PLUGIN_SOURCE,
-  compileFiles(_state, ctx) {
+  compileFiles(state, ctx) {
     if (!ctx?.haproxyConfig) return EMPTY_FILES;
+    // FreeIPA TCP fronting (4.6) rides the one haproxy.cfg; there is
+    // no conf.d include to fragment into.
+    const freeIpaExposure = state.freeipa?.enabled
+      ? compileFreeIpaExposure(state).haproxyTcp
+      : '';
     return {
       files: [
         {
           path: '/etc/haproxy/haproxy.cfg',
-          content: compileHaProxy(ctx.haproxyConfig),
+          content:
+            compileHaProxy(ctx.haproxyConfig) +
+            (freeIpaExposure ? `\n${freeIpaExposure}` : ''),
           fileMode: 0o640,
         },
       ],
@@ -832,6 +892,11 @@ const freeradiusHook: NftPluginHook = {
         {
           path: '/etc/freeradius/3.0/clients.conf',
           content: compileFreeRadiusClients(state.freeradius),
+          fileMode: 0o640,
+        },
+        {
+          path: '/etc/freeradius/3.0/mods-available/ldap',
+          content: compileFreeRadiusLdapModule(directoryShapeFromState(state)),
           fileMode: 0o640,
         },
       ],
@@ -958,18 +1023,221 @@ const openvpnHook: NftPluginHook = {
   },
 };
 
+// mail-gateway (Phase 3, slices 3.1-3.4). The hook emits the
+// secret-free subset: main.cf + master.cf (smtpPort drives the
+// listener, 3.1), auth-only Dovecot + sender-login map when
+// submission is bound to the active directory provider (3.2),
+// Rspamd DKIM config (3.3), and the managed config the daemon
+// mediates from (DKIM key custody, relay secret by ref, ACME TLS
+// paths, postmap, status -- engine/mail_gateway.go). Submission is
+// fail-closed: no directory binding (backend plugin disabled, or
+// FreeIPA backend before its provider lands) = no submission
+// listener, with a compiler warning. Record declarations (3.4)
+// flow through the slice 1.3 collector to the active DNS backend;
+// the DKIM TXT waits for the daemon-generated public key.
 const mailGatewayHook: NftPluginHook = {
   pluginId: 'mail-gateway',
   source: OFFICIAL_PLUGINS_SOURCE,
   compileFiles(state) {
     if (!(isPluginEnabled('mail-gateway', state) && state.mailGateway?.enabled)) return EMPTY_FILES;
-    const compiled = compileMailGateway(state.mailGateway);
+    const cfg = { ...state.mailGateway };
+    const submissionWanted = Boolean(cfg.submissionEnabled || cfg.smtpsEnabled);
+    if (submissionWanted && !cfg.tlsCertPath && !cfg.tlsKeyPath) {
+      // Daemon ACME wiring maintains these managed paths (slice
+      // 3.3); status reports loudly when no cert is present yet.
+      cfg.tlsCertPath = '/etc/axonwall/mail-gateway/tls.crt';
+      cfg.tlsKeyPath = '/etc/axonwall/mail-gateway/tls.key';
+    }
+    const backend = state.identity?.backend ?? 'openldap';
+    const binding =
+      backend === 'openldap' && isPluginEnabled('directory-ldap', state)
+        ? mailBindingFromShape(
+            directoryShapeForBackend(
+              backend,
+              state.identity?.baseDn || deriveBaseDn(state.system?.domain || 'axonwall.local'),
+            ),
+          )
+        : undefined;
+    const compiled = compileMailGateway(cfg, { binding });
     if (!compiled) return EMPTY_FILES;
     const reloadServices = ['postfix'];
     if (compiled.rspamdEnabled) reloadServices.push('rspamd');
+    if (compiled.dovecotConf) reloadServices.push('dovecot');
+    const files = [
+      { path: '/etc/postfix/main.cf', content: compiled.mainCf, fileMode: 0o644 },
+      { path: '/etc/postfix/master.cf', content: compiled.masterCf, fileMode: 0o644 },
+      ...(compiled.dovecotConf
+        ? [{ path: '/etc/dovecot/dovecot.conf', content: compiled.dovecotConf, fileMode: 0o644 }]
+        : []),
+      ...(compiled.dovecotLdapConf
+        ? [
+            {
+              path: '/etc/dovecot/dovecot-ldap.conf.ext',
+              content: compiled.dovecotLdapConf,
+              fileMode: 0o640,
+            },
+          ]
+        : []),
+      ...(compiled.senderLoginMaps
+        ? [
+            {
+              path: '/etc/postfix/sender_login_maps',
+              content: compiled.senderLoginMaps,
+              fileMode: 0o644,
+            },
+          ]
+        : []),
+      ...(compiled.rspamdDkimConf
+        ? [
+            {
+              path: '/etc/rspamd/local.d/dkim_signing.conf',
+              content: compiled.rspamdDkimConf,
+              fileMode: 0o644,
+            },
+          ]
+        : []),
+      {
+        path: MAIL_GATEWAY_MANAGED_CONFIG_PATH,
+        content: JSON.stringify(mailGatewayManagedConfig(cfg, compiled), null, 2) + '\n',
+        fileMode: 0o600,
+      },
+    ];
+    return { files, reloadServices, warnings: compiled.warnings };
+  },
+  compileRecordDeclarations(state) {
+    if (!(isPluginEnabled('mail-gateway', state) && state.mailGateway?.enabled)) {
+      return { declarations: [], warnings: [] };
+    }
+    return compileMailRecordDeclarations(state.mailGateway);
+  },
+};
+
+// dns-authority (slices 1.5-1.6). The hook emits the secret-free,
+// regenerable subset: named.conf (no TSIG key block, no
+// update-policy), static zone files, and the managed config the
+// daemon mediates from (TSIG secret injection, dynamic-zone seeding
+// write-if-absent, SOA serial persistence, Kea D2 config --
+// engine/dns_authority.go). nft: the BIND side port is deliberately
+// not opened to any zone -- Unbound reaches it on loopback, Kea D2
+// updates from loopback, and secondary/AXFR exposure is an explicit
+// operator firewall decision, never auto-opened (fail-closed).
+const dnsAuthorityHook: NftPluginHook = {
+  pluginId: 'dns-authority',
+  source: OFFICIAL_PLUGINS_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state, ctx) {
+    if (!(isPluginEnabled('dns-authority', state) && state.dnsAuthority?.enabled)) {
+      return EMPTY_FILES;
+    }
+    const secondary = compileDnsSecondaryArrangement(state);
+    const compiled = compileDnsAuthority(state.dnsAuthority, {
+      declarations: ctx?.recordDeclarations ?? [],
+      ...(secondary.enabled
+        ? {
+            secondaryArrangement: {
+              namedConfSecondary: secondary.namedConfSecondary,
+              namedConfDhcpPrimary: secondary.namedConfDhcpPrimary,
+            },
+          }
+        : {}),
+    });
+    if (!compiled) return EMPTY_FILES;
     return {
-      files: [{ path: '/etc/postfix/main.cf', content: compiled.mainCf, fileMode: 0o644 }],
-      reloadServices,
+      files: [
+        { path: '/etc/bind/named.conf', content: compiled.namedConf, fileMode: 0o644 },
+        ...compiled.staticZoneFiles.map((f) => ({ ...f, fileMode: 0o644 })),
+        {
+          path: DNS_AUTHORITY_MANAGED_CONFIG_PATH,
+          content: JSON.stringify(
+            dnsAuthorityManagedConfig(state.dnsAuthority, compiled),
+            null,
+            2,
+          ) + '\n',
+          fileMode: 0o600,
+        },
+      ],
+      reloadServices: ['bind9', 'kea-dhcp-ddns-server'],
+      warnings: compiled.warnings,
+    };
+  },
+};
+
+// freeipa (Phase 4, slice 4.5). The hook emits only the secret-free
+// managed config; the daemon manager (engine/freeipa.go) owns DM/
+// admin secret generation+persistence and the atomic HelmChart
+// manifest write to the k3s manifests dir. Emitted whenever the
+// section exists so disable propagates (manifest removed, PVCs and
+// Secrets retained). No nft rules here: exposure fronting is slice
+// 4.6. SPIKE-GATED runtime (D18).
+const freeIpaHook: NftPluginHook = {
+  pluginId: 'freeipa',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state) {
+    const requested = Boolean(state.plugins?.some((p) => p.id === 'freeipa' && p.enabled));
+    if (!(state.freeipa || requested)) return EMPTY_FILES;
+    const compiled = compileFreeIpa(state);
+    const exposure = compileFreeIpaExposure(state, undefined, compiled);
+    const secondary = compileDnsSecondaryArrangement(state);
+    const unboundContent = [exposure.unboundOverrides, secondary.unboundForward]
+      .filter(Boolean)
+      .join('\n');
+    return {
+      files: [
+        {
+          path: FREEIPA_MANAGED_CONFIG_PATH,
+          content: JSON.stringify(freeIpaManagedConfig(compiled), null, 2) + '\n',
+          fileMode: 0o600,
+        },
+        ...(unboundContent
+          ? [
+              {
+                path: '/etc/unbound/unbound.conf.d/freeipa.conf',
+                content: unboundContent,
+                fileMode: 0o644,
+              },
+            ]
+          : []),
+      ],
+      warnings: [...compiled.warnings, ...exposure.warnings, ...secondary.warnings],
+    };
+  },
+  compileRecordDeclarations(state) {
+    // SRV/TXT/CNAME/A declarations (4.6) through the 1.3 collector:
+    // host BIND when FreeIPA DNS is off, enterprise backend otherwise.
+    const exposure = compileFreeIpaExposure(state);
+    return { declarations: exposure.recordDeclarations, warnings: [] };
+  },
+};
+
+
+// enterprise-mail (Phase 5 scaffold): emits only the secret-free
+// managed config recording intent + wiring shape. No HelmChart, no
+// record declarations published, nothing deployable until the 0C
+// spike winner chart lands (5.1).
+const enterpriseMailHook: NftPluginHook = {
+  pluginId: 'enterprise-mail',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state) {
+    const requested = Boolean(state.plugins?.some((p) => p.id === 'enterprise-mail' && p.enabled));
+    if (!(state.enterpriseMail || requested)) return EMPTY_FILES;
+    const compiled = compileEnterpriseMail(state);
+    return {
+      files: [
+        {
+          path: ENTERPRISE_MAIL_MANAGED_CONFIG_PATH,
+          content: JSON.stringify(enterpriseMailManagedConfig(compiled), null, 2) + '\n',
+          fileMode: 0o600,
+        },
+      ],
+      warnings: compiled.warnings,
     };
   },
 };
@@ -1148,6 +1416,9 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   ipsecHook,
   openvpnHook,
   mailGatewayHook,
+  dnsAuthorityHook,
+  freeIpaHook,
+  enterpriseMailHook,
   cachingProxyHook,
   netbootPxeHook,
   reverseProxyWafHook,
@@ -1189,6 +1460,26 @@ export const defaultNftPluginHookRegistry: NftPluginHookRegistry =
  * for the `compileBundle` escape hatch (ipsec, virt); hooks without a
  * bundle use the default.
  */
+/**
+ * Collect record declarations from every registered hook, in registry
+ * order. Hooks own their enabled-gating; a hook without the method
+ * declares nothing.
+ */
+export function collectHookRecordDeclarations(
+  state: DesiredState,
+  registry: NftPluginHookRegistry = defaultNftPluginHookRegistry,
+): RecordDeclarationContribution {
+  const declarations: DnsRecordDeclaration[] = [];
+  const warnings: string[] = [];
+  for (const hook of registry.list()) {
+    const out = hook.compileRecordDeclarations?.(state);
+    if (!out) continue;
+    declarations.push(...out.declarations);
+    if (out.warnings) warnings.push(...out.warnings);
+  }
+  return { declarations, warnings };
+}
+
 export function getNftPluginHook<TBundle = unknown>(
   pluginId: string,
   registry: NftPluginHookRegistry = defaultNftPluginHookRegistry,

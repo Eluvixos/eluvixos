@@ -32,6 +32,9 @@ const EXPECTED_PLUGIN_IDS = [
   'ipsec-strongswan',
   'openvpn',
   'mail-gateway',
+  'dns-authority',
+  'freeipa',
+  'enterprise-mail',
   'caching-proxy',
   'netboot-pxe',
   'reverse-proxy-waf',
@@ -54,7 +57,8 @@ describe('nft plugin hook registry (Batch 0)', () => {
         hook.pluginId === 'reverse-proxy-waf' ||
         hook.pluginId === 'caching-proxy' ||
         hook.pluginId === 'netboot-pxe' ||
-        hook.pluginId === 'mail-gateway'
+        hook.pluginId === 'mail-gateway' ||
+        hook.pluginId === 'dns-authority'
           ? OFFICIAL_PLUGINS_SOURCE
           : BUILTIN_PLUGIN_SOURCE;
       expect(hook.source, `${hook.pluginId} must come from its owning repo`).toEqual(
@@ -124,13 +128,17 @@ describe('nft plugin hook registry (Batch 0)', () => {
     }
   });
 
-  it('mail-gateway hook emits postfix main.cf and reloads postfix + rspamd when enabled', () => {
+  it('mail-gateway hook emits postfix main.cf + master.cf + managed config and reloads postfix + rspamd when enabled', () => {
     const state = DesiredStateSchema.parse({
       plugins: [{ id: 'mail-gateway', enabled: true }],
       mailGateway: { enabled: true, rspamdEnabled: true },
     });
     const out = getNftPluginHook('mail-gateway')!.compileFiles!(state);
-    expect(out.files.map((f) => f.path)).toEqual(['/etc/postfix/main.cf']);
+    expect(out.files.map((f) => f.path)).toEqual([
+      '/etc/postfix/main.cf',
+      '/etc/postfix/master.cf',
+      '/etc/axonwall/managed/mail_gateway_config.json',
+    ]);
     expect(out.files[0]!.fileMode).toBe(0o644);
     expect(out.reloadServices).toEqual(['postfix', 'rspamd']);
   });

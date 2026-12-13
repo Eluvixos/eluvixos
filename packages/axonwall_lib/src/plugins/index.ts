@@ -34,6 +34,10 @@ import {
   McpServerConfigSchema,
   LookingGlassConfigSchema,
   DeckNexusConfigSchema,
+  DnsAuthorityConfigSchema,
+  QuickCertsConfigSchema,
+  EnterpriseMailConfigSchema,
+  FreeIpaConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -125,6 +129,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     description:
       'Stateful Linux nftables firewall, NAT/PAT, Multi-WAN failover, aliases, GeoIP, traffic shaping (QoS), Kea DHCPv4, Unbound DNS + RPZ sinkhole, ACME TLS, and WireGuard VPN.',
     author: 'Axonwall Core',
+    provides: ['dns-resolver', 'dhcp'],
     systemdUnits: ['nftables.service', 'kea-dhcp4-server.service', 'unbound.service'],
     privileges: ['firewall.rules', 'network.routing', 'vpn.admin'],
     packages: {
@@ -173,6 +178,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description: 'Lightweight multi-node Kubernetes control plane with automatic HA second-node cluster join, OpenEBS ZFS-LocalPV, and synchronous 2-node Replicated Persistent Volumes.',
     author: 'CNCF / OpenEBS / Axonwall Core',
+    provides: ['kubernetes'],
     systemdUnits: ['k3s.service'],
     privileges: ['k3s.cluster', 'storage.openebs'],
     packages: {
@@ -328,7 +334,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     name: 'FreeRADIUS AAA Suite',
     version: '3.2.3',
     category: 'extension',
-    description: 'High-performance RADIUS authentication and accounting server integrated with internal OpenLDAP.',
+    description: 'RADIUS AAA bound to the active directory backend (bind-as-user PAP; EAP-TTLS/PAP and EAP-TLS, no MS-CHAPv2).',
     author: 'Network RADIUS / Axonwall Core',
     systemdUnits: ['freeradius.service'],
     privileges: ['services.freeradius', 'system.users'],
@@ -1462,6 +1468,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     description:
       'Embedded OpenLDAP (slapd) + SSSD identity provider federating Linux/SSH, console RBAC, HA Syncrepl replication, FreeRADIUS, NetBox, LibreNMS, and VOW.',
     author: 'OpenLDAP / SSSD / Axonwall Core',
+    provides: ['directory'],
     systemdUnits: ['slapd.service', 'sssd.service'],
     privileges: ['system.users', 'system.config.write'],
     packages: {
@@ -1668,7 +1675,122 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   // manifests are validated against PluginManifestSchema at module load
   // so a malformed `plugin.json` fails loudly instead of silently
   // dropping a plugin from the catalog.
-  validatePluginManifest(mailGatewayManifest),
+  // dns-authority (capability program slice 1.4, plugin id per N3
+  // default). The canonical manifest lives in axonwall/plugins
+  // (plugins/dns-authority/plugin.json); the submodule pin predates
+  // it, so this literal mirrors that plugin.json exactly until the
+  // pin bump replaces it with the catalog import (Batch 1 pattern).
+  // Keep the two in lockstep -- lean-core parity checks this literal
+  // against the Go definition.
+  {
+    id: 'dns-authority',
+    name: 'BIND9 Authoritative DNS',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: [],
+    provides: ['dns-authority'],
+    description:
+      'Authoritative-only BIND9 DNS for internal zones on a side port (5354), with Kea D2 dynamic updates for DHCP hostnames. Unbound stays the client-facing resolver and forwards internal zones here.',
+    author: 'Axonwall Core',
+    systemdUnits: ['bind9', 'kea-dhcp-ddns-server'],
+    privileges: ['services.dns', 'firewall.rules'],
+    packages: {
+      debian: ['bind9', 'kea-dhcp-ddns-server'],
+      alpine: ['bind', 'kea'],
+      arch: ['bind', 'kea'],
+    },
+    cliBinaries: ['named'],
+    menuEntry: { title: 'DNS Authority', path: '/services/dns-authority', icon: 'Network' },
+    source: {
+      repo: 'axonwall/plugins',
+      url: 'https://github.com/axonwall/plugins',
+      official: true,
+      verification: {},
+    },
+  },
+  // quick-certs (capability program slices 1.9-1.11): mkcert is
+  // already in the Debian/Alpine flavor package lists; this manifest
+  // makes the facility a first-class opt-in plugin. The root key is
+  // daemon-custodied (0700 CAROOT, 0600 key, lazy generation, never
+  // in backups) -- see engine/quickcerts.go.
+  {
+    id: 'quick-certs',
+    name: 'mkcert Quick Certificates',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: [],
+    provides: ['quick-certs'],
+    description:
+      'Lab/internal quick TLS certificates from a daemon-custodied mkcert root. Name-unconstrained root with no revocation: not a production CA, and it cannot sign a FreeIPA external CA.',
+    author: 'Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.certificates'],
+    packages: {
+      debian: ['mkcert', 'libnss3-tools'],
+      alpine: ['mkcert', 'nss-tools'],
+      arch: ['mkcert', 'nss'],
+    },
+    cliBinaries: ['mkcert'],
+    menuEntry: { title: 'Quick Certificates', path: '/system/quick-certs', icon: 'ShieldCheck' },
+  },
+  // freeipa (capability program Phase 4, slice 4.4, plugin id per
+  // D7): enterprise identity tier, strictly a Helm chart in k3s
+  // (axonwall/charts freeipa 0.1.0, one release per server). Provides
+  // the directory/kerberos/dns-authority/ca rows; conflicts with
+  // directory-ldap (shadowed at cutover, never co-resident on host
+  // 389/636 -- the fence is the identity.backend flip, so migration
+  // can install FreeIPA while OpenLDAP stays frozen-intact).
+  // SPIKE-GATED (D18): runtime under hostUsers:false unverified
+  // until the hardware spike reads out; enabling describes intent.
+  {
+    id: 'freeipa',
+    name: 'FreeIPA Enterprise Identity',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    provides: ['directory', 'kerberos', 'dns-authority', 'ca'],
+    conflicts: ['directory-ldap'],
+    description:
+      'FreeIPA directory, Kerberos, integrated DNS, and Dogtag CA as a Helm chart in k3s (super mode). Realm/domain are permanent; CA is operator-optional (integrated Dogtag, external subordinate CA, or ca-less leafs; mkcert cannot sign the external CA). Runtime spike-gated until hardware verification.',
+    author: 'Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.users', 'system.config.write'],
+    menuEntry: { title: 'FreeIPA Identity', path: '/services/freeipa', icon: 'KeyRound' },
+  },
+  // enterprise-mail (capability program Phase 5 scaffold): mailbox
+  // stack as a Helm chart in k3s behind the mail-gateway edge
+  // (D16). Engine SPIKE-GATED on the 0C spike (mailcow vs
+  // docker-mailserver deliberately unchosen); the manifest and
+  // DesiredState section record intent, the compiler emits no
+  // deployable chart reference until 5.1 lands. No conflicts:
+  // mail-gateway remains the edge MX filter in this tier.
+  {
+    id: 'enterprise-mail',
+    name: 'Enterprise Mail (scaffold)',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    provides: ['mail'],
+    conflicts: [],
+    description:
+      'Enterprise mailbox stack in k3s behind the mail-gateway edge. SCAFFOLD: engine selection is spike-gated (0C) and no chart deploys yet; enabling records intent only.',
+    author: 'Axonwall Core',
+    systemdUnits: [],
+    privileges: ['services.mail', 'system.config.write'],
+    menuEntry: { title: 'Enterprise Mail', path: '/services/enterprise-mail', icon: 'Mail' },
+  },
+  // Capability overlay: the plugins-repo manifest now declares
+  // provides: ['mail'] (capability program), but the submodule pin
+  // predates it. Fill it in only when the canonical manifest does not
+  // declare it yet; the overlay becomes a no-op at the pin bump.
+  (() => {
+    const m = validatePluginManifest(mailGatewayManifest);
+    return m.provides ? m : { ...m, provides: ['mail'] };
+  })(),
   validatePluginManifest(cachingProxyManifest),
   validatePluginManifest(netbootPxeManifest),
   validatePluginManifest(reverseProxyWafManifest),
@@ -1693,6 +1815,56 @@ export function findPluginById(id: string): PluginManifest | undefined {
   return BUILTIN_PLUGINS.find((p) => p.id === id);
 }
 
+/**
+ * Capability rows and the plugins that can fill them (slice 1.2).
+ * Multiple providers per row is the two-tier model: the DesiredState
+ * backend enum picks the active one; this map makes the choice (and
+ * the shadowed tier) legible to the console and to validation.
+ */
+export function capabilityProviders(
+  plugins: PluginManifest[] = BUILTIN_PLUGINS,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const plugin of plugins) {
+    for (const cap of plugin.provides ?? []) {
+      const ids = out.get(cap) ?? [];
+      ids.push(plugin.id);
+      out.set(cap, ids);
+    }
+  }
+  return out;
+}
+
+export interface ShadowedPlugin {
+  pluginId: string;
+  capability: string;
+  shadowedBy: string;
+  reason: string;
+}
+
+/**
+ * Plugins shadowed by the active backend selection: present in the
+ * catalog, but the selected tier owns their capability row. Today
+ * that is directory-ldap under the FreeIPA backend (and, once the
+ * dns-authority backend enum lands, the lightweight DNS row under
+ * FreeIPA DNS). Shadowing is display + validation input, never a
+ * silent disable: DesiredState validation rejects co-enabling them.
+ */
+export function shadowedPluginsForState(
+  state?: Partial<DesiredState> | null,
+): ShadowedPlugin[] {
+  const out: ShadowedPlugin[] = [];
+  if (state?.identity?.backend === 'freeipa') {
+    out.push({
+      pluginId: 'directory-ldap',
+      capability: 'directory',
+      shadowedBy: 'freeipa',
+      reason: 'FreeIPA provides Directory; directory-ldap is shadowed in super mode',
+    });
+  }
+  return out;
+}
+
 const PLUGIN_PRIVILEGE_ALIASES: Record<string, string[]> = {
   'firewall.rules': ['firewall.rules.write'],
   'network.routing': ['routing.write'],
@@ -1708,6 +1880,8 @@ const PLUGIN_PRIVILEGE_ALIASES: Record<string, string[]> = {
   'services.freeradius': ['system.config.write'],
   'services.netbox': ['system.config.write'],
   'services.librenms': ['system.config.write'],
+  'services.dns': ['system.config.write'],
+  'services.mail': ['system.config.write'],
 };
 
 export function isPluginAllowed(manifest: PluginManifest, grantedPrivileges: string[]): boolean {
@@ -1923,6 +2097,18 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'decknexus') {
     return isServiceExtensionEnabled(state.decknexus?.enabled, state.plugins, 'decknexus');
   }
+  if (pluginId === 'dns-authority') {
+    return isServiceExtensionEnabled(state.dnsAuthority?.enabled, state.plugins, 'dns-authority');
+  }
+  if (pluginId === 'quick-certs') {
+    return isServiceExtensionEnabled(state.quickCerts?.enabled, state.plugins, 'quick-certs');
+  }
+  if (pluginId === 'freeipa') {
+    return isServiceExtensionEnabled(state.freeipa?.enabled, state.plugins, 'freeipa');
+  }
+  if (pluginId === 'enterprise-mail') {
+    return isServiceExtensionEnabled(state.enterpriseMail?.enabled, state.plugins, 'enterprise-mail');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2132,6 +2318,28 @@ export function enablePluginWithDependencies(
       next.decknexus = next.decknexus
         ? { ...next.decknexus, enabled: true }
         : DeckNexusConfigSchema.parse({ enabled: true });
+    } else if (id === 'dns-authority') {
+      next.dnsAuthority = next.dnsAuthority
+        ? { ...next.dnsAuthority, enabled: true }
+        : DnsAuthorityConfigSchema.parse({ enabled: true });
+    } else if (id === 'quick-certs') {
+      next.quickCerts = next.quickCerts
+        ? { ...next.quickCerts, enabled: true }
+        : QuickCertsConfigSchema.parse({ enabled: true });
+    } else if (id === 'enterprise-mail') {
+      // Scaffold: arming the section records intent; mailGateway
+      // backend flip is the operator's explicit enum change and
+      // nothing deploys until the 0C spike winner chart lands.
+      next.enterpriseMail = next.enterpriseMail
+        ? { ...next.enterpriseMail, enabled: true }
+        : EnterpriseMailConfigSchema.parse({ enabled: true });
+    } else if (id === 'freeipa') {
+      // Enabling the plugin only arms the section; the wizard must
+      // still supply the permanent realm/domain and topology, and
+      // identity.backend flips at cutover (slice 4.9), not here.
+      next.freeipa = next.freeipa
+        ? { ...next.freeipa, enabled: true }
+        : FreeIpaConfigSchema.parse({ enabled: true });
     }
 
     const plugins = next.plugins || [];
@@ -2307,6 +2515,14 @@ export function disablePluginWithDependents(
       if (next.lookingGlass) next.lookingGlass.enabled = false;
     } else if (id === 'decknexus') {
       if (next.decknexus) next.decknexus.enabled = false;
+    } else if (id === 'dns-authority') {
+      if (next.dnsAuthority) next.dnsAuthority.enabled = false;
+    } else if (id === 'quick-certs') {
+      if (next.quickCerts) next.quickCerts.enabled = false;
+    } else if (id === 'freeipa') {
+      // Disable removes the HelmChart manifest only; PVCs and
+      // secrets are retained (identity data is never auto-deleted).
+      if (next.freeipa) next.freeipa.enabled = false;
     }
 
     const plugins = next.plugins || [];

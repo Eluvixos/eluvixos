@@ -46,14 +46,24 @@ type PluginSource struct {
 }
 
 type PluginDefinition struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Version          string   `json:"version"`
-	Category         string   `json:"category"`
-	Description      string   `json:"description"`
-	Author           string   `json:"author"`
-	DefaultEnabled   bool     `json:"defaultEnabled"`
-	Dependencies     []string `json:"dependencies,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Category       string   `json:"category"`
+	Description    string   `json:"description"`
+	Author         string   `json:"author"`
+	DefaultEnabled bool     `json:"defaultEnabled"`
+	Dependencies   []string `json:"dependencies,omitempty"`
+	// Provides/Conflicts are the capability-program manifest fields
+	// (slice 1.2, design D5/D6), mirroring the TS PluginManifestSchema
+	// and the axonwall/plugins catalog contract: Provides names
+	// capability rows this plugin can fill (directory, dns-authority,
+	// mail, ...; multiple providers per row = the two tiers),
+	// Conflicts names plugin ids it cannot run alongside.
+	// Declarative only -- the DesiredState backend enum selects the
+	// active provider; these make the selection legible.
+	Provides         []string `json:"provides,omitempty"`
+	Conflicts        []string `json:"conflicts,omitempty"`
 	SystemdUnits     []string `json:"systemdUnits"`
 	Privileges       []string `json:"privileges"`
 	DebianPackages   []string `json:"debianPackages"`
@@ -382,43 +392,89 @@ func GetCoreVigilanteLDAPSpec() PluginLDAPSpec {
 	}
 }
 
-// ensurePluginLDAP provisions the plugin's OpenLDAP integration
-// (groups/roles in directory-ldap) when the plugin declares one.
-// It returns nil when LDAP is not applicable (directory-ldap
-// disabled, no directory manager wired, or no LdapIntegration
-// declared) and returns the provisioning error when integration was
-// attempted and failed — R5-A-L11: callers must surface that error
-// in their response instead of logging it and claiming success.
+// ensurePluginLDAP provisions the plugin's directory integration
+// (service account, groups/roles, binding files) through the active
+// directory provider when the plugin declares one.
+//
+// Slice 2.1 anti-silent-skip: it returns nil ONLY when the plugin
+// declares no directory integration. A declared consumer whose
+// backend is disabled, absent, or not yet available (FreeIPA before
+// Phase 4) is a loud error -- the consumer is unbound and the caller
+// must surface that (R5-A-L11) instead of the old behaviour of
+// logging a skip and claiming success with no groups/roles bound.
 func (pm *PluginManager) ensurePluginLDAP(pluginID string) error {
-	if pluginID != "directory-ldap" && !pm.IsPluginEnabled("directory-ldap") {
-		log.Printf("[Plugins] Skipping OpenLDAP integration for %s because directory-ldap plugin is disabled.", pluginID)
+	var spec *PluginLDAPSpec
+	bindingID := pluginID
+	if pluginID == "core-vigilante" || pluginID == "vigilante" {
+		s := GetCoreVigilanteLDAPSpec()
+		spec = &s
+		bindingID = "core-vigilante"
+	} else {
+		for _, d := range GetExtensionPluginDefinitions() {
+			if d.ID == pluginID && d.LdapIntegration != nil {
+				spec = d.LdapIntegration
+				break
+			}
+		}
+	}
+	if spec == nil {
 		return nil
 	}
 	pm.mu.RLock()
 	dm := pm.dirMgr
 	pm.mu.RUnlock()
 	if dm == nil {
-		return nil
+		return fmt.Errorf("directory integration for %s cannot be provisioned: no directory manager is wired; the consumer is unbound", pluginID)
 	}
-	if pluginID == "core-vigilante" || pluginID == "vigilante" {
-		spec := GetCoreVigilanteLDAPSpec()
-		if _, err := dm.EnsurePluginLDAPIntegration("core-vigilante", spec); err != nil {
-			log.Printf("[Plugins] Warning: failed to ensure LDAP integration for %s: %v", pluginID, err)
-			return err
-		}
-		return nil
+	if err := dm.SetBackend(pm.ResolveIdentityBackend()); err != nil {
+		return fmt.Errorf("directory integration for %s cannot be provisioned: %w", pluginID, err)
 	}
-	defs := GetExtensionPluginDefinitions()
-	for _, d := range defs {
-		if d.ID == pluginID && d.LdapIntegration != nil {
-			if _, err := dm.EnsurePluginLDAPIntegration(pluginID, *d.LdapIntegration); err != nil {
-				log.Printf("[Plugins] Warning: failed to ensure LDAP integration for %s: %v", pluginID, err)
-				return err
-			}
-			break
-		}
+	provider, err := dm.Provider()
+	if err != nil {
+		log.Printf("[Plugins] Directory integration for %s unbound: %v", pluginID, err)
+		return fmt.Errorf("directory integration for %s is unbound: %w", pluginID, err)
+	}
+	if provider.Backend() == DirectoryBackendOpenLDAP && !pm.IsPluginEnabled("directory-ldap") {
+		err := fmt.Errorf("directory integration for %s is unbound: identity backend is openldap but the directory-ldap plugin is disabled; enable directory-ldap or select another backend", pluginID)
+		log.Printf("[Plugins] %v", err)
+		return err
+	}
+	if _, err := provider.EnsureServiceBinding(bindingID, *spec); err != nil {
+		log.Printf("[Plugins] Warning: failed to ensure directory integration for %s: %v", pluginID, err)
+		return err
 	}
 	return nil
+}
+
+// ResolveIdentityBackend reads DesiredState identity.backend from
+// the state document (slice 2.1). Absent or unreadable state means
+// the lightweight default, openldap; an unrecognised value is
+// returned as-is so SetBackend rejects it loudly.
+func (pm *PluginManager) ResolveIdentityBackend() DirectoryBackend {
+	candidates := []string{
+		filepath.Join(pm.baseDataDir, "state.json"),
+		"/etc/axonwall/state.json",
+		"/var/lib/axonwall/state.json",
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Identity struct {
+				Backend string `json:"backend"`
+			} `json:"identity"`
+		}
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		if b := strings.TrimSpace(doc.Identity.Backend); b != "" {
+			return DirectoryBackend(b)
+		}
+		return DirectoryBackendOpenLDAP
+	}
+	return DirectoryBackendOpenLDAP
 }
 
 // GetCorePluginDefinitions returns the Go-side definitions for the
@@ -480,6 +536,7 @@ func GetCorePluginDefinitions() []PluginDefinition {
 			// isPluginEnabled('core-k3s') on a fresh state. Was `true`
 			// (the outlier); the Batch 0 drift gate caught the drift.
 			DefaultEnabled:   false,
+			Provides:         []string{"kubernetes"},
 			SystemdUnits:     []string{"k3s.service"},
 			Privileges:       []string{"k3s.cluster", "storage.openebs"},
 			DebianPackages:   []string{"curl", "iptables", "open-iscsi"},
@@ -1700,6 +1757,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Dependencies:     []string{},
 			Description:      "Embedded OpenLDAP (slapd) + SSSD identity provider federating Linux/SSH, console RBAC, HA Syncrepl replication, FreeRADIUS, NetBox, LibreNMS, and VOW.",
 			Author:           "OpenLDAP / SSSD / Axonwall Core",
+			Provides:         []string{"directory"},
 			SystemdUnits:     []string{"slapd.service", "sssd.service"},
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{"slapd", "ldap-utils", "sssd-ldap", "sssd-tools", "libnss-sss", "libpam-sss"},
@@ -1891,6 +1949,100 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 				},
 			},
 		},
+		// quick-certs (capability program slices 1.9-1.11): mkcert
+		// quick certificates, daemon-custodied root. Mirrors the TS
+		// manifest literal; mkcert already ships in the flavor
+		// package lists.
+		{
+			ID:               "quick-certs",
+			Name:             "mkcert Quick Certificates",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{},
+			Provides:         []string{"quick-certs"},
+			Description:      "Lab/internal quick TLS certificates from a daemon-custodied mkcert root. Name-unconstrained root with no revocation: not a production CA, and it cannot sign a FreeIPA external CA.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"system.certificates"},
+			DebianPackages:   []string{"mkcert", "libnss3-tools"},
+			AlpinePackages:   []string{"mkcert", "nss-tools"},
+			ArchPackages:     []string{"mkcert", "nss"},
+			RequiredBinaries: []string{"mkcert"},
+		},
+		// dns-authority (capability program slice 1.4). Canonical
+		// manifest: axonwall/plugins plugins/dns-authority/plugin.json;
+		// the submodule pin predates it, so this literal mirrors it
+		// exactly until the pin bump moves it into the generated
+		// embedding (add "dns-authority" to the generator's want
+		// list then, and delete this literal).
+		{
+			ID:               "dns-authority",
+			Name:             "BIND9 Authoritative DNS",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{},
+			Provides:         []string{"dns-authority"},
+			Description:      "Authoritative-only BIND9 DNS for internal zones on a side port (5354), with Kea D2 dynamic updates for DHCP hostnames. Unbound stays the client-facing resolver and forwards internal zones here.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{"bind9", "kea-dhcp-ddns-server"},
+			Privileges:       []string{"services.dns", "firewall.rules"},
+			DebianPackages:   []string{"bind9", "kea-dhcp-ddns-server"},
+			AlpinePackages:   []string{"bind", "kea"},
+			ArchPackages:     []string{"bind", "kea"},
+			RequiredBinaries: []string{"named"},
+			Source: &PluginSource{
+				Repo:     "axonwall/plugins",
+				URL:      "https://github.com/axonwall/plugins",
+				Official: true,
+			},
+		},
+		// freeipa (capability program Phase 4, slice 4.4, plugin id
+		// per D7): enterprise identity tier, strictly a Helm chart in
+		// k3s (axonwall/charts freeipa 0.1.0). Mirrors the TS manifest
+		// literal; lean-core parity checks the two. SPIKE-GATED (D18)
+		// runtime until the hardware spike reads out.
+		{
+			ID:               "freeipa",
+			Name:             "FreeIPA Enterprise Identity",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{"core-k3s"},
+			Provides:         []string{"directory", "kerberos", "dns-authority", "ca"},
+			Conflicts:        []string{"directory-ldap"},
+			Description:      "FreeIPA directory, Kerberos, integrated DNS, and Dogtag CA as a Helm chart in k3s (super mode). Realm/domain are permanent; CA is operator-optional (integrated Dogtag, external subordinate CA, or ca-less leafs; mkcert cannot sign the external CA). Runtime spike-gated until hardware verification.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"system.users", "system.config.write"},
+			DebianPackages:   []string{},
+			AlpinePackages:   []string{},
+			ArchPackages:     []string{},
+			RequiredBinaries: []string{},
+		},
+		// enterprise-mail (capability program Phase 5 scaffold):
+		// mailbox stack in k3s behind the mail-gateway edge (D16).
+		// Engine SPIKE-GATED on the 0C spike; no chart deploys yet.
+		// Mirrors the TS manifest literal; lean-core parity checks.
+		{
+			ID:               "enterprise-mail",
+			Name:             "Enterprise Mail (scaffold)",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{"core-k3s"},
+			Provides:         []string{"mail"},
+			Conflicts:        []string{},
+			Description:      "Enterprise mailbox stack in k3s behind the mail-gateway edge. SCAFFOLD: engine selection is spike-gated (0C) and no chart deploys yet; enabling records intent only.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"services.mail", "system.config.write"},
+			DebianPackages:   []string{},
+			AlpinePackages:   []string{},
+			ArchPackages:     []string{},
+			RequiredBinaries: []string{},
+		},
 	}
 	// Batch 1 completion: the nft four (mail-gateway, caching-proxy,
 	// netboot-pxe, reverse-proxy-waf) have no literals here anymore.
@@ -1903,7 +2055,19 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 	// are embedded rather than read from the submodule at runtime;
 	// regenerate after advancing the pin. Appended last, so the four
 	// keep their position at the end of the list.
-	return append(defs, officialPluginManifestDefinitions()...)
+	official := officialPluginManifestDefinitions()
+	for i := range official {
+		// Capability overlay (slice 1.2): the plugins-repo manifest
+		// now declares provides: ["mail"] for mail-gateway, but the
+		// submodule pin predates it. Fill it in only when the
+		// canonical manifest does not declare it yet; the overlay
+		// becomes a no-op at the pin bump. Mirrors the TS overlay in
+		// packages/axonwall_lib/src/plugins/index.ts.
+		if official[i].ID == "mail-gateway" && len(official[i].Provides) == 0 {
+			official[i].Provides = []string{"mail"}
+		}
+	}
+	return append(defs, official...)
 }
 
 func NewPluginManager(baseDataDir string) *PluginManager {

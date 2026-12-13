@@ -2,6 +2,7 @@ import { inferInterfaceRole, type DesiredState, type VigilanteConfig } from '../
 import { isPluginEnabled } from '../../plugins/index.js';
 import { resolveApplianceLanIp, rewritePodLdapUrl } from '../k3s/helpers.js';
 import { stringify as stringifyYaml } from 'yaml';
+import { directoryShapeFromState } from '../../ldap/shape.js';
 
 export interface CompiledVigilanteBundle {
   k3sDependencyMet: boolean;
@@ -190,6 +191,12 @@ export function compileVigilanteK3sManifests(state: DesiredState): string {
           VIGILANTE_LDAP_OPERATOR_GROUPS: 'axonwall-operator,vigilante-operator',
           VIGILANTE_LDAP_VIEWER_GROUPS: 'axonwall-readonly,vigilante-readonly',
           VIGILANTE_LDAP_VIGIL_GROUP: 'vigil',
+          VIGILANTE_LDAP_BACKEND: directoryShapeFromState(state).backend,
+          VIGILANTE_LDAP_BASE_DN: directoryShapeFromState(state).baseDn,
+          VIGILANTE_LDAP_USER_SEARCH_BASE: directoryShapeFromState(state).userSearchBase,
+          VIGILANTE_LDAP_GROUP_SEARCH_BASE: directoryShapeFromState(state).groupSearchBase,
+          VIGILANTE_LDAP_GROUP_SEARCH_FILTER: directoryShapeFromState(state).groupSearchFilter,
+          VIGILANTE_LDAP_GROUP_MEMBER_ATTR: directoryShapeFromState(state).groupMemberAttr,
           VIGILANTE_CLUSTER_PROVIDER: 'k3s',
           VIGILANTE_CLUSTER_NAME: 'axonwall-k3s',
           KUBECONFIG: '/etc/rancher/k3s/k3s.yaml',
@@ -263,7 +270,7 @@ export function compileVigilanteK3sManifests(state: DesiredState): string {
 }
 
 /**
- * Compile Vigilante environment variables for OpenLDAP Directory SSO (/etc/axonwall/vigilante/ldap.env).
+ * Compile Vigilante environment variables for Directory SSO (provider shape, slice 2.4) (/etc/axonwall/vigilante/ldap.env).
  */
 export function compileVigilanteLdapEnv(state: DesiredState): string {
   const vigilante = state.vigilante;
@@ -278,7 +285,7 @@ export function compileVigilanteLdapEnv(state: DesiredState): string {
   const ldapTlsCaFile = state.ha?.enabled ? '/var/lib/axonwall/secrets/ha-pki/ca.crt' : '/var/lib/axonwall/ldap/tls/ca.crt';
 
   return [
-    '# Managed by Axonwall Vigilante OpenLDAP Compiler',
+    '# Managed by Axonwall Vigilante Directory Compiler',
     `VIGILANTE_LDAP_ENABLED=${enabled ? 'true' : 'false'}`,
     `VIGILANTE_LDAP_POD_URI=${podLdapUri}`,
     `VIGILANTE_LDAP_TLS_CA_FILE=${ldapTlsCaFile}`,
@@ -293,6 +300,12 @@ export function compileVigilanteLdapEnv(state: DesiredState): string {
     'VIGILANTE_LDAP_OPERATOR_GROUPS=axonwall-operator,vigilante-operator',
     'VIGILANTE_LDAP_VIEWER_GROUPS=axonwall-readonly,vigilante-readonly',
     'VIGILANTE_LDAP_VIGIL_GROUP=vigil',
+    `VIGILANTE_LDAP_BACKEND=${directoryShapeFromState(state).backend}`,
+    `VIGILANTE_LDAP_BASE_DN=${directoryShapeFromState(state).baseDn}`,
+    `VIGILANTE_LDAP_USER_SEARCH_BASE=${directoryShapeFromState(state).userSearchBase}`,
+    `VIGILANTE_LDAP_GROUP_SEARCH_BASE=${directoryShapeFromState(state).groupSearchBase}`,
+    `VIGILANTE_LDAP_GROUP_SEARCH_FILTER=${directoryShapeFromState(state).groupSearchFilter}`,
+    `VIGILANTE_LDAP_GROUP_MEMBER_ATTR=${directoryShapeFromState(state).groupMemberAttr}`,
     'KUBECONFIG=/etc/rancher/k3s/k3s.yaml',
     'VIGILANTE_CLUSTER_PROVIDER=k3s',
     'VIGILANTE_CLUSTER_NAME=axonwall-k3s',
@@ -367,6 +380,12 @@ export function compileVigilanteConfigYaml(state: DesiredState): string {
       podUri: podLdapUri,
       tlsCaFile: ldapTlsCaFile,
       vigilGroup: 'vigil',
+      backend: directoryShapeFromState(state).backend,
+      baseDn: directoryShapeFromState(state).baseDn,
+      userSearchBase: directoryShapeFromState(state).userSearchBase,
+      groupSearchBase: directoryShapeFromState(state).groupSearchBase,
+      groupSearchFilter: directoryShapeFromState(state).groupSearchFilter,
+      groupMemberAttr: directoryShapeFromState(state).groupMemberAttr,
       autoProvisionPrincipals: vigilante?.ldapAuth?.autoProvisionPrincipals ?? true,
       allowLocalBreakGlass: vigilante?.ldapAuth?.allowLocalBreakGlass ?? true,
       defaultRole: vigilante?.ldapAuth?.defaultRole || 'viewer',

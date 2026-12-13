@@ -221,6 +221,8 @@ func TestHAPKICorruptCAMaterialRefusesToReRoot(t *testing.T) {
 func TestLDAPDeleteEntry(t *testing.T) {
 	// A-H5 (round 2): DeleteUser discarded both ldapdelete errors and
 	// reported success while the user still existed.
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
+	dm := &DirectoryManager{baseDN: "dc=example,dc=com"}
 	installFakeLDAPDelete := func(t *testing.T, script string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -232,21 +234,21 @@ func TestLDAPDeleteEntry(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		installFakeLDAPDelete(t, "#!/bin/sh\nexit 0\n")
-		if err := ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
+		if err := dm.ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
 			t.Errorf("expected nil for successful delete, got %v", err)
 		}
 	})
 
 	t.Run("no such object is tolerated", func(t *testing.T) {
 		installFakeLDAPDelete(t, "#!/bin/sh\necho 'ldap_delete: No such object' >&2\nexit 32\n")
-		if err := ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
+		if err := dm.ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err != nil {
 			t.Errorf("expected nil for missing entry, got %v", err)
 		}
 	})
 
 	t.Run("other failures are errors", func(t *testing.T) {
 		installFakeLDAPDelete(t, "#!/bin/sh\necho 'ldap_sasl_bind: connection refused' >&2\nexit 1\n")
-		if err := ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err == nil {
+		if err := dm.ldapDeleteEntry("uid=test,ou=users,dc=example,dc=com"); err == nil {
 			t.Errorf("expected error when ldapdelete fails, got nil")
 		}
 	})
@@ -287,7 +289,8 @@ func TestRunLDAPModifyAddFallback(t *testing.T) {
 		}
 		return string(b)
 	}
-	d := &DirectoryManager{}
+	withDaemonPassFile(t, "0123456789abcdef0123456789abcdef")
+	d := &DirectoryManager{baseDN: "dc=example,dc=com"}
 
 	t.Run("first lock retries as add", func(t *testing.T) {
 		logPath := installFakeLDAPModify(t)
@@ -395,27 +398,6 @@ func TestCoreVigilantePluginLDAPIntegrationSpec(t *testing.T) {
 	}
 }
 
-func TestDeriveSSSDBindPassword(t *testing.T) {
-	repl := "deadbeef0123456789abcdef0123456789abcdef01234567"
-	p1 := DeriveSSSDBindPassword(repl)
-	p2 := DeriveSSSDBindPassword("  " + repl + "\n")
-	if p1 != p2 {
-		t.Fatalf("expected deterministic password across whitespace trim, got %q != %q", p1, p2)
-	}
-	if len(p1) != 64 {
-		t.Fatalf("expected 64-char hex password, got len=%d (%q)", len(p1), p1)
-	}
-	for i := 0; i < len(p1); i++ {
-		c := p1[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			t.Fatalf("expected lowercase hex character at index %d, got %q", i, c)
-		}
-	}
-	if p1 == repl {
-		t.Fatalf("derived SSSD bind password must differ from replication secret")
-	}
-}
-
 func TestBuildSSSDConfigWithBind(t *testing.T) {
 	withBind, err := BuildSSSDConfigWithBind("dc=axonwall,dc=local", "", "cn=svc-sssd,ou=services,dc=axonwall,dc=local", "secret123")
 	if err != nil {
@@ -450,9 +432,9 @@ func TestBuildSSSDConfigWithBind(t *testing.T) {
 func TestBuildSlapdBootstrapConfigLDIF_ACLs(t *testing.T) {
 	ldif := BuildSlapdBootstrapConfigLDIF("dc=axonwall,dc=local", 1, "{SSHA}dummy")
 	for _, want := range []string{
-		`olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by anonymous auth by * none`,
-		`olcAccess: {1}to dn.subtree="ou=users,dc=axonwall,dc=local" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none`,
-		`olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by * none`,
+		`olcAccess: {0}to attrs=userPassword,shadowLastChange by self write by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,dc=axonwall,dc=local" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by anonymous auth by * none`,
+		`olcAccess: {1}to dn.subtree="ou=users,dc=axonwall,dc=local" attrs=entry,objectClass,ou,uid,sshPublicKey by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,dc=axonwall,dc=local" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by peername.ip="127.0.0.1" read by sockurl.regex="^ldapi://" read by * none`,
+		`olcAccess: {2}to * by dn.regex=".*uidNumber=0,cn=peercred,cn=external,cn=auth$" manage by dn.exact="cn=svc-axonwalld,ou=services,dc=axonwall,dc=local" manage by dn.exact="cn=replicator,dc=axonwall,dc=local" read by users read by * none`,
 	} {
 		if !strings.Contains(ldif, want) {
 			t.Fatalf("missing expected ACL rule %q in LDIF:\n%s", want, ldif)
