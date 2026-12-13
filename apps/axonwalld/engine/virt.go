@@ -3861,15 +3861,22 @@ func (m *VirtManager) collectConfiguredMigrationPeers() []netip.Addr {
 		}
 		var state struct {
 			HA struct {
-				PeerIP        string `json:"peerIp"`
-				PeerAddress   string `json:"peerAddress"`
+				PeerIP      string `json:"peerIp"`
+				PeerAddress string `json:"peerAddress"`
+				Nodes       []struct {
+					Address string `json:"address"`
+				} `json:"nodes"`
 				ConntrackSync struct {
 					PeerAddress string `json:"peerAddress"`
 				} `json:"conntrackSync"`
 			} `json:"ha"`
 		}
 		if json.Unmarshal(raw, &state) == nil {
-			for _, candidate := range []string{state.HA.PeerIP, state.HA.PeerAddress, state.HA.ConntrackSync.PeerAddress} {
+			candidates := []string{state.HA.PeerIP, state.HA.PeerAddress, state.HA.ConntrackSync.PeerAddress}
+			for _, node := range state.HA.Nodes {
+				candidates = append(candidates, node.Address)
+			}
+			for _, candidate := range candidates {
 				if addr, ok := parseMigrationPeerIP(candidate); ok {
 					add(addr)
 				}

@@ -100,8 +100,11 @@ func DiscoverProtectedPosture() ProtectedPosture {
 				Gateway string `json:"gateway"`
 			} `json:"routes"`
 			HA struct {
-				PeerIP        string `json:"peerIp"`
-				PeerAddress   string `json:"peerAddress"`
+				PeerIP      string `json:"peerIp"`
+				PeerAddress string `json:"peerAddress"`
+				Nodes       []struct {
+					Address string `json:"address"`
+				} `json:"nodes"`
 				VrrpInstances []struct {
 					VirtualIPs []string `json:"virtualIps"`
 				} `json:"vrrpInstances"`
@@ -149,6 +152,11 @@ func DiscoverProtectedPosture() ProtectedPosture {
 			}
 			if state.HA.PeerAddress != "" {
 				addGwIP(state.HA.PeerAddress)
+			}
+			for _, node := range state.HA.Nodes {
+				if node.Address != "" {
+					addGwIP(node.Address)
+				}
 			}
 			for _, vrrp := range state.HA.VrrpInstances {
 				for _, vip := range vrrp.VirtualIPs {

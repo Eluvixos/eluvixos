@@ -6648,8 +6648,15 @@ func (pm *PluginManager) resolveDirectoryBootstrapParams() (string, int) {
 				Domain string `json:"domain"`
 			} `json:"system"`
 			Ha struct {
-				Role   string `json:"role"`
-				NodeID int    `json:"nodeId"`
+				Role     string `json:"role"`
+				NodeRole string `json:"nodeRole"`
+				// nodeId is the declared-topology local identity
+				// (string, slice 4.13); legacy documents carried a
+				// numeric serverID here. RawMessage accepts both —
+				// a typed int made the whole document unmarshal
+				// fail once a topology was declared.
+				NodeID json.RawMessage `json:"nodeId"`
+				Nodes  []HaNodeConfig  `json:"nodes"`
 			} `json:"ha"`
 		}
 		if json.Unmarshal(raw, &doc) != nil {
@@ -6658,10 +6665,21 @@ func (pm *PluginManager) resolveDirectoryBootstrapParams() (string, int) {
 		if d := strings.TrimSpace(doc.System.Domain); d != "" {
 			domain = d
 		}
-		if doc.Ha.NodeID > 0 {
-			serverID = doc.Ha.NodeID
-		} else if strings.EqualFold(strings.TrimSpace(doc.Ha.Role), "backup") ||
-			strings.EqualFold(strings.TrimSpace(doc.Ha.Role), "secondary") {
+		var nodeIDStr string
+		var nodeIDInt int
+		_ = json.Unmarshal(doc.Ha.NodeID, &nodeIDStr)
+		_ = json.Unmarshal(doc.Ha.NodeID, &nodeIDInt)
+		switch {
+		case len(doc.Ha.Nodes) > 0 && nodeIDStr != "":
+			// Declared topology: unique serverID per node.
+			if sid, ok := HaServerIDForNode(doc.Ha.Nodes, nodeIDStr); ok {
+				serverID = sid
+			}
+		case nodeIDInt > 0:
+			serverID = nodeIDInt
+		case strings.EqualFold(strings.TrimSpace(doc.Ha.Role), "backup") ||
+			strings.EqualFold(strings.TrimSpace(doc.Ha.Role), "secondary") ||
+			strings.EqualFold(strings.TrimSpace(doc.Ha.NodeRole), "backup"):
 			serverID = 2
 		}
 		break

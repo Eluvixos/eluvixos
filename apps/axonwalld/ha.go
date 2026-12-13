@@ -25,13 +25,16 @@ import (
 // configs. Package variables (not constants) so tests can redirect
 // them into temp dirs; the production values are unchanged.
 var (
-	keepalivedConfPath     = "/etc/keepalived/keepalived.conf"
-	conntrackdConfPath     = "/etc/conntrackd/conntrackd.conf"
-	edgeCheckScriptPath    = "/usr/local/bin/axonwall-check-edge-down"
-	hostedEdgeUserDataPath = "/run/axonwall/edge/user-data"
-	haEnsurePKICertsFn     = engine.EnsureHAPKICerts
-	haEnrollPKIFromPeerFn  = engine.EnrollPKIFromPeer
-	haConfigureSyncreplFn  = engine.ConfigureMultiProviderSyncrepl
+	keepalivedConfPath                = "/etc/keepalived/keepalived.conf"
+	conntrackdConfPath                = "/etc/conntrackd/conntrackd.conf"
+	edgeCheckScriptPath               = "/usr/local/bin/axonwall-check-edge-down"
+	hostedEdgeUserDataPath            = "/run/axonwall/edge/user-data"
+	haEnsurePKICertsFn                = engine.EnsureHAPKICerts
+	haEnsurePKICertsForNodesFn        = engine.EnsureHAPKICertsForNodes
+	haEnrollPKIFromPeerFn             = engine.EnrollPKIFromPeer
+	haEnrollPKIFromPeerWithExtraIPsFn = engine.EnrollPKIFromPeerWithExtraIPs
+	haConfigureSyncreplFn             = engine.ConfigureMultiProviderSyncrepl
+	haConfigureSyncreplPeersFn        = engine.ConfigureMultiProviderSyncreplPeers
 )
 
 func parseHostedEdgeEth1IPs(userDataRaw string) []string {
@@ -198,7 +201,13 @@ type ConntrackSyncConfig struct {
 }
 
 type HAConfig struct {
-	Enabled       bool                    `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// NodeId/Nodes declare the N-node topology (slice 4.13). When
+	// Nodes is non-empty it is the topology source of truth: role,
+	// primary peer, and serverID derive from it. Legacy pair
+	// shapes (PeerAddress/NodeRole only) are untouched.
+	NodeId        string                  `json:"nodeId"`
+	Nodes         []engine.HaNodeConfig   `json:"nodes"`
 	Role          string                  `json:"role"`     // "master" or "secondary" / "backup"
 	NodeRole      string                  `json:"nodeRole"` // "master" or "backup"
 	Vrid          int                     `json:"vrid"`
@@ -275,6 +284,10 @@ func isSlapdActive() bool {
 }
 
 var haIsSlapdActiveFn = isSlapdActive
+
+// haIsLDAPConfiguredForSyncFn is a test seam for the LDAP-sync
+// gate in Apply (the production check stats absolute secret paths).
+var haIsLDAPConfiguredForSyncFn = func(e *HAEngine) bool { return e.isLDAPConfiguredForSync() }
 
 func (e *HAEngine) isLDAPConfiguredForSync() bool {
 	e.mu.Lock()
@@ -526,6 +539,9 @@ func (e *HAEngine) OnTransition(state string) {
 		if strings.ToLower(cfg.Role) == "secondary" || strings.ToLower(cfg.Role) == "backup" {
 			serverID = 2
 		}
+		if topology, err := engine.ResolveHaTopology(cfg.Enabled, cfg.NodeId, cfg.Nodes, cfg.PeerAddress, cfg.PeerIp); err == nil && topology.Declared {
+			serverID = topology.ServerID
+		}
 		peerURI := formatLdapsPeerURI(cfg.PeerIp)
 		dm.SetHAState(cfg.Enabled, state, serverID, peerURI)
 	}
@@ -541,10 +557,18 @@ func (e *HAEngine) OnTransition(state string) {
 // SyncTrustStatus reports the HA sync trust state (PKI enrollment,
 // transports, payload-signing policy) for the agent API (D-04 Phase 3).
 func (e *HAEngine) SyncTrustStatus() engine.SyncTrustStatus {
-	if e.sqliteSync == nil {
-		return engine.SyncTrustStatus{}
+	var st engine.SyncTrustStatus
+	if e.sqliteSync != nil {
+		st = e.sqliteSync.TrustStatus()
 	}
-	return e.sqliteSync.TrustStatus()
+	e.mu.Lock()
+	cfg := e.config
+	e.mu.Unlock()
+	if topology, err := engine.ResolveHaTopology(cfg.Enabled, cfg.NodeId, cfg.Nodes, cfg.PeerAddress, cfg.PeerIp); err == nil {
+		status := topology.Status()
+		st.Topology = &status
+	}
+	return st
 }
 
 func (e *HAEngine) Apply(cfg HAConfig) error {
@@ -569,6 +593,32 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 
 	slog.Info("Applying High Availability (HA) Configuration", "role", cfg.Role, "nodeRole", cfg.NodeRole, "vrid", cfg.Vrid)
 
+	// N-node topology (4.13): a declared topology is validated
+	// fail-closed before any service is touched, and is the source
+	// of truth for role/primary peer/serverID. Invalid topologies
+	// fail the apply; a degraded 2-node topology only warns (N5).
+	topology, err := engine.ResolveHaTopology(cfg.Enabled, cfg.NodeId, cfg.Nodes, cfg.PeerAddress, cfg.PeerIp)
+	if err != nil {
+		return fmt.Errorf("ha topology: %w", err)
+	}
+	for _, warning := range topology.Assessment.Warnings {
+		slog.Warn("HA topology assessment", "label", topology.Assessment.Label, "warning", warning)
+	}
+	if topology.Declared {
+		cfg.Role = topology.Local.Role
+		cfg.NodeRole = topology.Local.Role
+		if cfg.PeerIp == "" {
+			cfg.PeerIp = topology.PrimaryPeer
+		}
+		slog.Info("HA declared topology",
+			"label", topology.Assessment.Label,
+			"nodeId", topology.Local.ID,
+			"nodeCount", topology.Assessment.NodeCount,
+			"quorumSize", topology.Assessment.QuorumSize,
+			"serverId", topology.ServerID,
+			"primaryPeer", topology.PrimaryPeer)
+	}
+
 	// Normalize Role / NodeRole
 	role := strings.ToLower(cfg.Role)
 	if role == "" {
@@ -590,7 +640,7 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		cfg.ConntrackSync.Interface = cfg.SyncInterface
 	}
 
-	if cfg.SyncInterface == "" && cfg.PeerIp == "" && len(cfg.VRRPInstances) == 0 && cfg.ConntrackSync.Interface == "" {
+	if !topology.Declared && cfg.SyncInterface == "" && cfg.PeerIp == "" && len(cfg.VRRPInstances) == 0 && cfg.ConntrackSync.Interface == "" {
 		e.mu.Lock()
 		e.config = cfg
 		dm := e.directoryManager
@@ -686,7 +736,11 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		_, _ = stopSystemService("conntrackd")
 	}
 
-	// Configure Chrony NTP peering with HA peer to keep CSN clocks strictly synchronized
+	// Configure Chrony NTP peering with HA peers to keep CSN clocks strictly synchronized
+	chronyPeers := []string{cfg.PeerIp}
+	if topology.Declared {
+		chronyPeers = topology.PeerAddresses()
+	}
 	if cfg.PeerIp != "" {
 		chronyDir := "/etc/chrony/conf.d"
 		if _, err := os.Stat(chronyDir); os.IsNotExist(err) {
@@ -695,7 +749,7 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 			}
 		}
 		_ = os.MkdirAll(chronyDir, 0755)
-		chronyPeerConf := fmt.Sprintf("# Managed by Axonwall HA Engine\npeer %s iburst\nallow %s\n", cfg.PeerIp, cfg.PeerIp)
+		chronyPeerConf := engine.ChronyHaPeerConf(chronyPeers)
 		_ = os.WriteFile(filepath.Join(chronyDir, "axonwall-ha.conf"), []byte(chronyPeerConf), 0644)
 		_, _ = reloadOrRestartService("chrony")
 	}
@@ -707,6 +761,10 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		serverID = 2
 		haState = "BACKUP"
 	}
+	if topology.Declared {
+		// Unique per node; the pair case keeps legacy 1/2.
+		serverID = topology.ServerID
+	}
 	peerURI := formatLdapsPeerURI(cfg.PeerIp)
 	if dm != nil {
 		dm.SetHAState(true, haState, serverID, peerURI)
@@ -714,7 +772,16 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 	if cfg.PeerIp != "" {
 		localSyncIP := resolveInterfaceIPForPeer(cfg.SyncInterface, cfg.PeerIp)
 		if serverID == 1 {
-			if err := haEnsurePKICertsFn("axonwall-ha", localSyncIP, cfg.PeerIp); err != nil {
+			var pkiErr error
+			if topology.Declared {
+				// SANs for the sync interface address plus every
+				// declared node, so mTLS validates to any peer.
+				sanIPs := append([]string{localSyncIP, topology.Local.Address}, topology.PeerAddresses()...)
+				pkiErr = haEnsurePKICertsForNodesFn("axonwall-ha", sanIPs)
+			} else {
+				pkiErr = haEnsurePKICertsFn("axonwall-ha", localSyncIP, cfg.PeerIp)
+			}
+			if err := pkiErr; err != nil {
 				slog.Warn("Failed to ensure HA PKI certificates", "error", err)
 				applyErrs = append(applyErrs, fmt.Errorf("ha pki certs: %w", err))
 			}
@@ -735,17 +802,30 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 				}
 			}
 			if _, err := os.Stat(engine.HAPKIPeerCertPath); os.IsNotExist(err) {
-				if _, enrollErr := haEnrollPKIFromPeerFn(cfg.PeerIp, peerPort, authToken); enrollErr != nil {
+				var enrollErr error
+				if topology.Declared {
+					extraIPs := append([]string{topology.Local.Address}, topology.PeerAddresses()...)
+					_, enrollErr = haEnrollPKIFromPeerWithExtraIPsFn(cfg.PeerIp, peerPort, authToken, extraIPs)
+				} else {
+					_, enrollErr = haEnrollPKIFromPeerFn(cfg.PeerIp, peerPort, authToken)
+				}
+				if enrollErr != nil {
 					slog.Warn("Initial HA PKI enrollment from peer deferred (backup poller will retry)", "peer", cfg.PeerIp, "error", enrollErr)
 				} else {
 					slog.Info("Enrolled HA PKI from primary peer during HA apply", "peer", cfg.PeerIp)
 				}
 			}
 		}
-		if e.isLDAPConfiguredForSync() {
+		if haIsLDAPConfiguredForSyncFn(e) {
 			baseDN, _, _ := engine.ResolveOrCreateBaseDN("axonwall.local")
 			if serverID == 1 || engine.HasHAPKI() {
-				if err := haConfigureSyncreplFn(serverID, cfg.PeerIp, baseDN); err != nil {
+				var syncreplErr error
+				if topology.Declared {
+					syncreplErr = haConfigureSyncreplPeersFn(serverID, topology.PeerAddresses(), baseDN)
+				} else {
+					syncreplErr = haConfigureSyncreplFn(serverID, cfg.PeerIp, baseDN)
+				}
+				if err := syncreplErr; err != nil {
 					slog.Warn("Failed to configure OpenLDAP multi-provider syncrepl", "error", err)
 					applyErrs = append(applyErrs, fmt.Errorf("syncrepl: %w", err))
 				}
@@ -757,6 +837,14 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 
 	// Apply Distributed SQLite Sync
 	if cfg.SqliteSync.Enabled {
+		if topology.Declared {
+			cfg.SqliteSync.NodeRole = topology.Local.Role
+			cfg.SqliteSync.ServerID = topology.ServerID
+			cfg.SqliteSync.SyncreplPeerAddresses = topology.PeerAddresses()
+			if cfg.SqliteSync.LocalAddress == "" {
+				cfg.SqliteSync.LocalAddress = topology.Local.Address
+			}
+		}
 		if cfg.SqliteSync.NodeRole == "" {
 			if cfg.Role == "master" || cfg.Role == "primary" {
 				cfg.SqliteSync.NodeRole = "master"
@@ -799,11 +887,27 @@ func (e *HAEngine) ApplyFromJSON(content []byte) error {
 }
 
 func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
+	// Declared topology (4.13) is the source of truth for role and
+	// default priority, and switches >2-node instances to unicast
+	// peer lists (mirrors the TS compiler). Legacy shapes keep
+	// today's multicast output byte-for-byte.
+	topology, err := engine.ResolveHaTopology(cfg.Enabled, cfg.NodeId, cfg.Nodes, cfg.PeerAddress, cfg.PeerIp)
+	if err != nil {
+		return fmt.Errorf("ha topology: %w", err)
+	}
 	state := "MASTER"
 	defaultPriority := 100
 	if cfg.Role == "secondary" || cfg.Role == "backup" {
 		state = "BACKUP"
 		defaultPriority = 50
+	}
+	if topology.Declared {
+		if topology.Local.Role == "backup" {
+			state = "BACKUP"
+		} else {
+			state = "MASTER"
+		}
+		defaultPriority = topology.Local.VrrpPriority
 	}
 
 	instances := cfg.VRRPInstances
@@ -956,7 +1060,12 @@ func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 			if prio < 1 || prio > 255 {
 				return fmt.Errorf("invalid VRRP instance %s priority %d: must be between 1 and 255", instName, prio)
 			}
-			if cfg.Role == "secondary" || cfg.Role == "backup" {
+			if !topology.Declared && (cfg.Role == "secondary" || cfg.Role == "backup") {
+				// Legacy pair cap: a backup must not outrank the
+				// master. With a declared topology the unique
+				// priorities define deterministic failover order
+				// across backups, so capping every backup at 50
+				// would destroy it.
 				if prio >= 100 {
 					prio = 50
 				}
@@ -985,13 +1094,24 @@ func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 `, pass)
 		}
 
+		unicastBlock := ""
+		if topology.Declared && len(topology.Nodes) > 2 {
+			var ub strings.Builder
+			fmt.Fprintf(&ub, "    unicast_src_ip %s\n    unicast_peer {\n", topology.Local.Address)
+			for _, peer := range topology.PeerAddresses() {
+				fmt.Fprintf(&ub, "        %s\n", peer)
+			}
+			ub.WriteString("    }\n")
+			unicastBlock = ub.String()
+		}
+
 		conf.WriteString(fmt.Sprintf(`vrrp_instance %s {
     state %s
     interface %s
     virtual_router_id %d
     priority %d
     advert_int 1
-%s`, instName, state, iface, vrid, prio, authBlock))
+%s%s`, instName, state, iface, vrid, prio, unicastBlock, authBlock))
 
 		var vipLines []string
 		for _, vip := range vips {
