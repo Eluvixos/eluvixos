@@ -29,8 +29,8 @@ export const AXONWALL_YAML_DOMAINS: DomainYamlDefinition[] = [
     filename: 'system.yaml',
     title: 'Axonwall System & Appliance Configuration',
     description:
-      'Controls appliance hostname, DNS, management ports, hardware capabilities, plugins, AI copilot, Eluvix Sovereign AI Router, MCP guardrails, identity, observability, SNMP, NUT UPS, and ACME certificates.',
-    keys: ['version', 'capabilities', 'system', 'identity', 'mcp', 'plugins', 'ai', 'eluvix', 'observability', 'snmp', 'ups', 'acme'],
+      'Controls appliance hostname, DNS, management ports, hardware capabilities, plugins, AI copilot, Eluvix Sovereign AI Router, MCP guardrails, identity (including the FreeIPA enterprise tier), observability, SNMP, NUT UPS, ACME certificates, and mkcert quick certs.',
+    keys: ['version', 'capabilities', 'system', 'identity', 'freeipa', 'mcp', 'plugins', 'ai', 'eluvix', 'observability', 'snmp', 'ups', 'acme', 'quickCerts'],
   },
   {
     filename: 'interfaces.yaml',
@@ -55,10 +55,10 @@ export const AXONWALL_YAML_DOMAINS: DomainYamlDefinition[] = [
   },
   {
     filename: 'services.yaml',
-    title: 'Axonwall Core Network Services (DHCPv4/v6, DNS, mDNS, UPnP, DDNS, Captive Portal, HAProxy, RADIUS, NetBox, LibreNMS)',
+    title: 'Axonwall Core Network Services (DHCPv4/v6, DNS, DNS Authority, Mail, mDNS, UPnP, DDNS, Captive Portal, HAProxy, RADIUS, NetBox, LibreNMS)',
     description:
-      'Controls DHCPv4/DHCPv6 + SLAAC RA pools & reservations, Unbound DNS resolver & DNSBL blocklists, mDNS reflector, hardened UPnP/NAT-PMP, Dynamic DNS, Captive Portal zones, HAProxy load balancer, FreeRADIUS, NetBox DCIM/IPAM, and LibreNMS SNMP/LLDP monitoring.',
-    keys: ['dhcp', 'dns', 'mdnsReflector', 'upnp', 'ddns', 'captivePortal', 'haproxy', 'freeradius', 'netbox', 'librenms'],
+      'Controls DHCPv4/DHCPv6 + SLAAC RA pools & reservations, Unbound DNS resolver & DNSBL blocklists, BIND9/FreeIPA DNS authority zones, mail gateway & enterprise mail, mDNS reflector, hardened UPnP/NAT-PMP, Dynamic DNS, Captive Portal zones, HAProxy load balancer, FreeRADIUS, NetBox DCIM/IPAM, LibreNMS SNMP/LLDP monitoring, caching proxy, PXE netboot, reverse-proxy WAF, looking glass, and DeckNexus portal.',
+    keys: ['dhcp', 'dns', 'dnsAuthority', 'mailGateway', 'enterpriseMail', 'mdnsReflector', 'upnp', 'ddns', 'captivePortal', 'haproxy', 'freeradius', 'netbox', 'librenms', 'cachingProxy', 'netbootPxe', 'reverseProxyWaf', 'lookingGlass', 'decknexus'],
   },
   {
     filename: 'vpn.yaml',
@@ -151,7 +151,7 @@ function buildHeaderComment(domain: DomainYamlDefinition): string {
 }
 
 /**
- * Serializes a validated DesiredState into the 10 modular /etc/axonwall/*.yaml files.
+ * Serializes a validated DesiredState into the modular /etc/axonwall/*.yaml domain files (AXONWALL_YAML_DOMAINS).
  */
 export function serializeDesiredStateToYamlFiles(
   inputState: DesiredState,
@@ -306,7 +306,7 @@ export function parseRawDesiredStateFromYamlFiles(
 
 /**
  * Parses and merges a map of YAML filename -> YAML content into a validated DesiredState.
- * Supports both the 10 modular domain files and optional conf.d/*.yaml or axonwall.yaml overrides.
+ * Supports both the modular domain files and optional conf.d/*.yaml or axonwall.yaml overrides.
  */
 export function validateYamlConfigFiles(
   files: Record<string, string>,
