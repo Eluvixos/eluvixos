@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DesiredStateSchema } from '../../schemas/index.js';
-import { compileDnsAuthority } from '../dns-authority/index.js';
+import { compileDnsAuthority } from '../dns-authority-integration.js';
 import { compileDnsSecondaryArrangement } from './dns-secondary.js';
 
 // Capability program Phase 4 slice 4.14: host BIND secondary of the

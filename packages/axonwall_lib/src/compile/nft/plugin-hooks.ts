@@ -76,17 +76,16 @@ import { compileNutUps } from '../nut/index.js';
 import { compileIpsec, type CompiledIpsec } from '../ipsec/index.js';
 import { compileOpenVpn } from '../openvpn/index.js';
 // mail-gateway (Phase 3): the canonical compiler lives in
-// axonwall/plugins (PR #1 submission/DKIM/relay extension); the
-// submodule pin predates it, so ../mail-gateway/ is a monorepo copy
-// of that contract plus integration (see its file header). At the
-// pin bump it returns to the Batch 1 submodule symlink.
+// axonwall/plugins, consumed through the ../mail-gateway/ submodule
+// symlink (Batch 1 pattern); ../mail-gateway-integration.ts is the
+// monorepo layer (provider-shape binding, daemon managed config).
 import {
   compileMailGateway,
   compileMailRecordDeclarations,
   mailBindingFromShape,
   mailGatewayManagedConfig,
   MAIL_GATEWAY_MANAGED_CONFIG_PATH,
-} from '../mail-gateway/index.js';
+} from '../mail-gateway-integration.js';
 import {
   directoryShapeForBackend,
   directoryShapeFromState,
@@ -119,7 +118,10 @@ import { compileNetbootPxe } from '../netboot-pxe/index.js';
 // `preserveSymlinks`). A direct import of the submodule path breaks
 // `tsc` (TS6059: outside rootDir; TS2307: schemas import unresolvable).
 import { compileReverseProxyWaf } from '../reverse-proxy-waf/index.js';
-import { decknexusHook as rawDecknexusHook } from '../decknexus/index.js';
+// decknexus: canonical compiler via the ../decknexus/ submodule
+// symlink; ../decknexus-integration.ts rewrites the env LDAP lines
+// from the active directory provider shape (slice 2.4).
+import { decknexusHook as rawDecknexusHook } from '../decknexus-integration.js';
 import {
   compileHostedEdge,
   compileVirtBundle,
@@ -133,7 +135,7 @@ import {
   DNS_AUTHORITY_MANAGED_CONFIG_PATH,
   compileDnsAuthority,
   dnsAuthorityManagedConfig,
-} from '../dns-authority/index.js';
+} from '../dns-authority-integration.js';
 import {
   FREEIPA_MANAGED_CONFIG_PATH,
   compileFreeIpa,
@@ -182,7 +184,7 @@ export const BUILTIN_PLUGIN_SOURCE: PluginSource = {
 export const OFFICIAL_PLUGINS_SOURCE: PluginSource = {
   repo: 'axonwall/plugins',
   url: 'https://github.com/axonwall/plugins',
-  ref: '909a58193b64c8622af8a33c2e4ee0eb0749d4ea3d589f80f84c06cfecd1e38d',
+  ref: '7508f910ff96892a005271372bba2d29d2029c41',
   official: true,
 };
 
