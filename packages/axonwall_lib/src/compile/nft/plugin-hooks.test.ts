@@ -126,13 +126,17 @@ describe('nft plugin hook registry (Batch 0)', () => {
     }
   });
 
-  it('mail-gateway hook emits postfix main.cf and reloads postfix + rspamd when enabled', () => {
+  it('mail-gateway hook emits postfix main.cf + master.cf + managed config and reloads postfix + rspamd when enabled', () => {
     const state = DesiredStateSchema.parse({
       plugins: [{ id: 'mail-gateway', enabled: true }],
       mailGateway: { enabled: true, rspamdEnabled: true },
     });
     const out = getNftPluginHook('mail-gateway')!.compileFiles!(state);
-    expect(out.files.map((f) => f.path)).toEqual(['/etc/postfix/main.cf']);
+    expect(out.files.map((f) => f.path)).toEqual([
+      '/etc/postfix/main.cf',
+      '/etc/postfix/master.cf',
+      '/etc/axonwall/managed/mail_gateway_config.json',
+    ]);
     expect(out.files[0]!.fileMode).toBe(0o644);
     expect(out.reloadServices).toEqual(['postfix', 'rspamd']);
   });

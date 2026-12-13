@@ -2182,8 +2182,37 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     }
   }
   if (isPluginEnabled('mail-gateway', state) && state.mailGateway?.enabled) {
+    // Zone-scoped mail listeners (slice 3.1): SMTP is the MX
+    // surface (WAN+LAN, unscoped as before); submission/SMTPS are
+    // authenticated-client surfaces and are LAN-scoped only --
+    // remote submitters arrive via VPN/LAN, never raw WAN. With no
+    // LAN devices the submission ports stay closed (fail-closed).
     const smtpPort = Number.isInteger(state.mailGateway.smtpPort) ? state.mailGateway.smtpPort : 25;
     lines.push(`    tcp dport ${smtpPort} accept comment "mail-gateway-smtp"`);
+    const submissionPorts: number[] = [];
+    if (state.mailGateway.submissionEnabled) {
+      submissionPorts.push(
+        Number.isInteger(state.mailGateway.submissionPort) ? state.mailGateway.submissionPort : 587,
+      );
+    }
+    if (state.mailGateway.smtpsEnabled) {
+      submissionPorts.push(
+        Number.isInteger(state.mailGateway.smtpsPort) ? state.mailGateway.smtpsPort : 465,
+      );
+    }
+    const uniqueSubmissionPorts = Array.from(new Set(submissionPorts)).filter(
+      (port) => port !== smtpPort,
+    );
+    if (uniqueSubmissionPorts.length > 0 && lanDevicesSet.length > 0) {
+      const lanExpr = lanDevicesSet.length === 1 ? lanDevicesSet[0]! : `{ ${lanDevicesSet.join(', ')} }`;
+      const portExpr =
+        uniqueSubmissionPorts.length === 1
+          ? String(uniqueSubmissionPorts[0])
+          : `{ ${uniqueSubmissionPorts.join(', ')} }`;
+      lines.push(
+        `    iifname ${lanExpr} tcp dport ${portExpr} accept comment "mail-gateway-submission"`,
+      );
+    }
   }
   if (isPluginEnabled('caching-proxy', state) && state.cachingProxy?.enabled && lanDevicesSet.length > 0) {
     const lanExpr = lanDevicesSet.length === 1 ? lanDevicesSet[0]! : `{ ${lanDevicesSet.join(', ')} }`;
