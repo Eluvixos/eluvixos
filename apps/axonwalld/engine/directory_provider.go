@@ -47,10 +47,10 @@ type DirectoryProviderShape struct {
 	// GroupMemberAttr is the attribute on a group entry naming its
 	// members: memberUid (OpenLDAP posixGroup, values are uids) or
 	// member (FreeIPA, values are user DNs; memberOf on the user).
-	GroupMemberAttr  string   `json:"groupMemberAttr"`
-	GroupObjectClass string   `json:"groupObjectClass"`
+	GroupMemberAttr   string   `json:"groupMemberAttr"`
+	GroupObjectClass  string   `json:"groupObjectClass"`
 	UserObjectClasses []string `json:"userObjectClasses"`
-	SSHKeyAttr       string   `json:"sshKeyAttr"`
+	SSHKeyAttr        string   `json:"sshKeyAttr"`
 	// ServiceAccountBase is where per-consumer service bind accounts
 	// live; consumers never construct service DNs themselves, the
 	// binding file carries the exact BindDN.

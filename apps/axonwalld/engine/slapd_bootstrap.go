@@ -249,7 +249,7 @@ func ConfigureSlapdSystemPaths() error {
 			_ = os.Symlink("/etc/openldap/schema", "/etc/ldap/schema")
 		}
 	}
-	if (DetectOSFamily() != "arch" || HasAxonwallMarker("/")) {
+	if DetectOSFamily() != "arch" || HasAxonwallMarker("/") {
 		if _, err := os.Stat("/usr/lib/openldap"); err == nil {
 			if _, err := os.Stat("/usr/lib/ldap"); os.IsNotExist(err) {
 				_ = os.Symlink("/usr/lib/openldap", "/usr/lib/ldap")

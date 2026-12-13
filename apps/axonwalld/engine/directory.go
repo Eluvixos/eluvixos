@@ -2444,7 +2444,7 @@ func (d *DirectoryManager) GetStatus() DirectoryStatus {
 		cmd, cmdErr := d.ldapCommand("ldapsearch", "-LLL", "-b", status.BaseDN, "-s", "base", "contextCSN")
 		if cmdErr == nil {
 			if out, err := cmd.Output(); err == nil {
-			entries := ParseLDIFEntries(string(out))
+				entries := ParseLDIFEntries(string(out))
 				if len(entries) > 0 {
 					status.ContextCSN = strings.Join(entries[0]["contextcsn"], " | ")
 				}
