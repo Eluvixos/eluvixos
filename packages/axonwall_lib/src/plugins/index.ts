@@ -125,6 +125,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     description:
       'Stateful Linux nftables firewall, NAT/PAT, Multi-WAN failover, aliases, GeoIP, traffic shaping (QoS), Kea DHCPv4, Unbound DNS + RPZ sinkhole, ACME TLS, and WireGuard VPN.',
     author: 'Axonwall Core',
+    provides: ['dns-resolver', 'dhcp'],
     systemdUnits: ['nftables.service', 'kea-dhcp4-server.service', 'unbound.service'],
     privileges: ['firewall.rules', 'network.routing', 'vpn.admin'],
     packages: {
@@ -173,6 +174,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description: 'Lightweight multi-node Kubernetes control plane with automatic HA second-node cluster join, OpenEBS ZFS-LocalPV, and synchronous 2-node Replicated Persistent Volumes.',
     author: 'CNCF / OpenEBS / Axonwall Core',
+    provides: ['kubernetes'],
     systemdUnits: ['k3s.service'],
     privileges: ['k3s.cluster', 'storage.openebs'],
     packages: {
@@ -1462,6 +1464,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     description:
       'Embedded OpenLDAP (slapd) + SSSD identity provider federating Linux/SSH, console RBAC, HA Syncrepl replication, FreeRADIUS, NetBox, LibreNMS, and VOW.',
     author: 'OpenLDAP / SSSD / Axonwall Core',
+    provides: ['directory'],
     systemdUnits: ['slapd.service', 'sssd.service'],
     privileges: ['system.users', 'system.config.write'],
     packages: {
@@ -1668,7 +1671,14 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   // manifests are validated against PluginManifestSchema at module load
   // so a malformed `plugin.json` fails loudly instead of silently
   // dropping a plugin from the catalog.
-  validatePluginManifest(mailGatewayManifest),
+  // Capability overlay: the plugins-repo manifest now declares
+  // provides: ['mail'] (capability program), but the submodule pin
+  // predates it. Fill it in only when the canonical manifest does not
+  // declare it yet; the overlay becomes a no-op at the pin bump.
+  (() => {
+    const m = validatePluginManifest(mailGatewayManifest);
+    return m.provides ? m : { ...m, provides: ['mail'] };
+  })(),
   validatePluginManifest(cachingProxyManifest),
   validatePluginManifest(netbootPxeManifest),
   validatePluginManifest(reverseProxyWafManifest),
@@ -1691,6 +1701,56 @@ export function validatePluginManifest(manifest: unknown): PluginManifest {
 
 export function findPluginById(id: string): PluginManifest | undefined {
   return BUILTIN_PLUGINS.find((p) => p.id === id);
+}
+
+/**
+ * Capability rows and the plugins that can fill them (slice 1.2).
+ * Multiple providers per row is the two-tier model: the DesiredState
+ * backend enum picks the active one; this map makes the choice (and
+ * the shadowed tier) legible to the console and to validation.
+ */
+export function capabilityProviders(
+  plugins: PluginManifest[] = BUILTIN_PLUGINS,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const plugin of plugins) {
+    for (const cap of plugin.provides ?? []) {
+      const ids = out.get(cap) ?? [];
+      ids.push(plugin.id);
+      out.set(cap, ids);
+    }
+  }
+  return out;
+}
+
+export interface ShadowedPlugin {
+  pluginId: string;
+  capability: string;
+  shadowedBy: string;
+  reason: string;
+}
+
+/**
+ * Plugins shadowed by the active backend selection: present in the
+ * catalog, but the selected tier owns their capability row. Today
+ * that is directory-ldap under the FreeIPA backend (and, once the
+ * dns-authority backend enum lands, the lightweight DNS row under
+ * FreeIPA DNS). Shadowing is display + validation input, never a
+ * silent disable: DesiredState validation rejects co-enabling them.
+ */
+export function shadowedPluginsForState(
+  state?: Partial<DesiredState> | null,
+): ShadowedPlugin[] {
+  const out: ShadowedPlugin[] = [];
+  if (state?.identity?.backend === 'freeipa') {
+    out.push({
+      pluginId: 'directory-ldap',
+      capability: 'directory',
+      shadowedBy: 'freeipa',
+      reason: 'FreeIPA provides Directory; directory-ldap is shadowed in super mode',
+    });
+  }
+  return out;
 }
 
 const PLUGIN_PRIVILEGE_ALIASES: Record<string, string[]> = {

@@ -54,6 +54,16 @@ type PluginDefinition struct {
 	Author           string   `json:"author"`
 	DefaultEnabled   bool     `json:"defaultEnabled"`
 	Dependencies     []string `json:"dependencies,omitempty"`
+	// Provides/Conflicts are the capability-program manifest fields
+	// (slice 1.2, design D5/D6), mirroring the TS PluginManifestSchema
+	// and the axonwall/plugins catalog contract: Provides names
+	// capability rows this plugin can fill (directory, dns-authority,
+	// mail, ...; multiple providers per row = the two tiers),
+	// Conflicts names plugin ids it cannot run alongside.
+	// Declarative only -- the DesiredState backend enum selects the
+	// active provider; these make the selection legible.
+	Provides         []string `json:"provides,omitempty"`
+	Conflicts        []string `json:"conflicts,omitempty"`
 	SystemdUnits     []string `json:"systemdUnits"`
 	Privileges       []string `json:"privileges"`
 	DebianPackages   []string `json:"debianPackages"`
@@ -480,6 +490,7 @@ func GetCorePluginDefinitions() []PluginDefinition {
 			// isPluginEnabled('core-k3s') on a fresh state. Was `true`
 			// (the outlier); the Batch 0 drift gate caught the drift.
 			DefaultEnabled:   false,
+			Provides:         []string{"kubernetes"},
 			SystemdUnits:     []string{"k3s.service"},
 			Privileges:       []string{"k3s.cluster", "storage.openebs"},
 			DebianPackages:   []string{"curl", "iptables", "open-iscsi"},
@@ -1700,6 +1711,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Dependencies:     []string{},
 			Description:      "Embedded OpenLDAP (slapd) + SSSD identity provider federating Linux/SSH, console RBAC, HA Syncrepl replication, FreeRADIUS, NetBox, LibreNMS, and VOW.",
 			Author:           "OpenLDAP / SSSD / Axonwall Core",
+			Provides:         []string{"directory"},
 			SystemdUnits:     []string{"slapd.service", "sssd.service"},
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{"slapd", "ldap-utils", "sssd-ldap", "sssd-tools", "libnss-sss", "libpam-sss"},
@@ -1903,7 +1915,19 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 	// are embedded rather than read from the submodule at runtime;
 	// regenerate after advancing the pin. Appended last, so the four
 	// keep their position at the end of the list.
-	return append(defs, officialPluginManifestDefinitions()...)
+	official := officialPluginManifestDefinitions()
+	for i := range official {
+		// Capability overlay (slice 1.2): the plugins-repo manifest
+		// now declares provides: ["mail"] for mail-gateway, but the
+		// submodule pin predates it. Fill it in only when the
+		// canonical manifest does not declare it yet; the overlay
+		// becomes a no-op at the pin bump. Mirrors the TS overlay in
+		// packages/axonwall_lib/src/plugins/index.ts.
+		if official[i].ID == "mail-gateway" && len(official[i].Provides) == 0 {
+			official[i].Provides = []string{"mail"}
+		}
+	}
+	return append(defs, official...)
 }
 
 func NewPluginManager(baseDataDir string) *PluginManager {

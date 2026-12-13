@@ -1492,6 +1492,20 @@ export const PluginSourceSchema = z.object({
 });
 export type PluginSource = z.infer<typeof PluginSourceSchema>;
 
+// Capability declaration (capability program slice 1.2, design D5/D6):
+// `provides` names capability rows this plugin can fill (directory,
+// dns-authority, kerberos, mail, ...); multiple plugins may provide the
+// same row -- the lightweight and enterprise tiers. `conflicts` names
+// plugin ids this plugin cannot run alongside (e.g. freeipa conflicts
+// with directory-ldap); entries need not resolve in this catalog.
+// Declarative only: the DesiredState backend enum selects the active
+// provider and cross-field validation enforces exclusion; these fields
+// make that selection legible and console-visible. Shape matches the
+// axonwall/plugins catalog contract exactly (^[a-z0-9-]+$, unique).
+export const PluginCapabilityListSchema = z
+  .array(z.string().regex(/^[a-z0-9-]+$/, 'provides/conflicts entries must match ^[a-z0-9-]+$'))
+  .refine((arr) => new Set(arr).size === arr.length, 'provides/conflicts entries must be unique');
+
 export const PluginManifestSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/, 'plugin id must match ^[a-z0-9-]+$'),
   name: z.string().min(1),
@@ -1500,6 +1514,8 @@ export const PluginManifestSchema = z.object({
   category: PluginCategorySchema.default('extension').optional(),
   defaultEnabled: z.boolean().optional(),
   dependencies: z.array(z.string()).default([]).optional(),
+  provides: PluginCapabilityListSchema.optional(),
+  conflicts: PluginCapabilityListSchema.optional(),
   description: z.string().default(''),
   author: z.string().default('Axonwall Community'),
   systemdUnits: z.array(z.string()).default([]),
@@ -1537,6 +1553,14 @@ export const PluginManifestSchema = z.object({
   binDirs: z.array(PluginBinDirSchema).optional(),
   // Extra per-plugin environment variables (see PluginEnvSchema).
   env: PluginEnvSchema.optional(),
+}).superRefine((manifest, ctx) => {
+  if (manifest.conflicts?.includes(manifest.id)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['conflicts'],
+      message: "conflicts must not include the plugin's own id",
+    });
+  }
 });
 export type PluginManifest = z.infer<typeof PluginManifestSchema>;
 
