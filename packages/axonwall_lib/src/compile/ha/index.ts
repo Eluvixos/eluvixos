@@ -1,5 +1,8 @@
 import type { HighAvailabilityConfig, HostedEdgeConfig, DesiredState, HaSyncSections } from '../../schemas/index.js';
 import { resolveKeaHaHookPathPure as resolveKeaHaHookPath, type OsFamily } from '../../os/pure.js';
+import { haLocalAddress, haPeerAddresses } from './topology.js';
+
+export { haLocalAddress, haPeerAddresses, haTopologyAssessment, type HaTopologyAssessment } from './topology.js';
 
 /**
  * Ensures VRRP instances carrying Hosted Edge's LAN VIP automatically track
@@ -95,6 +98,24 @@ export function compileKeepalived(
     lines.push(`    virtual_router_id ${safeVrid}`);
     lines.push(`    priority ${effectivePriority}`);
     lines.push('    advert_int 1');
+    // N-node VRRP (4.13): declared nodes switch the instance to
+    // unicast peer lists (multicast does not scale past a pair and
+    // floods the segment). Legacy peerAddress shapes keep today's
+    // multicast output byte-for-byte.
+    const peerAddresses = haPeerAddresses(effectiveHa);
+    const localAddress = haLocalAddress(effectiveHa);
+    if ((effectiveHa.nodes?.length ?? 0) > 2 && localAddress && peerAddresses.length > 0) {
+      const safeLocal = localAddress.split(/[\r\n]/)[0].trim().replace(/[^a-fA-F0-9:.]/g, '');
+      if (safeLocal) {
+        lines.push(`    unicast_src_ip ${safeLocal}`);
+        lines.push('    unicast_peer {');
+        for (const peer of peerAddresses) {
+          const safePeer = peer.split(/[\r\n]/)[0].trim().replace(/[^a-fA-F0-9:.]/g, '');
+          if (safePeer) lines.push(`        ${safePeer}`);
+        }
+        lines.push('    }');
+      }
+    }
     if (useNoPreempt) {
       lines.push('    nopreempt');
     }

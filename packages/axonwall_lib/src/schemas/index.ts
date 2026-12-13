@@ -914,8 +914,24 @@ export const HaSqliteSyncConfigSchema = z.object({
 });
 export type HaSqliteSyncConfig = z.infer<typeof HaSqliteSyncConfigSchema>;
 
+// N-node HA model (capability program slice 4.13). Legacy 2-node
+// shapes (peerAddress/nodeRole) keep working untouched; when
+// `nodes` is declared it is the topology source of truth and the
+// quorum assessment derives from it. Exactly one master; VRRP
+// priorities unique so failover order is deterministic.
+export const HaNodeSchema = z.object({
+  id: z.string().min(1).max(63),
+  address: z.string().min(1),
+  role: z.enum(['master', 'backup']).default('backup'),
+  vrrpPriority: z.number().int().min(1).max(254).default(100),
+});
+export type HaNode = z.infer<typeof HaNodeSchema>;
+
 export const HighAvailabilityConfigSchema = z.object({
   enabled: z.boolean().default(false),
+  // Local node identity within `nodes` (slice 4.13).
+  nodeId: z.string().max(63).optional(),
+  nodes: z.array(HaNodeSchema).max(7).default([]),
   nodeRole: z.enum(['master', 'backup']).default('master'),
   role: z.enum(['master', 'backup']).optional(),
   peerAddress: z.string().default(''),
@@ -4407,7 +4423,13 @@ interface CapabilityBackendState {
     superMode?: boolean;
     ldapEnabled?: boolean;
   };
-  k3s?: { enabled?: boolean };
+  k3s?: { enabled?: boolean; haTopology?: string };
+  ha?: {
+    enabled?: boolean;
+    nodeId?: string;
+    peerAddress?: string;
+    nodes?: { id: string; address: string; role?: string; vrrpPriority?: number }[];
+  };
   mailGateway?: {
     backend?: string;
     enabled?: boolean;
@@ -4448,6 +4470,85 @@ export function validateCapabilityBackends(
 ): void {
   const k3sEnabled = Boolean(state.capabilities?.k3sEnabled ?? state.k3s?.enabled);
   const identity = state.identity;
+
+  // N-node HA model (4.13): declared nodes must form a sound
+  // topology. Legacy peerAddress-only shapes are untouched.
+  const haNodes = state.ha?.nodes ?? [];
+  if (haNodes.length > 0) {
+    if (!state.ha?.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodes'],
+        message: 'ha.nodes declared but ha.enabled is false: a declared topology that never runs is a silent no-op',
+      });
+    }
+    const ids = new Set<string>();
+    const addresses = new Set<string>();
+    const priorities = new Set<number>();
+    let masters = 0;
+    for (const node of haNodes) {
+      if (ids.has(node.id)) {
+        ctx.addIssue({ code: 'custom', path: ['ha', 'nodes'], message: `duplicate ha node id ${node.id}` });
+      }
+      ids.add(node.id);
+      if (addresses.has(node.address)) {
+        ctx.addIssue({ code: 'custom', path: ['ha', 'nodes'], message: `duplicate ha node address ${node.address}` });
+      }
+      addresses.add(node.address);
+      const priority = node.vrrpPriority ?? 100;
+      if (priorities.has(priority)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['ha', 'nodes'],
+          message: `duplicate ha vrrpPriority ${priority}: failover order must be deterministic`,
+        });
+      }
+      priorities.add(priority);
+      if (node.role === 'master') masters += 1;
+    }
+    if (masters !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodes'],
+        message: `ha.nodes must declare exactly one master (found ${masters})`,
+      });
+    }
+    if (state.ha?.nodeId && !ids.has(state.ha.nodeId)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodeId'],
+        message: `ha.nodeId ${state.ha.nodeId} is not one of ha.nodes`,
+      });
+    }
+    if (state.ha?.peerAddress && haNodes.length > 2 && !addresses.has(state.ha.peerAddress)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'peerAddress'],
+        message: 'ha.peerAddress must be one of ha.nodes addresses in an N-node topology',
+      });
+    }
+    // 2-member embedded etcd is fenced to the degraded label: it
+    // may not claim the ha-3-node identity topology.
+    if (
+      haNodes.length === 2 &&
+      state.k3s?.haTopology === 'embedded-etcd' &&
+      identity?.topology === 'ha-3-node'
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodes'],
+        message:
+          '2 ha nodes with embedded-etcd cannot satisfy identity.topology ha-3-node (2-member etcd loses quorum on either death); declare degraded-2-node or add a third node',
+      });
+    }
+    if (identity?.topology === 'ha-3-node' && haNodes.length < 3) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodes'],
+        message: 'identity.topology ha-3-node requires at least 3 ha.nodes',
+      });
+    }
+  }
   const backend = identity?.backend ?? 'openldap';
 
   if (identity?.superMode && identity.topology !== 'ha-3-node' && identity.topology !== 'degraded-2-node') {
