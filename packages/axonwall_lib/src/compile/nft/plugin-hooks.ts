@@ -184,7 +184,7 @@ export const BUILTIN_PLUGIN_SOURCE: PluginSource = {
 export const OFFICIAL_PLUGINS_SOURCE: PluginSource = {
   repo: 'axonwall/plugins',
   url: 'https://github.com/axonwall/plugins',
-  ref: '7508f910ff96892a005271372bba2d29d2029c41',
+  ref: '46ab184e374deaac50d2d541f045c55a35e42e20',
   official: true,
 };
 

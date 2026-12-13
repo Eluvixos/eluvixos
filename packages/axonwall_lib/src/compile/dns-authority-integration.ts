@@ -186,10 +186,9 @@ export function compileDnsAuthority(
 
   // Mediated-records marker block in static zone files only:
   // dynamic/reverse seeds are journal-owned and must never carry
-  // daemon-rewritten content. Appended here (integration layer)
-  // because the pinned plugin compiler does not emit it yet;
-  // idempotent so the plugins pin bump that carries the marker in
-  // the submodule compiler cannot double-emit.
+  // daemon-rewritten content. The pinned plugin compiler emits the
+  // marker itself (plugins pin 46ab184e); this layer only appends
+  // it when absent, so the block can never double-emit.
   const staticZoneFiles = compiled.staticZoneFiles.map((file) =>
     file.content.includes(MEDIATED_RECORDS_BEGIN)
       ? file

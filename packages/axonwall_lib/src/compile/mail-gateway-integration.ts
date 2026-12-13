@@ -63,8 +63,10 @@ export function compileMailRecordDeclarations(
   );
   return {
     declarations: out.declarations as MailRecordDeclaration[],
-    // The pinned plugin compiler's warning predates daemon DKIM
-    // mediation; reword so operators are not told the TXT is lost.
+    // Normalize the plugin compiler's DKIM warning to the daemon-
+    // mediation wording so operators are not told the TXT is lost
+    // (identity mapping at the current pin; kept so an older or
+    // reworded compiler warning cannot regress the message).
     warnings: out.warnings.map((w) =>
       w.includes('DKIM TXT declaration not emitted')
         ? 'DKIM enabled but no valid DKIM public key was supplied at compile time; DKIM TXT declaration not emitted (daemon mediates it into the dns-authority zone at apply time)'
