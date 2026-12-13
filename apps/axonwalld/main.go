@@ -4384,6 +4384,7 @@ func main() {
 	agentServer.SetLibreNMSManager(librenmsManager)
 	dnsAuthorityManager := engine.NewDnsAuthorityManager(filepath.Join(etcDir, "dns-authority"))
 	agentServer.SetDnsAuthorityManager(dnsAuthorityManager)
+	quickCertsManager := engine.NewQuickCertsManager("")
 	topologyManager := engine.NewTopologyManager(filepath.Join(etcDir, "topology"), k3sManager, virtManager, hardwareMgr, netboxManager, librenmsManager)
 	agentServer.SetTopologyManager(topologyManager)
 	pb.RegisterAgentServiceServer(grpcServer, agentServer)
@@ -6281,6 +6282,61 @@ func main() {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(dnsAuthorityManager.GetStatus(r.Context()))
+		})
+
+		// mkcert quick certs (slices 1.9-1.10). Admin authorisation
+		// is enforced by the console action; the daemon enforces
+		// purpose + SAN policy for every caller.
+		mux.HandleFunc("/v1/quickcerts/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(quickCertsManager.GetStatus())
+		})
+		mux.HandleFunc("/v1/quickcerts/root-ca", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			pem, err := quickCertsManager.RootCertPEM()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/x-pem-file")
+			_, _ = w.Write([]byte(pem))
+		})
+		mux.HandleFunc("/v1/quickcerts/mint", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.QuickCertsMintRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+				return
+			}
+			res, err := quickCertsManager.Mint(req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(res)
+		})
+		mux.HandleFunc("/v1/quickcerts/rotate", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if err := quickCertsManager.RotateRoot(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(quickCertsManager.GetStatus())
 		})
 
 		// NetBox DCIM & IPAM APIs
