@@ -34,6 +34,7 @@ import {
   McpServerConfigSchema,
   LookingGlassConfigSchema,
   DeckNexusConfigSchema,
+  DnsAuthorityConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -1671,6 +1672,40 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   // manifests are validated against PluginManifestSchema at module load
   // so a malformed `plugin.json` fails loudly instead of silently
   // dropping a plugin from the catalog.
+  // dns-authority (capability program slice 1.4, plugin id per N3
+  // default). The canonical manifest lives in axonwall/plugins
+  // (plugins/dns-authority/plugin.json); the submodule pin predates
+  // it, so this literal mirrors that plugin.json exactly until the
+  // pin bump replaces it with the catalog import (Batch 1 pattern).
+  // Keep the two in lockstep -- lean-core parity checks this literal
+  // against the Go definition.
+  {
+    id: 'dns-authority',
+    name: 'BIND9 Authoritative DNS',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: [],
+    provides: ['dns-authority'],
+    description:
+      'Authoritative-only BIND9 DNS for internal zones on a side port (5354), with Kea D2 dynamic updates for DHCP hostnames. Unbound stays the client-facing resolver and forwards internal zones here.',
+    author: 'Axonwall Core',
+    systemdUnits: ['bind9', 'kea-dhcp-ddns-server'],
+    privileges: ['services.dns', 'firewall.rules'],
+    packages: {
+      debian: ['bind9', 'kea-dhcp-ddns-server'],
+      alpine: ['bind', 'kea'],
+      arch: ['bind', 'kea'],
+    },
+    cliBinaries: ['named'],
+    menuEntry: { title: 'DNS Authority', path: '/services/dns-authority', icon: 'Network' },
+    source: {
+      repo: 'axonwall/plugins',
+      url: 'https://github.com/axonwall/plugins',
+      official: true,
+      verification: {},
+    },
+  },
   // Capability overlay: the plugins-repo manifest now declares
   // provides: ['mail'] (capability program), but the submodule pin
   // predates it. Fill it in only when the canonical manifest does not
@@ -1768,6 +1803,8 @@ const PLUGIN_PRIVILEGE_ALIASES: Record<string, string[]> = {
   'services.freeradius': ['system.config.write'],
   'services.netbox': ['system.config.write'],
   'services.librenms': ['system.config.write'],
+  'services.dns': ['system.config.write'],
+  'services.mail': ['system.config.write'],
 };
 
 export function isPluginAllowed(manifest: PluginManifest, grantedPrivileges: string[]): boolean {
@@ -1983,6 +2020,9 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'decknexus') {
     return isServiceExtensionEnabled(state.decknexus?.enabled, state.plugins, 'decknexus');
   }
+  if (pluginId === 'dns-authority') {
+    return isServiceExtensionEnabled(state.dnsAuthority?.enabled, state.plugins, 'dns-authority');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2192,6 +2232,10 @@ export function enablePluginWithDependencies(
       next.decknexus = next.decknexus
         ? { ...next.decknexus, enabled: true }
         : DeckNexusConfigSchema.parse({ enabled: true });
+    } else if (id === 'dns-authority') {
+      next.dnsAuthority = next.dnsAuthority
+        ? { ...next.dnsAuthority, enabled: true }
+        : DnsAuthorityConfigSchema.parse({ enabled: true });
     }
 
     const plugins = next.plugins || [];
@@ -2367,6 +2411,8 @@ export function disablePluginWithDependents(
       if (next.lookingGlass) next.lookingGlass.enabled = false;
     } else if (id === 'decknexus') {
       if (next.decknexus) next.decknexus.enabled = false;
+    } else if (id === 'dns-authority') {
+      if (next.dnsAuthority) next.dnsAuthority.enabled = false;
     }
 
     const plugins = next.plugins || [];

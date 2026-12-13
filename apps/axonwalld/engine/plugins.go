@@ -1903,6 +1903,34 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 				},
 			},
 		},
+		// dns-authority (capability program slice 1.4). Canonical
+		// manifest: axonwall/plugins plugins/dns-authority/plugin.json;
+		// the submodule pin predates it, so this literal mirrors it
+		// exactly until the pin bump moves it into the generated
+		// embedding (add "dns-authority" to the generator's want
+		// list then, and delete this literal).
+		{
+			ID:               "dns-authority",
+			Name:             "BIND9 Authoritative DNS",
+			Version:          "0.1.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{},
+			Provides:         []string{"dns-authority"},
+			Description:      "Authoritative-only BIND9 DNS for internal zones on a side port (5354), with Kea D2 dynamic updates for DHCP hostnames. Unbound stays the client-facing resolver and forwards internal zones here.",
+			Author:           "Axonwall Core",
+			SystemdUnits:     []string{"bind9", "kea-dhcp-ddns-server"},
+			Privileges:       []string{"services.dns", "firewall.rules"},
+			DebianPackages:   []string{"bind9", "kea-dhcp-ddns-server"},
+			AlpinePackages:   []string{"bind", "kea"},
+			ArchPackages:     []string{"bind", "kea"},
+			RequiredBinaries: []string{"named"},
+			Source: &PluginSource{
+				Repo:     "axonwall/plugins",
+				URL:      "https://github.com/axonwall/plugins",
+				Official: true,
+			},
+		},
 	}
 	// Batch 1 completion: the nft four (mail-gateway, caching-proxy,
 	// netboot-pxe, reverse-proxy-waf) have no literals here anymore.

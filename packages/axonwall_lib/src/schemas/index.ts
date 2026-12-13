@@ -3952,6 +3952,77 @@ export const MailGatewayConfigSchema = z.object({
 });
 export type MailGatewayConfig = z.infer<typeof MailGatewayConfigSchema>;
 
+// ---------------------------------------------------------------------------
+// DNS authority (capability program slices 1.4-1.6, design D9).
+//
+// Lightweight tier: BIND9 authoritative-only on a side port (5354);
+// Unbound stays the client-facing resolver and forwards internal zones
+// here. Enterprise tier: FreeIPA's integrated BIND (backend enum).
+// Field names/shapes match the axonwall/plugins dns-authority compiler
+// contract exactly (`dnsAuthority` section; its config.schema.json is
+// the copy of this shape). The TSIG secret is daemon-generated and
+// persisted -- only the key NAME appears here, never the secret.
+// Zone names follow the naming policy (D2): a real subdomain or
+// home.arpa, never .local.
+// ---------------------------------------------------------------------------
+
+export const DnsAuthorityBackendSchema = z.enum(['bind9', 'freeipa']);
+export type DnsAuthorityBackend = z.infer<typeof DnsAuthorityBackendSchema>;
+
+export const DnsRecordDeclarationSchema = z.object({
+  zone: z.string().min(1).optional(),
+  name: z.string().min(1),
+  type: z.enum(['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SRV', 'TXT', 'CAA']),
+  value: z.string().min(1),
+  ttl: z.number().int().min(60).max(86400).optional(),
+  owner: z.string().regex(/^[a-z0-9-]+$/).optional(),
+  priority: z.number().int().min(0).max(65535).optional(),
+});
+export type DnsRecordDeclarationConfig = z.infer<typeof DnsRecordDeclarationSchema>;
+
+const dnsZoneName = z
+  .string()
+  .min(1)
+  .refine((v) => identityDomainProblem(v) === null, {
+    message: 'zone name must be a real subdomain or home.arpa, never .local',
+  });
+
+export const DnsAuthorityZoneSchema = z.object({
+  name: dnsZoneName,
+  records: z.array(DnsRecordDeclarationSchema).default([]),
+});
+export type DnsAuthorityZone = z.infer<typeof DnsAuthorityZoneSchema>;
+
+export const DnsAuthorityConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  backend: DnsAuthorityBackendSchema.default('bind9'),
+  listenPort: z.number().int().min(1).max(65535).default(5354),
+  zones: z.array(DnsAuthorityZoneSchema).default([]),
+  // Label of the dynamic subdomain under every static zone for
+  // RFC 2136 / Kea D2 lease registrations, journalled separately from
+  // static zones. Empty string disables it.
+  dynamicSubdomain: z
+    .string()
+    .regex(/^$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/, 'dynamicSubdomain must be a single DNS label or empty')
+    .default('dhcp'),
+  reverseZones: z.array(dnsZoneName).default([]),
+  tsigKeyName: z.string().regex(/^[a-z0-9-]+$/).default('axonwall-ddns'),
+  allowQueryNetworks: z.array(z.string().min(1)).default([]),
+  secondaryServers: z.array(z.string().min(1)).default([]),
+  defaultTtl: z.number().int().min(60).max(86400).default(3600),
+  soa: z
+    .object({
+      mname: z.string().min(1).optional(),
+      rname: z.string().min(1).optional(),
+      refresh: z.number().int().min(60).default(3600),
+      retry: z.number().int().min(60).default(600),
+      expire: z.number().int().min(3600).default(604800),
+      minimum: z.number().int().min(0).default(300),
+    })
+    .optional(),
+});
+export type DnsAuthorityConfig = z.infer<typeof DnsAuthorityConfigSchema>;
+
 export const CachingProxyConfigSchema = z.object({
   enabled: z.boolean().default(false),
   listenPort: z.number().int().min(1).max(65535).default(3128),
@@ -4058,6 +4129,8 @@ interface CapabilityBackendState {
   };
   k3s?: { enabled?: boolean };
   mailGateway?: { backend?: string };
+  dnsAuthority?: { enabled?: boolean; backend?: string; listenPort?: number };
+  dns?: { enabled?: boolean; listenPort?: number };
   plugins?: Array<{ id: string; enabled?: boolean }>;
 }
 
@@ -4133,6 +4206,28 @@ export function validateCapabilityBackends(
     });
   }
 
+  if (state.dnsAuthority?.backend === 'freeipa' && backend !== 'freeipa') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['dnsAuthority', 'backend'],
+      message:
+        'dnsAuthority.backend freeipa requires identity.backend freeipa (FreeIPA DNS exists only in the enterprise identity tier)',
+    });
+  }
+  if (
+    state.dnsAuthority?.enabled &&
+    state.dns?.enabled !== false &&
+    state.dnsAuthority.listenPort !== undefined &&
+    state.dnsAuthority.listenPort === (state.dns?.listenPort ?? 53)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['dnsAuthority', 'listenPort'],
+      message:
+        'dnsAuthority.listenPort must differ from the Unbound resolver port (dns.listenPort): BIND is authoritative-only on a side port',
+    });
+  }
+
   if (state.mailGateway?.backend === 'enterprise' && !k3sEnabled) {
     ctx.addIssue({
       code: 'custom',
@@ -4203,6 +4298,7 @@ export const DesiredStateSchema = z.object({
   netflow: NetFlowConfigSchema.optional(),
   mcp: McpServerConfigSchema.optional(),
   mailGateway: MailGatewayConfigSchema.optional(),
+  dnsAuthority: DnsAuthorityConfigSchema.optional(),
   cachingProxy: CachingProxyConfigSchema.optional(),
   netbootPxe: NetbootPxeConfigSchema.optional(),
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),

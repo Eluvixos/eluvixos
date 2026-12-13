@@ -65,6 +65,10 @@ func run(manifestsDir, ref, out string) error {
 	// Only the Batch 1 nft four are embedded verbatim here; filter out any
 	// community/extension directories (e.g., decknexus) that coexist in
 	// plugins/plugins/ so advancing the submodule does not break generation.
+	// dns-authority joins this list when the submodule pin advances
+	// past the capability-program plugins PR (its manifest/compiler
+	// live in axonwall/plugins); until then its definition is the
+	// mirrored literal in engine/plugins.go (slice 1.4).
 	want := []string{"caching-proxy", "mail-gateway", "netboot-pxe", "reverse-proxy-waf"}
 	wantSet := make(map[string]bool, len(want))
 	for _, id := range want {
