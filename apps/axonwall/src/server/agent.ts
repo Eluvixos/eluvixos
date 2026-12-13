@@ -7545,6 +7545,97 @@ export async function getIdentityStatusAction(): Promise<IdentityStatusSnapshot>
   };
 }
 
+export interface MailGatewayRecordSnapshot {
+  zone?: string;
+  name: string;
+  type: string;
+  value: string;
+  owner?: string;
+}
+
+export interface MailGatewayStatusSnapshot {
+  daemonDown?: boolean;
+  enabled: boolean;
+  backend: string;
+  myhostname?: string;
+  mydomain?: string;
+  smtpPort: number;
+  submissionEnabled: boolean;
+  submissionPort: number;
+  smtpsEnabled: boolean;
+  smtpsPort: number;
+  postfixRunning: boolean;
+  rspamdRunning: boolean;
+  queueDepth: number;
+  queueKnown: boolean;
+  dkimEnabled: boolean;
+  dkimSelector?: string;
+  dkimKeyPresent: boolean;
+  dkimPublicKey?: string;
+  relayhost?: string;
+  relayConfigured: boolean;
+  tlsPresent: boolean;
+  records: MailGatewayRecordSnapshot[];
+  healthy: boolean;
+  statusError?: string;
+  warnings?: string[];
+}
+
+/**
+ * Mail gateway status (slice 3.5): daemon truth when reachable
+ * (queue depth, DKIM selector/key, relay, TLS, record
+ * declarations); otherwise a DesiredState-derived snapshot with
+ * daemonDown set -- queue/DKIM state unknown, never invented.
+ */
+export async function getMailGatewayStatusAction(): Promise<MailGatewayStatusSnapshot> {
+  const session = await getSession();
+  assertActionPermitted(session);
+
+  const res = await callAgentApiDetailed<MailGatewayStatusSnapshot>(
+    '/v1/mail-gateway/status',
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return {
+      ...res.data,
+      daemonDown: false,
+      records: Array.isArray(res.data.records) ? res.data.records : [],
+    };
+  }
+
+  const state = await getCurrentDesiredState().catch(() => null);
+  const cfg = state?.mailGateway;
+  return {
+    daemonDown: true,
+    enabled: Boolean(cfg?.enabled),
+    backend: cfg?.backend ?? 'mail-gateway',
+    myhostname: cfg?.myhostname,
+    mydomain: cfg?.mydomain,
+    smtpPort: cfg?.smtpPort ?? 25,
+    submissionEnabled: Boolean(cfg?.submissionEnabled),
+    submissionPort: cfg?.submissionPort ?? 587,
+    smtpsEnabled: Boolean(cfg?.smtpsEnabled),
+    smtpsPort: cfg?.smtpsPort ?? 465,
+    postfixRunning: false,
+    rspamdRunning: false,
+    queueDepth: 0,
+    queueKnown: false,
+    dkimEnabled: Boolean(cfg?.dkimEnabled),
+    dkimSelector: cfg?.dkimSelector,
+    dkimKeyPresent: false,
+    relayhost: cfg?.relayhost,
+    relayConfigured: false,
+    tlsPresent: false,
+    records: [],
+    healthy: !cfg?.enabled,
+    statusError: cfg?.enabled
+      ? 'axonwalld daemon unreachable; showing DesiredState only, queue/DKIM state unknown.'
+      : undefined,
+  };
+}
+
 export interface QuickCertsRegistryEntrySnapshot {
   names: string[];
   serial: string;

@@ -72,7 +72,7 @@ function safeAcmeName(name: string): string {
  * /etc/axonwall/managed/acme_config.json payload consumed by axonwalld's native ACME manager.
  */
 export function compileAcmeManagedConfig(
-  state: Pick<DesiredState, 'acme' | 'haproxy'>,
+  state: Pick<DesiredState, 'acme' | 'haproxy' | 'mailGateway'>,
   extraSslCertNames: string[] = [],
 ): AcmeManagedConfig {
   const acme = state.acme;
@@ -97,6 +97,36 @@ export function compileAcmeManagedConfig(
     renewDaysBeforeExpiry: cert.renewDaysBeforeExpiry ?? 30,
     deployServices: cert.deployServices ?? ['webgui'],
   }));
+
+  // Mail submission TLS (slice 3.3): when the gateway wants
+  // submission/SMTPS and no operator TLS paths are set, the mail
+  // hostname needs an ACME certificate. Only when ACME itself is
+  // enabled -- a bootstrap self-signed cert would make submission
+  // TLS present but untrusted, which must stay a loud status, not
+  // a silent substitute. The daemon splits the combined PEM into
+  // the managed postfix paths (engine/mail_gateway.go).
+  const mail = state.mailGateway;
+  if (
+    acme?.enabled &&
+    mail?.enabled &&
+    (mail.submissionEnabled || mail.smtpsEnabled) &&
+    !mail.tlsCertPath &&
+    !mail.tlsKeyPath &&
+    mail.myhostname &&
+    DOMAIN_REGEX.test(mail.myhostname) &&
+    !certificates.some((c) => c.domain === mail.myhostname)
+  ) {
+    certificates.push({
+      name: mail.myhostname,
+      safeName: safeAcmeName(mail.myhostname),
+      domain: mail.myhostname,
+      altNames: [],
+      challengeType: 'http-01',
+      autoRenew: true,
+      renewDaysBeforeExpiry: 30,
+      deployServices: ['postfix', 'dovecot'],
+    });
+  }
 
   const importedCertificates: AcmeManagedImportedCert[] = (acme?.importedCertificates ?? []).map((ic) => ({
     name: ic.name,

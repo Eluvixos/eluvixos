@@ -95,6 +95,7 @@ type AgentServer struct {
 	acmeManager             *engine.AcmeManager
 	headscaleWanGateManager *engine.HeadscaleWanGateManager
 	dnsAuthorityManager    *engine.DnsAuthorityManager
+	mailGatewayManager     *engine.MailGatewayManager
 }
 
 func (s *AgentServer) SetHeadscaleWanGateManager(m *engine.HeadscaleWanGateManager) {
@@ -125,6 +126,12 @@ func (s *AgentServer) SetDnsAuthorityManager(m *engine.DnsAuthorityManager) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dnsAuthorityManager = m
+}
+
+func (s *AgentServer) SetMailGatewayManager(m *engine.MailGatewayManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mailGatewayManager = m
 }
 
 func (s *AgentServer) SetNetBoxManager(nm *engine.NetBoxManager) {
@@ -1437,6 +1444,17 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			})
 		}
 
+		if filepath.Base(cleanPath) == "mail_gateway_config.json" && s.mailGatewayManager != nil {
+			content := []byte(f.Content)
+			mm := s.mailGatewayManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "Mail gateway config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error { return mm.ApplyConfig(content) })
+				},
+			})
+		}
+
 		if filepath.Base(cleanPath) == "dns_authority_config.json" && s.dnsAuthorityManager != nil {
 			content := []byte(f.Content)
 			dm := s.dnsAuthorityManager
@@ -2187,6 +2205,9 @@ func (s *AgentServer) reapplyRestoredSubsystemsImpl(includeNetdev bool) error {
 	}
 	if s.dnsAuthorityManager != nil {
 		applyOrDisable("dns_authority_config.json", func(b []byte) error { return s.dnsAuthorityManager.ApplyConfig(b) }, nil)
+	}
+	if s.mailGatewayManager != nil {
+		applyOrDisable("mail_gateway_config.json", func(b []byte) error { return s.mailGatewayManager.ApplyConfig(b) }, nil)
 	}
 	if s.topologyManager != nil {
 		applyOrDisable("topology_config.json", func(b []byte) error { return s.topologyManager.ApplyConfig(b) }, nil)
@@ -4391,6 +4412,8 @@ func main() {
 	agentServer.SetLibreNMSManager(librenmsManager)
 	dnsAuthorityManager := engine.NewDnsAuthorityManager(filepath.Join(etcDir, "dns-authority"))
 	agentServer.SetDnsAuthorityManager(dnsAuthorityManager)
+	mailGatewayManager := engine.NewMailGatewayManager()
+	agentServer.SetMailGatewayManager(mailGatewayManager)
 	quickCertsManager := engine.NewQuickCertsManager("")
 	topologyManager := engine.NewTopologyManager(filepath.Join(etcDir, "topology"), k3sManager, virtManager, hardwareMgr, netboxManager, librenmsManager)
 	agentServer.SetTopologyManager(topologyManager)
@@ -6280,6 +6303,16 @@ func main() {
 		})
 
 		mux.HandleFunc("/v1/tasks/log", taskManager.HandleStreamTaskLogSSE)
+
+		// Mail gateway status (slice 3.5)
+		mux.HandleFunc("/v1/mail-gateway/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mailGatewayManager.GetStatus())
+		})
 
 		// DNS authority (BIND9) status
 		mux.HandleFunc("/v1/dns-authority/status", func(w http.ResponseWriter, r *http.Request) {
