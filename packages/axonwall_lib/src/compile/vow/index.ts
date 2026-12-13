@@ -7,6 +7,11 @@ import {
   type VowAppOverride,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
+import {
+  directoryShapeForBackend,
+  directoryShapeFromState,
+  type DirectoryProviderShape,
+} from '../../ldap/index.js';
 
 export type VowAppCategory =
   | 'DevOps & GitOps'
@@ -1194,7 +1199,8 @@ export function compileVowArgoApplicationYaml(
   app: VowAppDefinition,
   config: VowConfig,
   override?: VowAppOverride,
-  baseDn = 'dc=axonwall,dc=local'
+  baseDn = 'dc=axonwall,dc=local',
+  shape: DirectoryProviderShape = directoryShapeForBackend('openldap', baseDn)
 ): string {
   const targetNs = override?.namespace || app.namespace || app.id;
   const storageClass = override?.storageClass || 'axonwall-zfs-local';
@@ -1228,23 +1234,35 @@ export function compileVowArgoApplicationYaml(
     defaultRole: 'viewer' as const,
   };
   const resolvedBaseDn = ldap.baseDn?.trim() || baseDn;
-  const resolvedBindDn = ldap.bindDn?.trim() || `cn=svc-vow,ou=services,${resolvedBaseDn}`;
+  const resolvedShape =
+    resolvedBaseDn === shape.baseDn
+      ? shape
+      : directoryShapeForBackend(shape.backend, resolvedBaseDn);
+  const resolvedBindDn = ldap.bindDn?.trim() || `cn=svc-vow,${resolvedShape.serviceAccountBase}`;
+  const ldapUrl =
+    ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : resolvedShape.uri;
 
   const keycloakLdapFederationValues =
     app.id === 'keycloak' && ldap.enabled && ldap.syncKeycloakUserFederation
       ? {
           ldapFederation: {
             enabled: true,
-            providerId: 'axonwall-openldap',
-            connectionUrl: ldap.url || 'ldap://127.0.0.1:389',
+            providerId: `axonwall-${resolvedShape.backend}`,
+            connectionUrl: ldapUrl,
             baseDn: resolvedBaseDn,
             bindDn: resolvedBindDn,
-            usersDn: ldap.userSearchBase?.trim() || `ou=users,${resolvedBaseDn}`,
-            groupsDn: ldap.groupSearchBase?.trim() || `ou=groups,${resolvedBaseDn}`,
+            usersDn: ldap.userSearchBase?.trim() || resolvedShape.userSearchBase,
+            groupsDn: ldap.groupSearchBase?.trim() || resolvedShape.groupSearchBase,
             usernameLdapAttribute: 'uid',
             rdnLdapAttribute: 'uid',
             uuidLdapAttribute: 'entryUUID',
-            userObjectClasses: 'inetOrgPerson,posixAccount',
+            userObjectClasses: resolvedShape.userObjectClasses.join(','),
+            groupObjectClasses: resolvedShape.groupObjectClass,
+            membershipAttribute: resolvedShape.groupMemberAttr,
+            userRolesRetrieveStrategy:
+              resolvedShape.groupMemberAttr === 'member'
+                ? 'GET_GROUPS_FROM_USER_MEMBEROF_ATTRIBUTE'
+                : 'LOAD_GROUPS_BY_MEMBER_ATTRIBUTE',
           },
         }
       : {};
@@ -1378,7 +1396,11 @@ export function compileVowUnboundOverrides(state: DesiredState): string {
 /**
  * Compiles the `.env.enabler` configuration compatible with `/home/djehauti/git/DeployCoop/vigilant-octo-waffle`.
  */
-export function compileVowEnablerEnv(config: VowConfig, baseDn = 'dc=axonwall,dc=local'): string {
+export function compileVowEnablerEnv(
+  config: VowConfig,
+  baseDn = 'dc=axonwall,dc=local',
+  shape: DirectoryProviderShape = directoryShapeForBackend('openldap', baseDn)
+): string {
   const { resolvedApps } = resolveVowAppDependencies(config.enabledApps ?? []);
   const enabledSet = new Set(resolvedApps);
 
@@ -1396,9 +1418,15 @@ export function compileVowEnablerEnv(config: VowConfig, baseDn = 'dc=axonwall,dc
     defaultRole: 'viewer' as const,
   };
   const resolvedBaseDn = ldap.baseDn?.trim() || baseDn;
-  const resolvedBindDn = ldap.bindDn?.trim() || `cn=svc-vow,ou=services,${resolvedBaseDn}`;
-  const resolvedUserBase = ldap.userSearchBase?.trim() || `ou=users,${resolvedBaseDn}`;
-  const resolvedGroupBase = ldap.groupSearchBase?.trim() || `ou=groups,${resolvedBaseDn}`;
+  const resolvedShape =
+    resolvedBaseDn === shape.baseDn
+      ? shape
+      : directoryShapeForBackend(shape.backend, resolvedBaseDn);
+  const resolvedBindDn = ldap.bindDn?.trim() || `cn=svc-vow,${resolvedShape.serviceAccountBase}`;
+  const resolvedUserBase = ldap.userSearchBase?.trim() || resolvedShape.userSearchBase;
+  const resolvedGroupBase = ldap.groupSearchBase?.trim() || resolvedShape.groupSearchBase;
+  const ldapUrl =
+    ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : resolvedShape.uri;
   const authzActive = Boolean(config.authzEnabled || ldap.enabled);
 
   const lines: string[] = [
@@ -1421,10 +1449,13 @@ export function compileVowEnablerEnv(config: VowConfig, baseDn = 'dc=axonwall,dc
     `VOW_AUTHZ="${authzActive ? 'on' : 'off'}"`,
     `VOW_AUTHZ_ENABLED="${authzActive ? 'true' : 'false'}"`,
     '',
-    '# Axonwall Local OpenLDAP Integration (cn=svc-vow,ou=services,<baseDN>)',
+    `# Axonwall directory integration (${resolvedShape.backend}, cn=svc-vow)`,
     `VOW_LDAP_ENABLED="${ldap.enabled ? 'true' : 'false'}"`,
     `VOW_LDAP_BINDING_FILE="/etc/axonwall/ldap-plugins/vigilant-octo-waffle.json"`,
-    `VOW_LDAP_URL="${escapeEnvDoubleQuoted(ldap.url || 'ldap://127.0.0.1:389')}"`,
+    `VOW_LDAP_URL="${escapeEnvDoubleQuoted(ldapUrl)}"`,
+    `VOW_LDAP_BACKEND="${resolvedShape.backend}"`,
+    `VOW_LDAP_GROUP_MEMBER_ATTR="${resolvedShape.groupMemberAttr}"`,
+    `VOW_LDAP_GROUP_SEARCH_FILTER="${escapeEnvDoubleQuoted(resolvedShape.groupSearchFilter)}"`,
     `VOW_LDAP_BASE_DN="${escapeEnvDoubleQuoted(resolvedBaseDn)}"`,
     `VOW_LDAP_BIND_DN="${escapeEnvDoubleQuoted(resolvedBindDn)}"`,
     `VOW_LDAP_USER_SEARCH_BASE="${escapeEnvDoubleQuoted(resolvedUserBase)}"`,
@@ -1452,7 +1483,11 @@ export function compileVowEnablerEnv(config: VowConfig, baseDn = 'dc=axonwall,dc
 /**
  * Compiles the `.vow/authz.yaml` CASL authorization store configuration.
  */
-export function compileVowAuthzYaml(config: VowConfig, baseDn = 'dc=axonwall,dc=local'): string {
+export function compileVowAuthzYaml(
+  config: VowConfig,
+  baseDn = 'dc=axonwall,dc=local',
+  shape: DirectoryProviderShape = directoryShapeForBackend('openldap', baseDn)
+): string {
   const role = config.defaultRole || 'viewer';
   const ldap = config.ldapAuth ?? {
     enabled: true,
@@ -1468,7 +1503,13 @@ export function compileVowAuthzYaml(config: VowConfig, baseDn = 'dc=axonwall,dc=
     defaultRole: 'viewer' as const,
   };
   const resolvedBaseDn = ldap.baseDn?.trim() || baseDn;
-  const resolvedBindDn = ldap.bindDn?.trim() || `cn=svc-vow,ou=services,${resolvedBaseDn}`;
+  const resolvedShape =
+    resolvedBaseDn === shape.baseDn
+      ? shape
+      : directoryShapeForBackend(shape.backend, resolvedBaseDn);
+  const resolvedBindDn = ldap.bindDn?.trim() || `cn=svc-vow,${resolvedShape.serviceAccountBase}`;
+  const ldapUrl =
+    ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : resolvedShape.uri;
 
   const doc = {
     version: 1,
@@ -1480,13 +1521,18 @@ export function compileVowAuthzYaml(config: VowConfig, baseDn = 'dc=axonwall,dc=
       allowLocalBreakGlass: ldap.allowLocalBreakGlass,
       autoProvisionPrincipals: ldap.autoProvisionPrincipals,
       bindingFile: '/etc/axonwall/ldap-plugins/vigilant-octo-waffle.json',
-      url: ldap.url || 'ldap://127.0.0.1:389',
+      url: ldapUrl,
+      backend: resolvedShape.backend,
       baseDn: resolvedBaseDn,
       bindDn: resolvedBindDn,
-      userSearchBase: ldap.userSearchBase?.trim() || `ou=users,${resolvedBaseDn}`,
-      userSearchFilter: '(uid={username})',
-      groupSearchBase: ldap.groupSearchBase?.trim() || `ou=groups,${resolvedBaseDn}`,
-      groupSearchFilter: '(|(&(objectClass=posixGroup)(memberUid={username}))(&(objectClass=groupOfNames)(member={userDn})))',
+      userSearchBase: ldap.userSearchBase?.trim() || resolvedShape.userSearchBase,
+      userSearchFilter: resolvedShape.userSearchFilter,
+      groupSearchBase: ldap.groupSearchBase?.trim() || resolvedShape.groupSearchBase,
+      groupSearchFilter:
+        resolvedShape.backend === 'freeipa'
+          ? `(&${resolvedShape.groupSearchFilter.replace('{userDn}', '{userDn}')}(objectClass=${resolvedShape.groupObjectClass}))`
+          : '(|(&(objectClass=posixGroup)(memberUid={username}))(&(objectClass=groupOfNames)(member={userDn})))',
+      groupMemberAttr: resolvedShape.groupMemberAttr,
       ownerGroups: ldap.ownerGroups ?? ['axonwall-admin'],
       adminGroups: ldap.adminGroups ?? ['vow-admin'],
       operatorGroups: ldap.operatorGroups ?? ['axonwall-operator', 'vow-operator'],
@@ -1544,6 +1590,7 @@ export function compileVowBundle(state: DesiredState): CompiledVowBundle {
       : Boolean(state.plugins?.some((p) => p.id === 'vigilant-octo-waffle' && p.enabled));
   const baseDn =
     state.identity?.baseDn?.trim() || deriveRfc2247BaseDn(state.system?.domain || 'axonwall.local');
+  const shape = directoryShapeFromState({ ...state, identity: { ...state.identity, baseDn } });
 
   if (!vowRequested) {
     return {
@@ -1590,7 +1637,7 @@ export function compileVowBundle(state: DesiredState): CompiledVowBundle {
     estimatedMemoryMb += app.estimatedMemoryMb;
 
     const override = vowConfig.appOverrides?.find((o) => o.appId === appId);
-    const argoYaml = compileVowArgoApplicationYaml(app, vowConfig, override, baseDn);
+    const argoYaml = compileVowArgoApplicationYaml(app, vowConfig, override, baseDn, shape);
     argoDocs.push(argoYaml);
 
     const fluxYaml = synthesizeFluxFromArgo(argoYaml, app.id, 'flux-system', {
@@ -1624,7 +1671,7 @@ export function compileVowBundle(state: DesiredState): CompiledVowBundle {
     fluxManifestsYaml,
     combinedK3sManifestsYaml,
     unboundOverrides: compileVowUnboundOverrides(state),
-    enablerEnv: compileVowEnablerEnv(vowConfig, baseDn),
-    authzYaml: compileVowAuthzYaml(vowConfig, baseDn),
+    enablerEnv: compileVowEnablerEnv(vowConfig, baseDn, shape),
+    authzYaml: compileVowAuthzYaml(vowConfig, baseDn, shape),
   };
 }

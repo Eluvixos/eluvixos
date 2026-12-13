@@ -4,6 +4,7 @@ import {
   type LibreNmsConfig,
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
+import { directoryShapeFromState } from '../../ldap/index.js';
 import {
   buildUnboundLocalDataOverride,
   deriveBaseDn,
@@ -180,7 +181,7 @@ export function buildLibreNmsEnrollmentPlan(state?: Partial<DesiredState> | null
 }
 
 /**
- * Compiles the K3s manifests, OpenLDAP PHP config, discovery config, and Unbound DNS override for LibreNMS.
+ * Compiles the K3s manifests, directory PHP config, discovery config, and Unbound DNS override for LibreNMS.
  */
 export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): CompiledLibreNmsBundle {
   const config = resolveLibreNmsConfig(state);
@@ -206,8 +207,11 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
     ldap.baseDn?.trim() ||
     state?.identity?.baseDn?.trim() ||
     deriveBaseDn(state?.system?.domain || 'axonwall.local');
-  const bindDn = ldap.bindDn?.trim() || `cn=svc-librenms,ou=services,${baseDn}`;
-  const podLdapUrl = rewritePodLdapUrl(ldap.url || 'ldap://127.0.0.1:389', lanIp);
+  const shape = directoryShapeFromState({ ...state, identity: { ...state?.identity, baseDn } });
+  const bindDn = ldap.bindDn?.trim() || `cn=svc-librenms,${shape.serviceAccountBase}`;
+  const ldapUrl =
+    ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : shape.uri;
+  const podLdapUrl = rewritePodLdapUrl(ldapUrl, lanIp);
   let ldapPort = /^ldaps:\/\//i.test(podLdapUrl) ? 636 : 389;
   let ldapServerHost = lanIp;
   try {
@@ -232,9 +236,9 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
         `$config['auth_ldap_server'] = ${phpStr(ldapServerHost)};`,
         `$config['auth_ldap_port'] = ${ldapPort};`,
         `$config['auth_ldap_prefix'] = 'uid=';`,
-        `$config['auth_ldap_suffix'] = ${phpStr(`,ou=users,${baseDn}`)};`,
-        `$config['auth_ldap_groupbase'] = ${phpStr(`ou=groups,${baseDn}`)};`,
-        "$config['auth_ldap_groupmemberattr'] = 'memberUid';",
+        `$config['auth_ldap_suffix'] = ${phpStr(`,${shape.userSearchBase}`)};`,
+        `$config['auth_ldap_groupbase'] = ${phpStr(shape.groupSearchBase)};`,
+        `$config['auth_ldap_groupmemberattr'] = ${phpStr(shape.groupMemberAttr)};`,
         "$config['auth_ldap_uid_attribute'] = 'uid';",
         "$config['auth_ldap_userdn'] = true;",
         `$config['auth_ldap_binddn'] = ${phpStr(bindDn)};`,
@@ -250,7 +254,7 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
         '?>',
         '',
       ].join('\n')
-    : "<?php\n// OpenLDAP authentication disabled in /etc/axonwall/services.yaml\n?>\n";
+    : "<?php\n// Directory authentication disabled in /etc/axonwall/services.yaml\n?>\n";
 
   const snmp = config.snmpDefaults;
   const enabledSubnets = (config.discoverySubnets ?? []).filter((s) => s.enabled && s.cidr.trim());
