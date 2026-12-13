@@ -2555,7 +2555,8 @@ func (d *DirectoryManager) EnsurePluginLDAPIntegration(pluginID string, spec Plu
 	if !isValidPluginServiceCN(svcCN) {
 		return nil, fmt.Errorf("invalid plugin LDAP service account CN %q", svcCN)
 	}
-	svcDN := fmt.Sprintf("cn=%s,ou=services,%s", svcCN, baseDN)
+	shape := OpenLDAPShape(baseDN, "")
+	svcDN := fmt.Sprintf("cn=%s,%s", svcCN, shape.ServiceAccountBase)
 
 	secretFile := filepath.Join(ldapPluginSecretsDir, pluginID+".pw")
 	secret, err := ensureRandomSecretFile(secretFile)
@@ -2623,6 +2624,7 @@ userPassword: %s
 			break
 		}
 	}
+	shape.TLSCaFile = tlsCaFile
 
 	updatedAt := time.Now().UTC().Format(time.RFC3339)
 	jsonPath := filepath.Join(ldapPluginClientsDir, pluginID+".json")
@@ -2631,12 +2633,12 @@ userPassword: %s
 		if json.Unmarshal(existingData, &existing) == nil &&
 			existing.PluginID == pluginID &&
 			existing.Enabled &&
-			existing.URL == "ldap://127.0.0.1:389" &&
+			existing.URL == shape.URI &&
 			existing.BaseDN == baseDN &&
 			existing.BindDN == svcDN &&
 			existing.BindPassword == secret &&
-			existing.UserSearchBase == "ou=users,"+baseDN &&
-			existing.GroupSearchBase == "ou=groups,"+baseDN &&
+			existing.UserSearchBase == shape.UserSearchBase &&
+			existing.GroupSearchBase == shape.GroupSearchBase &&
 			existing.TLSCaFile == tlsCaFile &&
 			len(existing.RoleGroups["vigil"]) == len(roleGroups["vigil"]) &&
 			existing.UpdatedAt != "" {
@@ -2644,21 +2646,7 @@ userPassword: %s
 		}
 	}
 
-	binding := &PluginLDAPBinding{
-		PluginID:          pluginID,
-		Enabled:           true,
-		URL:               "ldap://127.0.0.1:389",
-		BaseDN:            baseDN,
-		BindDN:            svcDN,
-		BindPassword:      secret,
-		UserSearchBase:    "ou=users," + baseDN,
-		UserSearchFilter:  "(uid={username})",
-		GroupSearchBase:   "ou=groups," + baseDN,
-		GroupSearchFilter: "(|(memberUid={username})(member={userDn}))",
-		TLSCaFile:         tlsCaFile,
-		RoleGroups:        roleGroups,
-		UpdatedAt:         updatedAt,
-	}
+	binding := buildPluginBinding(shape, pluginID, svcCN, secret, roleGroups, updatedAt)
 
 	// Write /etc/axonwall/ldap-plugins/<pluginId>.json
 	// A-L32: the binding-file writes were discarded, so a plugin
@@ -2666,8 +2654,7 @@ userPassword: %s
 	// not exist (disk full, read-only dir). The primary files are
 	// errors; the per-plugin mirrors below are best-effort copies
 	// of the same data and only warn on failure.
-	jsonData, _ := json.MarshalIndent(binding, "", "  ")
-	jsonBytes := append(jsonData, '\n')
+	jsonBytes := renderPluginBindingJSON(binding)
 	wroteAny := false
 	writeIfChanged := func(path string, data []byte, perm os.FileMode) error {
 		if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
@@ -2688,28 +2675,10 @@ userPassword: %s
 	if envPrefix == "" {
 		envPrefix = strings.ToUpper(strings.ReplaceAll(pluginID, "-", "_")) + "_LDAP_"
 	}
-	var envBuf strings.Builder
-	envBuf.WriteString(fmt.Sprintf("# Managed by Axonwall Identity Engine for %s\n", pluginID))
-	envBuf.WriteString(fmt.Sprintf("%sENABLED=true\n", envPrefix))
-	envBuf.WriteString(fmt.Sprintf("%sURL=ldap://127.0.0.1:389\n", envPrefix))
-	envBuf.WriteString(fmt.Sprintf("%sBASE_DN=%s\n", envPrefix, baseDN))
-	envBuf.WriteString(fmt.Sprintf("%sBIND_DN=%s\n", envPrefix, svcDN))
-	envBuf.WriteString(fmt.Sprintf("%sBIND_PASSWORD=%s\n", envPrefix, secret))
-	envBuf.WriteString(fmt.Sprintf("%sUSER_SEARCH_BASE=ou=users,%s\n", envPrefix, baseDN))
-	envBuf.WriteString(fmt.Sprintf("%sUSER_SEARCH_FILTER=(uid={username})\n", envPrefix))
-	envBuf.WriteString(fmt.Sprintf("%sGROUP_SEARCH_BASE=ou=groups,%s\n", envPrefix, baseDN))
-	envBuf.WriteString(fmt.Sprintf("%sADMIN_GROUPS=%s\n", envPrefix, strings.Join(roleGroups["admin"], ",")))
-	envBuf.WriteString(fmt.Sprintf("%sOPERATOR_GROUPS=%s\n", envPrefix, strings.Join(roleGroups["operator"], ",")))
-	envBuf.WriteString(fmt.Sprintf("%sREADONLY_GROUPS=%s\n", envPrefix, strings.Join(roleGroups["readonly"], ",")))
-	if len(roleGroups["vigil"]) > 0 {
-		envBuf.WriteString(fmt.Sprintf("%sVIGIL_GROUP=%s\n", envPrefix, strings.Join(roleGroups["vigil"], ",")))
-	}
-	if tlsCaFile != "" {
-		envBuf.WriteString(fmt.Sprintf("%sTLS_CA_FILE=%s\n", envPrefix, tlsCaFile))
-	}
+	envContent := renderPluginBindingEnv(binding, envPrefix)
 
 	envPath := filepath.Join(ldapPluginClientsDir, pluginID+".env")
-	if err := writeIfChanged(envPath, []byte(envBuf.String()), 0640); err != nil {
+	if err := writeIfChanged(envPath, []byte(envContent), 0640); err != nil {
 		return nil, fmt.Errorf("failed to write plugin LDAP binding %s: %w", envPath, err)
 	}
 
@@ -2740,9 +2709,9 @@ userPassword: %s
 	}
 	if pluginID == "core-vigilante" || pluginID == "vigilante" {
 		mirrorWrite(filepath.Join(ldapPluginClientsDir, "vigilante.json"), jsonBytes)
-		mirrorWrite(filepath.Join(ldapPluginClientsDir, "vigilante.env"), []byte(envBuf.String()))
+		mirrorWrite(filepath.Join(ldapPluginClientsDir, "vigilante.env"), []byte(envContent))
 		mirrorWrite(filepath.Join(ldapPluginClientsDir, "core-vigilante.json"), jsonBytes)
-		mirrorWrite(filepath.Join(ldapPluginClientsDir, "core-vigilante.env"), []byte(envBuf.String()))
+		mirrorWrite(filepath.Join(ldapPluginClientsDir, "core-vigilante.env"), []byte(envContent))
 		_ = os.MkdirAll("/etc/axonwall/vigilante", 0755)
 		mirrorWrite("/etc/axonwall/vigilante/ldap.json", jsonBytes)
 		_ = os.MkdirAll("/var/lib/axonwall/vigilante", 0755)
