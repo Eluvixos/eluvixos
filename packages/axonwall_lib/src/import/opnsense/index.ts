@@ -1925,6 +1925,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
   if (postfixGen && isXmlEnableActive(postfixGen.enabled)) {
     mailGateway = {
       enabled: true,
+      backend: 'mail-gateway',
       myhostname: String(postfixGen.myhostname || hostname || 'mail.axonwall.local').trim(),
       mydomain: String(postfixGen.mydomain || domain || 'axonwall.local').trim(),
       relayDomains: [],
