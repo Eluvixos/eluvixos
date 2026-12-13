@@ -33,6 +33,7 @@ import type { CompiledIpsec } from '../ipsec/index.js';
 import { compileGeoIp, COUNTRY_CIDR_TABLE } from '../geoip/index.js';
 import { compileNas } from '../nas/index.js';
 import { compileK3s } from '../k3s/index.js';
+import { haEffectiveRole, haPrimaryPeerAddress } from '../ha/topology.js';
 import { compileKeaDhcp4 } from '../kea/index.js';
 import { compileUnbound, type UnboundConvergedRecord } from '../unbound/index.js';
 import { compileWireGuard, compileWireGuardInstance } from '../wireguard/index.js';
@@ -714,8 +715,8 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
 
   if (state.k3s || capabilities.k3sEnabled) {
     const k3sCompiled = compileK3s(state);
-    const effectiveRole = state.ha?.role || state.ha?.nodeRole || 'master';
-    const effectivePeer = state.ha?.peerIp || state.ha?.peerAddress || '';
+    const effectiveRole = haEffectiveRole(state.ha);
+    const effectivePeer = haPrimaryPeerAddress(state.ha);
     const effectiveSecret =
       state.ha?.sqliteSync?.authToken ||
       state.ha?.vrrpInstances?.[0]?.authPassword ||

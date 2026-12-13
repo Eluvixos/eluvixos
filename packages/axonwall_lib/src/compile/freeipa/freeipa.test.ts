@@ -158,6 +158,15 @@ describe('freeipa backup passthrough (4.12)', () => {
   it('backup values pass through on master only', () => {
     const state = DesiredStateSchema.parse({
       capabilities: { k3sEnabled: true },
+      ha: {
+        enabled: true,
+        nodeId: 'node-a',
+        nodes: [
+          { id: 'node-a', address: '10.0.0.1', role: 'master', vrrpPriority: 150 },
+          { id: 'node-b', address: '10.0.0.2', role: 'backup', vrrpPriority: 120 },
+          { id: 'node-c', address: '10.0.0.3', role: 'backup', vrrpPriority: 110 },
+        ],
+      },
       identity: { domain: 'id.example.org', topology: 'ha-3-node', superMode: true },
       freeipa: {
         enabled: true,

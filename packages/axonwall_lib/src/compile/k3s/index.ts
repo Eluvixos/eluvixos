@@ -1,5 +1,6 @@
 import type { DesiredState, K3sConfig } from '../../schemas/index.js';
 import { isValidDevice } from '../../util/index.js';
+import { haEffectiveRole, haPrimaryPeerAddress } from '../ha/topology.js';
 
 export interface CompiledK3s {
   k3sConfigYaml: string;
@@ -45,8 +46,8 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
 
   const isBarebones = k3s.profile === 'barebones-storage';
 
-  const effectiveRole = state.ha?.role || state.ha?.nodeRole || 'master';
-  const effectivePeer = state.ha?.peerIp || state.ha?.peerAddress || '';
+  const effectiveRole = haEffectiveRole(state.ha);
+  const effectivePeer = haPrimaryPeerAddress(state.ha);
   const hasHaPeer = Boolean(state.ha?.enabled && effectivePeer);
 
   const isSecondaryJoin =

@@ -42,6 +42,14 @@ type SqliteSyncConfig struct {
 	LocalAddress          string   `json:"localAddress"`
 	AutoPromoteHeadscale  bool     `json:"autoPromoteHeadscale"`
 	CheckpointOnSync      bool     `json:"checkpointOnSync"`
+	// ServerID is this node's unique OpenLDAP olcServerID in a
+	// declared N-node topology (master 1, backups 2..N). Zero keeps
+	// the legacy pair assignment (backup enrolls as serverID 2).
+	ServerID int `json:"serverId,omitempty"`
+	// SyncreplPeerAddresses lists every declared peer for
+	// multi-provider syncrepl after PKI enrollment. Empty keeps
+	// the legacy single-peer stanza against PeerAddress.
+	SyncreplPeerAddresses []string `json:"syncreplPeerAddresses,omitempty"`
 }
 
 type DatabaseStatus struct {
@@ -304,6 +312,9 @@ type SyncTrustStatus struct {
 	CACertFingerprint     string `json:"caCertFingerprint,omitempty"`
 	NodeCertSubject       string `json:"nodeCertSubject,omitempty"`
 	NodeCertExpiresAt     string `json:"nodeCertExpiresAt,omitempty"`
+	// Topology is the daemon-resolved HA topology assessment
+	// (quorum math, degraded labelling), enriched by HAEngine.
+	Topology *HaTopologyStatus `json:"topology,omitempty"`
 }
 
 // buildSyncTrustStatus assembles the trust status from the sync config,
@@ -716,15 +727,24 @@ func enrollPKIClient(caCertPaths []string) (*http.Client, error) {
 // replication secret in cleartext. If no CA can be established the
 // enrollment fails closed instead of downgrading.
 func EnrollPKIFromPeer(peerAddr string, peerPort int, authToken string) (*HAPKICSRResponse, error) {
-	return enrollPKIFromPeerWithCA(peerAddr, peerPort, authToken, peerEnrollmentCAPaths)
+	return enrollPKIFromPeerWithCA(peerAddr, peerPort, authToken, nil, peerEnrollmentCAPaths)
 }
 
-func enrollPKIFromPeerWithCA(peerAddr string, peerPort int, authToken string, caCertPaths []string) (*HAPKICSRResponse, error) {
-	csrPEM, err := GenerateHAPKICSR(nil)
+// EnrollPKIFromPeerWithExtraIPs enrolls with additional IP SANs
+// requested on the issued certificate. A declared N-node topology
+// passes every node address: a CSR-enrolled node holds no CA key
+// and cannot reissue its leaf later, so the SAN set must be
+// complete at enrollment time.
+func EnrollPKIFromPeerWithExtraIPs(peerAddr string, peerPort int, authToken string, extraIPs []string) (*HAPKICSRResponse, error) {
+	return enrollPKIFromPeerWithCA(peerAddr, peerPort, authToken, extraIPs, peerEnrollmentCAPaths)
+}
+
+func enrollPKIFromPeerWithCA(peerAddr string, peerPort int, authToken string, extraIPs []string, caCertPaths []string) (*HAPKICSRResponse, error) {
+	csrPEM, err := GenerateHAPKICSR(extraIPs)
 	if err != nil {
 		return nil, err
 	}
-	payload, err := json.Marshal(HAPKICSRRequest{CSRPEM: string(csrPEM)})
+	payload, err := json.Marshal(HAPKICSRRequest{CSRPEM: string(csrPEM), ExtraIPs: extraIPs})
 	if err != nil {
 		return nil, err
 	}
@@ -938,15 +958,33 @@ func (m *SqliteSyncManager) tryEnrollPKIFromPeer(peerAddress string, peerPort in
 	if !os.IsNotExist(errCA) && !os.IsNotExist(errPeer) {
 		return false
 	}
-	csrResp, err := EnrollPKIFromPeer(peerAddress, peerPort, authToken)
+	m.mu.Lock()
+	cfg := m.cfg
+	m.mu.Unlock()
+	// Declared N-node topology: unique serverID per node (legacy
+	// pair keeps backup=2), syncrepl against every peer, and the
+	// full node SAN set requested at enrollment.
+	serverID := cfg.ServerID
+	if serverID < 1 {
+		serverID = 2
+	}
+	syncreplPeers := cfg.SyncreplPeerAddresses
+	if len(syncreplPeers) == 0 {
+		syncreplPeers = []string{peerAddress}
+	}
+	extraIPs := append([]string{}, syncreplPeers...)
+	if cfg.LocalAddress != "" {
+		extraIPs = append(extraIPs, cfg.LocalAddress)
+	}
+	csrResp, err := EnrollPKIFromPeerWithExtraIPs(peerAddress, peerPort, authToken, extraIPs)
 	if err != nil || csrResp == nil {
 		return false
 	}
 	slog.Info("HA Backup Poller: Enrolled HA PKI via CSR & LDAP replication credentials from primary peer")
-	if _, err := EnsureOpenLDAPBootstrapped(csrResp.LDAPBaseDN, 2, DefaultPasswordPolicyConfig()); err != nil {
+	if _, err := EnsureOpenLDAPBootstrapped(csrResp.LDAPBaseDN, serverID, DefaultPasswordPolicyConfig()); err != nil {
 		slog.Error("HA Backup Poller: OpenLDAP bootstrap after PKI enrollment failed", "error", err)
 	}
-	if err := ConfigureMultiProviderSyncrepl(2, peerAddress, csrResp.LDAPBaseDN); err != nil {
+	if err := ConfigureMultiProviderSyncreplPeers(serverID, syncreplPeers, csrResp.LDAPBaseDN); err != nil {
 		slog.Error("HA Backup Poller: syncrepl configuration after PKI enrollment failed", "error", err)
 	}
 	return true

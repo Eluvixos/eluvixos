@@ -921,7 +921,12 @@ export type HaSqliteSyncConfig = z.infer<typeof HaSqliteSyncConfigSchema>;
 // priorities unique so failover order is deterministic.
 export const HaNodeSchema = z.object({
   id: z.string().min(1).max(63),
-  address: z.string().min(1),
+  // Node addresses are sync-network IPs: they land in keepalived
+  // unicast peer lists, chrony peer lines, syncrepl provider URIs,
+  // and PKI SANs, all of which require an IP, not a hostname.
+  address: z
+    .string()
+    .refine((v) => isValidIPv4(v) || isValidIPv6(v), { message: 'ha node address must be an IP address' }),
   role: z.enum(['master', 'backup']).default('backup'),
   vrrpPriority: z.number().int().min(1).max(254).default(100),
 });
@@ -4461,6 +4466,7 @@ interface CapabilityBackendState {
     enabled?: boolean;
     nodeId?: string;
     peerAddress?: string;
+    peerIp?: string;
     nodes?: { id: string; address: string; role?: string; vrrpPriority?: number }[];
   };
   mailGateway?: {
@@ -4550,19 +4556,43 @@ export function validateCapabilityBackends(
         message: `ha.nodes must declare exactly one master (found ${masters})`,
       });
     }
-    if (state.ha?.nodeId && !ids.has(state.ha.nodeId)) {
+    if (haNodes.length === 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodes'],
+        message: 'ha.nodes declares a single node: declare at least 2 nodes or omit ha.nodes (single-node HA is not a topology)',
+      });
+    }
+    if (!state.ha?.nodeId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'nodeId'],
+        message: 'ha.nodes declared but ha.nodeId is unset: the local node within the topology is unknown, so role/peer derivation cannot run',
+      });
+    } else if (!ids.has(state.ha.nodeId)) {
       ctx.addIssue({
         code: 'custom',
         path: ['ha', 'nodeId'],
         message: `ha.nodeId ${state.ha.nodeId} is not one of ha.nodes`,
       });
     }
-    if (state.ha?.peerAddress && haNodes.length > 2 && !addresses.has(state.ha.peerAddress)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['ha', 'peerAddress'],
-        message: 'ha.peerAddress must be one of ha.nodes addresses in an N-node topology',
-      });
+    const localAddress = haNodes.find((n) => n.id === state.ha?.nodeId)?.address;
+    for (const field of ['peerAddress', 'peerIp'] as const) {
+      const peer = state.ha?.[field];
+      if (!peer) continue;
+      if (!addresses.has(peer)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['ha', field],
+          message: `ha.${field} must be one of ha.nodes addresses in a declared topology`,
+        });
+      } else if (localAddress && peer === localAddress) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['ha', field],
+          message: `ha.${field} is the local node's own address: a node cannot be its own HA peer`,
+        });
+      }
     }
     // 2-member embedded etcd is fenced to the degraded label: it
     // may not claim the ha-3-node identity topology.
@@ -4578,13 +4608,23 @@ export function validateCapabilityBackends(
           '2 ha nodes with embedded-etcd cannot satisfy identity.topology ha-3-node (2-member etcd loses quorum on either death); declare degraded-2-node or add a third node',
       });
     }
-    if (identity?.topology === 'ha-3-node' && haNodes.length < 3) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['ha', 'nodes'],
-        message: 'identity.topology ha-3-node requires at least 3 ha.nodes',
-      });
-    }
+  }
+  if (state.ha?.nodeId && haNodes.length === 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ha', 'nodeId'],
+      message: 'ha.nodeId set but ha.nodes is empty: a local identity with no declared topology is a silent no-op',
+    });
+  }
+  // D3 fence, independent of whether nodes are declared: a legacy
+  // peerAddress pair claiming ha-3-node is exactly the silent
+  // 2-member-etcd inheritance the topology model exists to stop.
+  if (identity?.topology === 'ha-3-node' && haNodes.length < 3) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ha', 'nodes'],
+      message: 'identity.topology ha-3-node requires at least 3 ha.nodes',
+    });
   }
   const backend = identity?.backend ?? 'openldap';
 

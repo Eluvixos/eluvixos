@@ -26,6 +26,12 @@ import {
   mergeHaConntrackSync,
   mergeHaVrrpFirstInstance,
 } from '@/lib/state-preservation';
+import {
+  haEffectiveRole,
+  haPrimaryPeerAddress,
+  haTopologyAssessment,
+  type HaTopologyAssessment,
+} from '@axonwall/lib/compile/ha';
 
 function HighAvailabilityPageContent() {
   const { applyState } = useDesiredStateApply();
@@ -59,6 +65,14 @@ function HighAvailabilityPageContent() {
   const [syncTransport, setSyncTransport] = useState<'token-http' | 'mtls'>('mtls');
   const [requireSigned, setRequireSigned] = useState(false);
   const [trustStatus, setTrustStatus] = useState<HASyncTrustStatus | null>(null);
+  // N-node topology (4.13): declared nodes + quorum/degraded
+  // assessment, read-only here. The pair form below edits the
+  // primary peer; the declared topology itself is DesiredState.
+  const [topology, setTopology] = useState<HaTopologyAssessment | null>(null);
+  const [haNodes, setHaNodes] = useState<
+    { id: string; address: string; role: string; vrrpPriority: number }[]
+  >([]);
+  const [haNodeId, setHaNodeId] = useState('');
   // C-A4: the sidebar status card used to assert Keepalived "Running",
   // Conntrackd "Synced (Active)" and SQLite "Replicating (0 lag)" purely
   // from the form toggles — a dead keepalived still rendered healthy.
@@ -88,7 +102,10 @@ function HighAvailabilityPageContent() {
       const state = await getCurrentDesiredState();
       if (state.ha) {
         setEnabled(state.ha.enabled);
-        const haRole = state.ha.role || state.ha.nodeRole || 'master';
+        setTopology(haTopologyAssessment(state.ha));
+        setHaNodes(state.ha.nodes ?? []);
+        setHaNodeId(state.ha.nodeId ?? '');
+        const haRole = haEffectiveRole(state.ha);
         setRole(haRole === 'backup' ? 'secondary' : 'primary');
         const firstVrrp = state.ha.vrrpInstances?.[0];
         setHasExistingVrrp(Boolean(firstVrrp));
@@ -100,8 +117,9 @@ function HighAvailabilityPageContent() {
           setInitialVirtualIp(firstVrrp.virtualIps?.[0] || '');
         }
         if (state.ha.syncInterface) setSyncInterface(state.ha.syncInterface);
-        if (state.ha.peerIp || state.ha.peerAddress) {
-          setPeerIp(state.ha.peerIp || state.ha.peerAddress);
+        const primaryPeer = haPrimaryPeerAddress(state.ha);
+        if (primaryPeer) {
+          setPeerIp(primaryPeer);
         }
         if (state.ha.sqliteSync) {
           setSqliteSyncEnabled(state.ha.sqliteSync.enabled);
@@ -467,6 +485,41 @@ function HighAvailabilityPageContent() {
           >
             Retry
           </button>
+        </div>
+      )}
+
+
+      {topology && topology.nodeCount >= 2 && (
+        <div
+          className={`p-4 rounded-xl border text-sm space-y-2 ${
+            topology.degraded
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              : 'bg-slate-900 border-slate-800 text-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 font-medium">
+            <Network className="w-5 h-5 shrink-0" />
+            <span>
+              Topology: {topology.label} — {topology.nodeCount} node(s), quorum{' '}
+              {topology.quorumSize}, tolerates {topology.faultTolerance} death(s)
+              {topology.degraded ? ' (degraded, not HA)' : ''}
+            </span>
+          </div>
+          {topology.warnings.map((warning) => (
+            <p key={warning} className="text-xs opacity-90">
+              {warning}
+            </p>
+          ))}
+          {haNodes.length > 0 && (
+            <ul className="text-xs font-mono space-y-1">
+              {haNodes.map((node) => (
+                <li key={node.id}>
+                  {node.id} · {node.address} · {node.role} · priority {node.vrrpPriority}
+                  {node.id === haNodeId ? ' · this node' : ''}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

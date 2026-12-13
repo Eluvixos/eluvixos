@@ -80,6 +80,26 @@ func EnsureHAPKICerts(hostname, localSyncIP, peerSyncIP string) error {
 	return nil
 }
 
+// EnsureHAPKICertsForNodes is EnsureHAPKICerts for a declared
+// N-node topology: the shared node certificate must carry IP SANs
+// for every declared node address, or mTLS to the third node
+// fails verification against a pair-shaped certificate. A missing
+// SAN reissues the leaf (ensurePKICertsInDir); a CSR-enrolled
+// node without the CA key keeps its enrolled certificate, so
+// enrollment must request the full SAN set up front
+// (EnrollPKIFromPeerWithExtraIPs).
+func EnsureHAPKICertsForNodes(hostname string, nodeIPs []string) error {
+	if err := ensurePKICertsInDir(
+		HAPKIDir, HAPKICACertPath, HAPKICAKeyPath, HAPKINodeCertPath, HAPKINodeKeyPath,
+		hostname, "Axonwall High Availability Cluster", "Axonwall HA Internal Root CA",
+		nodeIPs,
+	); err != nil {
+		return err
+	}
+	fixHAPKIPermissions()
+	return nil
+}
+
 // EnsureHAPKICertsInDir generates or loads the HA Root CA and node leaf certificate at custom paths.
 func EnsureHAPKICertsInDir(dir, caCertPath, caKeyPath, nodeCertPath, nodeKeyPath, hostname, localSyncIP, peerSyncIP string) error {
 	return ensurePKICertsInDir(
@@ -443,15 +463,10 @@ func GenerateHAPKICSR(extraIPs []string) ([]byte, error) {
 // SignHAPKICSR validates a peer's CSR, signs a 3-year client/server certificate with the local HA CA,
 // persists the peer's leaf certificate to peer-node.crt, and returns the public certs and LDAP repl secret.
 func SignHAPKICSR(csrPEM []byte, extraIPs []string) (*HAPKICSRResponse, error) {
-	peerIP := ""
-	localIP := ""
-	if len(extraIPs) > 0 {
-		peerIP = extraIPs[0]
-	}
-	if len(extraIPs) > 1 {
-		localIP = extraIPs[1]
-	}
-	if err := EnsureHAPKICerts("axonwall-primary", localIP, peerIP); err != nil {
+	// Every requested extra IP becomes a SAN on both the local
+	// node certificate and the signed peer certificate, so an
+	// N-node enrollment converges on the full declared SAN set.
+	if err := EnsureHAPKICertsForNodes("axonwall-primary", extraIPs); err != nil {
 		return nil, err
 	}
 
@@ -789,13 +804,10 @@ func LoadHAPKITLSConfigFromPaths(caCertPath, nodeCertPath, nodeKeyPath string) (
 	}, nil
 }
 
-// ConfigureMultiProviderSyncrepl configures OpenLDAP cn=config with TLS certificates,
-// serverID, olcMultiProvider: TRUE, and refreshAndPersist syncrepl over ldaps://<peerIP>:636.
-func ConfigureMultiProviderSyncrepl(serverID int, peerIP string, baseDN string) error {
+// cleanSyncreplPeerIP normalizes one syncrepl peer address to a
+// bare IP string, rejecting anything that is not an IP.
+func cleanSyncreplPeerIP(peerIP string) (string, error) {
 	rawPeer := strings.Split(strings.TrimSpace(peerIP), "/")[0]
-	if rawPeer == "" {
-		return nil
-	}
 	cleanPeerIP := rawPeer
 	if h, _, err := net.SplitHostPort(rawPeer); err == nil {
 		cleanPeerIP = h
@@ -805,14 +817,75 @@ func ConfigureMultiProviderSyncrepl(serverID int, peerIP string, baseDN string) 
 	cleanPeerIP = strings.Trim(cleanPeerIP, "[]")
 	parsedPeerIP := net.ParseIP(cleanPeerIP)
 	if parsedPeerIP == nil {
-		return fmt.Errorf("invalid peer IP address for LDAP syncrepl: %s", peerIP)
+		return "", fmt.Errorf("invalid peer IP address for LDAP syncrepl: %s", peerIP)
 	}
-	cleanPeerIP = parsedPeerIP.String()
+	return parsedPeerIP.String(), nil
+}
+
+// buildSyncreplValues renders one olcSyncrepl value per provider.
+// Multi-provider replication is natively N-way in OpenLDAP: each
+// node is a consumer of every other node, with a unique rid per
+// provider. A single provider renders byte-identical to the
+// legacy pair stanza.
+func buildSyncreplValues(peerURIs []string, baseDN, replPass string) []string {
+	values := make([]string, 0, len(peerURIs))
+	for i, peerURI := range peerURIs {
+		values = append(values, fmt.Sprintf(
+			`{%d}rid=%03d provider=%s bindmethod=simple binddn="cn=replicator,%s" credentials=%s searchbase="%s" type=refreshAndPersist retry="5 5 300 +" tls_cacert=%s tls_reqcert=demand`,
+			i, i+1, peerURI, baseDN, replPass, baseDN, HAPKICACertPath,
+		))
+	}
+	return values
+}
+
+func buildSyncreplMdbLDIF(syncreplValues []string) string {
+	var b strings.Builder
+	b.WriteString("dn: olcDatabase={1}mdb,cn=config\nchangetype: modify\nreplace: olcSyncrepl\n")
+	for _, v := range syncreplValues {
+		fmt.Fprintf(&b, "olcSyncrepl: %s\n", v)
+	}
+	b.WriteString("-\nreplace: olcMultiProvider\nolcMultiProvider: TRUE\n")
+	return b.String()
+}
+
+// ConfigureMultiProviderSyncrepl configures OpenLDAP cn=config with TLS certificates,
+// serverID, olcMultiProvider: TRUE, and refreshAndPersist syncrepl over ldaps://<peerIP>:636.
+func ConfigureMultiProviderSyncrepl(serverID int, peerIP string, baseDN string) error {
+	if strings.TrimSpace(peerIP) == "" {
+		return nil
+	}
+	return ConfigureMultiProviderSyncreplPeers(serverID, []string{peerIP}, baseDN)
+}
+
+// ConfigureMultiProviderSyncreplPeers is ConfigureMultiProviderSyncrepl
+// for a declared N-node topology: one syncrepl consumer stanza per
+// peer, SSSD failover across every peer URI, and PKI SANs covering
+// every peer. Duplicate peers are collapsed; an invalid peer fails
+// the whole setup rather than silently replicating with a subset.
+func ConfigureMultiProviderSyncreplPeers(serverID int, peerIPs []string, baseDN string) error {
+	var cleanPeerIPs []string
+	seen := make(map[string]bool, len(peerIPs))
+	for _, peerIP := range peerIPs {
+		if strings.TrimSpace(peerIP) == "" {
+			continue
+		}
+		clean, err := cleanSyncreplPeerIP(peerIP)
+		if err != nil {
+			return err
+		}
+		if !seen[clean] {
+			seen[clean] = true
+			cleanPeerIPs = append(cleanPeerIPs, clean)
+		}
+	}
+	if len(cleanPeerIPs) == 0 {
+		return nil
+	}
 	if strings.ContainsAny(baseDN, "\r\n\"'") {
 		return fmt.Errorf("invalid characters in LDAP baseDN")
 	}
 
-	if err := EnsureHAPKICerts("axonwall-ha", "", cleanPeerIP); err != nil {
+	if err := EnsureHAPKICertsForNodes("axonwall-ha", cleanPeerIPs); err != nil {
 		return fmt.Errorf("failed to ensure HA PKI certificates: %w", err)
 	}
 
@@ -879,20 +952,11 @@ olcTLSCertificateKeyFile: %s
 	}
 
 	// Configure olcDatabase={1}mdb with olcSyncrepl and olcMultiProvider: TRUE
-	peerURI := fmt.Sprintf("ldaps://%s", net.JoinHostPort(cleanPeerIP, "636"))
-	syncreplVal := fmt.Sprintf(
-		`{0}rid=001 provider=%s bindmethod=simple binddn="cn=replicator,%s" credentials=%s searchbase="%s" type=refreshAndPersist retry="5 5 300 +" tls_cacert=%s tls_reqcert=demand`,
-		peerURI, baseDN, replPass, baseDN, HAPKICACertPath,
-	)
-
-	mdbLDIF := fmt.Sprintf(`dn: olcDatabase={1}mdb,cn=config
-changetype: modify
-replace: olcSyncrepl
-olcSyncrepl: %s
--
-replace: olcMultiProvider
-olcMultiProvider: TRUE
-`, syncreplVal)
+	peerURIs := make([]string, 0, len(cleanPeerIPs))
+	for _, cleanPeerIP := range cleanPeerIPs {
+		peerURIs = append(peerURIs, fmt.Sprintf("ldaps://%s", net.JoinHostPort(cleanPeerIP, "636")))
+	}
+	mdbLDIF := buildSyncreplMdbLDIF(buildSyncreplValues(peerURIs, baseDN, replPass))
 
 	cmdMdb := configLDAPCommand("ldapmodify")
 	cmdMdb.Stdin = strings.NewReader(mdbLDIF)
@@ -908,7 +972,7 @@ olcMultiProvider: TRUE
 
 	// Also update SSSD failover URI. R4-A-M2: the error is no longer
 	// discarded — a refused insecure config must be loud, not silent.
-	if err := EnsureSSSDConfiguredWithPeer(baseDN, peerURI); err != nil {
+	if err := EnsureSSSDConfiguredWithPeer(baseDN, strings.Join(peerURIs, ", ")); err != nil {
 		log.Printf("[HA] Warning: SSSD peer failover config not updated: %v", err)
 	}
 	return nil

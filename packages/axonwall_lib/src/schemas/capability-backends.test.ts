@@ -53,6 +53,15 @@ describe('backend enums + cross-field validation (slice 1.1)', () => {
   it('accepts a well-formed FreeIPA selection', () => {
     const state = DesiredStateSchema.parse({
       k3s: { enabled: true },
+      ha: {
+        enabled: true,
+        nodeId: 'node-a',
+        nodes: [
+          { id: 'node-a', address: '10.0.0.1', role: 'master', vrrpPriority: 150 },
+          { id: 'node-b', address: '10.0.0.2', role: 'backup', vrrpPriority: 120 },
+          { id: 'node-c', address: '10.0.0.3', role: 'backup', vrrpPriority: 110 },
+        ],
+      },
       identity: {
         backend: 'freeipa',
         domain: 'id.example.com',

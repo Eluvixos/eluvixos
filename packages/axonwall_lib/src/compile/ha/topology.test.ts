@@ -117,3 +117,106 @@ describe('keepalived N-node unicast (4.13)', () => {
     expect(compileKeepalived(legacy)).not.toContain('unicast_peer');
   });
 });
+
+describe('ha topology derivation (daemon generalization)', () => {
+  it('primary peer: backup polls master, master pairs with highest-priority backup', async () => {
+    const { haEffectiveRole, haPrimaryPeerAddress } = await import('./topology.js');
+    expect(haPrimaryPeerAddress({ nodes: nodes3, nodeId: 'node-c', peerAddress: '' })).toBe('10.0.0.1');
+    expect(haPrimaryPeerAddress({ nodes: nodes3, nodeId: 'node-b', peerAddress: '' })).toBe('10.0.0.1');
+    expect(haPrimaryPeerAddress({ nodes: nodes3, nodeId: 'node-a', peerAddress: '' })).toBe('10.0.0.2');
+    // Explicit peer naming a declared peer is honoured.
+    expect(
+      haPrimaryPeerAddress({ nodes: nodes3, nodeId: 'node-a', peerAddress: '10.0.0.3' }),
+    ).toBe('10.0.0.3');
+    // Legacy shape unchanged.
+    expect(haPrimaryPeerAddress({ nodes: [], peerAddress: '10.0.0.2' })).toBe('10.0.0.2');
+    // Declared role wins over the legacy pair fields.
+    expect(
+      haEffectiveRole({ nodes: nodes3, nodeId: 'node-c', role: 'master', nodeRole: 'master' }),
+    ).toBe('backup');
+    expect(haEffectiveRole({ nodes: [], role: undefined, nodeRole: 'backup' })).toBe('backup');
+  });
+
+  it('invalid topologies fail closed', () => {
+    const state = (ha: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      ha: { enabled: true, ...ha },
+      ...extra,
+    });
+    // nodeId without nodes, and nodes without nodeId.
+    expect(() => DesiredStateSchema.parse(state({ nodeId: 'node-a' }))).toThrow(
+      /ha\.nodes is empty/,
+    );
+    expect(() => DesiredStateSchema.parse(state({ nodes: nodes3 }))).toThrow(
+      /ha\.nodeId is unset/,
+    );
+    // Single declared node is not a topology.
+    expect(() =>
+      DesiredStateSchema.parse(state({ nodeId: 'node-a', nodes: [nodes3[0]] })),
+    ).toThrow(/single node/);
+    // Peer outside the declared topology, and peer == self.
+    expect(() =>
+      DesiredStateSchema.parse(
+        state({ nodeId: 'node-a', nodes: nodes3, peerAddress: '10.0.0.9' }),
+      ),
+    ).toThrow(/must be one of ha\.nodes addresses/);
+    expect(() =>
+      DesiredStateSchema.parse(state({ nodeId: 'node-a', nodes: nodes3, peerIp: '10.0.0.9' })),
+    ).toThrow(/must be one of ha\.nodes addresses/);
+    expect(() =>
+      DesiredStateSchema.parse(
+        state({ nodeId: 'node-a', nodes: nodes3, peerAddress: '10.0.0.1' }),
+      ),
+    ).toThrow(/own address/);
+    // Node address must be an IP (it lands in unicast/chrony/SANs).
+    expect(() =>
+      DesiredStateSchema.parse(
+        state({ nodeId: 'node-a', nodes: [{ ...nodes3[0], address: 'fw-a.lan' }, nodes3[1]] }),
+      ),
+    ).toThrow(/must be an IP address/);
+    // Legacy pair claiming ha-3-node with no declared nodes (D3).
+    expect(() =>
+      DesiredStateSchema.parse(
+        state(
+          { peerAddress: '10.0.0.2' },
+          { identity: { topology: 'ha-3-node', superMode: true } },
+        ),
+      ),
+    ).toThrow(/at least 3 ha\.nodes/);
+    // Degraded 2-node remains permitted (warn, do not block, N5).
+    const degraded = DesiredStateSchema.parse(
+      state(
+        { nodeId: 'node-a', nodes: nodes3.slice(0, 2) },
+        { identity: { topology: 'degraded-2-node', superMode: true } },
+      ),
+    );
+    expect(degraded.ha?.nodes).toHaveLength(2);
+  });
+
+  it('kea hook is pair-only in an N-node topology', async () => {
+    const { compileKeaHaHook } = await import('./index.js');
+    const haFor = (nodeId: string) =>
+      HighAvailabilityConfigSchema.parse({ enabled: true, nodeId, nodes: nodes3 });
+    const primary = compileKeaHaHook(haFor('node-a'), '10.0.0.1', { osFamily: 'debian' }) as any;
+    expect(primary.parameters['high-availability'][0]['this-server-name']).toBe('axon-primary');
+    expect(primary.parameters['high-availability'][0].peers[1].url).toContain('10.0.0.2');
+    const standby = compileKeaHaHook(haFor('node-b'), '10.0.0.2', { osFamily: 'debian' }) as any;
+    expect(standby.parameters['high-availability'][0]['this-server-name']).toBe('axon-secondary');
+    expect(standby.parameters['high-availability'][0].peers[0].url).toContain('10.0.0.1');
+    expect(() => compileKeaHaHook(haFor('node-c'), '10.0.0.3', { osFamily: 'debian' })).toThrow(
+      /pair-only/,
+    );
+  });
+
+  it('sqlite sync config derives peer and role from the topology', async () => {
+    const { compileSqliteSyncConfig } = await import('./index.js');
+    const ha = HighAvailabilityConfigSchema.parse({
+      enabled: true,
+      nodeId: 'node-c',
+      nodes: nodes3,
+      sqliteSync: { enabled: true },
+    });
+    const cfg = compileSqliteSyncConfig(ha, '10.0.0.3');
+    expect(cfg.nodeRole).toBe('backup');
+    expect(cfg.peerAddress).toBe('10.0.0.1');
+  });
+});
