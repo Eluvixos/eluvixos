@@ -242,6 +242,10 @@
     "./import/truenas": {
       "types": "./dist/import/truenas/index.d.ts",
       "default": "./dist/import/truenas/index.js"
+    },
+    "./compile/records": {
+      "types": "./dist/compile/records/index.d.ts",
+      "default": "./dist/compile/records/index.js"
     }
   },
   "scripts": {

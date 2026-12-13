@@ -117,6 +117,9 @@ import {
   type CompiledVirtBundle,
 } from '../virt/index.js';
 import { compileCaptivePortal } from '../../captive/index.js';
+import type { DnsRecordDeclaration } from '../records/index.js';
+
+export type { DnsRecordDeclaration };
 
 // Shared pure helpers that live in plugin compile modules but are used by
 // core orchestration outside the owning plugin's hook (HAProxy hostname
@@ -218,6 +221,18 @@ export interface NftHookContext {
    * compiles the merged result.
    */
   haproxyConfig?: HaProxyPluginConfig;
+  /**
+   * Record declarations collected from every hook's
+   * `compileRecordDeclarations` (slice 1.3), handed to the active DNS
+   * backend hook so it renders other plugins' records into its zones.
+   */
+  recordDeclarations?: DnsRecordDeclaration[];
+}
+
+/** What a plugin contributes as owned DNS records (slice 1.3). */
+export interface RecordDeclarationContribution {
+  declarations: DnsRecordDeclaration[];
+  warnings?: string[];
 }
 
 /**
@@ -232,6 +247,16 @@ export interface NftPluginHook<TBundle = unknown> {
   compileNftRules?: (state: DesiredState, ctx?: NftHookContext) => NftRulesContribution;
   compileFiles?: (state: DesiredState, ctx?: NftHookContext) => NftHookFiles;
   compileBundle?: (state: DesiredState, ctx?: NftHookContext) => TBundle;
+  /**
+   * Owned DNS records for the active DNS backend to publish (slice
+   * 1.3). Collected across all hooks before the DNS hook compiles, so
+   * declaration order is registry order -- first-wins conflict
+   * resolution (N9) is deterministic.
+   */
+  compileRecordDeclarations?: (
+    state: DesiredState,
+    ctx?: NftHookContext,
+  ) => RecordDeclarationContribution;
 }
 
 /** The compiled virt bundle plus the Hosted Edge VM it was merged with. */
@@ -1189,6 +1214,26 @@ export const defaultNftPluginHookRegistry: NftPluginHookRegistry =
  * for the `compileBundle` escape hatch (ipsec, virt); hooks without a
  * bundle use the default.
  */
+/**
+ * Collect record declarations from every registered hook, in registry
+ * order. Hooks own their enabled-gating; a hook without the method
+ * declares nothing.
+ */
+export function collectHookRecordDeclarations(
+  state: DesiredState,
+  registry: NftPluginHookRegistry = defaultNftPluginHookRegistry,
+): RecordDeclarationContribution {
+  const declarations: DnsRecordDeclaration[] = [];
+  const warnings: string[] = [];
+  for (const hook of registry.list()) {
+    const out = hook.compileRecordDeclarations?.(state);
+    if (!out) continue;
+    declarations.push(...out.declarations);
+    if (out.warnings) warnings.push(...out.warnings);
+  }
+  return { declarations, warnings };
+}
+
 export function getNftPluginHook<TBundle = unknown>(
   pluginId: string,
   registry: NftPluginHookRegistry = defaultNftPluginHookRegistry,
