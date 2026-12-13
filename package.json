@@ -20,8 +20,8 @@
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "turbo": "^2.11.10",
+    "@biomejs/biome": "2.6.10",
+    "turbo": "^2.11.14",
     "typescript": "^7.0.2"
   },
   "resolutions": {
