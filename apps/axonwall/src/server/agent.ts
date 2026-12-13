@@ -1,6 +1,7 @@
 'use server';
 
 import { compileNftables } from '@axonwall/lib/compile/nft';
+import { haPrimaryPeerAddress } from '@axonwall/lib/compile/ha';
 import { buildNetBoxSyncPlan, resolveNetBoxConfig } from '@axonwall/lib/compile/netbox';
 import { buildLibreNmsEnrollmentPlan, resolveLibreNmsConfig } from '@axonwall/lib/compile/librenms';
 import { lintRuleset } from '@axonwall/lib/lint';
@@ -4883,7 +4884,7 @@ export async function triggerK3sHaAutoJoin(): Promise<{ success: boolean; messag
   await assertPluginEnabled('core-k3s');
 
   const state = await getCurrentDesiredState();
-  const peerIp = state.ha?.peerIp || state.ha?.peerAddress || '';
+  const peerIp = haPrimaryPeerAddress(state.ha);
   const syncPort = state.ha?.sqliteSync?.listenPort || state.ha?.peerPort || 9876;
   const authToken = state.ha?.sqliteSync?.authToken || '';
 

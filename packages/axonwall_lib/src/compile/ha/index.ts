@@ -1,8 +1,16 @@
 import type { HighAvailabilityConfig, HostedEdgeConfig, DesiredState, HaSyncSections } from '../../schemas/index.js';
 import { resolveKeaHaHookPathPure as resolveKeaHaHookPath, type OsFamily } from '../../os/pure.js';
-import { haLocalAddress, haPeerAddresses } from './topology.js';
+import { haEffectiveRole, haLocalAddress, haLocalNode, haPeerAddresses, haPrimaryPeerAddress } from './topology.js';
 
-export { haLocalAddress, haPeerAddresses, haTopologyAssessment, type HaTopologyAssessment } from './topology.js';
+export {
+  haEffectiveRole,
+  haLocalAddress,
+  haLocalNode,
+  haPeerAddresses,
+  haPrimaryPeerAddress,
+  haTopologyAssessment,
+  type HaTopologyAssessment,
+} from './topology.js';
 
 /**
  * Ensures VRRP instances carrying Hosted Edge's LAN VIP automatically track
@@ -83,7 +91,7 @@ export function compileKeepalived(
       lines.push('');
     }
 
-    const effectiveRole = effectiveHa.role || effectiveHa.nodeRole || 'master';
+    const effectiveRole = haEffectiveRole(effectiveHa);
     const isMaster = effectiveRole === 'master' && !effectiveHa.maintenanceMode;
     const useNoPreempt = vrrp.nopreempt !== false;
     // Keepalived forbids `nopreempt` on a `state MASTER` instance; force BACKUP initial state when nopreempt is enabled
@@ -197,7 +205,7 @@ export function compileConntrackd(ha: HighAvailabilityConfig, localIp: string = 
     lines.push('    }');
   } else {
     // Unicast UDP
-    const effectivePeer = ha.peerIp || ha.peerAddress || '';
+    const effectivePeer = haPrimaryPeerAddress(ha);
     const rawPeer = (sync.peerAddress || effectivePeer || '192.168.1.2').split(/[\r\n]/)[0].trim();
     const safePeerAddress = rawPeer.replace(/[^a-fA-F0-9:.]/g, '');
     const srcKey = safeLocalIp.includes(':') ? 'IPv6_address' : 'IPv4_address';
@@ -329,8 +337,8 @@ export function compileKeaHaHook(
 ): Record<string, any> | null {
   if (!ha.enabled) return null;
 
-  const effectiveRole = ha.role || ha.nodeRole || 'master';
-  const effectivePeer = ha.peerIp || ha.peerAddress || '';
+  const effectiveRole = haEffectiveRole(ha);
+  const effectivePeer = haPrimaryPeerAddress(ha);
   const safePeer = effectivePeer.trim();
   const safeLocal = (localIp || '').trim();
   const safeHostRegex = /^[a-zA-Z0-9.:-]+$/;
@@ -339,6 +347,23 @@ export function compileKeaHaHook(
   }
   if (!safeLocal || !safeHostRegex.test(safeLocal)) {
     throw new Error(`Invalid localIp for Kea HA hook: ${localIp}`);
+  }
+
+  // Kea hot-standby is a primary/standby pair. In a declared
+  // topology the pair is the master plus the highest-priority
+  // backup; a further backup has no Kea HA role, and rendering it
+  // as a second 'axon-secondary' would split lease state. Fail
+  // closed instead of inventing a role (4.13 remainder).
+  const localNode = haLocalNode(ha);
+  if (localNode && (ha.nodes?.length ?? 0) > 2 && localNode.role === 'backup') {
+    const standby = [...(ha.nodes ?? [])]
+      .filter((n) => n.role === 'backup')
+      .sort((a, b) => (b.vrrpPriority ?? 100) - (a.vrrpPriority ?? 100))[0];
+    if (standby && standby.id !== localNode.id) {
+      throw new Error(
+        `Kea HA is pair-only: local node ${localNode.id} is neither the declared master nor the highest-priority backup (${standby.id}); refusing to render a second standby`,
+      );
+    }
   }
 
   const isPrimary = effectiveRole === 'master';
@@ -454,8 +479,8 @@ export function compileSqliteSyncConfig(ha: HighAvailabilityConfig, localIp: str
     transport: 'mtls' as const,
     requireSignedPayloads: false,
   };
-  const effectiveRole = ha.role || ha.nodeRole || 'master';
-  const effectivePeer = ha.peerIp || ha.peerAddress || '';
+  const effectiveRole = haEffectiveRole(ha);
+  const effectivePeer = haPrimaryPeerAddress(ha);
   const isMaster = effectiveRole === 'master' && !ha.maintenanceMode;
 
   return {

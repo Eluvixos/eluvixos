@@ -82,6 +82,15 @@ describe('freeipa DesiredState section (4.4)', () => {
     expect(
       DesiredStateSchema.safeParse({
         ...base,
+        ha: {
+          enabled: true,
+          nodeId: 'node-a',
+          nodes: [
+            { id: 'node-a', address: '10.0.0.1', role: 'master', vrrpPriority: 150 },
+            { id: 'node-b', address: '10.0.0.2', role: 'backup', vrrpPriority: 120 },
+            { id: 'node-c', address: '10.0.0.3', role: 'backup', vrrpPriority: 110 },
+          ],
+        },
         identity: {
           backend: 'freeipa',
           domain: 'id.example.com',
@@ -334,6 +343,16 @@ describe('realm/domain permanence (4.4)', () => {
 describe('freeipa anti-affinity knob (4.11)', () => {
   const ha3 = (extra: Record<string, unknown>) => ({
     capabilities: { k3sEnabled: true },
+    ha: {
+      enabled: true,
+      nodeId: 'node-a',
+      nodes: [
+        { id: 'node-a', address: '10.0.0.1', role: 'master', vrrpPriority: 150 },
+        { id: 'node-b', address: '10.0.0.2', role: 'backup', vrrpPriority: 120 },
+        { id: 'node-c', address: '10.0.0.3', role: 'backup', vrrpPriority: 110 },
+      ],
+    },
+
     identity: { domain: 'id.example.org', topology: 'ha-3-node', superMode: true },
     freeipa: { enabled: true, mode: 'ha', replicas: 3, ...extra },
   });
