@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -510,8 +512,25 @@ func chownPathLibvirtQemu(path string) {
 	}
 }
 
+func readFileNoFollow(src string) ([]byte, error) {
+	fd, err := syscall.Open(src, syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), src)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", src)
+	}
+	return io.ReadAll(f)
+}
+
 func copyFileAtomicPrivate(src, dst string, mode os.FileMode, chownLibvirt bool) error {
-	data, err := os.ReadFile(src)
+	data, err := readFileNoFollow(src)
 	if err != nil {
 		return fmt.Errorf("failed reading %s: %w", src, err)
 	}
@@ -620,6 +639,9 @@ func stageLibvirtBootAssets(spec CompiledVmSpec, logger func(format string, args
 		_ = ensureHostedEdgeDevNodesInitrd(spec.Args, "/run/axonwall/edge/devnodes.cpio", logger)
 	}
 	kernel, initrd, _ := inferKernelInitrd(spec)
+	if kernel != "" && initrd != "" && filepath.Base(kernel) == filepath.Base(initrd) {
+		return fmt.Errorf("kernel and initrd cannot share the same basename %q", filepath.Base(kernel))
+	}
 	fwEntries := extractFwCfgEntries(spec)
 	if kernel == "" && initrd == "" && len(fwEntries) == 0 {
 		return nil
@@ -797,13 +819,7 @@ func BuildLibvirtDomainXML(spec CompiledVmSpec, defaultPool string) (string, err
 
 	var ifaces []xmlLibvirtIface
 	for idx, nic := range spec.Nics {
-		bridge := strings.TrimSpace(nic.Bridge)
-		if bridge == "" && spec.Bridges != nil && nic.TapName != "" {
-			bridge = strings.TrimSpace(spec.Bridges[nic.TapName])
-		}
-		if bridge == "" {
-			bridge = "br0"
-		}
+		bridge := resolveVMNicBridge(spec.VMID, idx, nic, spec.Bridges)
 		argMac, argQueues := extractNicMetaFromArgs(spec.Args, idx, nic.TapName)
 		mac := strings.TrimSpace(nic.ResolvedMac)
 		if mac == "" {
@@ -1030,27 +1046,23 @@ func libvirtDefineAndStart(spec CompiledVmSpec, defaultPool string, logger func(
 		return fmt.Errorf("virsh define failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	for idx, nic := range spec.Nics {
-		bridge := strings.TrimSpace(nic.Bridge)
-		if bridge == "" && spec.Bridges != nil && nic.TapName != "" {
-			bridge = strings.TrimSpace(spec.Bridges[nic.TapName])
+		bridge := resolveVMNicBridge(spec.VMID, idx, nic, spec.Bridges)
+		tap := strings.TrimSpace(nic.TapName)
+		if tap == "" {
+			tap = fmt.Sprintf("tap%di%d", spec.VMID, idx)
 		}
-		if bridge == "br-wan" || strings.Contains(nic.TapName, "wan") {
-			if bridge == "" {
-				bridge = "br-wan"
-			}
-			argMac, _ := extractNicMetaFromArgs(spec.Args, idx, nic.TapName)
-			mac := strings.TrimSpace(nic.ResolvedMac)
-			if mac == "" {
-				mac = strings.TrimSpace(nic.Mac)
-			}
-			if mac == "" {
-				mac = argMac
-			}
-			if mac == "" {
-				mac = deterministicMacForVMNic(spec.VMID, idx)
-			}
-			ensureUniqueDelegatedBridgeMemberMac(bridge, nic.TapName, mac, logger)
+		argMac, _ := extractNicMetaFromArgs(spec.Args, idx, tap)
+		mac := strings.TrimSpace(nic.ResolvedMac)
+		if mac == "" {
+			mac = strings.TrimSpace(nic.Mac)
 		}
+		if mac == "" {
+			mac = argMac
+		}
+		if mac == "" {
+			mac = deterministicMacForVMNic(spec.VMID, idx)
+		}
+		ensureUniqueDelegatedBridgeMemberMac(bridge, tap, mac, logger)
 	}
 	domName := libvirtDomainName(spec.VMID)
 	if out, err := virshRunner("start", domName); err != nil {

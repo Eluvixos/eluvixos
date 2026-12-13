@@ -96,8 +96,18 @@ data:
 
       let upstream = null;
       if (normPath === '/vm' || normPath.startsWith('/vm/')) {
+        if (/^\/vm\/(?:admin(?:\/|$)|-\/|.*delete_series(?:\/|$))/i.test(normPath)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Administrative VictoriaMetrics endpoints are blocked via proxy' }));
+          return;
+        }
         upstream = vmTarget;
       } else if (normPath === '/vl' || normPath.startsWith('/vl/')) {
+        if (/^\/vl\/(?:admin(?:\/|$)|-\/|select\/delete(?:\/|$))/i.test(normPath)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Administrative VictoriaLogs endpoints are blocked via proxy' }));
+          return;
+        }
         upstream = vlTarget;
       }
       if (!upstream) {
@@ -106,11 +116,24 @@ data:
         return;
       }
 
-      const target = new URL(upstream);
-      const headers = { ...req.headers, host: target.host };
-      delete headers['authorization'];
-      delete headers['x-axonwall-observability-token'];
+      const maxBodyBytes = 32 * 1024 * 1024;
+      const declaredLen = Number(req.headers['content-length']);
+      if (Number.isFinite(declaredLen) && declaredLen > maxBodyBytes) {
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Payload too large' }));
+        return;
+      }
 
+      const target = new URL(upstream);
+      const headers = { host: target.host };
+      for (const safeHdr of ['content-type', 'content-encoding', 'content-length', 'accept', 'accept-encoding']) {
+        if (req.headers[safeHdr]) {
+          headers[safeHdr] = req.headers[safeHdr];
+        }
+      }
+
+      let totalBytes = 0;
+      let aborted = false;
       const proxyReq = http.request(
         {
           hostname: target.hostname,
@@ -118,17 +141,33 @@ data:
           path: normPath + search,
           method: req.method,
           headers,
+          timeout: 30000,
         },
         (proxyRes) => {
           res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
           proxyRes.pipe(res);
         }
       );
+      proxyReq.on('timeout', () => {
+        proxyReq.destroy(new Error('Upstream timeout'));
+      });
       proxyReq.on('error', (err) => {
         if (!res.headersSent) {
           res.writeHead(502, { 'Content-Type': 'application/json' });
         }
         res.end(JSON.stringify({ error: err.message }));
+      });
+      req.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBodyBytes && !aborted) {
+          aborted = true;
+          proxyReq.destroy();
+          if (!res.headersSent) {
+            res.writeHead(413, { 'Content-Type': 'application/json' });
+          }
+          res.end(JSON.stringify({ error: 'Payload too large' }));
+          req.destroy();
+        }
       });
       req.pipe(proxyReq);
     });

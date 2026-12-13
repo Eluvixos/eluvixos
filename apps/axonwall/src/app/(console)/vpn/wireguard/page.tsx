@@ -113,6 +113,7 @@ export default function WireGuardPage() {
       const nextState: DesiredState = {
         ...current,
         wireguard: {
+          ...(current.wireguard ?? {}),
           enabled: nextWg.enabled,
           address: nextWg.address,
           listenPort: Number(nextWg.listenPort) || 51820,
@@ -232,6 +233,14 @@ export default function WireGuardPage() {
     const cleanPeerName = peerName.trim();
     if (!cleanPeerName || hasControlOrNewline(cleanPeerName)) {
       setStatusMsg('Error: Peer name cannot contain control characters or line breaks.');
+      return;
+    }
+    if (serverConfig.peers.some((p) => p.name.toLowerCase() === cleanPeerName.toLowerCase())) {
+      setStatusMsg(`Error: A WireGuard peer named '${cleanPeerName}' already exists.`);
+      return;
+    }
+    if (serverConfig.peers.some((p) => p.publicKey === key)) {
+      setStatusMsg('Error: A WireGuard peer with this public key already exists.');
       return;
     }
     const parsedAllowedIps = peerAllowedIps

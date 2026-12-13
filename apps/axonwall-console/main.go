@@ -2652,10 +2652,10 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 		return "", false
 	}
 
-	// Verify constant-time match for configured administrator account (or root/admin alias)
+	// Verify constant-time match for configured administrator account
+	// (only permit root/admin alias when the configured admin user is still "admin").
 	userMatches := subtle.ConstantTimeCompare([]byte(username), []byte(expectedUser)) == 1 ||
-		subtle.ConstantTimeCompare([]byte(username), []byte("admin")) == 1 ||
-		subtle.ConstantTimeCompare([]byte(username), []byte("root")) == 1
+		(expectedUser == "admin" && subtle.ConstantTimeCompare([]byte(username), []byte("root")) == 1)
 	passMatches := verifyPassword(password, expectedPass)
 
 	if userMatches && passMatches {
@@ -3534,11 +3534,17 @@ func updateLinuxUserPassword(username, password string) error {
 }
 
 func updateAdminEnvPassword(path, adminUser, hashedPass string) {
+	if strings.ContainsAny(adminUser, "\r\n\x00") || strings.ContainsAny(hashedPass, "\r\n\x00") {
+		return
+	}
+	if fi, err := os.Lstat(path); err == nil && (fi.Mode()&os.ModeSymlink) != 0 {
+		return
+	}
 	_ = os.MkdirAll(filepath.Dir(path), 0775)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		envContent := fmt.Sprintf("LOCAL_ADMIN_USER=%s\nLOCAL_ADMIN_PASSWORD=%s\n", adminUser, hashedPass)
-		writeSharedConfigFile(path, []byte(envContent), 0660)
+		writeSharedConfigFile(path, []byte(envContent), 0640)
 		return
 	}
 	lines := strings.Split(string(data), "\n")
@@ -3564,10 +3570,13 @@ func updateAdminEnvPassword(path, adminUser, hashedPass string) {
 	if !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
-	writeSharedConfigFile(path, []byte(out), 0660)
+	writeSharedConfigFile(path, []byte(out), 0640)
 }
 
 func updateAxonwallEnvPassword(path, hashedPass string) {
+	if strings.ContainsAny(hashedPass, "\r\n\x00") {
+		return
+	}
 	fi, err := os.Lstat(path)
 	if err != nil || (fi.Mode()&os.ModeSymlink) != 0 {
 		return

@@ -212,6 +212,7 @@ function loadLocalDesiredState(): DesiredState | null {
       }
     },
     label: 'state.json',
+    allowSharedGroup: 'axonwall-api',
   });
 }
 

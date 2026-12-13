@@ -267,7 +267,10 @@ func (m *SqliteSyncManager) authorized(r *http.Request) bool {
 
 func (m *SqliteSyncManager) requireMTLSClientCert(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil && len(r.TLS.VerifiedChains) == 0 {
+		m.mu.Lock()
+		effective := m.effectiveTransport
+		m.mu.Unlock()
+		if (r.TLS != nil || effective == "mtls") && (r.TLS == nil || len(r.TLS.VerifiedChains) == 0) {
 			http.Error(w, "Client certificate required", http.StatusUnauthorized)
 			return
 		}
@@ -473,7 +476,8 @@ func loadValidatedHAPKIConfig() (*tls.Config, bool, error) {
 		if !parsedAny {
 			return nil, false, fmt.Errorf("failed to parse HA CA certificate")
 		}
-		return nil, true, os.ErrNotExist
+		// CA certificate is already staged; do not downgrade mTLS to cleartext HTTP.
+		return nil, false, os.ErrNotExist
 	}
 
 	tlsCfg, err := LoadHAPKITLSConfigFromPaths(syncHAPKICACertPath, syncHAPKINodeCertPath, syncHAPKINodeKeyPath)
@@ -962,6 +966,12 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 		peerPort = cfg.ListenPort
 	}
 
+	if m.mtlsRequested() {
+		// Attempt CA-verified HTTPS enrollment before polling /api/v1/sync/status
+		// so a backup node with a staged CA cert enrolls without sending tokens over HTTP.
+		m.tryEnrollPKIFromPeer(cfg.PeerAddress, peerPort, cfg.AuthToken)
+	}
+
 	client, scheme := m.peerClient(10 * time.Second)
 	statusUrl := fmt.Sprintf("%s://%s/api/v1/sync/status", scheme, net.JoinHostPort(cfg.PeerAddress, strconv.Itoa(peerPort)))
 	req, err := http.NewRequestWithContext(pollerCtx, "GET", statusUrl, nil)
@@ -1295,7 +1305,11 @@ func (m *SqliteSyncManager) syncZfsDatasetsFromPeer(peerPort int, peerDatasets [
 		return
 	}
 
-	zfsClient, _ := m.peerClient(120 * time.Second)
+	zfsClient, zfsScheme := m.peerClient(120 * time.Second)
+	if m.mtlsRequested() && zfsScheme != "https" {
+		slog.Error("Refusing HA ZFS replication over cleartext HTTP when mTLS transport is configured", "scheme", zfsScheme)
+		return
+	}
 	anyFailed := false
 	anySynced := false
 	for _, ds := range datasets {
@@ -1307,9 +1321,9 @@ func (m *SqliteSyncManager) syncZfsDatasetsFromPeer(peerPort int, peerDatasets [
 			continue
 		}
 		fromSnap := latestLocalHaSyncSnapshot(ds)
-		if err := m.receiveZfsStream(zfsClient, scheme, peerAddr, peerPort, authToken, ds, fromSnap, pollerCtx); err != nil && fromSnap != "" {
+		if err := m.receiveZfsStream(zfsClient, zfsScheme, peerAddr, peerPort, authToken, ds, fromSnap, pollerCtx); err != nil && fromSnap != "" {
 			slog.Warn("Incremental ZFS HA receive failed; falling back to full stream", "dataset", ds, "from", fromSnap, "error", err)
-			if errFull := m.receiveZfsStream(zfsClient, scheme, peerAddr, peerPort, authToken, ds, "", pollerCtx); errFull != nil {
+			if errFull := m.receiveZfsStream(zfsClient, zfsScheme, peerAddr, peerPort, authToken, ds, "", pollerCtx); errFull != nil {
 				slog.Error("Full ZFS HA receive failed", "dataset", ds, "error", errFull)
 				anyFailed = true
 				continue
@@ -1343,6 +1357,9 @@ func (m *SqliteSyncManager) syncZfsDatasetsFromPeer(peerPort int, peerDatasets [
 }
 
 func (m *SqliteSyncManager) receiveZfsStream(client *http.Client, scheme, peerAddr string, peerPort int, authToken, dataset, fromSnap string, pollerCtx context.Context) error {
+	if m.mtlsRequested() && scheme != "https" {
+		return fmt.Errorf("refusing ZFS receive over %q when mTLS transport is configured", scheme)
+	}
 	q := url.Values{}
 	q.Set("dataset", dataset)
 	if fromSnap != "" {

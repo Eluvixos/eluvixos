@@ -129,7 +129,8 @@ export function extractClientIpFromHeaders(reqHeaders: Pick<Headers, 'get'>): st
     if (rightmost) return rightmost;
   }
   const realIp = normalizeIpLiteral(reqHeaders.get('x-real-ip'));
-  return realIp || undefined;
+  if (realIp) return realIp;
+  return undefined;
 }
 
 /**

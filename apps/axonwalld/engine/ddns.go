@@ -126,7 +126,7 @@ type DdnsManager struct {
 }
 
 func NewDdnsManager() *DdnsManager {
-	c, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 8 * time.Second})
+	c, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 8 * time.Second, BlockPrivate: true})
 	return &DdnsManager{
 		statuses:       make(map[string]DdnsEntryStatus),
 		lastSync:       make(map[string]time.Time),
@@ -151,6 +151,7 @@ func (m *DdnsManager) SetAllowLoopbackForTest(allow bool) {
 	m.httpClient, m.httpTransport = newSafeHTTPClient(SafeHTTPClientOptions{
 		Timeout:       8 * time.Second,
 		AllowLoopback: allow,
+		BlockPrivate:  !allow,
 	})
 }
 
@@ -161,6 +162,7 @@ func (m *DdnsManager) httpDo(req *http.Request) (*http.Response, error) {
 		c, m.httpTransport = newSafeHTTPClient(SafeHTTPClientOptions{
 			Timeout:       8 * time.Second,
 			AllowLoopback: m.allowLoopback,
+			BlockPrivate:  !m.allowLoopback,
 		})
 		m.httpClient = c
 	}

@@ -108,6 +108,7 @@ import { compileNetbootPxe } from '../netboot-pxe/index.js';
 // `preserveSymlinks`). A direct import of the submodule path breaks
 // `tsc` (TS6059: outside rootDir; TS2307: schemas import unresolvable).
 import { compileReverseProxyWaf } from '../reverse-proxy-waf/index.js';
+import { decknexusHook as rawDecknexusHook } from '../decknexus/index.js';
 import {
   compileHostedEdge,
   compileVirtBundle,
@@ -352,7 +353,7 @@ const crowdsecHook: NftPluginHook = {
         {
           path: '/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml',
           content: compileCrowdSec(state.crowdsec).bouncerYaml,
-          fileMode: 0o644,
+          fileMode: 0o600,
         },
       ],
       reloadServices: ['crowdsec-firewall-bouncer'],
@@ -441,18 +442,49 @@ const bgpLookingGlassHook: NftPluginHook = {
     const caddy = [
       '# Managed by Axonwall BGP Looking Glass plugin',
       `${rawDomain} {`,
-      '\thandle /api/v1/public/looking-glass* {',
-      '\t\treverse_proxy 127.0.0.1:3000',
+      '\t@lg_api {',
+      '\t\tmethod GET POST',
+      '\t\tpath /api/v1/public/looking-glass',
       '\t}',
-      '\thandle /_next/* {',
-      '\t\treverse_proxy 127.0.0.1:3000',
+      '\thandle @lg_api {',
+      '\t\treverse_proxy 127.0.0.1:3000 {',
+      '\t\t\theader_up -Next-Action',
+      '\t\t\theader_up X-Real-IP {remote_host}',
+      '\t\t}',
       '\t}',
-      '\thandle /lg* {',
-      '\t\treverse_proxy 127.0.0.1:3000',
+      '\t@lg_static {',
+      '\t\tmethod GET HEAD',
+      '\t\tpath /_next/static/*',
+      '\t}',
+      '\thandle @lg_static {',
+      '\t\treverse_proxy 127.0.0.1:3000 {',
+      '\t\t\theader_up -Next-Action',
+      '\t\t\theader_up X-Real-IP {remote_host}',
+      '\t\t}',
+      '\t}',
+      '\t@lg_page {',
+      '\t\tmethod GET HEAD',
+      '\t\tpath /lg /lg/*',
+      '\t}',
+      '\thandle @lg_page {',
+      '\t\treverse_proxy 127.0.0.1:3000 {',
+      '\t\t\theader_up -Next-Action',
+      '\t\t\theader_up X-Real-IP {remote_host}',
+      '\t\t}',
+      '\t}',
+      '\t@lg_root {',
+      '\t\tmethod GET HEAD',
+      '\t\tpath /',
+      '\t}',
+      '\thandle @lg_root {',
+      '\t\trewrite * /lg',
+      '\t\treverse_proxy 127.0.0.1:3000 {',
+      '\t\t\theader_up -Next-Action',
+      '\t\t\theader_up X-Real-IP {remote_host}',
+      '\t\t}',
       '\t}',
       '\thandle {',
-      '\t\trewrite * /lg',
-      '\t\treverse_proxy 127.0.0.1:3000',
+      '\t\trespond "Not Found" 404',
       '\t}',
       '}',
       '',
@@ -1129,9 +1161,23 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
  * one by one; reverse-proxy-waf is the first). Custom repos register
  * afterwards (official first, so first-wins keeps the official hook).
  */
+const decknexusPluginHook: NftPluginHook = {
+  pluginId: 'decknexus',
+  source: rawDecknexusHook.source,
+  compileNftRules(state, ctx) {
+    if (!isPluginEnabled('decknexus', state)) return EMPTY_NFT;
+    return rawDecknexusHook.compileNftRules?.(state as Record<string, unknown>, ctx as never) ?? EMPTY_NFT;
+  },
+  compileFiles(state, ctx) {
+    if (!isPluginEnabled('decknexus', state)) return EMPTY_FILES;
+    return rawDecknexusHook.compileFiles?.(state as Record<string, unknown>, ctx as never) ?? EMPTY_FILES;
+  },
+};
+
 export function createDefaultNftPluginHookRegistry(): NftPluginHookRegistry {
   const registry = new NftPluginHookRegistry([BUILTIN_PLUGIN_SOURCE, OFFICIAL_PLUGINS_SOURCE]);
   for (const hook of BUILTIN_NFT_PLUGIN_HOOKS) registry.register(hook);
+  registry.register(decknexusPluginHook);
   return registry;
 }
 

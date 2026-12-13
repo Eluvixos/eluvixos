@@ -62,19 +62,24 @@ func run(manifestsDir, ref, out string) error {
 	if err != nil {
 		return err
 	}
-	// Only the Batch 1 nft four have moved so far; the root is the
-	// whole official catalog, so refuse to embed anything else —
-	// a new plugin landing in the submodule must get its own move
-	// PR, not silently join the generated file.
-	if len(set.Definitions) != 4 {
-		return fmt.Errorf("expected the 4 Batch 1 manifests under %s, got %d", manifestsDir, len(set.Definitions))
+	// Only the Batch 1 nft four are embedded verbatim here; filter out any
+	// community/extension directories (e.g., decknexus) that coexist in
+	// plugins/plugins/ so advancing the submodule does not break generation.
+	want := []string{"caching-proxy", "mail-gateway", "netboot-pxe", "reverse-proxy-waf"}
+	wantSet := make(map[string]bool, len(want))
+	for _, id := range want {
+		wantSet[id] = true
 	}
-	ids := make([]string, 0, len(set.Definitions))
+	ids := make([]string, 0, len(want))
 	for _, d := range set.Definitions {
-		ids = append(ids, d.ID)
+		if wantSet[d.ID] {
+			ids = append(ids, d.ID)
+		}
 	}
 	sort.Strings(ids)
-	want := []string{"caching-proxy", "mail-gateway", "netboot-pxe", "reverse-proxy-waf"}
+	if len(ids) != len(want) {
+		return fmt.Errorf("expected the 4 Batch 1 manifests under %s, got %d (%v)", manifestsDir, len(ids), ids)
+	}
 	for i, id := range want {
 		if ids[i] != id {
 			return fmt.Errorf("expected Batch 1 plugin %q, got %q", id, ids[i])

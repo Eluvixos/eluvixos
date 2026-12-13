@@ -518,6 +518,7 @@ export function readCachedDesiredStateBestEffort(): DesiredState | null {
       },
       label: 'state.json',
       mode: 0o600,
+      allowSharedGroup: 'axonwall-api',
     });
 
     if (activeSig) {

@@ -31,6 +31,7 @@ var (
 		netip.MustParsePrefix("2001:db8::/32"),     // IPv6 documentation (RFC 3849)
 		netip.MustParsePrefix("2002::/16"),         // 6to4 (RFC 3056)
 		netip.MustParsePrefix("2001::/32"),         // Teredo (RFC 4380)
+		netip.MustParsePrefix("64:ff9b::/96"),      // NAT64 well-known prefix (RFC 6052)
 		netip.MustParsePrefix("64:ff9b:1::/48"),    // IPv4/IPv6 local-use translation (RFC 8215)
 		netip.MustParsePrefix("fec0::/10"),         // Deprecated IPv6 site-local (RFC 3879)
 		netip.MustParsePrefix("fd00:ec2::254/128"), // AWS IPv6 IMDS
@@ -73,7 +74,7 @@ func isBlockedSafeHTTPAddr(addr netip.Addr, allowLoopback, blockPrivate bool) (b
 	if !allowLoopback && addr.IsLoopback() {
 		return true, "loopback address"
 	}
-	if blockPrivate && addr.IsPrivate() {
+	if blockPrivate && (addr.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(addr)) {
 		return true, "private address"
 	}
 	for _, pfx := range safeHTTPBlockedPrefixes {

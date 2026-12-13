@@ -58,6 +58,8 @@ process.env.AXONWALL_FLEET_ADMIN_TOKEN = 'fleet_admin_followup_test_token';
 const {
   startControllerServer,
   buildSatelliteCommandEnvelope,
+  assertConfigFileSafe,
+  readCanonicalConfig,
   verifyMcpAuditChain,
   queryMcpAuditEntries,
   recordMcpAuditEntry,
@@ -342,4 +344,19 @@ test('#173, #205, #218 e2e: non-mTLS 409 takeover guard, /api/v1/mcp/audit, mono
   const authAudit = await httpsJsonRequest(ctrl.port, '/api/v1/mcp/audit?limit=10', 'GET', authHeaders);
   assert.equal(authAudit.status, 200);
   assert.equal(authAudit.json?.integrity?.valid, true);
+
+  // 6. C-01 regression: assertConfigFileSafe / readCanonicalConfig enforce regular non-symlink files even with allowSharedGroup
+  const symlinkPath = path.join(tmpRoot, 'symlink-state.json');
+  fs.symlinkSync(stateFile, symlinkPath);
+  assert.throws(() => assertConfigFileSafe(symlinkPath, 'state.json', 'axonwall-api'), /symlink/i);
+  assert.throws(() => assertConfigFileSafe(varDir, 'state.json', 'axonwall-api'), /non-regular/i);
+  const loadedState = readCanonicalConfig({
+    canonicalPath: stateFile,
+    mirrorPaths: [],
+    parse: (raw) => JSON.parse(raw),
+    label: 'state.json',
+    mode: 0o660,
+    allowSharedGroup: 'axonwall-api',
+  });
+  assert.equal(loadedState?.mcp?.enabled, true);
 });

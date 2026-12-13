@@ -77,7 +77,7 @@ import { recordMcpAuditEntry, verifyMcpAuditChain, queryMcpAuditEntries, reancho
 import { isMcpServerEnabled, getMcpServerStatus, saveMcpSettings } from '@axonwall/lib/mcp';
 // R4-B-M1: canonical-config helpers, exported for tests (the
 // DesiredState / keys / settings loads all go through them).
-export { readCanonicalConfig, writeCanonicalConfig, writeFileAtomicSync } from './atomic-config.js';
+export { assertConfigFileSafe, readCanonicalConfig, writeCanonicalConfig, writeFileAtomicSync } from './atomic-config.js';
 
 export interface ControllerTlsConfig {
   cert: Buffer | string;
@@ -2087,6 +2087,7 @@ export async function startControllerServer(opts?: {
       },
       label: 'state.json',
       mode: 0o600,
+      allowSharedGroup: 'axonwall-api',
     });
   }
 
@@ -3308,7 +3309,10 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
     // chunked/streaming body past the cap is aborted mid-stream
     // below. UI auth stays the second layer (the console
     // authenticates the proxied request itself).
-    const UI_PROXY_MAX_BODY_BYTES = 1_048_576;
+    const hasAuthCreds =
+      typeof req.headers.authorization === 'string' && /^Bearer\s+\S+/i.test(req.headers.authorization) ||
+      (typeof req.headers.cookie === 'string' && req.headers.cookie.includes('axonwall_session='));
+    const UI_PROXY_MAX_BODY_BYTES = hasAuthCreds ? 12 * 1024 * 1024 : 1_048_576;
     let proxyBodyTooLarge = false;
     const declaredProxyBodyLength = Number(req.headers['content-length']);
     if (Number.isFinite(declaredProxyBodyLength) && declaredProxyBodyLength > UI_PROXY_MAX_BODY_BYTES) {
@@ -3335,6 +3339,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         'x-forwarded-proto': (req.socket as any)?.encrypted ? 'https' : ((req.headers['x-forwarded-proto'] as string) || 'http'),
         'x-forwarded-host': forwardedHost,
         'x-forwarded-for': req.socket?.remoteAddress || '127.0.0.1',
+        'x-real-ip': req.socket?.remoteAddress || '127.0.0.1',
       },
     }, (uiRes) => {
       upstreamRes = uiRes;

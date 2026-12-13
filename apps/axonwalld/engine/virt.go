@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -1092,7 +1093,65 @@ func validateAndNormalizeVMSpec(spec CompiledVmSpec) (CompiledVmSpec, error) {
 			return CompiledVmSpec{}, fmt.Errorf("fw_cfg path %q is outside permitted directories", rawPath)
 		}
 	}
+	for _, f := range spec.FwCfgFiles {
+		cleanPath := filepath.Clean(strings.TrimSpace(f.Path))
+		if !isAllowedQemuFwCfgPath(cleanPath) {
+			return CompiledVmSpec{}, fmt.Errorf("fwCfgFiles path %q is outside permitted directories", f.Path)
+		}
+	}
+	if strings.TrimSpace(spec.Iso) != "" && !isAllowedQemuDrivePath(strings.TrimSpace(spec.Iso)) {
+		return CompiledVmSpec{}, fmt.Errorf("iso path %q is outside permitted directories", spec.Iso)
+	}
+	if strings.TrimSpace(spec.KernelPath) != "" && !isAllowedQemuKernelOrBiosPath(strings.TrimSpace(spec.KernelPath)) {
+		return CompiledVmSpec{}, fmt.Errorf("kernelPath %q is outside permitted directories", spec.KernelPath)
+	}
+	if strings.TrimSpace(spec.InitrdPath) != "" && !isAllowedQemuKernelOrBiosPath(strings.TrimSpace(spec.InitrdPath)) {
+		return CompiledVmSpec{}, fmt.Errorf("initrdPath %q is outside permitted directories", spec.InitrdPath)
+	}
 	return spec, nil
+}
+
+func resolveVMNicBridge(vmID, idx int, nic CompiledVmNicSpec, bridges map[string]string) string {
+	tap := strings.TrimSpace(nic.TapName)
+	if tap == "" {
+		tap = fmt.Sprintf("tap%di%d", vmID, idx)
+	}
+	bridge := strings.TrimSpace(nic.Bridge)
+	if bridge == "" && bridges != nil {
+		bridge = strings.TrimSpace(bridges[tap])
+	}
+	if bridge == "" {
+		if strings.Contains(tap, "wan") {
+			bridge = "br-wan"
+		} else {
+			bridge = "br-lan"
+		}
+	}
+	return bridge
+}
+
+func validateAndNormalizeCTSpec(ct CompiledCtSpec) (CompiledCtSpec, error) {
+	if ct.CTID < 1 || ct.CTID > 999999999 {
+		return CompiledCtSpec{}, fmt.Errorf("CT %d spec rejected: CTID must be between 1 and 999999999", ct.CTID)
+	}
+	if ct.RootfsPool != "" && !validZfsPoolName(ct.RootfsPool) {
+		return CompiledCtSpec{}, fmt.Errorf("CT %d spec rejected: invalid rootfsPool %q", ct.CTID, ct.RootfsPool)
+	}
+	if ct.RootfsPath != "" && !isAllowedLxcStoragePath(ct.RootfsPath) {
+		return CompiledCtSpec{}, fmt.Errorf("CT %d spec rejected: rootfsPath %q is outside permitted paths", ct.CTID, ct.RootfsPath)
+	}
+	if ct.LxcConfig != "" {
+		if err := validateLxcConfig(ct.LxcConfig); err != nil {
+			return CompiledCtSpec{}, fmt.Errorf("CT %d spec rejected: %w", ct.CTID, err)
+		}
+	}
+	if ct.Hostname == "" && ct.Name != "" {
+		ct.Hostname = ct.Name
+	}
+	if ct.Hostname != "" && (strings.ContainsAny(ct.Hostname, "/\\\r\n\x00") || strings.Contains(ct.Hostname, "..")) {
+		return CompiledCtSpec{}, fmt.Errorf("CT %d spec rejected: invalid hostname %q", ct.CTID, ct.Hostname)
+	}
+	return ct, nil
 }
 
 // ApplyVirtBundleJSON reconciles `/etc/axonwall/managed/virt_config.json` into VirtManager.
@@ -1133,9 +1192,10 @@ func (m *VirtManager) ApplyVirtBundleJSON(rawJSON []byte) error {
 				vm.VlanTags = make(map[string]int)
 			}
 			for idx, nic := range vm.Nics {
-				tap := nic.TapName
+				tap := strings.TrimSpace(nic.TapName)
 				if tap == "" {
 					tap = fmt.Sprintf("tap%di%d", vm.VMID, idx)
+					vm.Nics[idx].TapName = tap
 				}
 				if nic.Bridge != "" {
 					vm.Bridges[tap] = nic.Bridge
@@ -1169,21 +1229,11 @@ func (m *VirtManager) ApplyVirtBundleJSON(rawJSON []byte) error {
 
 	nextCTs := make(map[int]CompiledCtSpec, len(payload.Containers))
 	for _, ct := range payload.Containers {
-		if ct.RootfsPool != "" && !validZfsPoolName(ct.RootfsPool) {
-			return fmt.Errorf("CT %d spec rejected: invalid rootfsPool %q", ct.CTID, ct.RootfsPool)
+		validatedCT, err := validateAndNormalizeCTSpec(ct)
+		if err != nil {
+			return err
 		}
-		if ct.RootfsPath != "" && !isAllowedLxcStoragePath(ct.RootfsPath) {
-			return fmt.Errorf("CT %d spec rejected: rootfsPath %q is outside permitted paths", ct.CTID, ct.RootfsPath)
-		}
-		if ct.LxcConfig != "" {
-			if err := validateLxcConfig(ct.LxcConfig); err != nil {
-				return fmt.Errorf("CT %d spec rejected: %w", ct.CTID, err)
-			}
-		}
-		if ct.Hostname == "" && ct.Name != "" {
-			ct.Hostname = ct.Name
-		}
-		nextCTs[ct.CTID] = ct
+		nextCTs[validatedCT.CTID] = validatedCT
 	}
 
 	m.mu.Lock()
@@ -1571,12 +1621,24 @@ func writeFwCfgFiles(fwCfg map[string]string) error {
 	return nil
 }
 
-// RegisterCTSpec stores or updates the compiled specification for an LXC container
-func (m *VirtManager) RegisterCTSpec(spec CompiledCtSpec) {
+// RegisterCTSpecValidated validates and persists a compiled specification for an LXC container.
+func (m *VirtManager) RegisterCTSpecValidated(spec CompiledCtSpec) error {
+	validated, err := validateAndNormalizeCTSpec(spec)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ctSpecs[spec.CTID] = spec
+	m.ctSpecs[validated.CTID] = validated
 	m.savePersistedSpecsLocked()
+	return nil
+}
+
+// RegisterCTSpec stores or updates the compiled specification for an LXC container
+func (m *VirtManager) RegisterCTSpec(spec CompiledCtSpec) {
+	if err := m.RegisterCTSpecValidated(spec); err != nil {
+		log.Printf("Rejected invalid container spec in RegisterCTSpec (CTID %d): %v", spec.CTID, err)
+	}
 }
 
 func isPidRunning(pid int) bool {
@@ -2028,9 +2090,7 @@ func (m *VirtManager) StartVM(vmid int, user string) (string, error) {
 			if spec.VlanTags != nil {
 				vlanTag = spec.VlanTags[tapDev]
 			}
-			if bridgeName == "br-wan" || strings.Contains(tapDev, "wan") {
-				ensureUniqueDelegatedBridgeMemberMacs(bridgeName, tapDev, qemuArgs, logger)
-			}
+			ensureUniqueDelegatedBridgeMemberMacs(bridgeName, tapDev, qemuArgs, logger)
 			if err := AttachTapToBridge(tapDev, bridgeName, vlanTag); err != nil {
 				// Fallback to br0 if br-lan does not exist yet
 				if bridgeName == "br-lan" {

@@ -760,7 +760,9 @@ describe('Axonwall nftables Compiler — Device Validation and Flowtable Handlin
     });
     const resNoCa = compileNftables(stateNoCa);
     expect(resNoCa.nftScript).toContain('iifname "br-wan" accept comment "hosted-edge-wan-bridge-l2-bypass"');
-    expect(resNoCa.nftScript).toContain('iifname "br-lan" fib daddr type != local accept comment "hosted-edge-lan-bridge-l2-bypass"');
+    expect(resNoCa.nftScript).toContain('iifname "br-lan" oifname "br-lan" accept comment "hosted-edge-lan-bridge-l2-bypass"');
+    expect(resNoCa.nftScript).not.toContain('iifname "br-lan" fib daddr type != local accept comment "hosted-edge-lan-bridge-l2-bypass"');
+    expect(resNoCa.nftScript).toContain('hosted-edge-opt-dns-redirect');
     expect(resNoCa.nftScript).not.toContain('tls-decryption-intercept');
     expect(resNoCa.warnings.some((w) => w.includes('caCertificateId'))).toBe(true);
 

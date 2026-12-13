@@ -1241,6 +1241,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
           address: extraMeta.primaryAddr,
           ...(extraMeta.mtu ? { mtu: extraMeta.mtu } : {}),
           tableOff,
+          role: 'server',
           peers: extraPeers,
         });
 

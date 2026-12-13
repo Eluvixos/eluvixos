@@ -88,16 +88,23 @@ export function checkPublicLookingGlassRateLimit(
       }
       if (publicRateLimitBuckets.size < MAX_TRACKED_IPS) break;
     }
+    while (publicRateLimitBuckets.size >= MAX_TRACKED_IPS) {
+      const oldestKey = publicRateLimitBuckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      publicRateLimitBuckets.delete(oldestKey);
+    }
   }
   publicRateLimitBuckets.set(clientKey, recent);
   return { allowed: true };
 }
 
-export async function forwardLookingGlassQuery(input: LookingGlassQueryInput): Promise<NextResponse> {
+export async function forwardLookingGlassQuery(
+  input: LookingGlassQueryInput & { publicOrigin?: boolean },
+): Promise<NextResponse> {
   const res = await callAgentApiDetailed<LookingGlassDaemonResponse>(
     '/v1/routing/looking-glass',
     'POST',
-    input,
+    { ...input, publicOrigin: input.publicOrigin === true },
     18_000,
   );
 

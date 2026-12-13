@@ -166,6 +166,7 @@ func (m *IAPManager) generateCaddyfile(config ZeroTrustConfig) string {
 		out += "}\n\n"
 	}
 
+	out += "import /etc/axonwall/caddy.d/*.caddy\n"
 	return out
 }
 
@@ -213,7 +214,7 @@ func (m *IAPManager) caddyAliveLocked() bool {
 		_ = m.cmd.Wait()
 		m.cmd = nil
 	}
-	if pid, err := readCaddyPidFile(); err == nil && processAlive(pid) {
+	if pid, err := readCaddyPidFile(); err == nil && processAlive(pid) && isCaddyProcess(pid) {
 		return true
 	}
 	return false
@@ -226,7 +227,7 @@ func (m *IAPManager) killCaddyLocked() {
 		_ = m.cmd.Process.Kill()
 		_ = m.cmd.Wait()
 		m.cmd = nil
-	} else if pid, err := readCaddyPidFile(); err == nil && pid > 0 {
+	} else if pid, err := readCaddyPidFile(); err == nil && pid > 0 && isCaddyProcess(pid) {
 		if proc, err := os.FindProcess(pid); err == nil {
 			_ = proc.Kill()
 		}
@@ -282,6 +283,24 @@ func (m *IAPManager) startCaddyLocked(configPath string) error {
 	}
 }
 
+func isCaddyProcess(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
+		norm := strings.ToLower(strings.ReplaceAll(string(cmdline), "\x00", " "))
+		if strings.Contains(norm, "caddy") {
+			return true
+		}
+	}
+	if comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
+		if strings.Contains(strings.ToLower(string(comm)), "caddy") {
+			return true
+		}
+	}
+	return false
+}
+
 // processAlive reports whether pid names a living (non-zombie) process.
 // Signal(0) alone is not enough: it also succeeds for zombies.
 func processAlive(pid int) bool {
@@ -325,7 +344,7 @@ func (m *IAPManager) Stop() {
 		_ = m.cmd.Wait()
 		m.cmd = nil
 		log.Printf("Stopped Caddy IAP proxy")
-	} else if pid, err := readCaddyPidFile(); err == nil && pid > 0 {
+	} else if pid, err := readCaddyPidFile(); err == nil && pid > 0 && isCaddyProcess(pid) {
 		if proc, err := os.FindProcess(pid); err == nil {
 			if proc.Signal(syscall.Signal(0)) == nil {
 				_ = proc.Kill()

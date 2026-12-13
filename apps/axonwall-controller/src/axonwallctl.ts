@@ -932,8 +932,7 @@ async function cmdApply(autoConfirm = true) {
         for (const [filename, content] of Object.entries(yamlFiles)) {
           const target = path.join(dir, filename);
           try {
-            fs.writeFileSync(target, content, { mode: 0o660 });
-            try { fs.chmodSync(target, 0o660); } catch {}
+            writeFileAtomicSync(target, content, 0o660);
           } catch (writeErr: any) {
             console.warn(`${cYellow}[!] Warning: could not write ${target} (${writeErr?.message || writeErr}); the daemon apply still carries this file, but the on-disk copy is stale.${cReset}`);
           }

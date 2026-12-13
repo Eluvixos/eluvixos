@@ -1246,6 +1246,43 @@ ExecStart=` + coreK3sBinaryPath() + ` server --prefer-bundled-bin
 `
 }
 
+func writeSystemdUnitAtomic(path string, content []byte, perm os.FileMode) error {
+	if fi, err := os.Lstat(path); err == nil && (fi.Mode()&os.ModeSymlink) != 0 {
+		return fmt.Errorf("refusing symlink target %q", path)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".axonwall-unit-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func ensureK3sServiceUnit() {
 	if _, err := os.Stat("/etc/systemd/system/k3s.service"); err == nil {
 		return
@@ -1253,7 +1290,7 @@ func ensureK3sServiceUnit() {
 	if _, err := os.Stat("/lib/systemd/system/k3s.service"); err == nil {
 		return
 	}
-	if err := os.WriteFile("/etc/systemd/system/k3s.service", []byte(defaultK3sServiceUnit()), 0644); err != nil {
+	if err := writeSystemdUnitAtomic("/etc/systemd/system/k3s.service", []byte(defaultK3sServiceUnit()), 0644); err != nil {
 		slog.Warn("Could not write /etc/systemd/system/k3s.service", "error", err)
 		return
 	}

@@ -103,8 +103,15 @@ function desiredStateLockParsedPid(parsed: unknown): number | null {
 }
 
 function withDesiredStateLock<T>(fn: () => T): T {
-  const statePath = getStateJsonPath();
-  const lockPath = `${statePath}.lock`;
+  return withFileLock(`${getStateJsonPath()}.lock`, fn, 'desired-state persistence lock', 0o600);
+}
+
+export function withFileLock<T>(
+  lockPath: string,
+  fn: () => T,
+  label = 'file lock',
+  mode = 0o660
+): T {
   const dir = path.dirname(lockPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o775 });
@@ -127,7 +134,10 @@ function withDesiredStateLock<T>(fn: () => T): T {
   let warnedLiveHolder = false;
   while (fd === null) {
     try {
-      fd = fs.openSync(lockPath, 'wx', 0o600);
+      fd = fs.openSync(lockPath, 'wx', mode);
+      try {
+        fs.chmodSync(lockPath, mode);
+      } catch {}
       // Same lock-file format as the controller's acquireMcpLockFile —
       // JSON {pid, createdAt, token} — so the two writers interoperate
       // on the shared state.json.lock path: each parses the other's
@@ -217,7 +227,7 @@ function withDesiredStateLock<T>(fn: () => T): T {
         if (mtimeStale && holderPid !== null && holderPidAlive === true && !warnedLiveHolder) {
           warnedLiveHolder = true;
           console.warn(
-            `[desired-state lock] Lock ${lockPath} looks mtime-stale (${Math.round((Date.now() - observedMtimeMs) / 1000)}s old) but holder pid ${holderPid} is still alive; not breaking it.`
+            `[${label}] Lock ${lockPath} looks mtime-stale (${Math.round((Date.now() - observedMtimeMs) / 1000)}s old) but holder pid ${holderPid} is still alive; not breaking it.`
           );
         }
       } catch {
@@ -253,7 +263,7 @@ function withDesiredStateLock<T>(fn: () => T): T {
         continue;
       }
       if (Date.now() >= deadline) {
-        throw new Error('Timed out acquiring desired-state persistence lock');
+        throw new Error(`Timed out acquiring ${label}`);
       }
       Atomics.wait(DESIRED_STATE_SLEEP_BUF, 0, 0, 10);
     }
@@ -277,7 +287,7 @@ function withDesiredStateLock<T>(fn: () => T): T {
         fs.unlinkSync(lockPath);
       } else {
         console.warn(
-          `[desired-state lock] Not unlinking ${lockPath}: lock is now held by another owner (expected our token, found a different one).`
+          `[${label}] Not unlinking ${lockPath}: lock is now held by another owner (expected our token, found a different one).`
         );
       }
     } catch {

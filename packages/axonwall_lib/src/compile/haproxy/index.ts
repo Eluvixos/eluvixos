@@ -19,7 +19,7 @@ export function sanitizeHaProxyHostname(raw?: string): string {
 }
 
 function safeHaProxyPath(raw: string): string {
-  const clean = raw.trim().replace(/[\r\n\x00\s"';]/g, '');
+  const clean = raw.trim().replace(/[\r\n\x00\s"';$]/g, '');
   if (!clean.startsWith('/') || clean.includes('..')) return '';
   return clean;
 }
@@ -101,7 +101,8 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
 
   for (const fe of config.frontends) {
     const safeFeName = safeIdentifier(fe.name);
-    const feMode = backendModeByName.get(safeIdentifier(fe.defaultBackend)) === 'tcp' ? 'tcp' : safeConfigMode;
+    const backendMode = backendModeByName.get(safeIdentifier(fe.defaultBackend));
+    const feMode = backendMode === 'tcp' || backendMode === 'http' ? backendMode : safeConfigMode;
     lines.push(`frontend ${safeFeName}`);
     let bindLine = `    bind *:${fe.bindPort}`;
     const allCerts: string[] = [];
@@ -181,31 +182,28 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
         compiledPathRules.push({ cond, backend: safeIdentifier(rule.backend) });
       });
 
+      const compiledHostRules: Array<{ aclId: string; backend: string }> = [];
+      (fe.hostRules ?? []).forEach((hr, idx) => {
+        const cleanHost = sanitizeHaProxyHostname(hr.hostname).replace(/\$/g, '');
+        if (!cleanHost) return;
+        const aclId = `host_rule_${idx}`;
+        lines.push(`    acl ${aclId} req.hdr(host),field(1,:) -i ${cleanHost}`);
+        if (fe.silentDropUnmatched) {
+          lines.push(`    http-request set-var(txn.path_allowed) int(1) if ${aclId}`);
+        }
+        compiledHostRules.push({ aclId, backend: safeIdentifier(hr.backend) });
+      });
+
       if (fe.silentDropUnmatched) {
-        if (compiledPathRules.length > 0) {
+        if (compiledPathRules.length > 0 || compiledHostRules.length > 0) {
           lines.push('    http-request silent-drop unless { var(txn.path_allowed) -m int eq 1 }');
         } else {
           lines.push('    http-request silent-drop');
         }
       }
 
-      const compiledHostRules: Array<{ aclId: string; backend: string }> = [];
-      (fe.hostRules ?? []).forEach((hr, idx) => {
-        const cleanHost = sanitizeHaProxyHostname(hr.hostname);
-        if (!cleanHost) return;
-        const aclId = `host_rule_${idx}`;
-        lines.push(`    acl ${aclId} req.hdr(host),field(1,:) -i ${cleanHost}`);
-        compiledHostRules.push({ aclId, backend: safeIdentifier(hr.backend) });
-      });
-
       if (fe.redirectHttpToHttps && !fe.ssl) {
         lines.push('    http-request set-var(txn.redirect_bypass) int(1) if { path_beg /.well-known/acme-challenge/ }');
-        for (const hr of compiledHostRules) {
-          lines.push(`    http-request set-var(txn.redirect_bypass) int(1) if ${hr.aclId}`);
-        }
-        for (const pr of compiledPathRules) {
-          lines.push(`    http-request set-var(txn.redirect_bypass) int(1) if ${pr.cond}`);
-        }
         lines.push('    http-request redirect scheme https code 301 if !{ ssl_fc } !{ var(txn.redirect_bypass) -m int eq 1 }');
       }
 
@@ -252,14 +250,25 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
         });
       });
       if (compiledHostRules.length > 0) {
-        lines.push('    tcp-request inspect-delay 5s');
-        lines.push('    tcp-request content accept if { req.ssl_hello_type 1 }');
-        for (const hr of compiledHostRules) {
-          lines.push(`    acl ${hr.aclId} req.ssl_sni -i ${hr.host}`);
+        if (fe.ssl) {
+          for (const hr of compiledHostRules) {
+            lines.push(`    acl ${hr.aclId} ssl_fc_sni -i ${hr.host}`);
+          }
+        } else {
+          lines.push('    tcp-request inspect-delay 5s');
+          lines.push('    tcp-request content accept if { req.ssl_hello_type 1 }');
+          for (const hr of compiledHostRules) {
+            lines.push(`    acl ${hr.aclId} req.ssl_sni -i ${hr.host}`);
+          }
+          if (fe.silentDropUnmatched) {
+            lines.push(`    tcp-request content reject if ${compiledHostRules.map((hr) => `!${hr.aclId}`).join(' ')}`);
+          }
         }
         for (const hr of compiledHostRules) {
           lines.push(`    use_backend ${hr.backend} if ${hr.aclId}`);
         }
+      } else if (fe.silentDropUnmatched && !fe.ssl) {
+        lines.push('    tcp-request content reject');
       }
     }
     if (!fe.silentDropUnmatched) {
@@ -285,7 +294,8 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
     for (const srv of be.servers) {
       const safeSrvName = safeIdentifier(srv.name);
       const safeAddr = srv.address.replace(/[\r\n\s]+/g, '');
-      let srvLine = `    server ${safeSrvName} ${safeAddr}:${srv.port}`;
+      const formattedAddr = safeAddr.includes(':') && !safeAddr.startsWith('[') ? `[${safeAddr}]` : safeAddr;
+      let srvLine = `    server ${safeSrvName} ${formattedAddr}:${srv.port}`;
       if (srv.ssl) {
         srvLine += ' ssl';
         if (srv.sslVerify === 'none') {

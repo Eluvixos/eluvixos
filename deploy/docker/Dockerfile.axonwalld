@@ -22,11 +22,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       /run/axonwalld \
       /run/axonwall \
       /etc/axonwall/managed \
+      /etc/nftables.d \
       /var/lib/axonwall/bundles \
       /var/lib/axonwall/telemetry-spool \
       /var/log/axonwall \
-    && chown -R 1001:1001 /run/axonwalld /run/axonwall /etc/axonwall /var/lib/axonwall /var/log/axonwall \
-    && chmod 0775 /run/axonwalld /run/axonwall /etc/axonwall /etc/axonwall/managed /var/lib/axonwall /var/lib/axonwall/bundles /var/lib/axonwall/telemetry-spool /var/log/axonwall
+    && chown -R 1001:1001 /run/axonwalld /run/axonwall /etc/axonwall /etc/nftables.d /var/lib/axonwall /var/log/axonwall \
+    && chmod 0775 /run/axonwalld /run/axonwall /etc/axonwall /etc/axonwall/managed /etc/nftables.d /var/lib/axonwall /var/lib/axonwall/bundles /var/lib/axonwall/telemetry-spool /var/log/axonwall
 
 COPY --from=builder /bin/axonwalld /usr/sbin/axonwalld
 COPY packaging/debian/lockdown.nft /usr/share/axonwall/lockdown.nft

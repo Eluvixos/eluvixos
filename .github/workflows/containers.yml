@@ -107,6 +107,7 @@ jobs:
           printf '%s\n' "${HELM_REGISTRY_TOKEN}" | helm registry login ghcr.io --username "${HELM_REGISTRY_USER}" --password-stdin
           helm package deploy/k8s/helm/axonwall --destination "${HELM_DIST}"
           helm package deploy/k8s/helm/axonwall-analytics --destination "${HELM_DIST}"
+          helm package deploy/k8s/helm/decknexus --destination "${HELM_DIST}"
           for pkg in "${HELM_DIST}"/*.tgz; do
             helm push "$pkg" "oci://ghcr.io/${OWNER_LOWER}/charts"
           done

@@ -138,13 +138,18 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const isPublicApiEndpoint =
+    pathname === '/api/v1/public/looking-glass' ||
+    pathname === '/api/v1/vpn/mesh/invites/preview' ||
+    pathname === '/api/v1/vpn/mesh/invites/redeem';
+
   try {
     const { payload } = await jwtVerify(
       token,
       new TextEncoder().encode(secret),
       { algorithms: ['HS256'] }
     );
-    if (payload.pwd_change_required === true) {
+    if (payload.pwd_change_required === true && !isPublicApiEndpoint) {
       return NextResponse.json(
         {
           error:
@@ -159,10 +164,9 @@ export async function middleware(request: NextRequest) {
       (r) => r === 'admin' || r === 'operator' || r === 'readonly'
     );
     const isVpnSelfEndpoint =
+      isPublicApiEndpoint ||
       pathname === '/api/v1/vpn/mesh/self' ||
-      pathname.startsWith('/api/v1/vpn/mesh/self/') ||
-      pathname === '/api/v1/vpn/mesh/invites/preview' ||
-      pathname === '/api/v1/vpn/mesh/invites/redeem';
+      pathname.startsWith('/api/v1/vpn/mesh/self/');
     if (!hasConsoleRole && appRoles.includes('vpn_user') && !isVpnSelfEndpoint) {
       return NextResponse.json(
         {

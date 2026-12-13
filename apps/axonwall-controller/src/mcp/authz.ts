@@ -220,6 +220,7 @@ function loadMcpKeysState(): McpKeysLoad {
     mirrorPaths: mcpKeysMirrorPaths(),
     parse: parseMcpKeysFile,
     label: 'mcp-keys.json',
+    allowSharedGroup: 'axonwall-api',
   });
   if (keys !== null) return { status: 'ok', keys };
   // readCanonicalConfig returns null for a missing canonical file

@@ -133,6 +133,7 @@ import {
   prepareDesiredStateBundle,
   readAllYamlConfigFiles,
   readLiveKernelIpv4Addrs,
+  withFileLock,
   writeConfigFileSafe,
 } from './desired-state-internal';
 import {
@@ -5281,15 +5282,23 @@ export async function runCliToolSnapshot(
   assertActionPermitted(session, 'operator');
 
   const safeIface =
-    options?.iface && /^[a-zA-Z0-9._-]+$/.test(options.iface) && !options.iface.startsWith('-')
+    options?.iface &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$/.test(options.iface) &&
+    !options.iface.includes('..')
       ? options.iface
       : 'eth0';
   const safeTarget =
-    options?.target && /^[a-zA-Z0-9.:-]+$/.test(options.target) && !options.target.startsWith('-')
+    options?.target &&
+    /^[a-zA-Z0-9.:-]+$/.test(options.target) &&
+    !options.target.startsWith('-') &&
+    !options.target.includes('..')
       ? options.target
       : 'cloudflare.com';
   const safeDns =
-    options?.dnsServer && /^[a-zA-Z0-9.:-]+$/.test(options.dnsServer) && !options.dnsServer.startsWith('-')
+    options?.dnsServer &&
+    /^[a-zA-Z0-9.:-]+$/.test(options.dnsServer) &&
+    !options.dnsServer.startsWith('-') &&
+    !options.dnsServer.includes('..')
       ? options.dnsServer
       : '1.1.1.1';
   const safeRecordType =
@@ -5557,6 +5566,11 @@ function readStoredMcpKeys(): McpApiKey[] {
   return [];
 }
 
+function withMcpKeysLock<T>(fn: () => T): T {
+  const keysPath = process.env.AXONWALL_MCP_KEYS_PATH || getMcpKeysStoragePath();
+  return withFileLock(`${keysPath}.lock`, fn, 'mcp-keys lock', 0o660);
+}
+
 function writeStoredMcpKeys(keys: McpApiKey[]): void {
   const serialized = JSON.stringify(keys, null, 2);
   const targets = process.env.AXONWALL_MCP_KEYS_PATH
@@ -5768,9 +5782,11 @@ export async function createMcpApiKeyAction(input: {
     createdBy: session?.username || 'admin',
   });
 
-  const existing = readStoredMcpKeys();
-  existing.unshift(record);
-  writeStoredMcpKeys(existing);
+  withMcpKeysLock(() => {
+    const existing = readStoredMcpKeys();
+    existing.unshift(record);
+    writeStoredMcpKeys(existing);
+  });
 
   const { secretHashSha256: _omit, ...pub } = record;
   return {
@@ -5786,14 +5802,16 @@ export async function revokeMcpApiKeyAction(keyId: string): Promise<{ success: b
   assertActionPermitted(session, 'admin');
   await assertPluginEnabled('mcp-ai-control');
 
-  const existing = readStoredMcpKeys();
-  const idx = existing.findIndex((k) => k.id === keyId);
-  if (idx === -1) {
-    return { success: false, error: 'MCP API key not found' };
-  }
-  existing.splice(idx, 1);
-  writeStoredMcpKeys(existing);
-  return { success: true };
+  return withMcpKeysLock(() => {
+    const existing = readStoredMcpKeys();
+    const idx = existing.findIndex((k) => k.id === keyId);
+    if (idx === -1) {
+      return { success: false, error: 'MCP API key not found' };
+    }
+    existing.splice(idx, 1);
+    writeStoredMcpKeys(existing);
+    return { success: true };
+  });
 }
 
 export async function toggleMcpApiKeyAction(
@@ -5805,14 +5823,16 @@ export async function toggleMcpApiKeyAction(
   assertActionPermitted(session, 'admin');
   await assertPluginEnabled('mcp-ai-control');
 
-  const existing = readStoredMcpKeys();
-  const target = existing.find((k) => k.id === keyId);
-  if (!target) {
-    return { success: false, error: 'MCP API key not found' };
-  }
-  target.enabled = Boolean(enabled);
-  writeStoredMcpKeys(existing);
-  return { success: true };
+  return withMcpKeysLock(() => {
+    const existing = readStoredMcpKeys();
+    const target = existing.find((k) => k.id === keyId);
+    if (!target) {
+      return { success: false, error: 'MCP API key not found' };
+    }
+    target.enabled = Boolean(enabled);
+    writeStoredMcpKeys(existing);
+    return { success: true };
+  });
 }
 
 export async function revertMcpLeaseAction(

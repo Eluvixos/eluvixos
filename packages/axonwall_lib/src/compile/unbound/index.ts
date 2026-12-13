@@ -13,6 +13,7 @@ export interface UnboundConvergedRecord {
 
 export interface UnboundCompileOptions {
   logQueries?: boolean;
+  allowedSubnets?: string[];
 }
 
 export function compileUnbound(
@@ -37,6 +38,18 @@ export function compileUnbound(
   lines.push('  access-control: 192.168.0.0/16 allow');
   lines.push('  access-control: fc00::/7 allow');
   lines.push('  access-control: fe80::/10 allow');
+  const extraAccess = new Set<string>();
+  if (headscale?.enabled) {
+    extraAccess.add('100.64.0.0/10');
+    extraAccess.add('fd7a:115c:a1e0::/48');
+  }
+  for (const rawCidr of options?.allowedSubnets ?? []) {
+    const clean = rawCidr.replace(/[^0-9a-fA-F.:/]/g, '').trim();
+    if (clean.includes('/')) extraAccess.add(clean);
+  }
+  for (const cidr of extraAccess) {
+    lines.push(`  access-control: ${cidr} allow`);
+  }
   lines.push('');
   lines.push('  hide-identity: yes');
   lines.push('  hide-version: yes');

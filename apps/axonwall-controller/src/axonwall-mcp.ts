@@ -32,6 +32,7 @@ function checkMcpPluginEnabledForStdio(): { enabled: boolean; reason?: string } 
       }
     },
     label: 'state.json',
+    allowSharedGroup: 'axonwall-api',
   });
   if (state && !isPluginEnabled('mcp-ai-control', state)) {
     const explicitDisable =

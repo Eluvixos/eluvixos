@@ -32,6 +32,8 @@ import {
   HighAvailabilityConfigSchema,
   SatelliteFleetConfigSchema,
   McpServerConfigSchema,
+  LookingGlassConfigSchema,
+  DeckNexusConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -1670,7 +1672,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   validatePluginManifest(cachingProxyManifest),
   validatePluginManifest(netbootPxeManifest),
   validatePluginManifest(reverseProxyWafManifest),
-  validatePluginManifest({ ...decknexusManifest, defaultEnabled: true }),
+  validatePluginManifest(decknexusManifest),
 ];
 
 export function resolveCapabilities(state?: Partial<DesiredState>): CoreCapabilities {
@@ -1918,6 +1920,9 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'mcp-ai-control') {
     return isServiceExtensionEnabled(state.mcp?.enabled, state.plugins, 'mcp-ai-control');
   }
+  if (pluginId === 'decknexus') {
+    return isServiceExtensionEnabled(state.decknexus?.enabled, state.plugins, 'decknexus');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2119,6 +2124,14 @@ export function enablePluginWithDependencies(
         : SatelliteFleetConfigSchema.parse({ enabled: true });
     } else if (id === 'mcp-ai-control') {
       next.mcp = next.mcp ? { ...next.mcp, enabled: true } : McpServerConfigSchema.parse({ enabled: true });
+    } else if (id === 'bgp-looking-glass') {
+      next.lookingGlass = next.lookingGlass
+        ? { ...next.lookingGlass, enabled: true }
+        : LookingGlassConfigSchema.parse({ enabled: true });
+    } else if (id === 'decknexus') {
+      next.decknexus = next.decknexus
+        ? { ...next.decknexus, enabled: true }
+        : DeckNexusConfigSchema.parse({ enabled: true });
     }
 
     const plugins = next.plugins || [];
@@ -2156,6 +2169,7 @@ export function disablePluginWithDependents(
         (depPlugin.id === 'vigilant-octo-waffle' && next.vow?.enabled) ||
         (depPlugin.id === 'netbox' && next.netbox?.enabled) ||
         (depPlugin.id === 'librenms' && next.librenms?.enabled) ||
+        (depPlugin.id === 'decknexus' && next.decknexus?.enabled) ||
         (depPlugin.id === 'core-vigilante' && (next.capabilities?.vigilanteEnabled || next.vigilante?.enabled))
       ) {
         disableSingle(depPlugin.id, true);
@@ -2289,6 +2303,10 @@ export function disablePluginWithDependents(
       if (next.fleet) next.fleet.enabled = false;
     } else if (id === 'mcp-ai-control') {
       if (next.mcp) next.mcp.enabled = false;
+    } else if (id === 'bgp-looking-glass') {
+      if (next.lookingGlass) next.lookingGlass.enabled = false;
+    } else if (id === 'decknexus') {
+      if (next.decknexus) next.decknexus.enabled = false;
     }
 
     const plugins = next.plugins || [];

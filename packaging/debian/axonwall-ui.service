@@ -20,6 +20,7 @@ EnvironmentFile=-/etc/axonwall/admin.env
 Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=HOSTNAME=127.0.0.1
+Environment=AXONWALL_TRUST_PROXY=1
 ExecStart=/usr/bin/node server.js
 Restart=always
 RestartSec=5s

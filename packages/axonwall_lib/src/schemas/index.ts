@@ -102,7 +102,7 @@ export type Alias = z.infer<typeof AliasSchema>;
 
 export const RuleActionSchema = z.enum(['pass', 'block', 'reject']);
 export const RuleDirectionSchema = z.enum(['in', 'out']);
-export const RuleProtocolSchema = z.enum(['any', 'tcp', 'udp', 'tcp_udp', 'icmp', 'ipv6-icmp', 'esp', 'ah', 'gre']);
+export const RuleProtocolSchema = z.enum(['any', 'tcp', 'udp', 'tcp_udp', 'icmp', 'ipv6-icmp', 'esp', 'ah', 'gre', 'ospf']);
 
 export const FirewallRuleSchema = z.object({
   id: z.string().uuid().optional(),
@@ -211,6 +211,8 @@ export const WireGuardInstanceSchema = z.object({
   address: z.string().min(1),
   mtu: z.number().int().min(576).max(9000).optional(),
   tableOff: z.boolean().default(false),
+  table: z.string().regex(/^(off|main|default|[1-9][0-9]{0,9})$/i, 'Invalid WireGuard routing table').optional(),
+  role: z.enum(['server', 'client']).default('server'),
   peers: z.array(WireGuardPeerSchema).default([]),
 });
 export type WireGuardInstance = z.infer<typeof WireGuardInstanceSchema>;
@@ -239,7 +241,7 @@ export const RosenpassPeerSchema = z.object({
   endpoint: z.string().optional(), // host:port e.g. 203.0.113.20:9999
   pqPublicKeyPath: z.string().default('/etc/rosenpass/peers/peer-pq.pk'),
   pqPublicKeySha256: z.string().optional(),
-  wgDevice: z.string().default('wg0'),
+  wgDevice: z.string().optional(),
   keyOut: z.string().optional(),
   enabled: z.boolean().default(true),
 });
@@ -787,7 +789,10 @@ export const AcmeAccountSchema = z.object({
   id: z.string().uuid().optional(),
   name: z.string().min(1),
   email: z.string().email(),
-  caDirectoryUrl: z.string().default('https://acme-v02.api.letsencrypt.org/directory'),
+  caDirectoryUrl: z
+    .string()
+    .regex(/^https:\/\/[^\s'"`\\$;|&<>]+$/, 'ACME directory URL must be an https:// URL with no whitespace or shell quotes')
+    .default('https://acme-v02.api.letsencrypt.org/directory'),
   eabKid: z.string().optional(),
   eabHmacKey: z.string().optional(),
   enabled: z.boolean().default(true),
@@ -1108,6 +1113,7 @@ export const NutUpsConfigSchema = z.object({
   port: z.string().default('auto'),
   shutdownBatteryPct: z.number().int().min(1).max(50).default(20),
   lowBatteryRuntimeSec: z.number().int().default(300),
+  monitorPassword: z.string().optional(),
 });
 export type NutUpsConfig = z.infer<typeof NutUpsConfigSchema>;
 
@@ -3836,8 +3842,13 @@ export type CachingProxyConfig = z.infer<typeof CachingProxyConfigSchema>;
 export const NetbootPxeConfigSchema = z.object({
   enabled: z.boolean().default(false),
   tftpPort: z.number().int().min(1).max(65535).default(69),
-  rootDir: z.string().min(1).default('/srv/tftp'),
-  listenInterface: z.string().default('lan'),
+  rootDir: z
+    .string()
+    .min(1)
+    .regex(/^\/(?:srv\/tftp|var\/lib\/axonwall\/tftp)(?:\/[a-zA-Z0-9._-]+)*$/, 'rootDir must reside under /srv/tftp or /var/lib/axonwall/tftp')
+    .refine((val) => !val.split('/').includes('..'), 'rootDir must not contain .. segments')
+    .default('/srv/tftp'),
+  listenInterface: z.string().regex(/^[a-zA-Z0-9._-]+$/).default('lan'),
 });
 export type NetbootPxeConfig = z.infer<typeof NetbootPxeConfigSchema>;
 
@@ -3869,6 +3880,26 @@ export const LookingGlassConfigSchema = z.object({
   exposeWanHttps: z.boolean().default(false),
 });
 export type LookingGlassConfig = z.infer<typeof LookingGlassConfigSchema>;
+
+export const DeckNexusConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  domain: z.string().default('portal.axonwall.local'),
+  headscalePublicUrl: z.string().default('https://mesh.axonwall.local'),
+  headscaleApiUrl: z.string().default('http://127.0.0.1:8080'),
+  listenPort: z.number().int().min(1024).max(65535).default(3100),
+  tlsMode: z.enum(['acme', 'origin-cert']).default('acme'),
+  tlsCertPath: z.string().default('/etc/caddy/certs/decknexus-origin.crt'),
+  tlsKeyPath: z.string().default('/etc/caddy/certs/decknexus-origin.key'),
+  allowSignup: z.boolean().default(false),
+  allowPasswordReset: z.boolean().default(false),
+  allowPasswordChange: z.boolean().default(false),
+  allowSshKeyManagement: z.boolean().default(false),
+  allowDeviceRegistration: z.boolean().default(true),
+  groupCreationPolicy: z.enum(['admins', 'delegated', 'disabled']).default('disabled'),
+  maxDevicesPerUser: z.number().int().min(1).max(500).default(10),
+  exposeWanHttps: z.boolean().default(false),
+});
+export type DeckNexusConfig = z.infer<typeof DeckNexusConfigSchema>;
 
 export const DesiredStateSchema = z.object({
   version: z.number().int().default(1),
@@ -3935,6 +3966,7 @@ export const DesiredStateSchema = z.object({
   netbootPxe: NetbootPxeConfigSchema.optional(),
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),
   lookingGlass: LookingGlassConfigSchema.optional(),
+  decknexus: DeckNexusConfigSchema.optional(),
 });
 export type DesiredState = z.infer<typeof DesiredStateSchema>;
 

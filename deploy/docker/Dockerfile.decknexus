@@ -1,7 +1,8 @@
 # Multi-stage build for DeckNexus Headscale & OpenLDAP Self-Service Portal
 FROM node:22-bookworm-slim AS builder
 
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable && corepack prepare pnpm@10 --activate
 
 WORKDIR /app
@@ -18,10 +19,11 @@ FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME="0.0.0.0" \
     PORT="3100"
 
-RUN mkdir -p /var/lib/decknexus && chown -R node:node /var/lib/decknexus
+RUN mkdir -p /var/lib/decknexus && chown -R node:node /var/lib/decknexus && chmod 0750 /var/lib/decknexus
 
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static

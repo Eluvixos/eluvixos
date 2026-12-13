@@ -87,7 +87,11 @@ func (m *PacketCaptureManager) RunCapture(ctx context.Context, iface string, fil
 	// shared a filename, so the second tcpdump truncated the file
 	// while the first caller was still parsing it.
 	captureID := fmt.Sprintf("pcap-%d-%d-%s", os.Getpid(), time.Now().UnixNano(), safeIface)
-	pcapFile := filepath.Join(m.captureDir, fmt.Sprintf("%s.pcap", captureID))
+	baseDir := filepath.Clean(m.captureDir)
+	pcapFile := filepath.Clean(filepath.Join(baseDir, fmt.Sprintf("%s.pcap", captureID)))
+	if !strings.HasPrefix(pcapFile, baseDir+string(os.PathSeparator)) {
+		return nil, fmt.Errorf("invalid capture path")
+	}
 	startedAt := time.Now().UTC().Format(time.RFC3339)
 
 	// Verify if tcpdump exists on the system. There is deliberately
@@ -148,11 +152,18 @@ func (m *PacketCaptureManager) RunCapture(ctx context.Context, iface string, fil
 
 func (m *PacketCaptureManager) parsePcap(pcapFile string) ([]CapturedPacket, error) {
 	var packets []CapturedPacket
-	if _, err := os.Stat(pcapFile); os.IsNotExist(err) {
+	baseDir := filepath.Clean(m.captureDir)
+	cleanPcap := filepath.Clean(pcapFile)
+	if !strings.HasPrefix(cleanPcap, baseDir+string(os.PathSeparator)) {
+		return packets, fmt.Errorf("pcap path escapes capture directory")
+	}
+	if _, err := os.Stat(cleanPcap); os.IsNotExist(err) {
 		return packets, err
 	}
 
-	cmd := exec.Command("tcpdump", "-nn", "-tt", "-r", pcapFile)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tcpdump", "-nn", "-tt", "-r", cleanPcap)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return packets, err

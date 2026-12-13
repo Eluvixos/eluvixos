@@ -185,6 +185,21 @@ func BuildEdgeKexecCmdline(runningCmdline, overrideCmdline string) (string, erro
 		runningAllowsOmitLockdownInLSM := runningLSMHasValue && runningLSMOmittedLockdown
 		runningIMDSEnabled := ParseKernelCmdline(runningCmdline).IMDSEnabled
 
+		overrideHasLockdown := false
+		overrideLockdown := ""
+		lockdownRank := func(lvl string) int {
+			switch lvl {
+			case "confidentiality":
+				return 3
+			case "integrity":
+				return 2
+			case "none":
+				return 1
+			default:
+				return 0
+			}
+		}
+
 		for _, tok := range strings.Fields(chosen) {
 			lowerTok := strings.ToLower(tok)
 			if strings.HasPrefix(lowerTok, "lockdown=") {
@@ -195,6 +210,16 @@ func BuildEdgeKexecCmdline(runningCmdline, overrideCmdline string) (string, erro
 				if level == "integrity" && runningLockdown != "none" && runningLockdown != "integrity" {
 					return "", errors.New("refusing to downgrade kernel lockdown to integrity via kexec override")
 				}
+				overrideHasLockdown = true
+				overrideLockdown = level
+			}
+			for _, blockedPfx := range []string{"init=", "rdinit=", "systemd.unit=", "systemd.debug_shell", "apparmor=0", "selinux=0", "module.sig_enforce=0", "nokaslr"} {
+				if (lowerTok == blockedPfx || strings.HasPrefix(lowerTok, blockedPfx)) && !strings.Contains(runningLower, " "+blockedPfx) {
+					return "", fmt.Errorf("refusing dangerous kernel parameter %q via kexec override", tok)
+				}
+			}
+			if (lowerTok == "single" || lowerTok == "emergency" || lowerTok == "rescue" || lowerTok == "s") && !strings.Contains(runningLower, " "+lowerTok+" ") {
+				return "", fmt.Errorf("refusing emergency/single-user runlevel parameter %q via kexec override", tok)
 			}
 			if strings.HasPrefix(lowerTok, "lsm=") && !runningAllowsOmitLockdownInLSM {
 				hasLockdown := false
@@ -214,6 +239,12 @@ func BuildEdgeKexecCmdline(runningCmdline, overrideCmdline string) (string, erro
 					return "", errors.New("refusing to enable axonwall.imds via kexec override")
 				}
 			}
+		}
+		if lockdownRank(runningLockdown) >= 2 && !overrideHasLockdown {
+			return "", errors.New("refusing to drop lockdown= kernel parameter via kexec override")
+		}
+		if lockdownRank(runningLockdown) >= 2 && lockdownRank(overrideLockdown) < lockdownRank(runningLockdown) {
+			return "", errors.New("refusing to downgrade kernel lockdown via kexec override")
 		}
 	}
 

@@ -1280,6 +1280,21 @@ func (d *DirectoryManager) UpdateUser(username string, req UpdateUserRequest) er
 		return fmt.Errorf("user '%s' not found in LDAP directory", username)
 	}
 
+	// Ensure at least one unlocked administrator remains after applying lock/role edits.
+	willLock := req.PasswordLocked != nil && *req.PasswordLocked
+	willDemoteAdmin := req.ApplianceRole != nil && *req.ApplianceRole != "admin"
+	if target.ApplianceRole == "admin" && !target.PasswordLocked && (willLock || willDemoteAdmin) {
+		remainingAdmins := 0
+		for _, u := range users {
+			if u.Username != username && u.ApplianceRole == "admin" && !u.PasswordLocked {
+				remainingAdmins++
+			}
+		}
+		if remainingAdmins == 0 {
+			return fmt.Errorf("cannot lock or demote the last active administrator account '%s'", username)
+		}
+	}
+
 	d.mu.RLock()
 	minLen := d.policy.MinLength
 	baseDN := d.baseDN
@@ -1575,6 +1590,9 @@ func (d *DirectoryManager) DeleteUser(username string, removeHome bool) error {
 	if removeHome {
 		_ = os.RemoveAll(filepath.Join("/home", username))
 	}
+	// Lock any lingering local /etc/shadow entry so a deleted LDAP/migrated account
+	// cannot authenticate via stale local shadow hashes.
+	_ = exec.Command("usermod", "-L", username).Run()
 
 	d.syncLocalNSSMirrorIfNoSSSD(username)
 	InvalidateSSSDCache(username)
@@ -1597,8 +1615,13 @@ func ldapDeleteEntry(dn string) error {
 	return nil
 }
 
+func (d *DirectoryManager) isDirectoryProvisioned() bool {
+	_, err := os.Stat(LDAPBaseDNFile)
+	return err == nil
+}
+
 // Authenticate verifies a user's password via OpenLDAP Simple Bind (enforcing ppolicy lockouts),
-// with a break-glass fallback to local shadow only for root or when slapd is down.
+// with a break-glass fallback to local shadow only for root or before OpenLDAP is provisioned.
 func (d *DirectoryManager) Authenticate(req AuthUserRequest) AuthUserResponse {
 	username := strings.TrimSpace(req.Username)
 	password := req.Password
@@ -1619,7 +1642,10 @@ func (d *DirectoryManager) Authenticate(req AuthUserRequest) AuthUserResponse {
 
 	users, err := d.listLDAPUsersInternal()
 	if err != nil {
-		// Emergency fallback if slapd is unreachable
+		// Fail closed for directory accounts when OpenLDAP is provisioned; root break-glass is handled above.
+		if d.isDirectoryProvisioned() {
+			return AuthUserResponse{Success: false, Message: "Directory authentication service unavailable"}
+		}
 		return d.localUsers.Authenticate(req)
 	}
 
@@ -1631,6 +1657,9 @@ func (d *DirectoryManager) Authenticate(req AuthUserRequest) AuthUserResponse {
 		}
 	}
 	if target == nil {
+		if d.isDirectoryProvisioned() {
+			return AuthUserResponse{Success: false, Message: "Invalid username or password"}
+		}
 		return d.localUsers.Authenticate(req)
 	}
 	if target.PasswordLocked {
@@ -2331,6 +2360,9 @@ loginShell: %s
 			_, _ = d.EnsureLDAPGroupExists(g, 0)
 			_ = d.setGroupMembership(g, u.Username, true)
 		}
+
+		// Lock local /etc/shadow hash so migrated users are solely governed by OpenLDAP policy.
+		_ = exec.Command("usermod", "-L", u.Username).Run()
 
 		seedUserZshrc("/home/"+u.Username, u.UID, u.GID)
 		migrated = append(migrated, u.Username)

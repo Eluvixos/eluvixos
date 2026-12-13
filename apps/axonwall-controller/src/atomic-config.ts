@@ -66,6 +66,12 @@ export interface CanonicalConfigRead<T> {
   /** File permissions used when adopting a mirror into canonicalPath (defaults to 0o600). */
   mode?: number;
   /**
+   * Optional shared API group (e.g. 'axonwall-api') permitted to own
+   * cross-service config files (`state.json`, `mcp-keys.json`) written by
+   * the `axonwall` UI user or root CLI. Requires world bits === 0.
+   */
+  allowSharedGroup?: string;
+  /**
    * Audit B12: optional operator-confirmation hook for mirror
    * adoption. When the canonical file is missing and a usable mirror
    * exists, the hook is called with the candidate mirror; adoption
@@ -77,10 +83,42 @@ export interface CanonicalConfigRead<T> {
   onMirrorAdoption?: (info: { canonicalPath: string; mirrorPath: string; label: string }) => boolean;
 }
 
+function lookupPasswdUid(username: string): number | null {
+  try {
+    if (!fs.existsSync('/etc/passwd')) return null;
+    for (const line of fs.readFileSync('/etc/passwd', 'utf8').split(/\r?\n/)) {
+      if (!line || line.startsWith('#')) continue;
+      const parts = line.split(':');
+      if (parts.length >= 3 && parts[0] === username) {
+        const uid = Number(parts[2]);
+        if (Number.isInteger(uid) && uid >= 0) return uid;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function lookupGroupGid(groupName: string): number | null {
+  try {
+    if (!fs.existsSync('/etc/group')) return null;
+    for (const line of fs.readFileSync('/etc/group', 'utf8').split(/\r?\n/)) {
+      if (!line || line.startsWith('#')) continue;
+      const parts = line.split(':');
+      if (parts.length >= 3 && parts[0] === groupName) {
+        const gid = Number(parts[2]);
+        if (Number.isInteger(gid) && gid >= 0) return gid;
+      }
+    }
+  } catch {}
+  return null;
+}
+
 // Audit B12: a config file is only trusted when it is a regular
-// file (never a symlink) owned by the controller UID. Returns the
-// lstat result for the caller (e.g. its mtime). Throws otherwise.
-function assertConfigFileSafe(filePath: string, label: string): fs.Stats {
+// file (never a symlink) owned by the controller UID (or, for
+// shared cross-service state/key files, root/`axonwall` with the
+// shared `axonwall-api` group and no world permissions). Returns
+// the lstat result for the caller (e.g. its mtime). Throws otherwise.
+export function assertConfigFileSafe(filePath: string, label: string, allowSharedGroup?: string): fs.Stats {
   const st = fs.lstatSync(filePath);
   if (st.isSymbolicLink()) {
     throw new Error(`Refusing symlinked ${label} file: ${filePath}`);
@@ -88,8 +126,19 @@ function assertConfigFileSafe(filePath: string, label: string): fs.Stats {
   if (!st.isFile()) {
     throw new Error(`Refusing non-regular ${label} file: ${filePath}`);
   }
-  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
-    throw new Error(`Refusing ${label} file ${filePath}: not owned by the controller UID`);
+  const currentUid = typeof process.getuid === 'function' ? process.getuid() : -1;
+  if (currentUid >= 0 && st.uid !== currentUid) {
+    if (allowSharedGroup) {
+      const sharedGid = lookupGroupGid(allowSharedGroup);
+      const uiUid = lookupPasswdUid('axonwall');
+      const allowedUids = new Set<number>([0, currentUid]);
+      if (uiUid !== null) allowedUids.add(uiUid);
+      const worldMode = st.mode & 0o007;
+      if (sharedGid !== null && st.gid === sharedGid && allowedUids.has(st.uid) && worldMode === 0) {
+        return st;
+      }
+    }
+    throw new Error(`Refusing ${label} file ${filePath}: owned by uid ${st.uid}, expected ${currentUid}`);
   }
   return st;
 }
@@ -117,7 +166,7 @@ export function readCanonicalConfig<T>(opts: CanonicalConfigRead<T>): T | null {
       // Audit B12: the canonical file must be a regular file owned
       // by the controller UID — never a symlink (or a device, FIFO,
       // or someone else's file) planted in its place.
-      assertConfigFileSafe(canonicalPath, label);
+      assertConfigFileSafe(canonicalPath, label, opts.allowSharedGroup);
       const parsed = parse(fs.readFileSync(canonicalPath, 'utf8'));
       if (parsed !== null) return parsed;
       console.error(
@@ -144,7 +193,7 @@ export function readCanonicalConfig<T>(opts: CanonicalConfigRead<T>): T | null {
       if (!fs.existsSync(mirror)) continue;
       // Audit B12: symlink / non-regular / non-controller-owned
       // mirrors are skipped, loudly — never adopted.
-      const mirrorStat = assertConfigFileSafe(mirror, label);
+      const mirrorStat = assertConfigFileSafe(mirror, label, opts.allowSharedGroup);
       const raw = fs.readFileSync(mirror, 'utf8');
       const value = parse(raw);
       if (value === null) continue;

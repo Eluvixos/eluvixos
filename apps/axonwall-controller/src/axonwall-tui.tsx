@@ -327,6 +327,19 @@ export function saveStateToDisk(state: DesiredState): { daemonFiles: Record<stri
         anyWriteSucceeded = true;
       } catch {}
     }
+    if (typeof process.getuid === 'function' && process.getuid() === 0) {
+      try {
+        for (const dir of [VAR_ETC_CONFIG_DIR, ETC_CONFIG_DIR]) {
+          for (const fn of [...Object.keys(serialized), 'state.json']) {
+            const p = path.join(dir, fn);
+            if (fs.existsSync(p)) execFileSync('chgrp', ['axonwall-api', p], { stdio: 'ignore' });
+          }
+        }
+        if (fs.existsSync(STATE_JSON_PATH)) {
+          execFileSync('chgrp', ['axonwall-api', STATE_JSON_PATH], { stdio: 'ignore' });
+        }
+      } catch {}
+    }
     if (!anyWriteSucceeded) return null;
     return { daemonFiles, snapshot };
   } finally {

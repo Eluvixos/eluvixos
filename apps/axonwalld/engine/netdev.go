@@ -203,6 +203,20 @@ func EnsureBridge(spec BridgeSpec) error {
 		}
 	}
 
+	// Re-check virtual tap/vnet MAC collisions after physical bridge members join
+	// (boot interface reconciliation runs after VM autostart).
+	if entries, err := os.ReadDir(filepath.Join(SysfsNetRoot, spec.Name, "brif")); err == nil {
+		for _, entry := range entries {
+			ifName := entry.Name()
+			if !strings.HasPrefix(ifName, "tap") && !strings.HasPrefix(ifName, "vnet") {
+				continue
+			}
+			if addrBytes, err := os.ReadFile(filepath.Join(SysfsNetRoot, ifName, "address")); err == nil {
+				ensureUniqueDelegatedBridgeMemberMac(spec.Name, ifName, string(addrBytes), nil)
+			}
+		}
+	}
+
 	// 4. Configure optional IPv4/IPv6 CIDR address on the bridge
 	if spec.AddressCIDR != "" {
 		out, _ := exec.Command("ip", "addr", "show", "dev", spec.Name).CombinedOutput()

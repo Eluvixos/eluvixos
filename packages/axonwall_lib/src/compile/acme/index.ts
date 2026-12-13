@@ -49,8 +49,18 @@ export interface AcmeManagedConfig {
 
 const DOMAIN_REGEX = /^(?:\*\.)?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
+const SAFE_ACME_URL_RE = /^https:\/\/[^\s'"`\\$;|&<>\r\n\x00]+$/;
+
+function shSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 function acmeDirectoryUrl(acc?: AcmeAccount): string {
-  return acc?.caDirectoryUrl?.trim() || 'https://acme-v02.api.letsencrypt.org/directory';
+  const raw = acc?.caDirectoryUrl?.trim() || 'https://acme-v02.api.letsencrypt.org/directory';
+  if (!SAFE_ACME_URL_RE.test(raw)) {
+    throw new Error(`Invalid ACME directory URL: ${raw}`);
+  }
+  return raw;
 }
 
 function safeAcmeName(name: string): string {
@@ -183,9 +193,9 @@ export function compileAcme(config?: AcmeConfig): CompiledAcme {
       : undefined) || defaultAccount;
     const rawEmail = certAccount?.email?.trim() || '';
     const safeEmail = /^[a-zA-Z0-9.!#$%&*+/=?^_`{|}~@-]+$/.test(rawEmail) ? rawEmail : '';
-    const emailFlag = safeEmail ? `--email '${safeEmail}'` : '--register-unsafely-without-email';
+    const emailFlag = safeEmail ? `--email ${shSingleQuote(safeEmail)}` : '--register-unsafely-without-email';
     const dirUrl = acmeDirectoryUrl(certAccount);
-    const serverFlag = dirUrl ? `--server '${dirUrl}'` : '';
+    const serverFlag = dirUrl ? `--server ${shSingleQuote(dirUrl)}` : '';
 
     if (!DOMAIN_REGEX.test(cert.domain)) {
       throw new Error(`Invalid domain name in certificate config: ${cert.domain}`);

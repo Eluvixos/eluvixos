@@ -33,7 +33,7 @@ function HaProxyPageContent() {
   const { applyState } = useDesiredStateApply();
   const [fullState, setFullState] = useState<DesiredState | null>(null);
   const [enabled, setEnabled] = useState(true);
-  const [mode, setMode] = useState<'http' | 'tcp'>('tcp');
+  const [mode, setMode] = useState<'http' | 'tcp'>('http');
   const [frontends, setFrontends] = useState<HaProxyFrontend[]>([]);
   const [backends, setBackends] = useState<HaProxyBackend[]>([]);
 
@@ -61,7 +61,7 @@ function HaProxyPageContent() {
       setFullState(state);
       if (state.haproxy) {
         setEnabled(state.haproxy.enabled ?? true);
-        setMode(state.haproxy.mode ?? 'tcp');
+        setMode(state.haproxy.mode ?? 'http');
         setFrontends(state.haproxy.frontends ?? []);
         setBackends(state.haproxy.backends ?? []);
       }
@@ -103,20 +103,18 @@ function HaProxyPageContent() {
       .map((h) => h.trim())
       .filter(Boolean);
 
-    const nextFrontends: HaProxyFrontend[] = [
-      {
-        name: 'https_sni',
-        bindPort: 443,
-        ssl: false,
-        defaultBackend: 'k3s_ingress_https',
-        hostRules: hosts.map((hostname) => ({
-          hostname,
-          backend: 'caddy_https',
-        })),
-      },
-    ];
+    const presetFrontend: HaProxyFrontend = {
+      name: 'https_sni',
+      bindPort: 443,
+      ssl: false,
+      defaultBackend: 'k3s_ingress_https',
+      hostRules: hosts.map((hostname) => ({
+        hostname,
+        backend: 'caddy_https',
+      })),
+    };
 
-    const nextBackends: HaProxyBackend[] = [
+    const presetBackends: HaProxyBackend[] = [
       {
         name: 'caddy_https',
         mode: 'tcp',
@@ -146,9 +144,15 @@ function HaProxyPageContent() {
     ];
 
     setEnabled(true);
-    setMode('tcp');
-    setFrontends(nextFrontends);
-    setBackends(nextBackends);
+    setFrontends((prev) => {
+      const others = prev.filter((f) => f.name !== presetFrontend.name && f.bindPort !== presetFrontend.bindPort);
+      return [...others, presetFrontend];
+    });
+    setBackends((prev) => {
+      const presetNames = new Set(presetBackends.map((b) => b.name));
+      const others = prev.filter((b) => !presetNames.has(b.name));
+      return [...others, ...presetBackends];
+    });
     setStatusMsg('Loaded Edge 443 SNI Multiplexer preset into editor. Click "Save & Apply HAProxy" to write and reload.');
     setErrorMsg(null);
   };

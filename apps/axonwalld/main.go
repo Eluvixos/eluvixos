@@ -2650,13 +2650,16 @@ func (s *AgentServer) ExecuteDiagnostic(ctx context.Context, req *pb.DiagnosticR
 
 	var cmd *exec.Cmd
 
+	diagCtx, diagCancel := context.WithTimeout(ctx, 20*time.Second)
+	defer diagCancel()
+
 	switch req.Type {
 	case pb.DiagnosticType_DIAGNOSTIC_TYPE_PING:
-		cmd = exec.CommandContext(ctx, "ping", "-c", fmt.Sprintf("%d", count), "-W", "2", target)
+		cmd = exec.CommandContext(diagCtx, "ping", "-c", fmt.Sprintf("%d", count), "-W", "2", "--", target)
 	case pb.DiagnosticType_DIAGNOSTIC_TYPE_TRACEROUTE:
-		cmd = exec.CommandContext(ctx, "traceroute", "-m", "15", "-w", "2", target)
+		cmd = exec.CommandContext(diagCtx, "traceroute", "-m", "15", "-w", "2", "--", target)
 	case pb.DiagnosticType_DIAGNOSTIC_TYPE_DNS_LOOKUP:
-		cmd = exec.CommandContext(ctx, "host", "-W", "2", target)
+		cmd = exec.CommandContext(diagCtx, "host", "-W", "2", "--", target)
 	case pb.DiagnosticType_DIAGNOSTIC_TYPE_PORT_PROBE:
 		port := req.Port
 		if port <= 0 || port > 65535 {
@@ -4504,7 +4507,7 @@ func main() {
 			// collector after a reboot while its plugin is
 			// disabled — force it disabled (settings are kept,
 			// collection stays off).
-			if !pluginManager.IsPluginEnabled("netflow-collector") {
+			if runtimeMode != engine.ModeCollector && !pluginManager.IsPluginEnabled("netflow-collector") {
 				data = forceConfigDisabled(data)
 				log.Printf("[Agent] Startup NetFlow Collector config: netflow-collector plugin is disabled; applying config with collection disabled")
 			}
@@ -4512,7 +4515,7 @@ func main() {
 				log.Printf("[Agent] Startup NetFlow Collector config warning: %v", err)
 			}
 		}
-		if pluginManager.IsPluginEnabled("netflow-collector") && (!loadedNetFlow || !netflowManager.GetStatus().Running) {
+		if (runtimeMode == engine.ModeCollector || pluginManager.IsPluginEnabled("netflow-collector")) && (!loadedNetFlow || !netflowManager.GetStatus().Running) {
 			if err := netflowManager.SetEnabled(true); err != nil {
 				log.Printf("[Agent] Warning: netflow-collector plugin is enabled but failed to start: %v", err)
 			}
@@ -5866,7 +5869,10 @@ func main() {
 					return
 				}
 				if req.Action == "register" && req.Spec != nil {
-					virtManager.RegisterCTSpec(*req.Spec)
+					if err := virtManager.RegisterCTSpecValidated(*req.Spec); err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 					return
@@ -8484,10 +8490,30 @@ func main() {
 			_ = json.NewEncoder(w).Encode(rep)
 		})
 
+		lookingGlassSem := make(chan struct{}, 4)
 		mux.HandleFunc("/v1/routing/looking-glass", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			if r.Method != http.MethodPost {
 				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if !pluginManager.IsPluginEnabled("bgp-looking-glass") {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(engine.LookingGlassResponse{
+					OK:    false,
+					Error: "BGP Looking Glass plugin is disabled",
+				})
+				return
+			}
+			select {
+			case lookingGlassSem <- struct{}{}:
+				defer func() { <-lookingGlassSem }()
+			default:
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(engine.LookingGlassResponse{
+					OK:    false,
+					Error: "Too many concurrent Looking Glass queries",
+				})
 				return
 			}
 			var req engine.LookingGlassRequest

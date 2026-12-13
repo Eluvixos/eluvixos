@@ -17,7 +17,9 @@ export function compileNutUps(config: NutUpsConfig): NutUpsCompilationOutput {
   const safePort = config.port.split(/[\r\n]/)[0].trim().replace(/[\r\n\s]+/g, '') || 'auto';
   const safeShutdownBatteryPct = Math.max(1, Math.min(100, Number(config.shutdownBatteryPct) || 20));
   const safeLowBatteryRuntimeSec = Math.max(0, Math.min(86400, Number(config.lowBatteryRuntimeSec) || 300));
-  const monPass = deriveNutMonitorPassword(`axonwall-nut-upsmon:${safeName}`);
+  const monPass =
+    (config.monitorPassword && config.monitorPassword.replace(/[\r\n\s]+/g, '').trim()) ||
+    generateRandomNutMonitorPassword();
 
   const upsLines: string[] = [];
   upsLines.push('# /etc/nut/ups.conf - Managed by Axonwall UPS');
@@ -65,15 +67,9 @@ export function compileNutUps(config: NutUpsConfig): NutUpsCompilationOutput {
   };
 }
 
-function deriveNutMonitorPassword(seed: string): string {
-  // Pure-JS deterministic hex digest (browser/webpack-safe, no node:crypto).
-  const hashes = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b];
-  for (let i = 0; i < seed.length; i++) {
-    const c = seed.charCodeAt(i);
-    for (let h = 0; h < hashes.length; h++) {
-      hashes[h] ^= c + h * 31;
-      hashes[h] = Math.imul(hashes[h], 0x01000193) >>> 0;
-    }
-  }
-  return hashes.map((h) => h.toString(16).padStart(8, '0')).join('');
+function generateRandomNutMonitorPassword(): string {
+  // CSPRNG 24-hex secret (browser/Edge/Node compatible without node:crypto import).
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }

@@ -89,5 +89,5 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return await forwardLookingGlassQuery(parsed.data);
+  return await forwardLookingGlassQuery({ ...parsed.data, publicOrigin: true });
 }

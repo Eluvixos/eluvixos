@@ -1262,8 +1262,8 @@ func writeCloudInitFileWithOpts(cfg *EdgeBootConfig, wf CloudInitWriteFile, root
 	if !allowed {
 		return fmt.Errorf("path %q outside allowed /etc/axonwall scope", cleanRel)
 	}
-	if fromIMDS && cleanRel == "/etc/nftables.conf" {
-		return fmt.Errorf("refusing IMDS write to firewall policy %q", cleanRel)
+	if fromIMDS && (cleanRel == "/etc/nftables.conf" || cleanRel == "/etc/hosts" || cleanRel == "/etc/resolv.conf") {
+		return fmt.Errorf("refusing IMDS write to protected network/policy path %q", cleanRel)
 	}
 	// Audit C1: IMDS may never plant credentials — no CA/client certs and
 	// no WireGuard keys, even on a fresh boot where the file does not exist
@@ -1304,8 +1304,9 @@ func writeCloudInitFileWithOpts(cfg *EdgeBootConfig, wf CloudInitWriteFile, root
 		}
 	}
 	// Audit C8: a seed must never be able to leave key material
-	// world-readable. Credential paths are always 0600, whatever the
-	// seed requested (e.g. 0777 or 0644 for satellite.key).
+	// world-readable or set setuid/setgid/world-writable bits.
+	// Credential paths are always 0600, whatever the seed requested.
+	perm &= ^os.FileMode(0o022)
 	if isCredentialPath(cleanRel) {
 		perm = os.FileMode(0600)
 	}

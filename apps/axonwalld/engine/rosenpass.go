@@ -235,6 +235,9 @@ verbosity = "Quiet"
 		// removes any legacy copy left there.
 		binPath := "/usr/bin/rosenpass"
 		if resolved := resolveRosenpassBinary(); resolved != "" {
+			if strings.ContainsAny(resolved, "\r\n\x00 \t") || !filepath.IsAbs(resolved) {
+				return fmt.Errorf("invalid resolved rosenpass binary path %q", resolved)
+			}
 			binPath = resolved
 		}
 		unitContent := fmt.Sprintf(`[Unit]
@@ -265,7 +268,7 @@ WantedBy=multi-user.target
 			return fmt.Errorf("failed to create /etc/systemd/system: %w", err)
 		}
 		unitPath := "/etc/systemd/system/rosenpass.service"
-		if err := os.WriteFile(unitPath, []byte(unitContent), 0644); err != nil {
+		if err := writeSystemdUnitAtomic(unitPath, []byte(unitContent), 0644); err != nil {
 			return fmt.Errorf("failed to write %s: %w", unitPath, err)
 		}
 		// A-M29: writing the unit is not starting the daemon. Reload,

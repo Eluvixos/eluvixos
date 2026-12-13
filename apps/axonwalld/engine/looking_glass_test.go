@@ -77,13 +77,13 @@ func TestBuildLookingGlassCommand_AllValidQueries(t *testing.T) {
 			name:     "traceroute ipv6",
 			req:      LookingGlassRequest{Query: "traceroute", Family: "ipv6", Target: "2001:4860:4860::8888"},
 			wantBin:  "traceroute",
-			wantArgs: []string{"-n", "-m", "20", "-w", "2", "-6", "2001:4860:4860::8888"},
+			wantArgs: []string{"-n", "-m", "20", "-w", "2", "-6", "--", "2001:4860:4860::8888"},
 		},
 		{
 			name:     "mtr ipv4",
 			req:      LookingGlassRequest{Query: "mtr", Family: "ipv4", Target: "8.8.8.8"},
 			wantBin:  "mtr",
-			wantArgs: []string{"-n", "-r", "-c", "5", "-4", "8.8.8.8"},
+			wantArgs: []string{"-n", "-r", "-c", "5", "-4", "--", "8.8.8.8"},
 		},
 	}
 
@@ -119,6 +119,14 @@ func TestBuildLookingGlassCommand_RejectsInjectionAndInvalidInputs(t *testing.T)
 		{"as path with semicolon", LookingGlassRequest{Query: "bgp_as_path", Target: "^64512_;write mem"}},
 		{"bad neighbor view", LookingGlassRequest{Query: "bgp_neighbor", Target: "192.0.2.1", NeighborView: "clear"}},
 		{"invalid neighbor ip", LookingGlassRequest{Query: "bgp_neighbor", Target: "not-an-ip"}},
+		{"ipv6 zone id", LookingGlassRequest{Query: "ping", Target: "fe80::1%eth0"}},
+		{"ipv6 4in6", LookingGlassRequest{Query: "ping", Target: "::ffff:127.0.0.1"}},
+		{"redos as path", LookingGlassRequest{Query: "bgp_as_path", Target: "^(64512+)+$"}},
+		{"as path spaces", LookingGlassRequest{Query: "bgp_as_path", Target: "^64512 64513$"}},
+		{"public origin private target", LookingGlassRequest{Query: "ping", Target: "10.0.0.1", PublicOrigin: true}},
+		{"public origin loopback target", LookingGlassRequest{Query: "traceroute", Target: "127.0.0.1", PublicOrigin: true}},
+		{"public origin cgnat target", LookingGlassRequest{Query: "mtr", Target: "100.64.0.1", PublicOrigin: true}},
+		{"public origin localhost", LookingGlassRequest{Query: "ping", Target: "localhost", PublicOrigin: true}},
 	}
 
 	for _, tc := range bad {

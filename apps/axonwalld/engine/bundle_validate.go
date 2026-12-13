@@ -888,21 +888,29 @@ func isIsolatedUserNsPodSpec(spec map[string]any) bool {
 	if spec == nil {
 		return false
 	}
-	hostUsers, ok := spec["hostUsers"].(bool)
-	if !ok || hostUsers {
+	rawHostUsers, hasHU := mapGetCI(spec, "hostusers")
+	hostUsers, ok := rawHostUsers.(bool)
+	if !hasHU || !ok || hostUsers {
 		return false
 	}
-	containers, hasContainers := spec["containers"].([]any)
-	if !hasContainers || len(containers) == 0 {
+	rawContainers, hasContainers := mapGetCI(spec, "containers")
+	containers, ok := rawContainers.([]any)
+	if !hasContainers || !ok || len(containers) == 0 {
 		return false
 	}
-	for _, hostFlag := range []string{"hostPID", "hostNetwork", "hostIPC"} {
-		if b, ok := spec[hostFlag].(bool); ok && b {
-			return false
+	for _, hostFlag := range []string{"hostpid", "hostnetwork", "hostipc"} {
+		if rawFlag, has := mapGetCI(spec, hostFlag); has {
+			if b, ok := rawFlag.(bool); !ok || b {
+				return false
+			}
 		}
 	}
-	for _, listKey := range []string{"containers", "initContainers", "ephemeralContainers"} {
-		rawList, ok := spec[listKey].([]any)
+	for _, listKey := range []string{"containers", "initcontainers", "ephemeralcontainers"} {
+		rawVal, has := mapGetCI(spec, listKey)
+		if !has {
+			continue
+		}
+		rawList, ok := rawVal.([]any)
 		if !ok {
 			continue
 		}
@@ -911,9 +919,34 @@ func isIsolatedUserNsPodSpec(spec map[string]any) bool {
 			if !ok {
 				continue
 			}
-			if sc, ok := cMap["securityContext"].(map[string]any); ok {
-				if priv, ok := sc["privileged"].(bool); ok && priv {
-					return false
+			if rawPorts, hasPorts := mapGetCI(cMap, "ports"); hasPorts {
+				if portList, ok := rawPorts.([]any); ok {
+					for _, p := range portList {
+						if pMap, ok := p.(map[string]any); ok {
+							if hp, hasHP := mapGetCI(pMap, "hostport"); hasHP && hp != nil {
+								return false
+							}
+						}
+					}
+				}
+			}
+			if rawSC, hasSC := mapGetCI(cMap, "securitycontext"); hasSC {
+				if sc, ok := rawSC.(map[string]any); ok {
+					if privRaw, hasPriv := mapGetCI(sc, "privileged"); hasPriv {
+						if priv, ok := privRaw.(bool); !ok || priv {
+							return false
+						}
+					}
+					if capsRaw, hasCaps := mapGetCI(sc, "capabilities"); hasCaps {
+						if capMap, ok := capsRaw.(map[string]any); !ok || !isAllowedUserNsCapabilities(capMap) {
+							return false
+						}
+					}
+					if pmRaw, hasPM := mapGetCI(sc, "procmount"); hasPM {
+						if pm, ok := pmRaw.(string); !ok || !strings.EqualFold(strings.TrimSpace(pm), "default") {
+							return false
+						}
+					}
 				}
 			}
 		}

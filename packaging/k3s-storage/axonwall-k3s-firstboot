@@ -136,25 +136,32 @@ sysctl --system >/dev/null 2>&1 || true
 
 if command -v nft >/dev/null 2>&1 && [ -f /etc/nftables.conf ]; then
     if [ "$ANALYTICS_INGEST_ENABLED" = "1" ] || [ "$ANALYTICS_INGEST_ENABLED" = "true" ]; then
-        log "analytics ingest enabled (allowed CIDRs: ${ANALYTICS_ALLOWED_CIDRS}); persisting rules into /etc/nftables.conf"
+        _sanitized_cidrs="$(printf '%s' "${ANALYTICS_ALLOWED_CIDRS}" | tr -d ' \t\r\n')"
+        case "$_sanitized_cidrs" in
+            ''|*[!0-9.,/]*)
+                die "ANALYTICS_ALLOWED_CIDRS contains invalid characters: ${ANALYTICS_ALLOWED_CIDRS}"
+                ;;
+        esac
+        _formatted_cidrs="$(printf '%s' "$_sanitized_cidrs" | sed 's/,/, /g')"
+        log "analytics ingest enabled (allowed CIDRs: ${_formatted_cidrs}); persisting rules into /etc/nftables.conf"
         if ! grep -q "Axonwall Analytics ingest" /etc/nftables.conf 2>/dev/null; then
             _nft_tmp="$(mktemp /etc/nftables.conf.XXXXXX)"
-            awk -v cidrs="${ANALYTICS_ALLOWED_CIDRS}" '
+            awk -v cidrs="${_formatted_cidrs}" '
                 /udp dport \{ 8472, 51820, 51821 \} accept/ && !done {
                     print $0
                     print ""
                     print "        # Axonwall Analytics ingest (HTTPS UI/Ingress, NodePort, IPFIX TCP/UDP, NetFlow/sFlow)"
-                    print "        ip saddr { " cidrs " } tcp dport { 80, 443, 2966, 3000, 4739, 8123, 8428, 9428, 30000-32767 } accept"
+                    print "        ip saddr { " cidrs " } tcp dport { 80, 443, 2966, 3000, 4739, 30000-32767 } accept"
                     print "        ip saddr { " cidrs " } udp dport { 2055, 4739, 6343 } accept"
                     done=1
                     next
                 }
                 { print }
-            ' /etc/nftables.conf > "$_nft_tmp" && chmod 0644 "$_nft_tmp" && mv -f "$_nft_tmp" /etc/nftables.conf || rm -f "$_nft_tmp"
+            ' /etc/nftables.conf > "$_nft_tmp" && chmod 0644 "$_nft_tmp" && mv -f "$_nft_tmp" /etc/nftables.conf || { rm -f "$_nft_tmp"; die "failed to update /etc/nftables.conf with analytics ingest rules"; }
         fi
     fi
     log "applying isolated k3s_host_filter nftables ruleset"
-    nft -f /etc/nftables.conf || log "WARNING: nft -f /etc/nftables.conf returned non-zero"
+    nft -f /etc/nftables.conf || die "nft -f /etc/nftables.conf failed; refusing to continue without host firewall"
 fi
 
 # --- 3. Host Mode DHCP networking (no router NAT, no static 192.168.1.1) ---

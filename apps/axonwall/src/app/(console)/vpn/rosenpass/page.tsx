@@ -614,6 +614,7 @@ export default function RosenpassPage() {
                           privateKey: generatedPrivKey,
                           description: 'Dedicated Rosenpass PQ-VPN',
                           tableOff: false,
+                          role: 'server' as const,
                           peers: [],
                         };
                         const nextCfg: RosenpassConfig = { ...config, wgDevice: newDev };
