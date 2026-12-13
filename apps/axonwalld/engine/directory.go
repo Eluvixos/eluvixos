@@ -131,6 +131,9 @@ type DirectoryManager struct {
 	// backend is the DesiredState identity.backend selection
 	// (slice 2.1); empty means openldap.
 	backend DirectoryBackend
+	// freeIpa is the configured FreeIPA provider (slice 4.8); nil
+	// until a freeipa bundle configures it.
+	freeIpa *freeIPAProvider
 }
 
 // SetVigilSyncCoordinator attaches the VigilSOC SCIM 2.0 reconciler to trigger

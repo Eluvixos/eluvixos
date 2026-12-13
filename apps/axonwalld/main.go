@@ -4410,9 +4410,11 @@ func main() {
 		log.Printf("[Directory] ERROR: %v; directory consumers will report unbound", err)
 	}
 	if runtimeMode == engine.ModeAppliance && directoryManager.Backend() == engine.DirectoryBackendFreeIPA {
-		// Explicit, not silent: the FreeIPA provider lands in
-		// Phase 4; until then consumers report unbound (slice 2.1).
-		log.Printf("[Directory] ERROR: identity.backend is freeipa but the FreeIPA directory provider is not yet available (capability program Phase 4); OpenLDAP bootstrap skipped and directory consumers are unbound")
+		// Explicit, not silent: OpenLDAP bootstrap is skipped; the
+		// FreeIPA provider (slice 4.8, spike-gated live) is
+		// configured from the applied freeipa bundle below, and
+		// consumers report unbound until it is reachable.
+		log.Printf("[Directory] identity.backend is freeipa; OpenLDAP bootstrap skipped, FreeIPA provider is spike-gated (D18) and consumers report unbound until the realm is reachable")
 	} else if runtimeMode == engine.ModeAppliance && pluginManager.IsPluginEnabled("directory-ldap") {
 		domain, serverID := pluginManager.ResolveDirectoryBootstrapParams()
 		go func(dom string, sid int) {
@@ -4437,6 +4439,11 @@ func main() {
 	agentServer.SetMailGatewayManager(mailGatewayManager)
 	freeIpaManager := engine.NewFreeIpaManager(filepath.Join(etcDir, "freeipa"))
 	agentServer.SetFreeIpaManager(freeIpaManager)
+	freeIpaManager.SetOnApply(func(bundle *engine.FreeIpaRuntimeBundle) {
+		if bundle.Enabled {
+			directoryManager.SetFreeIpaProviderConfig(bundle.ProviderConfig())
+		}
+	})
 	quickCertsManager := engine.NewQuickCertsManager("")
 	topologyManager := engine.NewTopologyManager(filepath.Join(etcDir, "topology"), k3sManager, virtManager, hardwareMgr, netboxManager, librenmsManager)
 	agentServer.SetTopologyManager(topologyManager)

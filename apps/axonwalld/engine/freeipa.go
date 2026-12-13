@@ -94,6 +94,9 @@ type FreeIpaManager struct {
 	configDir     string
 	manifestDir   string
 	kubectlRunner func(ctx context.Context, args ...string) ([]byte, error)
+	// onApply reconfigures dependent subsystems (directory provider)
+	// after a successful apply; set by main wiring.
+	onApply func(bundle *FreeIpaRuntimeBundle)
 }
 
 func NewFreeIpaManager(configDir string) *FreeIpaManager {
@@ -303,6 +306,9 @@ func (m *FreeIpaManager) ApplyConfig(rawJSON []byte) error {
 	}); err != nil {
 		return err
 	}
+	if m.onApply != nil {
+		m.onApply(&bundle)
+	}
 	slog.Info("Reconciled FreeIPA HelmChart manifests",
 		"namespace", bundle.Namespace, "realm", bundle.Realm,
 		"servers", len(bundle.Servers), "spikeGated", true)
@@ -499,4 +505,30 @@ func (m *FreeIpaManager) GetBreakGlassCredentials(reveal bool) (*FreeIpaBreakGla
 		out.AdminPassword = sec.Admin
 	}
 	return out, nil
+}
+
+// ProviderConfig derives the directory provider configuration from
+// the applied bundle: LDAPS to the first server FQDN (SAN-valid),
+// sysaccount bind shape, CA file when present.
+func (b *FreeIpaRuntimeBundle) ProviderConfig() FreeIpaProviderConfig {
+	cfg := FreeIpaProviderConfig{
+		BaseDN:   b.BaseDN,
+		Realm:    b.Realm,
+		PassFile: FreeIpaDaemonPassFile,
+	}
+	if len(b.Servers) > 0 {
+		cfg.URI = "ldaps://" + b.Servers[0].FQDN + ":636"
+	}
+	if _, err := os.Stat(FreeIpaCAFile); err == nil {
+		cfg.TLSCaFile = FreeIpaCAFile
+	}
+	cfg.withDefaults()
+	return cfg
+}
+
+// SetOnApply registers the post-apply reconfiguration callback.
+func (m *FreeIpaManager) SetOnApply(fn func(bundle *FreeIpaRuntimeBundle)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onApply = fn
 }

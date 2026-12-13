@@ -491,8 +491,10 @@ export function groupDnForShape(shape: DirectoryProviderShape, cn: string): stri
 export function directoryShapeFromState(state: {
   identity?: { backend?: string; baseDn?: string; domain?: string };
   system?: { domain?: string };
+  freeipa?: { domain?: string; serverFqdns?: string[] };
 }): DirectoryProviderShape {
-  const domain = state.identity?.domain || state.system?.domain || 'axonwall.local';
+  const domain =
+    state.freeipa?.domain || state.identity?.domain || state.system?.domain || 'axonwall.local';
   const derivedBaseDn = domain
     .trim()
     .toLowerCase()
@@ -502,8 +504,14 @@ export function directoryShapeFromState(state: {
     .map((label) => `dc=${label}`)
     .join(',');
   const baseDn = state.identity?.baseDn?.trim() || derivedBaseDn;
-  return directoryShapeForBackend(
-    state.identity?.backend === 'freeipa' ? 'freeipa' : 'openldap',
-    baseDn,
-  );
+  const backend = state.identity?.backend === 'freeipa' ? 'freeipa' : 'openldap';
+  // FreeIPA consumers bind LDAPS to the SAN-valid server FQDN
+  // (slice 4.6/4.8): explicit declaration first, else the derived
+  // ipa.<domain>. Never loopback once a domain is known.
+  const fqdn =
+    state.freeipa?.serverFqdns?.[0]?.trim().toLowerCase().replace(/\.$/, '') ||
+    (domain && domain !== 'axonwall.local' ? `ipa.${domain.toLowerCase().replace(/\.$/, '')}` : '');
+  return directoryShapeForBackend(backend, baseDn, {
+    ...(backend === 'freeipa' && fqdn ? { uri: `ldaps://${fqdn}:636` } : {}),
+  });
 }

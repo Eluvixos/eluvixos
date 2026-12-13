@@ -215,8 +215,8 @@ func (d *DirectoryManager) SetBackend(backend DirectoryBackend) error {
 }
 
 // Provider returns the active directory provider, or an explicit
-// not-yet-available error for a backend whose provider has not
-// landed (FreeIPA until Phase 4). There is deliberately no fallback:
+// not-available error when the selected backend has no configured
+// provider. There is deliberately no fallback:
 // silently serving OpenLDAP under a freeipa selection would bind
 // every consumer to the wrong directory.
 func (d *DirectoryManager) Provider() (DirectoryProvider, error) {
@@ -224,7 +224,13 @@ func (d *DirectoryManager) Provider() (DirectoryProvider, error) {
 	case DirectoryBackendOpenLDAP:
 		return &openLDAPProvider{dm: d}, nil
 	case DirectoryBackendFreeIPA:
-		return nil, fmt.Errorf("%w: identity.backend is freeipa but the FreeIPA directory provider is not available yet (capability program Phase 4); consumers are unbound, not silently served by OpenLDAP", ErrDirectoryBackendNotAvailable)
+		d.mu.RLock()
+		provider := d.freeIpa
+		d.mu.RUnlock()
+		if provider == nil {
+			return nil, fmt.Errorf("%w: identity.backend is freeipa but no FreeIPA provider is configured (freeipa section disabled or not applied); consumers are unbound, not silently served by OpenLDAP", ErrDirectoryBackendNotAvailable)
+		}
+		return provider, nil
 	default:
 		return nil, fmt.Errorf("unknown identity backend %q (expected openldap or freeipa)", backend)
 	}
