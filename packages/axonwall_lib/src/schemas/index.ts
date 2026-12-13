@@ -4240,6 +4240,18 @@ export const FreeIpaConfigSchema = z.object({
   // Anti-affinity knob (slice 4.11): unset derives from topology;
   // ha-3-node requires 'required' (validated cross-field).
   antiAffinity: z.enum(['preferred', 'required', 'none']).optional(),
+  // Backup wiring (slice 4.12). N6 default: disabled until the
+  // operator supplies destination + encryption key secret; there
+  // is no default destination and no default key.
+  backup: z
+    .object({
+      enabled: z.boolean().default(false),
+      schedule: z.string().min(1).default('17 3 * * *'),
+      destination: z.string().optional(),
+      encryptionKeySecretName: z.string().optional(),
+      retention: z.number().int().min(1).max(365).default(7),
+    })
+    .prefault({}),
   migration: z
     .object({
       // N8 default: freeze is console-enforced read-only.
@@ -4733,6 +4745,16 @@ export function validateCapabilityBackends(
           path: ['freeipa', 'antiAffinity'],
           message:
             'identity.topology ha-3-node requires freeipa.antiAffinity required: co-located replicas defeat the 3-node quorum definition',
+        });
+      }
+      // Backup fail-closed (4.12/N6): enabled without destination
+      // or key secret would silently back up nowhere/unencrypted.
+      if (ipa.backup?.enabled && (!ipa.backup.destination || !ipa.backup.encryptionKeySecretName)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['freeipa', 'backup'],
+          message:
+            'freeipa.backup.enabled requires backup.destination and backup.encryptionKeySecretName (no default destination or key exists)',
         });
       }
       // Note: directory-ldap may stay enabled while FreeIPA installs

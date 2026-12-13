@@ -172,15 +172,16 @@ function chartValuesYaml(
     'networkPolicy:',
     '  enabled: false',
     'backup:',
-    // Slice 4.12 wires operator destination/key; disabled until then
-    // (N6 default: no default destination exists).
-    '  enabled: false',
-    '  schedule: "17 3 * * *"',
-    '  destination: ""',
+    // Operator destination/key passthrough (4.12); disabled until
+    // supplied (N6: no default destination or key). Only the
+    // master backs up; replicas restore from the master backup.
+    `  enabled: ${config.backup.enabled && server.chartMode === 'master'}`,
+    `  schedule: ${yamlStr(config.backup.schedule)}`,
+    `  destination: ${yamlStr(config.backup.destination ?? '')}`,
     '  encryptionKeySecretRef:',
-    '    name: ""',
+    `    name: ${yamlStr(config.backup.encryptionKeySecretName ?? '')}`,
     '    key: passphrase',
-    '  retention: 7',
+    `  retention: ${config.backup.retention}`,
   ];
   return lines.join('\n');
 }
@@ -193,6 +194,11 @@ export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFr
   const topology = state?.identity?.topology ?? (config.mode === 'ha' ? '' : 'single');
   const degraded = topology === 'degraded-2-node';
   const warnings: string[] = [
+    ...(config.enabled && !config.backup.enabled
+      ? [
+          'FreeIPA backup is disabled (N6: no default destination/key); supply freeipa.backup.destination + encryptionKeySecretName to enable',
+        ]
+      : []),
     'FreeIPA runtime is spike-gated (D18): chart behaviour under hostUsers:false on Axonwall k3s is unverified until the hardware spike reads out.',
   ];
   if (degraded) {

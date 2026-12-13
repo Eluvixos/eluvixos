@@ -352,3 +352,32 @@ describe('freeipa anti-affinity knob (4.11)', () => {
     expect(DesiredStateSchema.parse(ha3({})).freeipa?.antiAffinity).toBeUndefined();
   });
 });
+
+describe('freeipa backup wiring (4.12)', () => {
+  const base = (backup: Record<string, unknown>) => ({
+    capabilities: { k3sEnabled: true },
+    identity: { domain: 'id.example.org', topology: 'single' },
+    freeipa: { enabled: true, backup },
+  });
+  it('backup disabled by default (N6)', () => {
+    const state = DesiredStateSchema.parse(base({}));
+    expect(state.freeipa?.backup.enabled).toBe(false);
+    expect(state.freeipa?.backup.schedule).toBe('17 3 * * *');
+    expect(state.freeipa?.backup.retention).toBe(7);
+  });
+  it('enabled backup without destination or key is refused', () => {
+    expect(() => DesiredStateSchema.parse(base({ enabled: true }))).toThrow(/backup\.destination/);
+    expect(() =>
+      DesiredStateSchema.parse(base({ enabled: true, destination: 's3://bucket/ipa' })),
+    ).toThrow(/encryptionKeySecretName/);
+    expect(() =>
+      DesiredStateSchema.parse(base({ enabled: true, encryptionKeySecretName: 'ipa-backup-key' })),
+    ).toThrow(/backup\.destination/);
+  });
+  it('enabled backup with destination and key parses', () => {
+    const state = DesiredStateSchema.parse(
+      base({ enabled: true, destination: 's3://bucket/ipa', encryptionKeySecretName: 'ipa-backup-key', retention: 14 }),
+    );
+    expect(state.freeipa?.backup.retention).toBe(14);
+  });
+});

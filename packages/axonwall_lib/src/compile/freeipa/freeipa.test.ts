@@ -6,7 +6,7 @@ import {
   freeIpaManagedConfig,
   freeIpaServerFqdns,
 } from './index.js';
-import type { DesiredState } from '../../schemas/index.js';
+import { DesiredStateSchema, type DesiredState } from '../../schemas/index.js';
 
 // Capability program Phase 4 slice 4.5: HelmChart CR compiler
 // goldens against the axonwall/charts freeipa values contract.
@@ -151,5 +151,46 @@ describe('compileFreeIpa (4.5)', () => {
     // Only secret REFERENCES (name + key) ride along, never values.
     expect(JSON.stringify(managed)).toContain('name: freeipa-dm');
     expect(JSON.stringify(managed)).not.toContain('stringData');
+  });
+});
+
+describe('freeipa backup passthrough (4.12)', () => {
+  it('backup values pass through on master only', () => {
+    const state = DesiredStateSchema.parse({
+      capabilities: { k3sEnabled: true },
+      identity: { domain: 'id.example.org', topology: 'ha-3-node', superMode: true },
+      freeipa: {
+        enabled: true,
+        mode: 'ha',
+        replicas: 3,
+        backup: {
+          enabled: true,
+          destination: 's3://bucket/ipa',
+          encryptionKeySecretName: 'ipa-backup-key',
+          retention: 14,
+        },
+      },
+    });
+    const compiled = compileFreeIpa(state);
+    expect(compiled.helmChartYaml).toContain('destination: "s3://bucket/ipa"');
+    expect(compiled.helmChartYaml).toContain('name: "ipa-backup-key"');
+    expect(compiled.helmChartYaml).toContain('retention: 14');
+    const enabledCount = compiled.helmChartYaml.split('enabled: true').length - 1;
+    // networkPolicy/topologySpread lines aside, backup enabled:true
+    // appears exactly once (master release).
+    const backupEnabled = compiled.helmChartYaml.match(/backup:\n\s+enabled: true/g) ?? [];
+    expect(backupEnabled).toHaveLength(1);
+    expect(enabledCount).toBeGreaterThanOrEqual(1);
+    expect(compiled.warnings.join(' ')).not.toContain('backup is disabled');
+  });
+  it('disabled backup warns (N6)', () => {
+    const state = DesiredStateSchema.parse({
+      capabilities: { k3sEnabled: true },
+      identity: { domain: 'id.example.org', topology: 'single' },
+      freeipa: { enabled: true },
+    });
+    const compiled = compileFreeIpa(state);
+    expect(compiled.helmChartYaml).toMatch(/backup:\n\s+enabled: false/);
+    expect(compiled.warnings.join(' ')).toContain('backup is disabled');
   });
 });
