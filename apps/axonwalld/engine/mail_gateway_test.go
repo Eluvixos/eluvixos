@@ -55,8 +55,18 @@ func TestMailDKIMKeyCustodyAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("dkim key mode = %o, want 600", info.Mode().Perm())
+	// Least-privilege but signer-readable: 0640 root:<rspamd group>
+	// in a 0750 directory (a root-only 0600/0700 breaks Rspamd,
+	// whose workers drop privileges; world-readable leaks the key).
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("dkim key mode = %o, want 640", info.Mode().Perm())
+	}
+	dirInfo, err := os.Stat(m.dkimDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm() != 0750 {
+		t.Fatalf("dkim dir mode = %o, want 750", dirInfo.Mode().Perm())
 	}
 	firstKey, _ := os.ReadFile(keyPath)
 	status := m.GetStatus()
@@ -181,5 +191,51 @@ func TestMailStatusDisabledHealthy(t *testing.T) {
 	status := m.GetStatus()
 	if status.Enabled || !status.Healthy {
 		t.Fatalf("never-enabled status = %+v", status)
+	}
+}
+
+// Rspamd key permissions: group ownership follows the rspamd group,
+// and a permissive pre-existing key/dir is repaired on apply rather
+// than preserved (negative control).
+func TestMailDKIMKeyPermissionsRepaired(t *testing.T) {
+	m := testMailManager(t)
+	m.rspamdGroupID = func() (int, bool) { return os.Getgid(), true }
+	cfg := MailGatewayManagedConfig{
+		Enabled: true, Backend: "mail-gateway", MyHostname: "mail.example.org",
+		MyDomain: "example.org", SMTPPort: 25, RspamdEnabled: true,
+		DKIMEnabled: true, DKIMSelector: "axonwall",
+	}
+	if err := applyMail(t, m, cfg); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(m.dkimDir, "example.org.axonwall.key")
+	// Simulate a permissive leftover from a manual copy.
+	if err := os.Chmod(keyPath, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(m.dkimDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyMail(t, m, cfg); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(keyPath)
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("permissive dkim key not repaired: mode = %o, want 640", info.Mode().Perm())
+	}
+	dirInfo, _ := os.Stat(m.dkimDir)
+	if dirInfo.Mode().Perm() != 0750 {
+		t.Fatalf("permissive dkim dir not repaired: mode = %o, want 750", dirInfo.Mode().Perm())
+	}
+	// Status carries the mediated DKIM declaration.
+	status := m.GetStatus()
+	found := false
+	for _, rec := range status.Records {
+		if rec.Name == "axonwall._domainkey" && rec.Type == "TXT" && rec.Zone == "example.org" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("status records missing DKIM declaration: %+v", status.Records)
 	}
 }

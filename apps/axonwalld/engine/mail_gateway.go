@@ -11,8 +11,10 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -22,13 +24,19 @@ import (
 // /etc/axonwall/managed/mail_gateway_config.json; this manager
 // mediates everything secret or live from it:
 //
-//   - DKIM key custody: daemon-generated RSA key, persisted 0600 at
+//   - DKIM key custody: daemon-generated RSA key, persisted at
 //     /var/lib/axonwall/mail-gateway/dkim/<domain>.<selector>.key
 //     (the path the Rspamd config template resolves), never
 //     overwritten -- rotation is a new selector, the old key stays
-//     until the operator removes it. The public TXT value is
-//     persisted alongside for the record declaration/status; it is
-//     never a placeholder.
+//     until the operator removes it. Least-privilege but readable
+//     by the signer: key 0640 root:<rspamd group>, directories
+//     0750 root:<rspamd group> (Rspamd workers drop privileges to
+//     _rspamd/rspamd, so a root-only 0600 key in a 0700 directory
+//     silently breaks signing; world-readable would leak it).
+//     Permissions are repaired on every apply, so a permissive
+//     pre-existing key is corrected, never left. The public TXT
+//     value is persisted alongside; the dns-authority manager
+//     mediates it into the static zone (dns_authority.go).
 //   - Relay credential: resolved by relaySecretRef NAME from
 //     /var/lib/axonwall/secrets/mail-gateway/<ref>.pw, rendered to
 //     /etc/postfix/sasl_passwd (0600) + postmap. Missing secret =
@@ -120,6 +128,8 @@ type MailGatewayManager struct {
 	postmapRunner func(path string) error
 	queueRunner   func() (string, error)
 	unitActive    func(unit string) bool
+	// rspamdGroupID resolves the signer's group; seam for tests.
+	rspamdGroupID func() (int, bool)
 }
 
 func NewMailGatewayManager() *MailGatewayManager {
@@ -147,6 +157,60 @@ func NewMailGatewayManager() *MailGatewayManager {
 		unitActive: func(unit string) bool {
 			return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
 		},
+		rspamdGroupID: lookupRspamdGroupID,
+	}
+}
+
+// lookupRspamdGroupID finds the group Rspamd workers run as:
+// _rspamd on Debian, rspamd on Alpine/Arch.
+func lookupRspamdGroupID() (int, bool) {
+	for _, name := range []string{"_rspamd", "rspamd"} {
+		if grp, err := user.LookupGroup(name); err == nil {
+			if gid, err := strconv.Atoi(grp.Gid); err == nil {
+				return gid, true
+			}
+		}
+		if u, err := user.Lookup(name); err == nil {
+			if gid, err := strconv.Atoi(u.Gid); err == nil {
+				return gid, true
+			}
+		}
+	}
+	return 0, false
+}
+
+const (
+	dkimKeyMode = 0o640
+	dkimDirMode = 0o750
+)
+
+// fixDKIMKeyPermissionsLocked enforces least-privilege signer access
+// on the key and its directories: 0640/0750 root:<rspamd group>.
+// Called on every apply path (generate, re-derive, already-present)
+// so permissive or root-only leftovers are repaired, not preserved.
+// When the rspamd group does not exist yet (package not installed),
+// modes are still tightened -- fail-closed, never world-readable --
+// and the gap is logged; signing cannot work until Rspamd exists.
+func (m *MailGatewayManager) fixDKIMKeyPermissionsLocked(keyPath string) {
+	gid, ok := 0, false
+	if m.rspamdGroupID != nil {
+		gid, ok = m.rspamdGroupID()
+	}
+	if !ok {
+		log.Printf("[MailGateway] rspamd group (_rspamd/rspamd) not found; DKIM key kept non-world-readable but Rspamd cannot read it until the package is installed")
+	}
+	for _, dir := range []string{filepath.Dir(m.dkimDir), m.dkimDir} {
+		if err := os.MkdirAll(dir, dkimDirMode); err != nil {
+			continue
+		}
+		_ = os.Chmod(dir, dkimDirMode)
+		if ok {
+			_ = os.Chown(dir, -1, gid)
+		}
+	}
+	_ = os.Chmod(keyPath, dkimKeyMode)
+	if ok {
+		_ = os.Chown(keyPath, -1, gid)
 	}
 }
 
@@ -206,6 +270,7 @@ func (m *MailGatewayManager) ensureDKIMKeyLocked(domain, selector string) (strin
 	txtPath := strings.TrimSuffix(keyPath, ".key") + ".txt"
 	if data, err := os.ReadFile(txtPath); err == nil {
 		if _, err := os.Stat(keyPath); err == nil {
+			m.fixDKIMKeyPermissionsLocked(keyPath)
 			return strings.TrimSpace(string(data)), nil
 		}
 	}
@@ -220,9 +285,10 @@ func (m *MailGatewayManager) ensureDKIMKeyLocked(domain, selector string) (strin
 		if err := os.WriteFile(txtPath, []byte(pub+"\n"), 0644); err != nil {
 			return "", fmt.Errorf("persist DKIM public TXT: %w", err)
 		}
+		m.fixDKIMKeyPermissionsLocked(keyPath)
 		return pub, nil
 	}
-	if err := os.MkdirAll(m.dkimDir, 0700); err != nil {
+	if err := os.MkdirAll(m.dkimDir, dkimDirMode); err != nil {
 		return "", err
 	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -233,14 +299,15 @@ func (m *MailGatewayManager) ensureDKIMKeyLocked(domain, selector string) (strin
 		Type:  "RSA PRIVATE KEY",
 		Bytes: x509.MarshalPKCS1PrivateKey(key),
 	})
-	if err := writeSecretFile(keyPath, keyPEM, 0600); err != nil {
+	if err := writeSecretFile(keyPath, keyPEM, dkimKeyMode); err != nil {
 		return "", fmt.Errorf("persist DKIM key: %w", err)
 	}
+	m.fixDKIMKeyPermissionsLocked(keyPath)
 	pub := dkimPublicTXT(&key.PublicKey)
 	if err := os.WriteFile(txtPath, []byte(pub+"\n"), 0644); err != nil {
 		return "", fmt.Errorf("persist DKIM public TXT: %w", err)
 	}
-	log.Printf("[MailGateway] Generated DKIM key for selector %s (domain %s); publish %s._domainkey TXT", selector, domain, selector)
+	log.Printf("[MailGateway] Generated DKIM key for selector %s (domain %s); %s._domainkey TXT is mediated into the dns-authority zone when %s is a static zone there", selector, domain, selector, domain)
 	return pub, nil
 }
 
@@ -451,10 +518,25 @@ func (m *MailGatewayManager) GetStatus() MailGatewayStatus {
 	}
 	if cfg.DKIMEnabled {
 		keyPath := m.dkimKeyPath(cfg.MyDomain, cfg.DKIMSelector)
-		if _, err := os.Stat(keyPath); err == nil {
+		if info, err := os.Stat(keyPath); err == nil {
 			status.DKIMKeyPresent = true
+			if info.Mode().Perm() != dkimKeyMode {
+				status.Warnings = append(status.Warnings, fmt.Sprintf("DKIM key %s mode is %04o, want %04o (root:rspamd); repaired on next apply", keyPath, info.Mode().Perm(), dkimKeyMode))
+			}
 			if data, err := os.ReadFile(strings.TrimSuffix(keyPath, ".key") + ".txt"); err == nil {
 				status.DKIMPublicKey = strings.TrimSpace(string(data))
+				// The mediated declaration: published into the
+				// dns-authority static zone for MyDomain by the
+				// DNS manager; shown here so record status is
+				// complete (the managed config cannot carry it --
+				// the key is daemon-generated).
+				status.Records = append(status.Records, MailRecordDeclaration{
+					Zone:  cfg.MyDomain,
+					Name:  cfg.DKIMSelector + "._domainkey",
+					Type:  "TXT",
+					Value: status.DKIMPublicKey,
+					Owner: "mail-gateway",
+				})
 			}
 		} else {
 			status.Warnings = append(status.Warnings, "DKIM enabled but no key for selector "+cfg.DKIMSelector+" yet; signing inactive until apply provisions it")

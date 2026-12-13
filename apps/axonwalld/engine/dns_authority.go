@@ -19,6 +19,16 @@ package engine
 //   - SOA serial: persisted and monotonically increasing; bumped
 //     when static zone content changes, rewritten into the zone
 //     files the compiler emitted with a placeholder serial.
+//   - Mediated records: static zone files carry a daemon-managed
+//     marker block for record values that only exist daemon-side
+//     (the mail-gateway DKIM selector TXT -- the key is
+//     daemon-generated, so the console compiler can never render
+//     it). This manager fills the block from the mail managed
+//     config + persisted public TXT before the serial hash, so
+//     key generation/rotation bumps the serial like any other
+//     zone change. DKIM disabled/absent = empty block (stale
+//     mediated records never survive a recompile+apply); an
+//     operator-declared selector record wins (N9 first-wins).
 //   - Status: unit state, zone serials, dynamic record/journal
 //     counters, and fail-closed health -- BIND down while enabled
 //     means Unbound's forward target is dead, and that must be
@@ -36,6 +46,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"os/user"
@@ -62,6 +73,7 @@ type DnsAuthorityManagedConfig struct {
 	Enabled          bool     `json:"enabled"`
 	Backend          string   `json:"backend"`
 	ListenPort       int      `json:"listenPort"`
+	DefaultTTL       int      `json:"defaultTtl,omitempty"`
 	StaticZones      []string `json:"staticZones"`
 	DynamicZones     []string `json:"dynamicZones"`
 	ReverseZones     []string `json:"reverseZones"`
@@ -102,18 +114,25 @@ type DnsAuthorityManager struct {
 	zoneDir           string
 	dynamicDir        string
 	keaDdnsConfPath   string
+	// mailManagedConfigPath + mailDkimDir locate the mail-gateway
+	// managed config and DKIM public TXT sidecars for mediated
+	// record rendering; injectable for tests.
+	mailManagedConfigPath string
+	mailDkimDir           string
 	// unitActive is injectable for tests; nil uses systemctl.
 	unitActive func(unit string) bool
 }
 
 func NewDnsAuthorityManager(stateDir string) *DnsAuthorityManager {
 	return &DnsAuthorityManager{
-		stateDir:          stateDir,
-		managedConfigPath: dnsAuthorityManagedConfigPath,
-		namedConfPath:     dnsAuthorityNamedConfPath,
-		zoneDir:           dnsAuthorityZoneDir,
-		dynamicDir:        dnsAuthorityDynamicDir,
-		keaDdnsConfPath:   dnsAuthorityKeaDdnsConfPath,
+		stateDir:              stateDir,
+		managedConfigPath:     dnsAuthorityManagedConfigPath,
+		namedConfPath:         dnsAuthorityNamedConfPath,
+		zoneDir:               dnsAuthorityZoneDir,
+		dynamicDir:            dnsAuthorityDynamicDir,
+		keaDdnsConfPath:       dnsAuthorityKeaDdnsConfPath,
+		mailManagedConfigPath: mailGatewayManagedConfigPath,
+		mailDkimDir:           filepath.Join(mailGatewayStateDir, "dkim"),
 	}
 }
 
@@ -172,6 +191,11 @@ func (m *DnsAuthorityManager) ensureRuntimeLocked(cfg *DnsAuthorityManagedConfig
 		return err
 	}
 	if err := m.seedDynamicZonesLocked(cfg); err != nil {
+		return err
+	}
+	// Mediated records before the serial hash: a generated/rotated
+	// DKIM key is a zone change and must bump the serial.
+	if err := m.mediateMailDkimRecordLocked(cfg); err != nil {
 		return err
 	}
 	if err := m.bumpSerialLocked(cfg); err != nil {
@@ -324,7 +348,112 @@ func (m *DnsAuthorityManager) bumpSerialLocked(cfg *DnsAuthorityManagedConfig) e
 var (
 	tsigBlockRe   = regexp.MustCompile(`(?s)// BEGIN axonwall tsig \(daemon-managed\)\n.*?// END axonwall tsig`)
 	policyBlockRe = regexp.MustCompile(`(?s)\t// BEGIN axonwall update-policy \(daemon-managed\)\n\t// END axonwall update-policy`)
+	// Static-zone mediated-records block (compiler markers in
+	// compile/dns-authority; keep the strings in sync).
+	mediatedBlockRe = regexp.MustCompile(`(?s); BEGIN axonwall mediated records \(daemon-managed\)\n(?:.*?\n)?; END axonwall mediated records`)
+	// Strict DKIM TXT shape: the injection fence for daemon-side
+	// content entering a zone file. Anything else is refused.
+	dkimTxtRe = regexp.MustCompile(`^v=DKIM1; k=rsa; p=([A-Za-z0-9+/=]+)$`)
 )
+
+// mailDkimDeclaration is the mediated DKIM selector record, or nil
+// when DKIM is disabled/unprovisioned. Shared by mediation + status.
+func (m *DnsAuthorityManager) mailDkimDeclaration() (domain, selector, txt string, ok bool) {
+	data, err := os.ReadFile(m.mailManagedConfigPath)
+	if err != nil {
+		return "", "", "", false
+	}
+	var mail MailGatewayManagedConfig
+	if err := json.Unmarshal(data, &mail); err != nil || !mail.Enabled || !mail.DKIMEnabled {
+		return "", "", "", false
+	}
+	if !mailSelectorRe.MatchString(mail.DKIMSelector) {
+		return "", "", "", false
+	}
+	domain = strings.ToLower(strings.TrimSuffix(mail.MyDomain, "."))
+	if domain == "" || strings.ContainsAny(domain, "/\\ \t\r\n") {
+		return "", "", "", false
+	}
+	sidecar := filepath.Join(m.mailDkimDir, domain+"."+mail.DKIMSelector+".txt")
+	raw, err := os.ReadFile(sidecar)
+	if err != nil {
+		return domain, mail.DKIMSelector, "", false
+	}
+	txt = strings.TrimSpace(string(raw))
+	match := dkimTxtRe.FindStringSubmatch(txt)
+	if match == nil || len(match[1]) < 100 {
+		log.Printf("[DnsAuthority] DKIM public TXT at %s is not a valid v=DKIM1 record; refusing to publish it", sidecar)
+		return domain, mail.DKIMSelector, "", false
+	}
+	return domain, mail.DKIMSelector, txt, true
+}
+
+// renderDkimTxtRecord renders the selector TXT zone line, chunked
+// at 200 chars like the record-declaration collector (records/index.ts).
+func renderDkimTxtRecord(selector string, ttl int, txt string) string {
+	var chunks []string
+	for i := 0; i < len(txt); i += 200 {
+		end := i + 200
+		if end > len(txt) {
+			end = len(txt)
+		}
+		chunks = append(chunks, strconv.Quote(txt[i:end]))
+	}
+	rdata := chunks[0]
+	if len(chunks) > 1 {
+		rdata = "( " + strings.Join(chunks, " ") + " )"
+	}
+	return fmt.Sprintf("%s._domainkey %d IN TXT %s", selector, ttl, rdata)
+}
+
+// mediateMailDkimRecordLocked fills (or clears) the mediated-records
+// block in every static zone file. The DKIM selector TXT lands only
+// in the zone matching the mail domain exactly -- the same routing
+// the declaration collector applies; other zones get an empty block,
+// which also clears a stale mediated record after DKIM is disabled
+// or the domain moves. An operator-declared record at the selector
+// name outside the block wins (N9 first-wins): mediation stands down
+// rather than publishing a second, conflicting TXT.
+func (m *DnsAuthorityManager) mediateMailDkimRecordLocked(cfg *DnsAuthorityManagedConfig) error {
+	domain, selector, txt, ok := m.mailDkimDeclaration()
+	ttl := cfg.DefaultTTL
+	if ttl < 60 || ttl > 86400 {
+		ttl = 3600
+	}
+	for _, zone := range cfg.StaticZones {
+		path := filepath.Join(m.zoneDir, "db."+zone)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		content := string(data)
+		if !mediatedBlockRe.MatchString(content) {
+			continue // pre-marker zone file; next compile emits the block
+		}
+		block := "; BEGIN axonwall mediated records (daemon-managed)\n; END axonwall mediated records"
+		if ok && zone == domain {
+			outside := mediatedBlockRe.ReplaceAllString(content, "")
+			operatorRecord := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(selector) + `\._domainkey\s`)
+			if operatorRecord.MatchString(outside) {
+				log.Printf("[DnsAuthority] zone %s already declares %s._domainkey; operator record wins, DKIM mediation stands down", zone, selector)
+			} else {
+				block = "; BEGIN axonwall mediated records (daemon-managed)\n" +
+					renderDkimTxtRecord(selector, ttl, txt) + "\n" +
+					"; END axonwall mediated records"
+			}
+		}
+		updated := mediatedBlockRe.ReplaceAllString(content, block)
+		if updated != content {
+			if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // mediateNamedConfLocked fills the compiler's marker blocks with the
 // TSIG key and per-dynamic-zone update-policy. Idempotent: re-running
@@ -466,6 +595,25 @@ func (m *DnsAuthorityManager) GetStatus(ctx context.Context) DnsAuthorityStatus 
 		zs := m.zoneStatus(zone, kind, m.dynamicDir)
 		status.DynamicRecords += zs.Records
 		status.Zones = append(status.Zones, zs)
+	}
+
+	// DKIM mediation visibility: signing without a published
+	// selector TXT fails verification at receivers, so a mail
+	// domain this backend does not serve (or a missing public key)
+	// must be loud, not silent.
+	if domain, selector, _, ok := m.mailDkimDeclaration(); domain != "" {
+		served := false
+		for _, zone := range cfg.StaticZones {
+			if zone == domain {
+				served = true
+			}
+		}
+		switch {
+		case !served:
+			status.Warnings = append(status.Warnings, fmt.Sprintf("mail-gateway DKIM selector %s._domainkey.%s is not published here: %s is not a static zone; publish the TXT at the domain's DNS provider", selector, domain, domain))
+		case !ok:
+			status.Warnings = append(status.Warnings, fmt.Sprintf("mail-gateway DKIM enabled for %s but no valid public TXT is persisted yet; selector record not published", domain))
+		}
 	}
 
 	switch {

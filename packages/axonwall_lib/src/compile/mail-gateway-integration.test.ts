@@ -188,6 +188,15 @@ describe('mail record declarations (3.4)', () => {
     expect(zone).toContain('_submission._tcp 3600 IN SRV 0 1 587 mail.home.arpa.');
   });
 
+  it('negative control: DKIM disabled declares no selector TXT and warns about nothing', () => {
+    const { declarations, warnings } = compileMailRecordDeclarations(
+      config({ dkimEnabled: false }),
+      { dkimPublicKey: 'A'.repeat(392) },
+    );
+    expect(declarations.some((d) => d.name.endsWith('_domainkey'))).toBe(false);
+    expect(warnings.join(' ')).not.toContain('DKIM');
+  });
+
   it('selector rotation re-renders the DKIM declaration name', () => {
     const key = 'B'.repeat(392);
     const a = compileMailRecordDeclarations(config({ dkimEnabled: true, dkimSelector: 'axonwall' }), {
