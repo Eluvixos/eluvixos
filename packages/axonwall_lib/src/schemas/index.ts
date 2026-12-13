@@ -3940,6 +3940,21 @@ export type HostedEdgeConfig = z.infer<typeof HostedEdgeConfigSchema>;
 export const MailBackendSchema = z.enum(['mail-gateway', 'enterprise']);
 export type MailBackend = z.infer<typeof MailBackendSchema>;
 
+// Extended mailGateway fields (capability program Phase 3, slices
+// 3.1-3.4). Field names/shapes/defaults match the axonwall/plugins
+// mail-gateway compiler contract exactly (its config.schema.json is
+// the copy of this shape). Secrets never appear here: relaySecretRef
+// names a daemon-persisted secret, the DKIM key is daemon-generated
+// and persisted (rotation by selector), and the directory binding
+// for submission auth_bind comes from the active provider (slice
+// 2.2), not DesiredState. No mailboxes (design D15): submission +
+// relay + DKIM only, edge MX filter in the enterprise tier (D16).
+export const MailSenderLoginSchema = z.object({
+  login: z.string().min(1),
+  addresses: z.array(z.string().min(1)).default([]),
+});
+export type MailSenderLogin = z.infer<typeof MailSenderLoginSchema>;
+
 export const MailGatewayConfigSchema = z.object({
   enabled: z.boolean().default(false),
   backend: MailBackendSchema.default('mail-gateway'),
@@ -3948,7 +3963,40 @@ export const MailGatewayConfigSchema = z.object({
   relayDomains: z.array(z.string().min(1)).default([]),
   mynetworks: z.array(z.string().min(1)).default(['127.0.0.0/8', '10.0.0.0/8']),
   rspamdEnabled: z.boolean().default(true),
+  // Drives the Postfix master.cf listener AND the nft rule (slice
+  // 3.1 latent-bug fix: it used to drive only the nft rule).
   smtpPort: z.number().int().min(1).max(65535).default(25),
+  // Authenticated submission (slice 3.2): SASL via auth-only Dovecot
+  // auth_bind against the active directory provider; TLS required;
+  // senderLogins fences each login to its own addresses
+  // (reject_sender_login_mismatch). Empty senderLogins with
+  // submission enabled blocks all authenticated sending
+  // (fail-closed), it never opens relaying.
+  submissionEnabled: z.boolean().default(false),
+  submissionPort: z.number().int().min(1).max(65535).default(587),
+  smtpsEnabled: z.boolean().default(false),
+  smtpsPort: z.number().int().min(1).max(65535).default(465),
+  senderLogins: z.array(MailSenderLoginSchema).default([]),
+  // DKIM signing via Rspamd (slice 3.3); requires rspamdEnabled
+  // (cross-field validation below). Key custody is daemon-side.
+  dkimEnabled: z.boolean().default(false),
+  dkimSelector: z.string().regex(/^[a-z0-9-]+$/).default('axonwall'),
+  // Smart-host relay (slice 3.3). Empty relayhost = direct
+  // delivery. A credentialed relay forces outbound TLS encrypt in
+  // the compiler; the credential is the daemon-persisted secret
+  // named by relaySecretRef, never a DesiredState value.
+  relayhost: z.string().default(''),
+  relayPort: z.number().int().min(1).max(65535).default(587),
+  relayUsername: z.string().default(''),
+  relaySecretRef: z.string().default(''),
+  // TLS cert/key paths for submission/MX TLS. Empty = daemon ACME
+  // wiring supplies the managed paths (slice 3.3).
+  tlsCertPath: z.string().default(''),
+  tlsKeyPath: z.string().default(''),
+  outboundTlsSecurityLevel: z.enum(['may', 'encrypt']).default('may'),
+  // Record-declaration values (slice 3.4).
+  spfValue: z.string().min(1).default('v=spf1 mx -all'),
+  dmarcPolicy: z.enum(['none', 'quarantine', 'reject']).default('none'),
 });
 export type MailGatewayConfig = z.infer<typeof MailGatewayConfigSchema>;
 
@@ -4161,7 +4209,20 @@ interface CapabilityBackendState {
     ldapEnabled?: boolean;
   };
   k3s?: { enabled?: boolean };
-  mailGateway?: { backend?: string };
+  mailGateway?: {
+    backend?: string;
+    enabled?: boolean;
+    rspamdEnabled?: boolean;
+    dkimEnabled?: boolean;
+    smtpPort?: number;
+    submissionEnabled?: boolean;
+    submissionPort?: number;
+    smtpsEnabled?: boolean;
+    smtpsPort?: number;
+    relayhost?: string;
+    relayUsername?: string;
+    relaySecretRef?: string;
+  };
   dnsAuthority?: { enabled?: boolean; backend?: string; listenPort?: number };
   dns?: { enabled?: boolean; listenPort?: number };
   quickCerts?: { sanPolicy?: string; widenedAcknowledged?: boolean };
@@ -4272,6 +4333,43 @@ export function validateCapabilityBackends(
       message:
         'quickCerts.sanPolicy unrestricted requires quickCerts.widenedAcknowledged: the mkcert root is name-unconstrained and can mint for any name',
     });
+  }
+
+  const mail = state.mailGateway;
+  if (mail?.enabled && mail.dkimEnabled && mail.rspamdEnabled === false) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['mailGateway', 'dkimEnabled'],
+      message: 'mailGateway.dkimEnabled requires mailGateway.rspamdEnabled (DKIM signing is the Rspamd dkim_signing module)',
+    });
+  }
+  if (mail?.enabled) {
+    const listeners: Array<[string, number | undefined]> = [
+      ['smtpPort', mail.smtpPort ?? 25],
+      ...(mail.submissionEnabled ? [['submissionPort', mail.submissionPort ?? 587] as [string, number]] : []),
+      ...(mail.smtpsEnabled ? [['smtpsPort', mail.smtpsPort ?? 465] as [string, number]] : []),
+    ];
+    const seenPorts = new Map<number, string>();
+    for (const [field, port] of listeners) {
+      if (port === undefined) continue;
+      const prior = seenPorts.get(port);
+      if (prior) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['mailGateway', field],
+          message: `mailGateway.${field} (${port}) collides with mailGateway.${prior}: SMTP, submission, and SMTPS listeners must use distinct ports`,
+        });
+      } else {
+        seenPorts.set(port, field);
+      }
+    }
+    if (mail.relayhost && mail.relayUsername && !mail.relaySecretRef) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mailGateway', 'relaySecretRef'],
+        message: 'mailGateway.relaySecretRef is required when relayhost authentication is configured: it names the daemon-persisted relay secret (never put the credential value in DesiredState)',
+      });
+    }
   }
 
   if (state.mailGateway?.backend === 'enterprise' && !k3sEnabled) {

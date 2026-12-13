@@ -3,6 +3,7 @@ import {
   isValidFirewallEndpoint,
   isValidPortSpec,
   HostMalwareDefenseConfigSchema,
+  MailGatewayConfigSchema,
   ObservabilityOffloadSchema,
   type DesiredState,
   type Interface,
@@ -1923,7 +1924,9 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
   let mailGateway: DesiredState['mailGateway'];
   const postfixGen = root.OPNsense?.postfix?.general;
   if (postfixGen && isXmlEnableActive(postfixGen.enabled)) {
-    mailGateway = {
+    // Parse through the schema so Phase 3 extension fields take
+    // their contract defaults instead of being hand-filled here.
+    mailGateway = MailGatewayConfigSchema.parse({
       enabled: true,
       backend: 'mail-gateway',
       myhostname: String(postfixGen.myhostname || hostname || 'mail.axonwall.local').trim(),
@@ -1932,7 +1935,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
       mynetworks: String(postfixGen.mynetworks || '127.0.0.0/8').split(/[\s,]+/).filter(Boolean),
       rspamdEnabled: isXmlEnableActive(root.OPNsense?.Rspamd?.general?.enabled),
       smtpPort: 25,
-    };
+    });
   }
 
   let cachingProxy: DesiredState['cachingProxy'];
