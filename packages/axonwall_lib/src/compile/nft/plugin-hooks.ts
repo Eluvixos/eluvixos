@@ -118,6 +118,11 @@ import {
 } from '../virt/index.js';
 import { compileCaptivePortal } from '../../captive/index.js';
 import type { DnsRecordDeclaration } from '../records/index.js';
+import {
+  DNS_AUTHORITY_MANAGED_CONFIG_PATH,
+  compileDnsAuthority,
+  dnsAuthorityManagedConfig,
+} from '../dns-authority/index.js';
 
 export type { DnsRecordDeclaration };
 
@@ -999,6 +1004,49 @@ const mailGatewayHook: NftPluginHook = {
   },
 };
 
+// dns-authority (slices 1.5-1.6). The hook emits the secret-free,
+// regenerable subset: named.conf (no TSIG key block, no
+// update-policy), static zone files, and the managed config the
+// daemon mediates from (TSIG secret injection, dynamic-zone seeding
+// write-if-absent, SOA serial persistence, Kea D2 config --
+// engine/dns_authority.go). nft: the BIND side port is deliberately
+// not opened to any zone -- Unbound reaches it on loopback, Kea D2
+// updates from loopback, and secondary/AXFR exposure is an explicit
+// operator firewall decision, never auto-opened (fail-closed).
+const dnsAuthorityHook: NftPluginHook = {
+  pluginId: 'dns-authority',
+  source: OFFICIAL_PLUGINS_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state, ctx) {
+    if (!(isPluginEnabled('dns-authority', state) && state.dnsAuthority?.enabled)) {
+      return EMPTY_FILES;
+    }
+    const compiled = compileDnsAuthority(state.dnsAuthority, {
+      declarations: ctx?.recordDeclarations ?? [],
+    });
+    if (!compiled) return EMPTY_FILES;
+    return {
+      files: [
+        { path: '/etc/bind/named.conf', content: compiled.namedConf, fileMode: 0o644 },
+        ...compiled.staticZoneFiles.map((f) => ({ ...f, fileMode: 0o644 })),
+        {
+          path: DNS_AUTHORITY_MANAGED_CONFIG_PATH,
+          content: JSON.stringify(
+            dnsAuthorityManagedConfig(state.dnsAuthority, compiled),
+            null,
+            2,
+          ) + '\n',
+          fileMode: 0o600,
+        },
+      ],
+      reloadServices: ['bind9', 'kea-dhcp-ddns-server'],
+      warnings: compiled.warnings,
+    };
+  },
+};
+
 const cachingProxyHook: NftPluginHook = {
   pluginId: 'caching-proxy',
   source: OFFICIAL_PLUGINS_SOURCE,
@@ -1173,6 +1221,7 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   ipsecHook,
   openvpnHook,
   mailGatewayHook,
+  dnsAuthorityHook,
   cachingProxyHook,
   netbootPxeHook,
   reverseProxyWafHook,

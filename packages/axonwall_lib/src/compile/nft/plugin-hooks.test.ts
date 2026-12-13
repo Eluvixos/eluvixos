@@ -32,6 +32,7 @@ const EXPECTED_PLUGIN_IDS = [
   'ipsec-strongswan',
   'openvpn',
   'mail-gateway',
+  'dns-authority',
   'caching-proxy',
   'netboot-pxe',
   'reverse-proxy-waf',
@@ -54,7 +55,8 @@ describe('nft plugin hook registry (Batch 0)', () => {
         hook.pluginId === 'reverse-proxy-waf' ||
         hook.pluginId === 'caching-proxy' ||
         hook.pluginId === 'netboot-pxe' ||
-        hook.pluginId === 'mail-gateway'
+        hook.pluginId === 'mail-gateway' ||
+        hook.pluginId === 'dns-authority'
           ? OFFICIAL_PLUGINS_SOURCE
           : BUILTIN_PLUGIN_SOURCE;
       expect(hook.source, `${hook.pluginId} must come from its owning repo`).toEqual(

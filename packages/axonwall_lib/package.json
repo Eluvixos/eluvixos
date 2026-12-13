@@ -246,6 +246,10 @@
     "./compile/records": {
       "types": "./dist/compile/records/index.d.ts",
       "default": "./dist/compile/records/index.js"
+    },
+    "./compile/dns-authority": {
+      "types": "./dist/compile/dns-authority/index.d.ts",
+      "default": "./dist/compile/dns-authority/index.js"
     }
   },
   "scripts": {

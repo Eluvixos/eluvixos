@@ -14,6 +14,14 @@ export interface UnboundConvergedRecord {
 export interface UnboundCompileOptions {
   logQueries?: boolean;
   allowedSubnets?: string[];
+  /**
+   * dns-authority zones (slice 1.5): internal authoritative zones
+   * served by BIND9 on its side port. Unbound stays the
+   * client-facing resolver and forwards these zones (and only these)
+   * to BIND; recursion for everything else is unchanged.
+   */
+  authorityZones?: string[];
+  authorityPort?: number;
 }
 
 export function compileUnbound(
@@ -142,6 +150,39 @@ export function compileUnbound(
       if (plain) {
         lines.push(`  forward-addr: ${plain}`);
       }
+    }
+  }
+
+  // dns-authority forwarding (slice 1.5): internal zones to BIND9's
+  // side port. local-zone transparent keeps Unbound from answering
+  // NXDOMAIN from its own local data for names under the zone;
+  // do-not-query-localhost must be off or the forward target
+  // (127.0.0.1) is never queried. If BIND is down these zones fail
+  // closed (SERVFAIL) rather than leaking to upstream resolvers --
+  // the daemon status surface makes that visible (slice 1.7).
+  const authorityZones = (options?.authorityZones ?? [])
+    .map((z) => z.split(/[\r\n]/)[0].trim().toLowerCase().replace(/\.+$/, ''))
+    .filter((z) => /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(z) && z.includes('.'));
+  if (authorityZones.length > 0) {
+    const authorityPort =
+      Number.isInteger(options?.authorityPort) &&
+      (options!.authorityPort as number) >= 1 &&
+      (options!.authorityPort as number) <= 65535
+        ? options!.authorityPort
+        : 5354;
+    lines.push('');
+    lines.push('# dns-authority (BIND9) internal zones');
+    lines.push('server:');
+    lines.push('  do-not-query-localhost: no');
+    for (const zone of authorityZones) {
+      lines.push(`  local-zone: "${zone}." transparent`);
+      lines.push(`  domain-insecure: "${zone}."`);
+    }
+    for (const zone of authorityZones) {
+      lines.push('forward-zone:');
+      lines.push(`  name: "${zone}."`);
+      lines.push(`  forward-addr: 127.0.0.1@${authorityPort}`);
+      lines.push('  forward-first: no');
     }
   }
 

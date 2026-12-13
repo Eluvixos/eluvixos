@@ -10,6 +10,18 @@ import { isValidCIDR, isValidDevice } from '../../util/index.js';
 export interface KeaCompileOptions {
   logLeases?: boolean;
   lxcEnabled?: boolean;
+  /**
+   * Kea D2 DDNS (slice 1.6): when dns-authority is enabled, lease
+   * hostnames register via kea-dhcp-ddns into the BIND dynamic
+   * subdomain. `qualifyingSuffix` is `<dynamicSubdomain>.<zone>`;
+   * the TSIG secret itself never appears here -- it lives only in
+   * the daemon-written kea-dhcp-ddns.conf.
+   */
+  ddns?: {
+    qualifyingSuffix: string;
+    /** D2 daemon port (default 53001, matching compileKeaDdnsConf). */
+    d2Port?: number;
+  };
 }
 
 export interface KeaCompileResult {
@@ -85,11 +97,6 @@ export function synthesizeDefaultDhcpSubnet(iface: Interface): DhcpSubnet | null
     staticMappings: [],
     enabled: true,
   };
-}
-
-export interface KeaCompileOptions {
-  logLeases?: boolean;
-  lxcEnabled?: boolean;
 }
 
 export function compileKeaDhcp4(
@@ -174,6 +181,33 @@ export function compileKeaDhcp4(
       'valid-lifetime': 7200,
       'renew-timer': 1800,
       'rebind-timer': 3600,
+      ...(options?.ddns
+        ? {
+            // Kea D2 (slice 1.6): send NameChangeRequests to the
+            // local kea-dhcp-ddns daemon, which RFC 2136-updates
+            // BIND's dynamic subdomain with TSIG. Hostname
+            // registration is server-driven (replace-client-name
+            // off: the client's hostname is used, sanitised by D2).
+            'dhcp-ddns': {
+              'enable-updates': true,
+              'server-ip': '127.0.0.1',
+              'server-port': options.ddns.d2Port ?? 53001,
+              'sender-ip': '',
+              'sender-port': 0,
+              'max-queue-size': 1024,
+              'ncr-protocol': 'UDP',
+              'ncr-format': 'JSON',
+            },
+            'ddns-send-updates': true,
+            'ddns-override-no-update': false,
+            'ddns-override-client-update': false,
+            'ddns-replace-client-name': 'never',
+            'ddns-generated-prefix': 'host',
+            'ddns-qualifying-suffix': options.ddns.qualifyingSuffix,
+            'ddns-update-on-renew': true,
+            'ddns-use-conflict-resolution': true,
+          }
+        : {}),
       ...(enableLogging
         ? {
             loggers: [
