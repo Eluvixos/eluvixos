@@ -339,7 +339,7 @@ Cmnd_Alias AXONWALL_OP_CMDS = /usr/local/bin/axonwall-tui --readonly, /usr/local
 	}
 	existing, _ := os.ReadFile("/etc/sssd/sssd.conf")
 	if string(existing) != confContent {
-		if err := os.WriteFile("/etc/sssd/sssd.conf", []byte(confContent), 0600); err != nil {
+		if err := writeSecretFile("/etc/sssd/sssd.conf", []byte(confContent), 0600); err != nil {
 			return err
 		}
 		_ = os.Chown("/etc/sssd/sssd.conf", 0, 0)

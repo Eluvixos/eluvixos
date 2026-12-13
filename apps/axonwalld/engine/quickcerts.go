@@ -348,7 +348,7 @@ func (m *QuickCertsManager) appendRegistryLocked(entry QuickCertsRegistryEntry) 
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.registryPath(), encoded, 0o600)
+	return writeSecretFile(m.registryPath(), encoded, 0o600)
 }
 
 // RotateRoot replaces the root: the old key is destroyed, the old

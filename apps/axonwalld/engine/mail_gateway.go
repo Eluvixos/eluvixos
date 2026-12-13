@@ -233,10 +233,9 @@ func (m *MailGatewayManager) ensureDKIMKeyLocked(domain, selector string) (strin
 		Type:  "RSA PRIVATE KEY",
 		Bytes: x509.MarshalPKCS1PrivateKey(key),
 	})
-	if err := os.WriteFile(keyPath, keyPEM, 0600); err != nil {
+	if err := writeSecretFile(keyPath, keyPEM, 0600); err != nil {
 		return "", fmt.Errorf("persist DKIM key: %w", err)
 	}
-	_ = os.Chmod(keyPath, 0600)
 	pub := dkimPublicTXT(&key.PublicKey)
 	if err := os.WriteFile(txtPath, []byte(pub+"\n"), 0644); err != nil {
 		return "", fmt.Errorf("persist DKIM public TXT: %w", err)
@@ -306,10 +305,9 @@ func (m *MailGatewayManager) mediateRelayLocked(cfg MailGatewayManagedConfig) er
 		return err
 	}
 	content := fmt.Sprintf("[%s]:%d %s:%s\n", cfg.RelayHost, port, cfg.RelayUsername, secret)
-	if err := os.WriteFile(saslPath, []byte(content), 0600); err != nil {
+	if err := writeSecretFile(saslPath, []byte(content), 0600); err != nil {
 		return fmt.Errorf("write sasl_passwd: %w", err)
 	}
-	_ = os.Chmod(saslPath, 0600)
 	return m.postmapRunner(saslPath)
 }
 
@@ -358,10 +356,9 @@ func (m *MailGatewayManager) mediateTLSLocked(cfg MailGatewayManagedConfig) erro
 	if err := os.WriteFile(managedCert, certPEM, 0644); err != nil {
 		return fmt.Errorf("write mail TLS cert: %w", err)
 	}
-	if err := os.WriteFile(managedKey, keyPEM, 0600); err != nil {
+	if err := writeSecretFile(managedKey, keyPEM, 0600); err != nil {
 		return fmt.Errorf("write mail TLS key: %w", err)
 	}
-	_ = os.Chmod(managedKey, 0600)
 	return nil
 }
 

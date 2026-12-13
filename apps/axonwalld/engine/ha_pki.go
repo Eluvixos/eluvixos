@@ -193,7 +193,7 @@ func ensurePKICertsInDir(dir, caCertPath, caKeyPath, nodeCertPath, nodeKeyPath, 
 		if err := os.WriteFile(caCertPath, certPEM, 0644); err != nil {
 			return err
 		}
-		if err := os.WriteFile(caKeyPath, keyPEM, 0600); err != nil {
+		if err := writeSecretFile(caKeyPath, keyPEM, 0600); err != nil {
 			return err
 		}
 	}
@@ -319,7 +319,7 @@ func issueNodeCertWithIPs(caCert *x509.Certificate, caKey *ecdsa.PrivateKey, hos
 	if err := os.WriteFile(certOut, certPEM, 0644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(keyOut, keyPEM, 0640); err != nil {
+	if err := writeSecretFile(keyOut, keyPEM, 0640); err != nil {
 		return err
 	}
 	return nil
@@ -405,11 +405,11 @@ func GenerateHAPKICSR(extraIPs []string) ([]byte, error) {
 			return nil, err
 		}
 		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-		if err := os.WriteFile(HAPKINodeKeyPath, keyPEM, 0600); err != nil {
+		if err := writeSecretFile(HAPKINodeKeyPath, keyPEM, 0600); err != nil {
 			return nil, err
 		}
 		if err := os.MkdirAll("/etc/axonwall/pki", 0750); err == nil {
-			_ = os.WriteFile("/etc/axonwall/pki/node.key", keyPEM, 0600)
+			_ = writeSecretFile("/etc/axonwall/pki/node.key", keyPEM, 0600)
 		}
 	}
 
@@ -663,7 +663,7 @@ func InstallHAPKICSRResponse(resp *HAPKICSRResponse) error {
 		if err := os.MkdirAll(LDAPSecretsDir, 0700); err != nil {
 			return fmt.Errorf("failed to create LDAP secrets dir: %w", err)
 		}
-		if err := os.WriteFile(LDAPReplPassFile, []byte(resp.LDAPReplSecret+"\n"), 0600); err != nil {
+		if err := writeSecretFile(LDAPReplPassFile, []byte(resp.LDAPReplSecret+"\n"), 0600); err != nil {
 			return fmt.Errorf("failed to write LDAP replication secret: %w", err)
 		}
 	}
@@ -699,7 +699,7 @@ func ImportHAPKIBundle(bundle HAPKIBundle) error {
 		return err
 	}
 	if bundle.CAKeyPEM != "" {
-		if err := os.WriteFile(HAPKICAKeyPath, []byte(bundle.CAKeyPEM), 0600); err != nil {
+		if err := writeSecretFile(HAPKICAKeyPath, []byte(bundle.CAKeyPEM), 0600); err != nil {
 			return err
 		}
 	}
@@ -707,7 +707,7 @@ func ImportHAPKIBundle(bundle HAPKIBundle) error {
 		return err
 	}
 	if strings.TrimSpace(bundle.NodeKeyPEM) != "" {
-		if err := os.WriteFile(HAPKINodeKeyPath, []byte(bundle.NodeKeyPEM), 0640); err != nil {
+		if err := writeSecretFile(HAPKINodeKeyPath, []byte(bundle.NodeKeyPEM), 0640); err != nil {
 			return err
 		}
 	}
@@ -719,7 +719,7 @@ func ImportHAPKIBundle(bundle HAPKIBundle) error {
 		if err := os.MkdirAll(LDAPSecretsDir, 0700); err != nil {
 			return fmt.Errorf("failed to create LDAP secrets dir: %w", err)
 		}
-		if err := os.WriteFile(LDAPReplPassFile, []byte(bundle.LDAPReplSecret+"\n"), 0600); err != nil {
+		if err := writeSecretFile(LDAPReplPassFile, []byte(bundle.LDAPReplSecret+"\n"), 0600); err != nil {
 			return fmt.Errorf("failed to write LDAP replication secret: %w", err)
 		}
 	}

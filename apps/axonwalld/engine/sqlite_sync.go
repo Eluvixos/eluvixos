@@ -1060,7 +1060,7 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 			// still be logged, not silently skipped.
 			if err := os.MkdirAll("/var/lib/axonwall", 0755); err != nil {
 				slog.Error("HA Backup Poller: Failed to create directory for K3s join token", "error", err)
-			} else if err := os.WriteFile("/var/lib/axonwall/k3s-join.token", []byte(tok+"\n"), 0600); err != nil {
+			} else if err := writeSecretFile("/var/lib/axonwall/k3s-join.token", []byte(tok+"\n"), 0600); err != nil {
 				slog.Error("HA Backup Poller: Failed to persist K3s join token", "error", err)
 			} else {
 				slog.Info("HA Backup Poller: Automatically retrieved K3s cluster join token from primary peer")
@@ -1719,7 +1719,7 @@ func (m *SqliteSyncManager) syncApplianceStateFromPeer(peerPort int, client *htt
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(localPath), 0755)
-	_ = os.WriteFile(replicaPath, body, 0600)
+	_ = writeSecretFile(replicaPath, body, 0600)
 }
 
 // preserveFileOwnership best-effort chowns newPath to the owner of the

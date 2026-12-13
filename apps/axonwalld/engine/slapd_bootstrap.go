@@ -117,7 +117,7 @@ func ensureRandomSecretFile(path string) (string, error) {
 		return "", err
 	}
 	secret := hex.EncodeToString(buf)
-	if err := os.WriteFile(path, []byte(secret+"\n"), 0600); err != nil {
+	if err := writeSecretFile(path, []byte(secret+"\n"), 0600); err != nil {
 		return "", err
 	}
 	return secret, nil

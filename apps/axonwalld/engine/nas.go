@@ -1140,7 +1140,7 @@ func (m *NasManager) ApplyConfig(rawJSON []byte) error {
 			return fmt.Errorf("failed to create %s: %w", nasRtslibDir, err)
 		}
 		saveconfigPath := filepath.Join(nasRtslibDir, "saveconfig.json")
-		if err := os.WriteFile(saveconfigPath, []byte(bundle.LioSaveconfigJson), 0600); err != nil {
+		if err := writeSecretFile(saveconfigPath, []byte(bundle.LioSaveconfigJson), 0600); err != nil {
 			return fmt.Errorf("failed to write %s: %w", saveconfigPath, err)
 		}
 		targetctl, lookErr := exec.LookPath("targetctl")
@@ -1176,7 +1176,7 @@ func (m *NasManager) ApplyConfig(rawJSON []byte) error {
 		if err := os.MkdirAll(envDir, 0755); err != nil {
 			return fmt.Errorf("failed to create %s: %w", envDir, err)
 		}
-		if err := os.WriteFile(nasMinioEnvPath, []byte(bundle.S3EnvConf), 0600); err != nil {
+		if err := writeSecretFile(nasMinioEnvPath, []byte(bundle.S3EnvConf), 0600); err != nil {
 			return fmt.Errorf("failed to write %s: %w", nasMinioEnvPath, err)
 		}
 		if info, err := os.Stat(nasMinioArchEnvDir); (err == nil && info.IsDir()) || DetectOSFamily() == "arch" {
@@ -1184,7 +1184,7 @@ func (m *NasManager) ApplyConfig(rawJSON []byte) error {
 				return fmt.Errorf("failed to create %s: %w", nasMinioArchEnvDir, err)
 			}
 			archConfPath := filepath.Join(nasMinioArchEnvDir, "minio.conf")
-			if err := os.WriteFile(archConfPath, []byte(bundle.S3EnvConf), 0600); err != nil {
+			if err := writeSecretFile(archConfPath, []byte(bundle.S3EnvConf), 0600); err != nil {
 				return fmt.Errorf("failed to write %s: %w", archConfPath, err)
 			}
 		}

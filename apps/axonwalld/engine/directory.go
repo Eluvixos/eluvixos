@@ -478,7 +478,7 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 		return fmt.Errorf("%s", msg)
 	}
 	for p, b := range savedEnv {
-		_ = os.WriteFile(p, b, 0600)
+		_ = writeSecretFile(p, b, 0600)
 	}
 	d.clearAdminSeedError()
 	return nil
@@ -727,7 +727,7 @@ func (d *DirectoryManager) syncBreakGlassPasswordFile(password string) {
 			}
 		}
 		if updated {
-			_ = os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600)
+			_ = writeSecretFile(path, []byte(strings.Join(lines, "\n")), 0600)
 		}
 	}
 }
@@ -2762,9 +2762,11 @@ userPassword: %s
 	wroteAny := false
 	writeIfChanged := func(path string, data []byte, perm os.FileMode) error {
 		if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
-			return nil
+			// Content current; still enforce the mode — a binding
+			// file created loose stays loose otherwise.
+			return os.Chmod(path, perm)
 		}
-		if err := os.WriteFile(path, data, perm); err != nil {
+		if err := writeSecretFile(path, data, perm); err != nil {
 			return err
 		}
 		wroteAny = true
