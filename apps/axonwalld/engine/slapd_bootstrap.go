@@ -2,10 +2,8 @@ package engine
 
 import (
 	"bytes"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -126,19 +124,53 @@ func ensureRandomSecretFile(path string) (string, error) {
 }
 
 // resolveSlapdUserGroup detects the OS service account for OpenLDAP ("openldap" on Debian, "ldap" on Alpine).
-// DeriveSSSDBindPassword deterministically derives the SSSD read-only bind
-// password from the shared HA LDAP replication secret so MASTER and BACKUP
-// agree without syncrepl password conflicts.
-func DeriveSSSDBindPassword(replPass string) string {
-	mac := hmac.New(sha256.New, []byte(strings.TrimSpace(replPass)))
-	mac.Write([]byte("axonwall-sssd-readonly-bind-v1"))
-	return hex.EncodeToString(mac.Sum(nil))
+// LDAPSSSDBindPassFile holds the provider-issued SSSD bind
+// credential (slice 2.5). It replaces the HMAC-derived password
+// trick (DeriveSSSDBindPassword(replSecret)), which had no FreeIPA
+// analogue: the credential is now generated once by the provider,
+// persisted 0600, and agreed between HA peers through the HA
+// enrollment bundle (ha_pki.go), exactly like the daemon bind
+// credential. The syncrepl replicator account stays
+// OpenLDAP-provider-internal and keeps its own secret.
+const LDAPSSSDBindPassFile = "/var/lib/axonwall/secrets/ldap/sssd.pw"
+
+// sssdBindPassFile is a variable so tests can point it at a temp dir.
+var sssdBindPassFile = LDAPSSSDBindPassFile
+
+// EnsureSSSDBindCredential returns the persisted SSSD bind
+// credential, generating and persisting it (0600) on first use.
+func EnsureSSSDBindCredential() (string, error) {
+	cred, err := ensureRandomSecretFile(sssdBindPassFile)
+	if err != nil {
+		return "", fmt.Errorf("provision SSSD bind credential: %w", err)
+	}
+	if err := os.Chmod(sssdBindPassFile, 0600); err != nil {
+		return "", fmt.Errorf("tighten SSSD bind credential permissions: %w", err)
+	}
+	return cred, nil
+}
+
+// SSSDBindCredential reads the persisted SSSD bind credential
+// without generating one (config rendering must not mint secrets).
+func SSSDBindCredential() (string, bool) {
+	data, err := os.ReadFile(sssdBindPassFile)
+	if err != nil {
+		return "", false
+	}
+	cred := strings.TrimSpace(string(data))
+	if len(cred) < 16 {
+		return "", false
+	}
+	return cred, true
 }
 
 // EnsureSSSDBindAccount idempotently ensures cn=svc-sssd,ou=services,<baseDN>
-// exists with the password derived from replPass.
-func EnsureSSSDBindAccount(baseDN, replPass string) error {
-	sssdPass := DeriveSSSDBindPassword(replPass)
+// exists with the provider-issued credential (slice 2.5).
+func EnsureSSSDBindAccount(baseDN string) error {
+	sssdPass, err := EnsureSSSDBindCredential()
+	if err != nil {
+		return err
+	}
 
 	ouLdif := fmt.Sprintf("dn: ou=services,%s\nobjectClass: top\nobjectClass: organizationalUnit\nou: services\n", baseDN)
 	ouCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapadd", "-c")
@@ -741,7 +773,7 @@ func EnsureOpenLDAPBootstrapped(domain string, serverID int, policy PasswordPoli
 		return "", fmt.Errorf("failed to provision daemon directory bind identity: %w", err)
 	}
 
-	if err := EnsureSSSDBindAccount(baseDN, replPass); err != nil {
+	if err := EnsureSSSDBindAccount(baseDN); err != nil {
 		return "", fmt.Errorf("failed to provision SSSD bind account: %w", err)
 	}
 
