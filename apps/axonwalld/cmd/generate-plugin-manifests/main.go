@@ -62,14 +62,11 @@ func run(manifestsDir, ref, out string) error {
 	if err != nil {
 		return err
 	}
-	// Only the Batch 1 nft four are embedded verbatim here; filter out any
+	// Only the moved plugins are embedded verbatim here; filter out any
 	// community/extension directories (e.g., decknexus) that coexist in
 	// plugins/plugins/ so advancing the submodule does not break generation.
-	// dns-authority joins this list when the submodule pin advances
-	// past the capability-program plugins PR (its manifest/compiler
-	// live in axonwall/plugins); until then its definition is the
-	// mirrored literal in engine/plugins.go (slice 1.4).
-	want := []string{"caching-proxy", "mail-gateway", "netboot-pxe", "reverse-proxy-waf"}
+	// Sorted: the order check below compares against sorted ids.
+	want := []string{"caching-proxy", "dns-authority", "mail-gateway", "netboot-pxe", "reverse-proxy-waf"}
 	wantSet := make(map[string]bool, len(want))
 	for _, id := range want {
 		wantSet[id] = true
@@ -82,11 +79,11 @@ func run(manifestsDir, ref, out string) error {
 	}
 	sort.Strings(ids)
 	if len(ids) != len(want) {
-		return fmt.Errorf("expected the 4 Batch 1 manifests under %s, got %d (%v)", manifestsDir, len(ids), ids)
+		return fmt.Errorf("expected the %d moved-plugin manifests under %s, got %d (%v)", len(want), manifestsDir, len(ids), ids)
 	}
 	for i, id := range want {
 		if ids[i] != id {
-			return fmt.Errorf("expected Batch 1 plugin %q, got %q", id, ids[i])
+			return fmt.Errorf("expected moved plugin %q, got %q", id, ids[i])
 		}
 	}
 	var entries strings.Builder
