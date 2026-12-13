@@ -4283,7 +4283,13 @@ export function validateCapabilityBackends(
   }
 }
 
-export const DesiredStateSchema = z.object({
+/**
+ * Unrefined DesiredState object shape. Cross-field capability
+ * validation lives on DesiredStateSchema; this base exists because
+ * zod refuses .partial() on refined schemas (cloudinit embeds a
+ * partial DesiredState).
+ */
+export const DesiredStateBaseSchema = z.object({
   version: z.number().int().default(1),
   capabilities: CoreCapabilitiesSchema.optional(),
   system: SystemSettingsSchema.prefault({}),
@@ -4351,7 +4357,10 @@ export const DesiredStateSchema = z.object({
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),
   lookingGlass: LookingGlassConfigSchema.optional(),
   decknexus: DeckNexusConfigSchema.optional(),
-}).superRefine(validateCapabilityBackends);
+});
+
+export const DesiredStateSchema =
+  DesiredStateBaseSchema.superRefine(validateCapabilityBackends);
 export type DesiredState = z.infer<typeof DesiredStateSchema>;
 
 

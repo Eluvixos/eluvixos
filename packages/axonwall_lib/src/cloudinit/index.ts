@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { DesiredStateSchema, inferInterfaceRole, type DesiredState } from '../schemas/index.js';
+import { DesiredStateBaseSchema, inferInterfaceRole, type DesiredState } from '../schemas/index.js';
 import {
   BUILTIN_PLUGINS,
   enableStarterPack,
@@ -190,7 +190,7 @@ export const AxonwallCloudConfigSchema = z.object({
   k3s_storage: CloudInitK3sStorageBootstrapSchema.optional(),
   storage: CloudInitStorageSchema.optional(),
   auth: CloudInitAuthSchema.optional(),
-  desired_state: DesiredStateSchema.partial().optional(),
+  desired_state: DesiredStateBaseSchema.partial().optional(),
 });
 
 export type AxonwallCloudConfig = z.infer<typeof AxonwallCloudConfigSchema>;
