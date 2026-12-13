@@ -7482,6 +7482,69 @@ export async function getDnsAuthorityStatusAction(): Promise<DnsAuthorityStatusS
   };
 }
 
+export interface IdentityConsumerStatusSnapshot {
+  pluginId: string;
+  bound: boolean;
+  reason?: string;
+  bindDn?: string;
+  url?: string;
+}
+
+export interface IdentityStatusSnapshot {
+  daemonDown?: boolean;
+  backend: string;
+  providerAvailable: boolean;
+  providerError?: string;
+  baseDn: string;
+  slapdRunning: boolean;
+  sssdRunning: boolean;
+  totalDirectoryUsers: number;
+  adminUsersCount: number;
+  consumers: IdentityConsumerStatusSnapshot[];
+}
+
+/**
+ * Identity provider status (slice 2.6): daemon truth when reachable
+ * (active backend, provider health, bound/unbound consumers);
+ * otherwise a DesiredState-derived snapshot with daemonDown set and
+ * every consumer explicitly unbound -- never invented health.
+ */
+export async function getIdentityStatusAction(): Promise<IdentityStatusSnapshot> {
+  const session = await getSession();
+  assertActionPermitted(session);
+
+  const res = await callAgentApiDetailed<IdentityStatusSnapshot>(
+    '/v1/system/directory/status',
+    'GET',
+    undefined,
+    8_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return {
+      ...res.data,
+      daemonDown: false,
+      backend: res.data.backend ?? 'openldap',
+      consumers: Array.isArray(res.data.consumers) ? res.data.consumers : [],
+    };
+  }
+
+  const state = await getCurrentDesiredState().catch(() => null);
+  const backend = state?.identity?.backend ?? 'openldap';
+  return {
+    daemonDown: true,
+    backend,
+    providerAvailable: false,
+    providerError:
+      'axonwalld daemon unreachable; provider health and consumer bindings unknown.',
+    baseDn: state?.identity?.baseDn ?? '',
+    slapdRunning: false,
+    sssdRunning: false,
+    totalDirectoryUsers: 0,
+    adminUsersCount: 0,
+    consumers: [],
+  };
+}
+
 export interface QuickCertsRegistryEntrySnapshot {
   names: string[];
   serial: string;

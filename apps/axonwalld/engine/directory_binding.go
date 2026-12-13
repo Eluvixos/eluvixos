@@ -178,3 +178,51 @@ func (d *DirectoryManager) RotatePluginBindingSecret(pluginID string, spec Plugi
 	}
 	return provider.EnsureServiceBinding(pluginID, spec)
 }
+
+// ConsumerBindingStatus reports every declared consumer as bound or
+// unbound-with-reason (slice 2.6). Bound means a binding file exists
+// for the active shape: enabled, matching base DN, with a bind DN.
+// A stale binding from another backend/base is unbound, loudly.
+func (d *DirectoryManager) ConsumerBindingStatus() []DirectoryConsumerStatus {
+	provider, providerErr := d.Provider()
+	var shape DirectoryProviderShape
+	if providerErr == nil {
+		shape = provider.Shape()
+	}
+	consumers := DirectoryConsumers()
+	out := make([]DirectoryConsumerStatus, 0, len(consumers))
+	for _, consumer := range consumers {
+		st := DirectoryConsumerStatus{PluginID: consumer.PluginID}
+		if providerErr != nil {
+			st.Reason = providerErr.Error()
+			out = append(out, st)
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(ldapPluginClientsDir, consumer.PluginID+".json"))
+		if err != nil {
+			st.Reason = "no binding file; consumer has not been provisioned against the active provider"
+			out = append(out, st)
+			continue
+		}
+		var binding PluginLDAPBinding
+		if json.Unmarshal(data, &binding) != nil {
+			st.Reason = "binding file is unreadable/corrupt; regenerate bindings"
+			out = append(out, st)
+			continue
+		}
+		st.BindDN = binding.BindDN
+		st.URL = binding.URL
+		switch {
+		case !binding.Enabled:
+			st.Reason = "binding file is disabled"
+		case binding.BaseDN != shape.BaseDN:
+			st.Reason = fmt.Sprintf("binding base DN %q does not match active provider base DN %q; regenerate bindings", binding.BaseDN, shape.BaseDN)
+		case binding.BindDN == "":
+			st.Reason = "binding file has no bind DN; regenerate bindings"
+		default:
+			st.Bound = true
+		}
+		out = append(out, st)
+	}
+	return out
+}

@@ -62,6 +62,24 @@ type DirectoryStatus struct {
 	// when set, the box may have no admin account.
 	AdminSeedError string               `json:"adminSeedError,omitempty"`
 	PasswordPolicy PasswordPolicyConfig `json:"passwordPolicy"`
+	// Provider status (slice 2.6): active backend, provider
+	// availability, and per-consumer bound/unbound state. This is
+	// the anti-silent-skip surface: an unbound consumer is listed
+	// with its reason, never omitted.
+	Backend           DirectoryBackend          `json:"backend"`
+	ProviderAvailable bool                      `json:"providerAvailable"`
+	ProviderError     string                    `json:"providerError,omitempty"`
+	Consumers         []DirectoryConsumerStatus `json:"consumers"`
+}
+
+// DirectoryConsumerStatus is one declared consumer's binding state.
+// No credential material: bind DN and URL only.
+type DirectoryConsumerStatus struct {
+	PluginID string `json:"pluginId"`
+	Bound    bool   `json:"bound"`
+	Reason   string `json:"reason,omitempty"`
+	BindDN   string `json:"bindDn,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
 
 type PluginLdapGroupSpec struct {
@@ -2512,6 +2530,18 @@ func (d *DirectoryManager) GetStatus() DirectoryStatus {
 			}
 		}
 	}
+
+	status.Backend = d.Backend()
+	if provider, err := d.Provider(); err != nil {
+		status.ProviderAvailable = false
+		status.ProviderError = err.Error()
+	} else {
+		status.ProviderAvailable = provider.Available() == nil
+		if !status.ProviderAvailable {
+			status.ProviderError = provider.Available().Error()
+		}
+	}
+	status.Consumers = d.ConsumerBindingStatus()
 
 	_ = time.Now()
 	return status

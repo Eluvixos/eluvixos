@@ -203,6 +203,8 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'Vigilant Octo Waffle', href: '/k3s/vow', icon: Layers, badge: 'GitOps', pluginId: 'vigilant-octo-waffle' },
       { name: 'NetBox DCIM & IPAM', href: '/services/netbox', icon: Network, badge: 'IPAM', pluginId: 'netbox' },
       { name: 'LibreNMS Monitoring', href: '/services/librenms', icon: Activity, badge: 'SNMP', pluginId: 'librenms' },
+      { name: 'Identity Directory', href: '/services/identity', icon: Network, badge: 'LDAP' },
+      { name: 'Mail Gateway', href: '/services/mail-gateway', icon: Activity, badge: 'SMTP', pluginId: 'mail-gateway' },
     ],
   },
   {

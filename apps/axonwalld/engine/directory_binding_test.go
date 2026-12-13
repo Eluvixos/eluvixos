@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -126,6 +128,50 @@ func TestDirectoryConsumersDeclared(t *testing.T) {
 	for _, want := range []string{"core-vigilante", "freeradius"} {
 		if !ids[want] {
 			t.Fatalf("consumer %s missing from %v", want, ids)
+		}
+	}
+}
+
+// Slice 2.6: consumer status lists every declared consumer, bound
+// only with a matching binding file; stale/missing = unbound with
+// reason. Negative control: freeipa selection lists all unbound.
+func TestConsumerBindingStatus(t *testing.T) {
+	dir := t.TempDir()
+	old := ldapPluginClientsDir
+	ldapPluginClientsDir = dir
+	t.Cleanup(func() { ldapPluginClientsDir = old })
+	dm := &DirectoryManager{baseDN: "dc=example,dc=org"}
+
+	shape := OpenLDAPShape("dc=example,dc=org", "")
+	binding := buildPluginBinding(shape, "freeradius", "svc-freeradius", "s3cr3t-value", nil, "2026-12-13T00:00:00Z")
+	if err := os.WriteFile(filepath.Join(dir, "freeradius.json"), renderPluginBindingJSON(binding), 0640); err != nil {
+		t.Fatal(err)
+	}
+	stale := buildPluginBinding(OpenLDAPShape("dc=old,dc=local", ""), "netbox", "svc-netbox", "s3cr3t-value", nil, "2026-12-13T00:00:00Z")
+	if err := os.WriteFile(filepath.Join(dir, "netbox.json"), renderPluginBindingJSON(stale), 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	byID := map[string]DirectoryConsumerStatus{}
+	for _, st := range dm.ConsumerBindingStatus() {
+		byID[st.PluginID] = st
+	}
+	if !byID["freeradius"].Bound {
+		t.Fatalf("freeradius should be bound: %+v", byID["freeradius"])
+	}
+	if byID["netbox"].Bound || !strings.Contains(byID["netbox"].Reason, "does not match") {
+		t.Fatalf("stale netbox binding should be unbound with reason: %+v", byID["netbox"])
+	}
+	if byID["core-vigilante"].Bound || byID["core-vigilante"].Reason == "" {
+		t.Fatalf("missing vigilante binding should be unbound with reason: %+v", byID["core-vigilante"])
+	}
+
+	if err := dm.SetBackend(DirectoryBackendFreeIPA); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range dm.ConsumerBindingStatus() {
+		if st.Bound || st.Reason == "" {
+			t.Fatalf("freeipa consumer %s bound or reasonless: %+v", st.PluginID, st)
 		}
 	}
 }
