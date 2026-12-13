@@ -332,7 +332,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     name: 'FreeRADIUS AAA Suite',
     version: '3.2.3',
     category: 'extension',
-    description: 'High-performance RADIUS authentication and accounting server integrated with internal OpenLDAP.',
+    description: 'RADIUS AAA bound to the active directory backend (bind-as-user PAP; EAP-TTLS/PAP and EAP-TLS, no MS-CHAPv2).',
     author: 'Network RADIUS / Axonwall Core',
     systemdUnits: ['freeradius.service'],
     privileges: ['services.freeradius', 'system.users'],

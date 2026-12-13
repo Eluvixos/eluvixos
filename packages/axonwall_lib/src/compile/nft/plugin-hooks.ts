@@ -67,7 +67,10 @@ import { compileTopologyBundle } from '../topology/index.js';
 import { compileNetFlowBundle, resolveNetFlowConfig } from '../netflow/index.js';
 import { compileObservabilityBundle } from '../observability/index.js';
 import { compileHaProxy } from '../haproxy/index.js';
-import { compileFreeRadiusClients } from '../freeradius/index.js';
+import {
+  compileFreeRadiusClients,
+  compileFreeRadiusLdapModule,
+} from '../freeradius/index.js';
 import { compileSnmpd, compileSnmpdPersistentUsers } from '../snmp/index.js';
 import { compileNutUps } from '../nut/index.js';
 import { compileIpsec, type CompiledIpsec } from '../ipsec/index.js';
@@ -84,7 +87,10 @@ import {
   mailGatewayManagedConfig,
   MAIL_GATEWAY_MANAGED_CONFIG_PATH,
 } from '../mail-gateway/index.js';
-import { directoryShapeForBackend } from '../../ldap/index.js';
+import {
+  directoryShapeForBackend,
+  directoryShapeFromState,
+} from '../../ldap/index.js';
 import { deriveBaseDn } from '../../schemas/index.js';
 // Batch 1 M2: caching-proxy moved to the official `axonwall/plugins`
 // submodule. `../caching-proxy/` is a symlink to the submodule's
@@ -867,6 +873,11 @@ const freeradiusHook: NftPluginHook = {
         {
           path: '/etc/freeradius/3.0/clients.conf',
           content: compileFreeRadiusClients(state.freeradius),
+          fileMode: 0o640,
+        },
+        {
+          path: '/etc/freeradius/3.0/mods-available/ldap',
+          content: compileFreeRadiusLdapModule(directoryShapeFromState(state)),
           fileMode: 0o640,
         },
       ],
