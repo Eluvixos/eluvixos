@@ -272,6 +272,13 @@ export function compileDnsAuthority(
   ];
   if (tsigSecret) {
     conf.push(`key "${keyName}" {`, '\talgorithm hmac-sha256;', `\tsecret "${tsigSecret}";`, '};', '');
+  } else if (dynamicZones.length > 0) {
+    // Daemon mediation markers (slice 1.7): the console compiler
+    // never sees the TSIG secret, so it leaves marker-delimited
+    // blocks the daemon fills with the key + update-policy at apply
+    // time. Empty blocks are valid named.conf (DDNS fail-closed)
+    // until the daemon mediates.
+    conf.push('// BEGIN axonwall tsig (daemon-managed)', '// END axonwall tsig', '');
   }
 
   const staticZoneFiles: CompiledDnsFile[] = [];
@@ -313,7 +320,12 @@ export function compileDnsAuthority(
       '\ttype primary;',
       `\tfile "${path}";`,
       `\tjournal "${path}.jnl";`,
-      ...(ddnsEnabled ? [`\tupdate-policy { grant "${keyName}" zonesub ANY; };`] : []),
+      ...(ddnsEnabled
+        ? [`\tupdate-policy { grant "${keyName}" zonesub ANY; };`]
+        : [
+            '\t// BEGIN axonwall update-policy (daemon-managed)',
+            '\t// END axonwall update-policy',
+          ]),
       `\t${allowTransfer}`,
       ...notifyLines.map((l) => `\t${l}`),
       '};',

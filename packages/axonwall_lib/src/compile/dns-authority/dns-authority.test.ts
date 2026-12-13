@@ -86,8 +86,11 @@ describe('compileDnsAuthority', () => {
 
   it('fail-closed without a TSIG secret: no update-policy, no Kea D2 (negative control)', () => {
     const compiled = compileDnsAuthority(config(), { serial: 42 })!;
-    expect(compiled.namedConf).not.toContain('update-policy');
+    expect(compiled.namedConf).not.toContain('grant "axonwall-ddns"');
     expect(compiled.namedConf).not.toContain('key "axonwall-ddns"');
+    // Daemon mediation markers are present for the daemon to fill.
+    expect(compiled.namedConf).toContain('// BEGIN axonwall tsig (daemon-managed)');
+    expect(compiled.namedConf).toContain('// BEGIN axonwall update-policy (daemon-managed)');
     expect(compiled.keaDdnsConf).toBeNull();
     expect(compiled.warnings.some((w) => w.includes('fail-closed'))).toBe(true);
   });

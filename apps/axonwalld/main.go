@@ -94,6 +94,7 @@ type AgentServer struct {
 	ddnsManager             *engine.DdnsManager
 	acmeManager             *engine.AcmeManager
 	headscaleWanGateManager *engine.HeadscaleWanGateManager
+	dnsAuthorityManager    *engine.DnsAuthorityManager
 }
 
 func (s *AgentServer) SetHeadscaleWanGateManager(m *engine.HeadscaleWanGateManager) {
@@ -118,6 +119,12 @@ func (s *AgentServer) SetThreatHarvesterManager(thm *engine.ThreatHarvesterManag
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.threatHarvesterManager = thm
+}
+
+func (s *AgentServer) SetDnsAuthorityManager(m *engine.DnsAuthorityManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dnsAuthorityManager = m
 }
 
 func (s *AgentServer) SetNetBoxManager(nm *engine.NetBoxManager) {
@@ -1430,6 +1437,17 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			})
 		}
 
+		if filepath.Base(cleanPath) == "dns_authority_config.json" && s.dnsAuthorityManager != nil {
+			content := []byte(f.Content)
+			dm := s.dnsAuthorityManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "DNS authority config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error { return dm.ApplyConfig(content) })
+				},
+			})
+		}
+
 		if filepath.Base(cleanPath) == "librenms_config.json" && s.librenmsManager != nil {
 			content := []byte(f.Content)
 			lm := s.librenmsManager
@@ -2166,6 +2184,9 @@ func (s *AgentServer) reapplyRestoredSubsystemsImpl(includeNetdev bool) error {
 	}
 	if s.librenmsManager != nil {
 		applyOrDisable("librenms_config.json", func(b []byte) error { return s.librenmsManager.ApplyConfig(b) }, nil)
+	}
+	if s.dnsAuthorityManager != nil {
+		applyOrDisable("dns_authority_config.json", func(b []byte) error { return s.dnsAuthorityManager.ApplyConfig(b) }, nil)
 	}
 	if s.topologyManager != nil {
 		applyOrDisable("topology_config.json", func(b []byte) error { return s.topologyManager.ApplyConfig(b) }, nil)
@@ -4361,6 +4382,8 @@ func main() {
 	agentServer.SetNetBoxManager(netboxManager)
 	librenmsManager := engine.NewLibreNMSManager(filepath.Join(etcDir, "librenms"), k3sManager, netboxManager)
 	agentServer.SetLibreNMSManager(librenmsManager)
+	dnsAuthorityManager := engine.NewDnsAuthorityManager(filepath.Join(etcDir, "dns-authority"))
+	agentServer.SetDnsAuthorityManager(dnsAuthorityManager)
 	topologyManager := engine.NewTopologyManager(filepath.Join(etcDir, "topology"), k3sManager, virtManager, hardwareMgr, netboxManager, librenmsManager)
 	agentServer.SetTopologyManager(topologyManager)
 	pb.RegisterAgentServiceServer(grpcServer, agentServer)
@@ -6249,6 +6272,16 @@ func main() {
 		})
 
 		mux.HandleFunc("/v1/tasks/log", taskManager.HandleStreamTaskLogSSE)
+
+		// DNS authority (BIND9) status
+		mux.HandleFunc("/v1/dns-authority/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(dnsAuthorityManager.GetStatus(r.Context()))
+		})
 
 		// NetBox DCIM & IPAM APIs
 		mux.HandleFunc("/v1/netbox/status", func(w http.ResponseWriter, r *http.Request) {
