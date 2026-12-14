@@ -139,6 +139,18 @@ type DirectoryManager struct {
 	// readOnly is the migration freeze (slice 4.10, N8 default:
 	// console-enforced read-only directory during freeze).
 	readOnly bool
+	// fenceGateActive/fenceWritesAllowed/fenceReason are the quorum
+	// write-fencing daemon layer (F1/F4/F6, slice 3), set by the
+	// HA engine on every fencing tick. Inactive (flag off) leaves
+	// checkWritePermitted byte-identical to before. Active
+	// supersedes the haRole MASTER allowlist below: the fencing
+	// decision already encodes authority (a promoted backup is
+	// the authority while its VRRP role still reads BACKUP, and a
+	// fenced MASTER must not write), and break-glass arrives here
+	// as writesAllowed=true while fenced.
+	fenceGateActive    bool
+	fenceWritesAllowed bool
+	fenceReason        string
 }
 
 // SetDirectoryReadOnly toggles the migration freeze. While frozen,
@@ -146,6 +158,27 @@ type DirectoryManager struct {
 func (d *DirectoryManager) SetDirectoryReadOnly(readOnly bool) {
 	d.mu.Lock()
 	d.readOnly = readOnly
+	d.mu.Unlock()
+}
+
+// SetFencingWriteGate installs the fencing decision for directory
+// mutations. allowed is the machine's LocalWritesAllowed
+// (authority or break-glass window).
+func (d *DirectoryManager) SetFencingWriteGate(allowed bool, reason string) {
+	d.mu.Lock()
+	d.fenceGateActive = true
+	d.fenceWritesAllowed = allowed
+	d.fenceReason = reason
+	d.mu.Unlock()
+}
+
+// ClearFencingWriteGate removes the fencing gate (flag turned
+// off); the migration freeze and haRole allowlist remain.
+func (d *DirectoryManager) ClearFencingWriteGate() {
+	d.mu.Lock()
+	d.fenceGateActive = false
+	d.fenceWritesAllowed = false
+	d.fenceReason = ""
 	d.mu.Unlock()
 }
 
@@ -750,6 +783,12 @@ func (d *DirectoryManager) checkWritePermitted() error {
 	defer d.mu.RUnlock()
 	if d.readOnly {
 		return fmt.Errorf("directory is frozen read-only for FreeIPA migration (slice 4.10); mutations resume at cutover or rollback")
+	}
+	if d.fenceGateActive {
+		if !d.fenceWritesAllowed {
+			return fmt.Errorf("directory writes are fenced by quorum write fencing (%s); reads continue, writes resume at quorum/authority or via local break-glass", d.fenceReason)
+		}
+		return nil
 	}
 	// A-M18: allowlist, not denylist. The old guard blocked only
 	// BACKUP, so a node in FAULT — VRRP failed, NAS and SQLite

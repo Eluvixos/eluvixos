@@ -1205,6 +1205,15 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 
 	log.Printf("[Agent] Received ApplyBundle request (hash: %s, timeout: %ds)", req.BundleHash, req.ConfirmTimeoutSeconds)
 
+	// F4 quorum write fencing: DesiredState apply is a
+	// control-plane write. Fenced (no quorum / not authority /
+	// no decision yet) refuses before anything is written; reads
+	// and status are untouched. Flag-off CheckWriteAllowed is nil.
+	if err := s.haEngine.CheckWriteAllowed(); err != nil {
+		unlockMu()
+		return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
+	}
+
 	if req.NftScript == "" {
 		return nil, status.Error(codes.InvalidArgument, "nft_script cannot be empty")
 	}
@@ -4173,7 +4182,20 @@ func main() {
 	devFlag := flag.Bool("dev", false, "Run in non-destructive local development mode (equivalent to --mode=dev)")
 	socketGroupFlag := flag.String("socket-group", "", "Group name or GID granted access to agent sockets and token")
 	verifyPluginFlag := flag.String("verify-plugin", "", "Verify a plugin's bundled binaries and systemd unit binaries, then exit (Audit D7; used as ExecStartPre by daemon-written units)")
+	breakGlassFlag := flag.Bool("ha-break-glass", false, "Open the local 30-minute quorum-fencing break-glass write window (F9; local root socket only, audited)")
+	breakGlassEndFlag := flag.Bool("ha-break-glass-end", false, "Close the local break-glass write window early")
+	breakGlassActor := flag.String("ha-break-glass-actor", "", "Break-glass actor name for the audit record (required)")
+	breakGlassReason := flag.String("ha-break-glass-reason", "", "Break-glass reason for the audit record (required)")
+	breakGlassConfirm := flag.String("ha-break-glass-confirm", "", "Typed break-glass confirmation phrase: "+HaBreakGlassConfirmPhrase)
 	flag.Parse()
+
+	if *breakGlassFlag || *breakGlassEndFlag {
+		if err := sendHABreakGlass(*breakGlassActor, *breakGlassReason, *breakGlassConfirm, *breakGlassEndFlag); err != nil {
+			log.Fatalf("Break-glass request failed: %v", err)
+		}
+		log.Printf("Break-glass request accepted by axonwalld")
+		os.Exit(0)
+	}
 
 	// Audit D7: the ExecStartPre hook for plugin systemd units.
 	// Exits 0 only if the plugin's bundled record and every binary

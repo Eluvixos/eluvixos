@@ -59,6 +59,18 @@ type SqliteSyncConfig struct {
 	LiveApply *bool `json:"liveApply,omitempty"`
 	// SyncPlugins (default true) mirrors cluster-scoped plugin enablement.
 	SyncPlugins *bool `json:"syncPlugins,omitempty"`
+	// FencingEnabled/FencingNodeID are set by the HA engine from
+	// ha.fencing + the declared topology (slice 3), never from
+	// DesiredState JSON directly. Enabled makes every node serve
+	// the mTLS sync-status endpoint (the F7 heartbeat target) and
+	// makes the poller accept sync only from the effective
+	// authority at a current epoch (F5). Off = today's behaviour.
+	FencingEnabled bool   `json:"-"`
+	FencingNodeID  string `json:"-"`
+	// HeartbeatOnly runs only the mTLS status server (F7 target)
+	// when fencing is on but sqlite sync is disabled: no poller,
+	// no state/db/zfs pulls the operator turned off.
+	HeartbeatOnly bool `json:"-"`
 }
 
 // SyncPeerEndpoint is one additional HA Config Master.
@@ -89,6 +101,12 @@ type SyncStatusResponse struct {
 	// responses from pre-P4b builds.
 	SignsPayloads      bool     `json:"signsPayloads"`
 	ReplicatedDatasets []string `json:"replicatedDatasets,omitempty"`
+	// Fencing identity (slice 3): heartbeat peers bind liveness to
+	// the declared node id, and the sync epoch guard compares
+	// FencingEpoch. Absent from pre-fencing builds / flag-off.
+	NodeID         string `json:"nodeId,omitempty"`
+	FencingEnabled bool   `json:"fencingEnabled,omitempty"`
+	FencingEpoch   uint64 `json:"fencingEpoch,omitempty"`
 }
 
 // masterServerRetryDelay is the pause between bind retries of the HA
@@ -120,6 +138,10 @@ type SqliteSyncManager struct {
 	replicaAt          time.Time
 	pluginSyncAt       time.Time
 	pluginSyncResult   []string
+	// Fencing hooks (slice 3), installed by the HA engine; nil =
+	// flag off, poller/status behaviour unchanged.
+	fencingGuard    func(epoch uint64, sourceNodeID string) error
+	fencingIdentity func() (nodeID string, epoch uint64, enabled bool)
 }
 
 // hostScopedPlugins mirror packages/axonwall_lib/src/compile/ha/sync-scope.ts:
@@ -208,6 +230,39 @@ func (m *SqliteSyncManager) SetNasManager(nm *NasManager) {
 	m.nasManager = nm
 }
 
+// SetFencingHooks installs the epoch guard + identity provider.
+// Passing nils (flag off) restores today's sync behaviour.
+func (m *SqliteSyncManager) SetFencingHooks(guard func(epoch uint64, sourceNodeID string) error, identity func() (string, uint64, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fencingGuard = guard
+	m.fencingIdentity = identity
+}
+
+// FencingHooks returns the installed fencing hooks (nil flag-off).
+func (m *SqliteSyncManager) FencingHooks() (func(uint64, string) error, func() (string, uint64, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fencingGuard, m.fencingIdentity
+}
+
+// PeerHeartbeat probes one peer's sync-status endpoint over the
+// existing HA PKI mTLS peer client (F7: no parallel PKI). It
+// returns the status and the scheme actually used; the caller
+// counts liveness only over https with a matching node id, so an
+// unenrolled/token-http peer never counts toward quorum.
+func (m *SqliteSyncManager) PeerHeartbeat(ctx context.Context, address string, port int) (*SyncStatusResponse, string, error) {
+	m.mu.Lock()
+	authToken := m.cfg.AuthToken
+	m.mu.Unlock()
+	if port <= 0 {
+		port = 9876
+	}
+	client, scheme := m.peerClient(3 * time.Second)
+	st, _, err := m.probePeerStatus(ctx, client, scheme, SyncPeerEndpoint{Address: address, Port: port}, authToken)
+	return st, scheme, err
+}
+
 func (m *SqliteSyncManager) ApplyConfig(cfg SqliteSyncConfig) error {
 	slog.Info("Applying SQLite Sync Configuration",
 		"enabled", cfg.Enabled,
@@ -236,6 +291,9 @@ func (m *SqliteSyncManager) ApplyConfig(cfg SqliteSyncConfig) error {
 		return nil
 	}
 
+	if cfg.HeartbeatOnly {
+		return m.startMasterServer()
+	}
 	if cfg.Mode == "litestream" {
 		if cfg.NodeRole == "master" {
 			return m.startLitestream()
@@ -245,9 +303,17 @@ func (m *SqliteSyncManager) ApplyConfig(cfg SqliteSyncConfig) error {
 
 	if cfg.NodeRole == "master" {
 		return m.startMasterServer()
-	} else {
-		return m.startBackupPoller()
 	}
+	if cfg.FencingEnabled {
+		// F7 heartbeat target on every node: a backup must answer
+		// mTLS status probes or it never counts as live. Serving
+		// is read-only; receivers enforce direction+epoch (F5),
+		// so a fenced/stale node serving data cannot inject it.
+		if err := m.startMasterServer(); err != nil {
+			return err
+		}
+	}
+	return m.startBackupPoller()
 }
 
 func (m *SqliteSyncManager) OnStateChange(state string) {
@@ -344,8 +410,15 @@ func (m *SqliteSyncManager) OnStateChange(state string) {
 		if mode != "litestream" {
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			if err := m.startBackupPoller(); err != nil {
-				slog.Error("Failed to start backup poller on transition to BACKUP", "error", err)
+			if m.cfg.FencingEnabled {
+				if err := m.startMasterServer(); err != nil {
+					slog.Error("Failed to start fencing heartbeat server on transition to BACKUP", "error", err)
+				}
+			}
+			if !m.cfg.HeartbeatOnly {
+				if err := m.startBackupPoller(); err != nil {
+					slog.Error("Failed to start backup poller on transition to BACKUP", "error", err)
+				}
 			}
 		}
 	}
@@ -398,15 +471,15 @@ func (m *SqliteSyncManager) syncMux() *http.ServeMux {
 // (audit D-04 Phase 3), served by the daemon's agent API at
 // /v1/ha/sync-trust and rendered on the HA settings page.
 type SyncTrustStatus struct {
-	NodeRole              string   `json:"nodeRole"`
-	TransportConfigured   string   `json:"transportConfigured"`
-	TransportEffective    string   `json:"transportEffective"`
-	RequireSignedPayloads bool     `json:"requireSignedPayloads"`
-	PKIEnrolled           bool     `json:"pkiEnrolled"`
-	NodeCertFingerprint   string   `json:"nodeCertFingerprint,omitempty"`
-	CACertFingerprint     string   `json:"caCertFingerprint,omitempty"`
-	NodeCertSubject       string   `json:"nodeCertSubject,omitempty"`
-	NodeCertExpiresAt     string   `json:"nodeCertExpiresAt,omitempty"`
+	NodeRole              string `json:"nodeRole"`
+	TransportConfigured   string `json:"transportConfigured"`
+	TransportEffective    string `json:"transportEffective"`
+	RequireSignedPayloads bool   `json:"requireSignedPayloads"`
+	PKIEnrolled           bool   `json:"pkiEnrolled"`
+	NodeCertFingerprint   string `json:"nodeCertFingerprint,omitempty"`
+	CACertFingerprint     string `json:"caCertFingerprint,omitempty"`
+	NodeCertSubject       string `json:"nodeCertSubject,omitempty"`
+	NodeCertExpiresAt     string `json:"nodeCertExpiresAt,omitempty"`
 	// Topology is the daemon-resolved HA topology assessment
 	// (quorum math, degraded labelling), enriched by HAEngine.
 	Topology         *HaTopologyStatus `json:"topology,omitempty"`
@@ -415,6 +488,9 @@ type SyncTrustStatus struct {
 	ReplicaAt        string            `json:"replicaAt,omitempty"`
 	PluginSyncAt     string            `json:"pluginSyncAt,omitempty"`
 	PluginSyncResult []string          `json:"pluginSyncResult,omitempty"`
+	// Fencing is the quorum write-fencing status (slice 3),
+	// enriched by HAEngine; absent when fencing is off.
+	Fencing *HaFencingStatus `json:"fencing,omitempty"`
 }
 
 // buildSyncTrustStatus assembles the trust status from the sync config,
@@ -946,6 +1022,9 @@ func (m *SqliteSyncManager) handleStatus(w http.ResponseWriter, r *http.Request)
 		SignsPayloads:      haPayloadSigningAvailable(),
 		ReplicatedDatasets: replicatedDatasets,
 	}
+	if _, identity := m.FencingHooks(); identity != nil {
+		resp.NodeID, resp.FencingEpoch, resp.FencingEnabled = identity()
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -1191,6 +1270,14 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 	}
 
 	client, scheme := m.peerClient(10 * time.Second)
+	// F5 sync direction: with fencing on, the source is the
+	// effective authority at a current epoch (guard), whatever
+	// VRRP role it reports; flag-off keeps first-master selection.
+	fenceGuard, fenceIdentity := m.FencingHooks()
+	fencingOn := false
+	if fenceGuard != nil && fenceIdentity != nil {
+		_, _, fencingOn = fenceIdentity()
+	}
 	var selectedPeer SyncPeerEndpoint
 	var statusResp *SyncStatusResponse
 	var firstReachable *SyncPeerEndpoint
@@ -1211,6 +1298,15 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 		if firstReachable == nil {
 			cp := c
 			firstReachable = &cp
+		}
+		if fencingOn {
+			if err := fenceGuard(st.FencingEpoch, st.NodeID); err != nil {
+				slog.Warn("HA fencing: rejecting sync source", "peer", c.Address, "nodeId", st.NodeID, "epoch", st.FencingEpoch, "error", err)
+				continue
+			}
+			selectedPeer = c
+			statusResp = st
+			break
 		}
 		if strings.EqualFold(st.NodeRole, "master") {
 			selectedPeer = c

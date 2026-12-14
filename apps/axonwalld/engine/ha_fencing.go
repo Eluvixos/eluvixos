@@ -761,6 +761,10 @@ type HaFencingStatus struct {
 	BreakGlassExpiresAt      *time.Time         `json:"breakGlassExpiresAt,omitempty"`
 	PartitionOpen            bool               `json:"partitionOpen,omitempty"`
 	LastConflict             *HaConflictSummary `json:"lastConflict,omitempty"`
+	// DirectoryNote flags a backend without a directory-layer
+	// read-only toggle (FreeIPA/389 spike-gated, F6); set by the
+	// daemon, empty for OpenLDAP.
+	DirectoryNote string `json:"directoryNote,omitempty"`
 }
 
 // Status renders the last decision for the agent API; before the
