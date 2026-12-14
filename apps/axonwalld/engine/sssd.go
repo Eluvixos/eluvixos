@@ -48,6 +48,22 @@ func BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword string) (
 	return BuildSSSDConfigForShape(OpenLDAPShape(baseDN, ""), peerLDAPURI, bindDN, bindPassword)
 }
 
+// BuildSSSDConfigWithFencing is BuildSSSDConfig plus the F5 VIP
+// consumer endpoint: when fencedURI is non-empty (ha.fencing
+// enabled and a VIP resolved) ldap_uri is exactly the VIP LDAPS
+// URI — consumers follow the authority, not a fixed peer — and
+// the peer failover list is dropped. Empty fencedURI renders
+// byte-identical to BuildSSSDConfig (F10 negative control).
+func BuildSSSDConfigWithFencing(baseDN, peerLDAPURI, fencedURI string) (string, error) {
+	bindDN := ""
+	bindPassword := ""
+	if cred, ok := SSSDBindCredential(); ok {
+		bindDN = fmt.Sprintf("cn=svc-sssd,ou=services,%s", baseDN)
+		bindPassword = cred
+	}
+	return buildSSSDConfigForShape(OpenLDAPShape(baseDN, ""), peerLDAPURI, bindDN, bindPassword, fencedURI)
+}
+
 // BuildSSSDConfigForShape renders sssd.conf from a provider shape
 // (slice 2.4 consumer repointing): search bases, SSH key attribute,
 // and group membership attribute come from the shape instead of
@@ -55,6 +71,10 @@ func BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword string) (
 // to the pre-shape config except the explicit ldap_group_member
 // line, which restates the rfc2307 default (memberUid).
 func BuildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, bindPassword string) (string, error) {
+	return buildSSSDConfigForShape(shape, peerLDAPURI, bindDN, bindPassword, "")
+}
+
+func buildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, bindPassword, fencedURI string) (string, error) {
 	baseDN := shape.BaseDN
 	ldapURI := shape.URI
 	if ldapURI == "" {
@@ -68,7 +88,23 @@ func BuildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, 
 	}
 
 	var tlsBlock string
-	if peerLDAPURI != "" {
+	if fencedURI != "" {
+		// F5: VIP is the sole endpoint. Same fail-closed TLS rule
+		// as the peer case (R4-A-M2): bind password must not cross
+		// to an unverified endpoint.
+		ldapURI = fencedURI
+		if caCertPath != "" {
+			tlsBlock = fmt.Sprintf(`ldap_id_use_start_tls = False
+ldap_tls_reqcert = demand
+ldap_tls_cacert = %s`, caCertPath)
+		} else if sssdAllowUnverifiedPeerTLS() {
+			log.Printf("[SSSD] WARNING: fenced VIP URI %s configured without a CA certificate; AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS=1 set, emitting unverified-TLS config (bind password exposed to MITM)", fencedURI)
+			tlsBlock = `ldap_id_use_start_tls = False
+ldap_tls_reqcert = never`
+		} else {
+			return "", fmt.Errorf("refusing to emit SSSD config: fenced VIP URI %s is configured but no CA certificate exists (/etc/axonwall/pki/ca.crt or %s); enroll HA PKI first, or set AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS=1 explicitly for a lab", fencedURI, HAPKICACertPath)
+		}
+	} else if peerLDAPURI != "" {
 		ldapURI = fmt.Sprintf("%s, %s", ldapURI, peerLDAPURI)
 		// A-M31 (round 2): the old code forced a tls_cacert path
 		// that does not exist yet when a peer was configured
@@ -333,7 +369,7 @@ Cmnd_Alias AXONWALL_OP_CMDS = /usr/local/bin/axonwall-tui --readonly, /usr/local
 	if err := os.MkdirAll("/etc/sssd", 0700); err != nil {
 		return err
 	}
-	confContent, err := BuildSSSDConfig(baseDN, peerLDAPURI)
+	confContent, err := BuildSSSDConfigWithFencing(baseDN, peerLDAPURI, fencingDirectoryURI())
 	if err != nil {
 		return err
 	}

@@ -219,8 +219,17 @@ type ConntrackSyncConfig struct {
 	Mode            string   `json:"mode,omitempty"`
 }
 
+// HAVirtualIP is a top-level virtualIps[] entry (DesiredState
+// shape), the fencing VIP fallback after vrrpInstances.
+type HAVirtualIP struct {
+	IP string `json:"ip"`
+}
+
 type HAConfig struct {
 	Enabled bool `json:"enabled"`
+	// Fencing is quorum write fencing (F1-F10, default off).
+	// Validated fail-closed in Apply; enforcement is slice 3.
+	Fencing engine.HaFencingConfig `json:"fencing"`
 	// NodeId/Nodes declare the N-node topology (slice 4.13). When
 	// Nodes is non-empty it is the topology source of truth: role,
 	// primary peer, and serverID derive from it. Legacy pair
@@ -236,6 +245,7 @@ type HAConfig struct {
 	SyncPassword  string                  `json:"syncPassword"`
 	Site          string                  `json:"site,omitempty"`
 	VRRPInstances []VRRPInstanceConfig    `json:"vrrpInstances"`
+	VirtualIps    []HAVirtualIP           `json:"virtualIps,omitempty"`
 	ConntrackSync ConntrackSyncConfig     `json:"conntrackSync"`
 	SqliteSync    engine.SqliteSyncConfig `json:"sqliteSync"`
 }
@@ -259,6 +269,11 @@ type HAEngine struct {
 	notifyCh         chan haNotifyItem
 	workerStop       chan struct{}
 	workerDone       chan struct{}
+	// Quorum write fencing (slice 3): fenceMu serializes machine
+	// ticks/decisions; fenceProbeFn is the heartbeat test seam.
+	fenceMu      sync.Mutex
+	fence        *fencingState
+	fenceProbeFn func(ctx context.Context, node engine.HaNodeConfig, port int) bool
 }
 
 func NewHAEngine(nasMgr *engine.NasManager) *HAEngine {
@@ -450,7 +465,15 @@ func (e *HAEngine) handleNotificationConn(conn net.Conn, notifyCh chan<- haNotif
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	scanner := bufio.NewScanner(io.LimitReader(conn, 4096))
 	if scanner.Scan() {
-		state := strings.ToUpper(strings.TrimSpace(scanner.Text()))
+		rawLine := strings.TrimSpace(scanner.Text())
+		// F9 break-glass: local root-only socket only, never the
+		// remote console API.
+		if reply, handled := e.handleFencingSocketCommand(rawLine); handled {
+			_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			_, _ = conn.Write([]byte(reply))
+			return
+		}
+		state := strings.ToUpper(rawLine)
 		if state == "MASTER" || state == "BACKUP" || state == "FAULT" {
 			slog.Info("Received HA state transition from notify socket", "state", state)
 			item := haNotifyItem{state: state, done: make(chan struct{})}
@@ -592,6 +615,7 @@ func (e *HAEngine) SyncTrustStatus() engine.SyncTrustStatus {
 		status := topology.Status()
 		st.Topology = &status
 	}
+	st.Fencing = e.FencingStatus()
 	return st
 }
 
@@ -599,7 +623,33 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 	e.applyMu.Lock()
 	defer e.applyMu.Unlock()
 
+	// Quorum write fencing config (F1-F10) is validated
+	// fail-closed before anything else, including the disabled-HA
+	// path: fencing enabled on a disabled HA / legacy pair /
+	// VIP-less topology is a silent no-op the TS schema fences,
+	// and out-of-bounds timeouts are rejected either way.
+	hasVip := false
+	for _, inst := range cfg.VRRPInstances {
+		for _, vip := range inst.VirtualIps {
+			if strings.TrimSpace(vip) != "" {
+				hasVip = true
+			}
+		}
+	}
+	for _, vip := range cfg.VirtualIps {
+		if strings.TrimSpace(vip.IP) != "" {
+			hasVip = true
+		}
+	}
+	wasFencingEndpoint := engine.FencingDirectoryURI() != ""
+	fencing, err := engine.ValidateHaFencingConfig(cfg.Enabled, len(cfg.Nodes), hasVip, cfg.Fencing)
+	if err != nil {
+		return err
+	}
+	cfg.Fencing = fencing
+
 	if !cfg.Enabled {
+		e.configureFencing(cfg, engine.ResolvedHaTopology{})
 		e.mu.Lock()
 		e.config = cfg
 		dm := e.directoryManager
@@ -643,6 +693,14 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 			"primaryPeer", topology.PrimaryPeer)
 	}
 
+	// F5 SSSD VIP endpoint must be set before the syncrepl
+	// configurator renders SSSD below; flag-off clears it.
+	if cfg.Fencing.Enabled {
+		engine.SetFencingDirectoryEndpoint(true, e.fencingVIP(cfg))
+	} else {
+		engine.SetFencingDirectoryEndpoint(false, "")
+	}
+
 	// Normalize Role / NodeRole
 	role := strings.ToLower(cfg.Role)
 	if role == "" {
@@ -664,7 +722,11 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		cfg.ConntrackSync.Interface = cfg.SyncInterface
 	}
 
+	if cfg.Fencing.Enabled && len(cfg.VRRPInstances) == 0 && cfg.SyncInterface == "" && cfg.PeerIp == "" {
+		return fmt.Errorf("ha.fencing.enabled but HA is unconfigured (no VRRP instances, syncInterface, or peerIp): fencing that never runs is a silent no-op")
+	}
 	if !topology.Declared && cfg.SyncInterface == "" && cfg.PeerIp == "" && len(cfg.VRRPInstances) == 0 && cfg.ConntrackSync.Interface == "" {
+		e.configureFencing(cfg, topology)
 		e.mu.Lock()
 		e.config = cfg
 		dm := e.directoryManager
@@ -801,6 +863,9 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 				// SANs for the sync interface address plus every
 				// declared node, so mTLS validates to any peer.
 				sanIPs := append([]string{localSyncIP, topology.Local.Address}, topology.PeerAddresses()...)
+				// Slice 4: fencing adds the directory VIP as a
+				// SAN so LDAPS to the VIP validates (F5).
+				sanIPs = engine.HaPkiSanIPs(sanIPs, cfg.Fencing.Enabled, e.fencingVIP(cfg))
 				pkiErr = haEnsurePKICertsForNodesFn("axonwall-ha", sanIPs)
 			} else {
 				pkiErr = haEnsurePKICertsFn("axonwall-ha", localSyncIP, cfg.PeerIp)
@@ -829,6 +894,7 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 				var enrollErr error
 				if topology.Declared {
 					extraIPs := append([]string{topology.Local.Address}, topology.PeerAddresses()...)
+					extraIPs = engine.HaPkiSanIPs(extraIPs, cfg.Fencing.Enabled, e.fencingVIP(cfg))
 					_, enrollErr = haEnrollPKIFromPeerWithExtraIPsFn(cfg.PeerIp, peerPort, authToken, extraIPs)
 				} else {
 					_, enrollErr = haEnrollPKIFromPeerFn(cfg.PeerIp, peerPort, authToken)
@@ -860,13 +926,51 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 	}
 
 	// Apply Distributed SQLite Sync
-	if cfg.SqliteSync.Enabled {
+	if cfg.Fencing.Enabled && !cfg.SqliteSync.Enabled {
+		// Heartbeat-only sync manager: mTLS status server (F7
+		// target) without enabling the data pulls sqliteSync
+		// being off turned off.
+		hb := cfg.SqliteSync
+		hb.Enabled = true
+		hb.HeartbeatOnly = true
+		hb.FencingEnabled = true
+		hb.FencingNodeID = topology.Local.ID
+		hb.FencingVip = e.fencingVIP(cfg)
+		hb.NodeRole = topology.Local.Role
+		if hb.PeerAddress == "" {
+			hb.PeerAddress = cfg.PeerIp
+		}
+		if hb.AuthToken == "" {
+			hb.AuthToken = cfg.SyncPassword
+		}
+		if hb.AuthToken == "" && len(cfg.VRRPInstances) > 0 {
+			hb.AuthToken = cfg.VRRPInstances[0].AuthPassword
+		}
+		if hb.AuthToken == "" {
+			slog.Warn("HA fencing heartbeat has no sync token configured; peers will not count toward quorum until sqliteSync.authToken/syncPassword is set")
+		}
+		if err := e.sqliteSync.ApplyConfig(hb); err != nil {
+			slog.Error("Failed to start fencing heartbeat server", "error", err)
+			applyErrs = append(applyErrs, fmt.Errorf("fencing heartbeat: %w", err))
+		}
+	} else if cfg.SqliteSync.Enabled {
+		cfg.SqliteSync.FencingEnabled = cfg.Fencing.Enabled
+		cfg.SqliteSync.FencingNodeID = topology.Local.ID
+		cfg.SqliteSync.FencingVip = e.fencingVIP(cfg)
 		if topology.Declared {
 			cfg.SqliteSync.NodeRole = topology.Local.Role
 			cfg.SqliteSync.ServerID = topology.ServerID
 			cfg.SqliteSync.SyncreplPeerAddresses = topology.PeerAddresses()
 			if cfg.SqliteSync.LocalAddress == "" {
 				cfg.SqliteSync.LocalAddress = topology.Local.Address
+			}
+			if cfg.Fencing.Enabled && len(cfg.SqliteSync.Peers) == 0 {
+				// F5: sync source follows the effective authority,
+				// which may be any declared peer, not just the
+				// primary; the epoch guard picks among candidates.
+				for _, peer := range topology.Peers {
+					cfg.SqliteSync.Peers = append(cfg.SqliteSync.Peers, engine.SyncPeerEndpoint{Address: peer.Address, Name: peer.ID})
+				}
 			}
 		}
 		if cfg.SqliteSync.NodeRole == "" {
@@ -890,9 +994,20 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 			slog.Error("Failed to apply SQLite sync config", "error", err)
 			applyErrs = append(applyErrs, fmt.Errorf("sqlite sync: %w", err))
 		}
-	} else {
+	} else if !cfg.Fencing.Enabled {
 		e.sqliteSync.Stop()
 	}
+	if (cfg.Fencing.Enabled || wasFencingEndpoint) && dm != nil {
+		// On: render VIP. On->off transition: render today's
+		// endpoint back (endpoint already cleared above).
+		if err := dm.RefreshSSSDForFencing(); err != nil {
+			slog.Warn("HA fencing SSSD VIP render failed", "error", err)
+			applyErrs = append(applyErrs, fmt.Errorf("fencing sssd vip: %w", err))
+		}
+	}
+	// Arm/tear down fencing last: hooks + heartbeat goroutine see
+	// the final sync config and topology.
+	e.configureFencing(cfg, topology)
 
 	// The chrony NTP peering reload above stays best-effort: a stale
 	// NTP peer does not invalidate the HA configuration itself.
@@ -1451,6 +1566,7 @@ General {
 }
 
 func (e *HAEngine) Stop() {
+	e.teardownFencing()
 	e.mu.Lock()
 	l := e.listener
 	sockPath := e.sockPath
@@ -1476,6 +1592,10 @@ func (e *HAEngine) Stop() {
 }
 
 func sendHANotification(state string) error {
+	return sendHASocketLine(state)
+}
+
+func sendHASocketLine(line string) error {
 	conn, err := net.DialTimeout("unix", "/run/axonwall/ha.sock", 3*time.Second)
 	if err != nil {
 		return fmt.Errorf("failed to connect to axonwalld ha socket: %w", err)
@@ -1483,7 +1603,7 @@ func sendHANotification(state string) error {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 
-	if _, err := fmt.Fprintf(conn, "%s\n", state); err != nil {
+	if _, err := fmt.Fprintf(conn, "%s\n", line); err != nil {
 		return fmt.Errorf("failed to send notification: %w", err)
 	}
 

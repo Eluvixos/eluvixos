@@ -157,6 +157,33 @@ func ensurePKICertsInDir(dir, caCertPath, caKeyPath, nodeCertPath, nodeKeyPath, 
 			if _, errNodeKey := os.Stat(nodeKeyPath); errNodeKey == nil {
 				if block, _ := pem.Decode(nodeBytes); block != nil {
 					if parsed, parseErr := x509.ParseCertificate(block.Bytes); parseErr == nil {
+						// Slice 4: a CSR-enrolled node cannot reissue
+						// its leaf, so a required SAN it enrolled
+						// without (e.g. the fencing directory VIP
+						// added after enrollment) stays missing until
+						// re-enrollment. Warn loudly instead of
+						// silently serving a cert LDAPS-to-VIP
+						// clients will reject; the cert is untouched.
+						var missingSANs []string
+						for _, reqIP := range requiredIPs {
+							clean := strings.Split(strings.TrimSpace(reqIP), "/")[0]
+							if clean == "" || net.ParseIP(clean) == nil {
+								continue
+							}
+							found := false
+							for _, ip := range parsed.IPAddresses {
+								if ip.String() == clean {
+									found = true
+									break
+								}
+							}
+							if !found {
+								missingSANs = append(missingSANs, clean)
+							}
+						}
+						if len(missingSANs) > 0 {
+							log.Printf("[HA] Warning: CSR-enrolled node certificate is missing required IP SANs %v; re-enroll via CSR to pick them up (enabling quorum fencing adds the directory VIP SAN)", missingSANs)
+						}
 						// R4-A-M1: an expired CSR-enrolled node
 						// cert must not be kept either — this node
 						// holds no CA key so it cannot reissue;

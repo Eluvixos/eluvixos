@@ -1,4 +1,5 @@
 import type { HaNode, HighAvailabilityConfig } from '../../schemas/index.js';
+import { haDirectoryVip, type FencingEndpointState } from '../../ldap/shape.js';
 
 // N-node topology assessment (capability program slice 4.13).
 //
@@ -135,4 +136,139 @@ export function haPrimaryPeerAddress(
     .filter((n) => n.id !== local.id)
     .sort((a, b) => (b.vrrpPriority ?? 100) - (a.vrrpPriority ?? 100));
   return backups[0]?.address ?? '';
+}
+
+// ---------------------------------------------------------------------------
+// Quorum write fencing model (grill-me F1-F10, slice 1).
+//
+// Types + pure helpers only; the daemon enforcement/reporting is
+// slice 3 and mirrors HaFenceState. Locked semantics: no quorum ->
+// no control-plane/directory writes, reads continue (F1/F4);
+// quorum is a majority of declared nodes (F2); a 2-node survivor
+// auto-promotes after promotionTimeoutSeconds (F2/F7); failback
+// after failbackStabilitySeconds stable + zero replication lag
+// (F8); flag default-off (F10).
+// ---------------------------------------------------------------------------
+
+export interface HaFenceState {
+  /** ha.fencing.enabled as declared (requested, not yet validated). */
+  fencingEnabled: boolean;
+  declaredNodeCount: number;
+  /** Majority of declared nodes: floor(n/2)+1. */
+  quorumSize: number;
+  /** Declared nodes currently live (unknown ids never count). */
+  liveNodeCount: number;
+  quorumMet: boolean;
+  /** Writes are fenced: no effective authority may write. */
+  fenced: boolean;
+  /** 2-node survivor promoted after the promotion timeout (F2). */
+  promoted: boolean;
+  /** Node holding write authority; null while fenced. */
+  effectiveAuthorityNodeId: string | null;
+  /** Monotonic fencing epoch, carried through from the daemon. */
+  epoch: number;
+  promotionTimeoutSeconds: number;
+  failbackStabilitySeconds: number;
+}
+
+export function haFencingAssessment(
+  ha:
+    | Pick<HighAvailabilityConfig, 'enabled' | 'nodes' | 'fencing' | 'peerAddress'>
+    | undefined
+    | null,
+  liveNodeIds: Iterable<string>,
+  opts: { epoch?: number; peerUnreachableForSeconds?: number } = {},
+): HaFenceState {
+  const declared = ha?.nodes ?? [];
+  const liveIds = new Set(liveNodeIds);
+  const live = declared.filter((n) => liveIds.has(n.id));
+  const { quorumSize } = haTopologyAssessment(ha);
+  const fencingEnabled = Boolean(ha?.fencing?.enabled);
+  const promotionTimeoutSeconds = ha?.fencing?.promotionTimeoutSeconds ?? 90;
+  const failbackStabilitySeconds = ha?.fencing?.failbackStabilitySeconds ?? 600;
+  const quorumMet = declared.length > 0 && live.length >= quorumSize;
+  const base: HaFenceState = {
+    fencingEnabled,
+    declaredNodeCount: declared.length,
+    quorumSize,
+    liveNodeCount: live.length,
+    quorumMet,
+    fenced: false,
+    promoted: false,
+    effectiveAuthorityNodeId: null,
+    epoch: opts.epoch ?? 0,
+    promotionTimeoutSeconds,
+    failbackStabilitySeconds,
+  };
+  if (!fencingEnabled) {
+    // Flag off: today's single writer, the declared master.
+    base.effectiveAuthorityNodeId = declared.find((n) => n.role === 'master')?.id ?? null;
+    return base;
+  }
+  if (!ha?.enabled || declared.length < 2) {
+    // Schema fences this shape; assessment fails closed anyway --
+    // fencing was requested and there is no quorum to take.
+    base.fenced = true;
+    return base;
+  }
+  if (quorumMet) {
+    const authority =
+      live.find((n) => n.role === 'master') ??
+      [...live].sort((a, b) => (b.vrrpPriority ?? 100) - (a.vrrpPriority ?? 100))[0];
+    base.effectiveAuthorityNodeId = authority?.id ?? null;
+    base.fenced = base.effectiveAuthorityNodeId === null;
+    return base;
+  }
+  // 2-node degraded topology: quorum (2) is unreachable after one
+  // death, so the survivor auto-promotes once the peer has been
+  // unreachable for the promotion timeout (F2/F7).
+  if (
+    declared.length === 2 &&
+    live.length === 1 &&
+    (opts.peerUnreachableForSeconds ?? 0) >= promotionTimeoutSeconds
+  ) {
+    base.promoted = true;
+    base.effectiveAuthorityNodeId = live[0].id;
+    return base;
+  }
+  base.fenced = true;
+  return base;
+}
+
+/** Failback gate (F8): stable long enough AND replication caught up. */
+export function haFailbackEligible(opts: {
+  stableForSeconds: number;
+  replicationLagSeconds: number;
+  failbackStabilitySeconds?: number;
+}): boolean {
+  return (
+    opts.replicationLagSeconds === 0 &&
+    opts.stableForSeconds >= (opts.failbackStabilitySeconds ?? 600)
+  );
+}
+
+/**
+ * HA PKI node-certificate IP SANs (slice 4), compiler-side mirror
+ * of the daemon's HaPkiSanIPs: every declared node address (the
+ * #298 all-node set slapd/mTLS validate against), plus the
+ * directory VIP when fencing is enabled so LDAPS to the VIP (F5
+ * consumers) validates. Flag-off the set is exactly the declared
+ * node addresses (F10 negative control). The daemon additionally
+ * includes its local sync-interface address at apply time; a
+ * CSR-enrolled node must re-enroll to pick up a VIP SAN added
+ * after enrollment.
+ */
+export function haPkiSanIps(
+  state:
+    | (FencingEndpointState & {
+        ha?: FencingEndpointState['ha'] & { nodes?: { address: string }[] };
+      })
+    | null
+    | undefined,
+): string[] {
+  const sans = (state?.ha?.nodes ?? []).map((n) => n.address);
+  if (!state?.ha?.enabled || !state?.ha?.fencing?.enabled) return sans;
+  const vip = haDirectoryVip(state);
+  if (vip && !sans.includes(vip)) sans.push(vip);
+  return sans;
 }

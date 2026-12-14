@@ -84,6 +84,12 @@ function HighAvailabilityPageContent() {
     { id: string; address: string; role: string; vrrpPriority: number }[]
   >([]);
   const [haNodeId, setHaNodeId] = useState('');
+  // Quorum write fencing (slice 4): DesiredState controls. Default
+  // off (F10); live state comes from trustStatus.fencing, absent
+  // flag-off. Break-glass is local-only (F9) — shown, never offered.
+  const [fencingEnabled, setFencingEnabled] = useState(false);
+  const [promotionTimeout, setPromotionTimeout] = useState(90);
+  const [failbackStability, setFailbackStability] = useState(600);
   // C-A4: the sidebar status card used to assert Keepalived "Running",
   // Conntrackd "Synced (Active)" and SQLite "Replicating (0 lag)" purely
   // from the form toggles — a dead keepalived still rendered healthy.
@@ -116,6 +122,9 @@ function HighAvailabilityPageContent() {
         setTopology(haTopologyAssessment(state.ha));
         setHaNodes(state.ha.nodes ?? []);
         setHaNodeId(state.ha.nodeId ?? '');
+        setFencingEnabled(Boolean(state.ha.fencing?.enabled));
+        setPromotionTimeout(state.ha.fencing?.promotionTimeoutSeconds ?? 90);
+        setFailbackStability(state.ha.fencing?.failbackStabilitySeconds ?? 600);
         const haRole = haEffectiveRole(state.ha);
         setRole(haRole === 'backup' ? 'secondary' : 'primary');
         const firstVrrp = state.ha.vrrpInstances?.[0];
@@ -267,6 +276,42 @@ function HighAvailabilityPageContent() {
         setSyncErrorMsg('Sync interval must be between 1 and 60 seconds.');
         return;
       }
+      // Fencing bounds mirror HaFencingConfigSchema; a cleared
+      // field yields 0 and must refuse here, not at schema parse.
+      if (!Number.isInteger(promotionTimeout) || promotionTimeout < 30 || promotionTimeout > 1800) {
+        setSyncErrorMsg('Fencing promotion timeout must be between 30 and 1800 seconds.');
+        return;
+      }
+      if (!Number.isInteger(failbackStability) || failbackStability < 60 || failbackStability > 3600) {
+        setSyncErrorMsg('Fencing failback stability must be between 60 and 3600 seconds.');
+        return;
+      }
+      if (fencingEnabled) {
+        // Mirror the schema fences with actionable messages: the
+        // declared topology and the VIP are not editable on this
+        // page, so say what DesiredState needs instead of letting
+        // the save fail opaquely.
+        if (!enabled) {
+          setSyncErrorMsg('Quorum write fencing requires HA to be enabled.');
+          return;
+        }
+        if ((state.ha?.nodes?.length ?? 0) < 2) {
+          setSyncErrorMsg(
+            'Quorum write fencing requires a declared topology (ha.nodes with at least 2 nodes and ha.nodeId in DesiredState); a legacy peer pair cannot be fenced.'
+          );
+          return;
+        }
+        const hasVip =
+          existingVrrp.some((v) => (v.virtualIps ?? []).some((vip) => vip.trim())) ||
+          isValidCidr(virtualIp) ||
+          (state.virtualIps ?? []).some((v: any) => v?.ip?.trim());
+        if (!hasVip) {
+          setSyncErrorMsg(
+            'Quorum write fencing requires a VRRP virtual IP: directory consumers render the VIP as their endpoint while fencing is on.'
+          );
+          return;
+        }
+      }
       const vrrpInstances =
         existingVrrp.length > 0
           ? existingVrrp.map((v, idx) =>
@@ -297,6 +342,11 @@ function HighAvailabilityPageContent() {
         ha: {
           ...state.ha,
           enabled,
+          fencing: {
+            enabled: fencingEnabled,
+            promotionTimeoutSeconds: promotionTimeout,
+            failbackStabilitySeconds: failbackStability,
+          },
           nodeRole: mappedRole,
           role: mappedRole,
           site: hostSite.trim() || undefined,
@@ -729,6 +779,255 @@ function HighAvailabilityPageContent() {
               </div>
             )}
           </div>
+
+          {/* Quorum Write Fencing Card (slice 4). Controls edit
+              ha.fencing in DesiredState; live state is the daemon's
+              SyncTrustStatus.fencing, absent flag-off. Break-glass
+              is local-only (F9): state is shown, no remote control
+              is offered here. */}
+          {enabled && (
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-6 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400">
+                    <ShieldAlert className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-white">Quorum Write Fencing</h2>
+                    <p className="text-xs text-slate-400">
+                      No quorum, no control-plane or directory writes (reads continue). Off by
+                      default; enable only after the lab proof in docs/ha-n-node-topology.md.
+                    </p>
+                  </div>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="sr-only peer"
+                    checked={fencingEnabled}
+                    onChange={() => setFencingEnabled(!fencingEnabled)}
+                  />
+                  <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all border border-slate-700 peer-checked:bg-amber-500 peer-checked:border-amber-400"></div>
+                </label>
+              </div>
+
+              {fencingEnabled && (
+                <div className="space-y-5 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                        Promotion Timeout (Seconds)
+                      </label>
+                      <input
+                        type="number"
+                        value={promotionTimeout}
+                        onChange={(e) => setPromotionTimeout(Number(e.target.value))}
+                        min={30}
+                        max={1800}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200 px-3.5 py-2.5 focus:outline-none focus:border-amber-500 transition font-mono"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                        2-node survivor auto-promotes after the peer is unreachable this long
+                        (30–1800, default 90). A partition longer than this promotes both sides:
+                        that risk is accepted for 2-node, and the heal conflict report below is
+                        how you see what diverged.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                        Failback Stability (Seconds)
+                      </label>
+                      <input
+                        type="number"
+                        value={failbackStability}
+                        onChange={(e) => setFailbackStability(Number(e.target.value))}
+                        min={60}
+                        max={3600}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200 px-3.5 py-2.5 focus:outline-none focus:border-amber-500 transition font-mono"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                        Authority returns to the declared master only after it is stable this long
+                        and replication has caught up (60–3600, default 600).
+                      </p>
+                    </div>
+                  </div>
+                  {haNodes.length < 2 && (
+                    <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3.5 py-2.5">
+                      Fencing needs a declared topology (ha.nodes, at least 2 nodes, plus
+                      ha.nodeId) and a VRRP virtual IP in DesiredState. This page does not edit
+                      the topology; saving with fencing on will be refused until both exist.
+                    </p>
+                  )}
+                  {haNodes.length === 2 && (
+                    <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3.5 py-2.5">
+                      2-node topology is degraded, not HA: fencing cannot tell a dead peer from a
+                      partition, so after the promotion timeout a partitioned survivor writes
+                      too. Prefer 3 nodes where write fencing must be partition-proof.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-white flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-amber-400" />
+                    <span>Live Fence State (this node&apos;s daemon):</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      getHASyncTrustStatus()
+                        .then((status) => setTrustStatus(status))
+                        .catch(() => {})
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh
+                  </button>
+                </div>
+                {!trustStatus?.fencing ? (
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    {trustStatus === null
+                      ? 'Daemon unreachable — fence state unavailable.'
+                      : 'Fencing is off on this node (no fence state reported). Writes follow the declared master, as before.'}
+                  </p>
+                ) : (
+                  <div className="space-y-3 text-[11px] leading-relaxed">
+                    <div className="flex flex-wrap gap-x-6 gap-y-1">
+                      <span>
+                        Quorum:{' '}
+                        <span className={trustStatus.fencing.quorumMet ? 'text-emerald-300 font-semibold' : 'text-red-300 font-semibold'}>
+                          {trustStatus.fencing.liveNodeCount}/{trustStatus.fencing.declaredNodeCount} live
+                          (needs {trustStatus.fencing.quorumSize}) —{' '}
+                          {trustStatus.fencing.quorumMet ? 'met' : 'not met'}
+                        </span>
+                      </span>
+                      <span>
+                        Writes:{' '}
+                        {trustStatus.fencing.fenced ? (
+                          <span className="text-red-300 font-semibold">
+                            fenced ({trustStatus.fencing.reason})
+                          </span>
+                        ) : (
+                          <span className="text-emerald-300 font-semibold">
+                            allowed ({trustStatus.fencing.reason})
+                          </span>
+                        )}
+                        {' · local '}
+                        {trustStatus.fencing.localWritesAllowed ? 'allowed' : 'refused'}
+                      </span>
+                      <span>
+                        Authority: effective{' '}
+                        <span className="font-mono text-slate-200">
+                          {trustStatus.fencing.effectiveAuthorityNodeId || 'none'}
+                        </span>
+                        {' vs declared '}
+                        <span className="font-mono text-slate-200">
+                          {trustStatus.fencing.declaredAuthorityNodeId || 'none'}
+                        </span>
+                        {trustStatus.fencing.promoted && (
+                          <span className="text-amber-300"> (2-node promoted)</span>
+                        )}
+                        {trustStatus.fencing.failbackPending && (
+                          <span className="text-amber-300"> (failback pending)</span>
+                        )}
+                      </span>
+                      <span>
+                        Epoch: <span className="font-mono text-slate-200">{trustStatus.fencing.epoch}</span>
+                      </span>
+                      <span>
+                        Break-glass:{' '}
+                        {trustStatus.fencing.breakGlassActive ? (
+                          <span className="text-amber-300 font-semibold">
+                            active
+                            {trustStatus.fencing.breakGlassExpiresAt &&
+                              ` until ${new Date(trustStatus.fencing.breakGlassExpiresAt).toLocaleString()}`}
+                          </span>
+                        ) : (
+                          <span className="text-slate-200">inactive</span>
+                        )}{' '}
+                        <span className="text-slate-500">
+                          (local-only: axonwalld -ha-break-glass on the node itself)
+                        </span>
+                      </span>
+                    </div>
+                    {trustStatus.fencing.partition && (
+                      <div className="text-slate-400">
+                        Partition {trustStatus.fencing.partitionOpen ? 'open since' : 'window'}{' '}
+                        {new Date(trustStatus.fencing.partition.startedAt).toLocaleString()}
+                        {trustStatus.fencing.partition.endedAt &&
+                          ` → ${new Date(trustStatus.fencing.partition.endedAt).toLocaleString()}`}
+                        {' · live: '}
+                        <span className="font-mono">{trustStatus.fencing.partition.liveNodeIds.join(', ') || 'none'}</span>
+                        {' · unreachable: '}
+                        <span className="font-mono">
+                          {trustStatus.fencing.partition.unreachableNodeIds.join(', ') || 'none'}
+                        </span>
+                        {trustStatus.fencing.partition.fencedDuring && ' · fenced during'}
+                        {trustStatus.fencing.partition.promotedDuring && ' · promoted during'}
+                      </div>
+                    )}
+                    {trustStatus.fencing.directoryNote && (
+                      <p className="text-amber-300">{trustStatus.fencing.directoryNote}</p>
+                    )}
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-white">Last Heal Conflict Report</div>
+                      {!trustStatus.fencing.lastConflictReport && !trustStatus.fencing.lastConflict ? (
+                        <p className="text-slate-500">
+                          No partition heal reported yet. Entries modified on both sides during a
+                          partition are listed here after heal (CSN last-writer-wins decides;
+                          deletions are flagged).
+                        </p>
+                      ) : trustStatus.fencing.lastConflictReport ? (
+                        <>
+                          <p className="text-slate-400">
+                            Generated{' '}
+                            {new Date(trustStatus.fencing.lastConflictReport.generatedAt).toLocaleString()}
+                            {' · '}
+                            {trustStatus.fencing.lastConflictReport.bothModifiedCount} both-modified
+                            {' · '}
+                            {trustStatus.fencing.lastConflictReport.deletionCount} deletion conflict(s)
+                          </p>
+                          {trustStatus.fencing.lastConflictReport.entries.length === 0 ? (
+                            <p className="text-slate-500">No both-modified entries in that window.</p>
+                          ) : (
+                            <ul className="space-y-1 font-mono text-[11px]">
+                              {trustStatus.fencing.lastConflictReport.entries.map((entry) => (
+                                <li
+                                  key={`${entry.entryUuid || entry.dn}-${entry.localModifiedAt}-${entry.peerModifiedAt}`}
+                                  className="bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-800"
+                                >
+                                  <span className="text-slate-200 break-all">{entry.dn}</span>
+                                  {(entry.localDeleted || entry.peerDeleted) && (
+                                    <span className="text-red-300 font-semibold">
+                                      {' '}DELETION ({entry.localDeleted ? 'local' : 'peer'})
+                                    </span>
+                                  )}
+                                  <span className="text-slate-400">
+                                    {' '}local {new Date(entry.localModifiedAt).toLocaleString()} · peer{' '}
+                                    {new Date(entry.peerModifiedAt).toLocaleString()} · winner {entry.winner}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-slate-400">
+                          {trustStatus.fencing.lastConflict!.bothModifiedCount} both-modified,{' '}
+                          {trustStatus.fencing.lastConflict!.deletionCount} deletion conflict(s),
+                          generated{' '}
+                          {new Date(trustStatus.fencing.lastConflict!.generatedAt).toLocaleString()}.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Distributed SQLite & Mesh State Sync Card */}
           {enabled && (

@@ -5,11 +5,15 @@ import { haEffectiveRole, haLocalAddress, haLocalNode, haPeerAddresses, haPrimar
 
 export {
   haEffectiveRole,
+  haFailbackEligible,
+  haFencingAssessment,
   haLocalAddress,
   haLocalNode,
   haPeerAddresses,
+  haPkiSanIps,
   haPrimaryPeerAddress,
   haTopologyAssessment,
+  type HaFenceState,
   type HaTopologyAssessment,
 } from './topology.js';
 

@@ -10,7 +10,7 @@
  * URI/bases/filters/group semantics), so a FreeIPA backend moves
  * DeckNexus to the enterprise DIT without forking the compiler.
  */
-import { directoryShapeForBackend } from '../ldap/shape.js';
+import { directoryShapeForBackend, fencedDirectoryUri, type FencingEndpointState } from '../ldap/shape.js';
 import {
   decknexusHook as rawDecknexusHook,
   DECKNEXUS_ENV_PATH,
@@ -18,10 +18,11 @@ import {
 
 export { DECKNEXUS_CADDY_PATH, DECKNEXUS_ENV_PATH } from './decknexus/index.js';
 
-type DecknexusState = Record<string, unknown> & {
-  identity?: { backend?: string; baseDn?: string; domain?: string };
-  system?: { domain?: string };
-};
+type DecknexusState = Record<string, unknown> &
+  FencingEndpointState & {
+    identity?: { backend?: string; baseDn?: string; domain?: string };
+    system?: { domain?: string };
+  };
 
 function ldapEnvLines(state: DecknexusState): string[] {
   const identityDomain = state.identity?.domain || state.system?.domain || 'axonwall.local';
@@ -34,9 +35,13 @@ function ldapEnvLines(state: DecknexusState): string[] {
     .map((label) => `dc=${label}`)
     .join(',');
   const baseDn = state.identity?.baseDn?.trim() || derivedBaseDn;
+  // Quorum fencing (F5): VIP endpoint when enabled; undefined
+  // flag-off keeps today's URI byte-identical (F10).
+  const fencedUri = fencedDirectoryUri(state);
   const shape = directoryShapeForBackend(
     state.identity?.backend === 'freeipa' ? 'freeipa' : 'openldap',
     baseDn,
+    fencedUri ? { uri: fencedUri } : {},
   );
   return [
     `DECKNEXUS_LDAP_URL=${shape.uri}`,

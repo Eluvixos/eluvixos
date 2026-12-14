@@ -62,6 +62,18 @@ services.
   daemon-custodied root and internal-only SAN policy by default.
   Name-unconstrained root, no revocation — not a production CA,
   and mkcert cannot sign a FreeIPA external CA.
+- **Quorum write fencing (opt-in, default off)**: `ha.fencing`
+  fences control-plane and directory writes when a declared
+  N-node topology loses quorum (reads continue); 2-node survivor
+  auto-promotion after a configurable timeout (partition risk
+  documented), CSN last-writer-wins heal with a console conflict
+  report, VIP directory endpoint for consumers with the VIP in
+  the HA PKI SANs, `olcReadOnly` on fenced OpenLDAP nodes
+  (FreeIPA/389 directory layer spike-gated), epoch-guarded sync
+  direction, delayed failback, and local-only audited
+  break-glass. Flag-off output is byte-identical; lab proof on
+  real hardware is required before any default-on. See
+  `docs/ha-n-node-topology.md`.
 - **Alpine ISO builds stopped**: `BUILD_ALPINE_ISO` is `false` in
   CI; Alpine builder code is retained but no new Alpine ISOs are
   built until re-enabled. Debian 13 remains the published image.
