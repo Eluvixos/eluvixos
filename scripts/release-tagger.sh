@@ -156,7 +156,7 @@ if [ "${RELEASE_TYPE}" == "major" ] || [ "${RELEASE_TYPE}" == "minor" ]; then
 fi
 
 echo ">> Running pre-release tests..."
-pnpm test
+pnpm test:ci
 
 echo ">> Updating VERSION file..."
 echo "${NEW_VERSION}" > "${VERSION_FILE}"

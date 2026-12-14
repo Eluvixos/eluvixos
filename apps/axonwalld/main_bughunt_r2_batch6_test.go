@@ -125,7 +125,7 @@ func TestR2Batch6ConfirmFailsFastDuringApply(t *testing.T) {
 		t.Fatal("ApplyBundle did not return after the fake systemctl was released")
 	}
 
-	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "r2-m1-first"})
+	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: s.pendingJobID})
 	if err != nil {
 		t.Fatalf("Confirm failed: %v", err)
 	}
@@ -224,8 +224,8 @@ func TestR2Batch6ConcurrentAppliesSerialise(t *testing.T) {
 		if !ok || st.Code() != codes.FailedPrecondition {
 			t.Fatalf("ApplyBundle B error = %v, want FailedPrecondition", err)
 		}
-		if !strings.Contains(st.Message(), "r2-m1-job-a") {
-			t.Fatalf("ApplyBundle B error %q does not name the pending job A", st.Message())
+		if !strings.Contains(st.Message(), s.pendingJobID) {
+			t.Fatalf("ApplyBundle B error %q does not name the pending job A (%q)", st.Message(), s.pendingJobID)
 		}
 	case resp := <-doneB:
 		t.Fatalf("ApplyBundle B unexpectedly succeeded (%+v) while job A was pending confirmation", resp)
@@ -237,8 +237,8 @@ func TestR2Batch6ConcurrentAppliesSerialise(t *testing.T) {
 	s.mu.Lock()
 	pendingJob := s.pendingJobID
 	s.mu.Unlock()
-	if pendingJob != "r2-m1-job-a" {
-		t.Fatalf("pending job is %q, want %q (the first apply, still pending)", pendingJob, "r2-m1-job-a")
+	if !strings.HasPrefix(pendingJob, "job_") {
+		t.Fatalf("pending job is %q, want server-issued job_* prefix (the first apply, still pending)", pendingJob)
 	}
 	resp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "r2-m1-job-b"})
 	if err != nil {
@@ -247,7 +247,7 @@ func TestR2Batch6ConcurrentAppliesSerialise(t *testing.T) {
 	if resp.Success {
 		t.Fatal("stale job B confirmed while job A was pending; expected a mismatch failure")
 	}
-	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "r2-m1-job-a"})
+	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: pendingJob})
 	if err != nil {
 		t.Fatalf("Confirm failed: %v", err)
 	}
@@ -568,8 +568,8 @@ func TestR2Batch6ApplyPersistsPendingState(t *testing.T) {
 	if !ok {
 		t.Fatal("ApplyBundle did not persist the pending-confirm record")
 	}
-	if state.JobID != "r2-m3-apply" {
-		t.Fatalf("persisted job is %q, want %q", state.JobID, "r2-m3-apply")
+	if state.JobID != s.pendingJobID {
+		t.Fatalf("persisted job is %q, want %q", state.JobID, s.pendingJobID)
 	}
 	if candidate != batch4NftScript {
 		t.Fatal("persisted candidate script does not match the applied script")
@@ -578,7 +578,7 @@ func TestR2Batch6ApplyPersistsPendingState(t *testing.T) {
 		t.Fatalf("persisted deadline %d, want the reported deadline %d", state.DeadlineUnix, resp.ConfirmDeadlineUnix)
 	}
 
-	confirmResp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "r2-m3-apply"})
+	confirmResp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: s.pendingJobID})
 	if err != nil {
 		t.Fatalf("Confirm failed: %v", err)
 	}
@@ -914,7 +914,7 @@ func TestR2Batch6GetStatusAnswersDuringSubsystemApply(t *testing.T) {
 		t.Fatal("ApplyBundle did not return after the fake systemctl was released")
 	}
 
-	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "r2-m14-subsystem"})
+	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: s.pendingJobID})
 	if err != nil {
 		t.Fatalf("Confirm failed: %v", err)
 	}

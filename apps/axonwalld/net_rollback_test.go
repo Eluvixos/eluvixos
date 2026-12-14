@@ -594,8 +594,9 @@ func TestNetRollbackAutoRevertsAddedInterfaceAndExternalFiles(t *testing.T) {
 	// Simulate commit-confirm timer expiry calling triggerAutoRollback.
 	h.server.mu.Lock()
 	gen := h.server.rollbackGen
+	jobID := h.server.pendingJobID
 	h.server.mu.Unlock()
-	h.server.triggerAutoRollback("ckpt-add-opt3", gen)
+	h.server.triggerAutoRollback(jobID, gen)
 
 	afterKernel := h.readKernelState(t)
 	byDev := make(map[string]ipAddrShowEntry)
@@ -778,7 +779,7 @@ func TestConfirmCleansPendingRollbackSnapshots(t *testing.T) {
 		t.Fatalf("expected lkg-external/meta.json present while pending: %v", err)
 	}
 
-	cResp, err := h.server.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "confirm-clean"})
+	cResp, err := h.server.Confirm(context.Background(), &pb.ConfirmRequest{JobId: h.server.pendingJobID})
 	if err != nil || !cResp.Success {
 		t.Fatalf("Confirm failed: err=%v resp=%+v", err, cResp)
 	}

@@ -699,6 +699,7 @@ func TestBughunt3_LiveMigratePollsToCompletion(t *testing.T) {
 		liveMigratePollInterval, liveMigrateTimeout = oldInterval, oldTimeout
 	}()
 
+	t.Setenv("AXONWALL_ALLOW_PLAINTEXT_VM_MIGRATION", "1")
 	queries := bughunt3FakeQmp(t, 101, []string{"active", "completed"})
 	vm, tm := bughunt3VirtManager(t)
 	upid, err := vm.LiveMigrateVM(101, "192.0.2.1", "root@axonwall")
@@ -722,6 +723,7 @@ func TestBughunt3_LiveMigrateFailedMigrationFailsTask(t *testing.T) {
 		liveMigratePollInterval, liveMigrateTimeout = oldInterval, oldTimeout
 	}()
 
+	t.Setenv("AXONWALL_ALLOW_PLAINTEXT_VM_MIGRATION", "1")
 	bughunt3FakeQmp(t, 101, []string{"active", "failed"})
 	vm, tm := bughunt3VirtManager(t)
 	upid, err := vm.LiveMigrateVM(101, "192.0.2.1", "root@axonwall")
@@ -767,6 +769,7 @@ func TestBughunt3_LiveMigrateQmpErrorFailsAndReleasesPort(t *testing.T) {
 		}
 	}()
 
+	t.Setenv("AXONWALL_ALLOW_PLAINTEXT_VM_MIGRATION", "1")
 	vm, tm := bughunt3VirtManager(t)
 	upid, err := vm.LiveMigrateVM(102, "192.0.2.1", "root@axonwall")
 	if err != nil {
