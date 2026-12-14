@@ -220,7 +220,7 @@ export function mergeHaVrrpFirstInstance(
   return {
     ...existing,
     vrid: updates.vrid,
-    authPassword: updates.authPassword,
+    authPassword: updates.authPassword || existing.authPassword,
     virtualIps: updates.primaryVip
       ? [updates.primaryVip, ...(existing.virtualIps ?? []).slice(1)]
       : existing.virtualIps,

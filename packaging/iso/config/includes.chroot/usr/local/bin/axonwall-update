@@ -1343,10 +1343,29 @@ if [ "$ZBM_MODE" = "1" ]; then
     if zfs list -H -o name -t snapshot "$PRE_SNAP" >/dev/null 2>&1; then
       echo "[+] Snapshot ${PRE_SNAP} already exists, reusing."
     else
-      # Prune older @pre-update-* snapshots on zroot/ROOT/* beyond retention cap (keep 3 newest,
-      # never remove @factory-initial or snapshots with active dependent clones) before cloning.
+      # Prune older inactive Boot Environments and @pre-(update-)? snapshots on zroot/ROOT/*
+      # before cloning: keep CURRENT_BE_DS, TARGET_BE_DS, fallback_be, and the 3 newest BEs/snapshots.
       _zroot_avail_before="$(zpool list -H -p -o free "${POOL_NAME}" 2>/dev/null || echo 0)"
-      _old_pre_snaps="$(zfs list -H -o name -t snapshot -S creation -r "${PARENT_DS}" 2>/dev/null | grep -E '@pre-update-' | tail -n +4 || true)"
+      _fallback_be="$(zfs get -H -o value org.axonwall:fallback_be "${PARENT_DS}" 2>/dev/null || echo "-")"
+      _current_origin="$(zfs get -H -o value origin "${CURRENT_BE_DS}" 2>/dev/null || echo "-")"
+      _fallback_origin=""
+      if [ -n "$_fallback_be" ] && [ "$_fallback_be" != "-" ]; then
+        _fallback_origin="$(zfs get -H -o value origin "$_fallback_be" 2>/dev/null || echo "-")"
+      fi
+      _old_bes="$(zfs list -H -o name -S creation -d 1 "${PARENT_DS}" 2>/dev/null | grep -v "^${PARENT_DS}$" | tail -n +4 || true)"
+      for _old_be in $_old_bes; do
+        case "$_old_be" in
+          "$CURRENT_BE_DS"|"$TARGET_BE_DS"|"$TARGET_BE_TMP_DS"|"$_fallback_be") continue ;;
+        esac
+        case "$_current_origin" in "${_old_be}@"*) continue ;; esac
+        case "$_fallback_origin" in "${_old_be}@"*) continue ;; esac
+        _mounted="$(zfs get -H -o value mounted "$_old_be" 2>/dev/null || echo "no")"
+        if [ "$_mounted" = "no" ]; then
+          echo "[+] Pruning aged inactive Boot Environment ${_old_be} to preserve zroot capacity..."
+          zfs destroy -R "$_old_be" 2>/dev/null || true
+        fi
+      done
+      _old_pre_snaps="$(zfs list -H -o name -t snapshot -S creation -r "${PARENT_DS}" 2>/dev/null | grep -E '@pre-(update-)?' | tail -n +4 || true)"
       for _old_s in $_old_pre_snaps; do
         _clones="$(zfs get -H -o value clones "$_old_s" 2>/dev/null || echo "-")"
         if [ "$_clones" = "-" ] || [ -z "$_clones" ]; then
@@ -1355,7 +1374,13 @@ if [ "$ZBM_MODE" = "1" ]; then
         fi
       done
       _zroot_avail_after="$(zpool list -H -p -o free "${POOL_NAME}" 2>/dev/null || echo 0)"
-      echo "[+] zroot free space before Slot B snapshot/clone: $(( _zroot_avail_after / 1048576 )) MiB (was $(( _zroot_avail_before / 1048576 )) MiB)"
+      _zroot_free_mib=$(( _zroot_avail_after / 1048576 ))
+      echo "[+] zroot free space before Slot B snapshot/clone: ${_zroot_free_mib} MiB (was $(( _zroot_avail_before / 1048576 )) MiB)"
+      if [ "$_zroot_free_mib" -lt 1024 ]; then
+        echo "[-] ERROR: ${POOL_NAME} has only ${_zroot_free_mib} MiB free (< 1024 MiB required for safe OTA Boot Environment clone)." >&2
+        zbm_cleanup_fail
+        exit 1
+      fi
       echo "[+] Creating pre-update snapshot: ${PRE_SNAP}..."
       if ! zfs snapshot "$PRE_SNAP"; then
         echo "[-] ERROR: Failed to create pre-update snapshot ${PRE_SNAP}." >&2

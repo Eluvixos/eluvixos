@@ -328,27 +328,42 @@ func (m *VirtManager) ImportProxmoxVM(req ProxmoxImportRequest, user string) (*P
 		targetZvol := disks[0].Zvol
 		zvolDev := "/dev/zvol/" + targetZvol
 		sizeArg := fmt.Sprintf("%dG", disks[0].SizeGb)
-		_ = exec.Command("zfs", "create", "-s", "-V", sizeArg, targetZvol).Run()
+		if out, err := exec.Command("zfs", "create", "-s", "-V", sizeArg, targetZvol).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("zfs create %s failed: %v (%s)", targetZvol, err, strings.TrimSpace(string(out)))
+		}
 		lower := strings.ToLower(validatedDiskPath)
 		switch {
 		case strings.HasSuffix(lower, ".qcow2") || strings.HasSuffix(lower, ".raw") || strings.HasSuffix(lower, ".img") || strings.HasSuffix(lower, ".vmdk"):
 			if out, err := exec.Command("qemu-img", "convert", "-O", "raw", validatedDiskPath, zvolDev).CombinedOutput(); err != nil {
 				return nil, fmt.Errorf("qemu-img convert failed: %v (%s)", err, strings.TrimSpace(string(out)))
 			}
-		case strings.HasSuffix(lower, ".vma.zst"):
+		case strings.HasSuffix(lower, ".vma.zst") || strings.HasSuffix(lower, ".vma"):
 			extractDir := filepath.Join("/var/lib/axonwall/backups", fmt.Sprintf("pve-extract-%d", req.VMID))
 			_ = os.RemoveAll(extractDir)
 			if err := os.MkdirAll(extractDir, 0700); err != nil {
 				return nil, err
 			}
-			tmpVma := filepath.Join(extractDir, "archive.vma")
-			if out, err := exec.Command("zstd", "-dc", validatedDiskPath, "-o", tmpVma).CombinedOutput(); err != nil {
-				return nil, fmt.Errorf("zstd decompress failed: %v (%s)", err, strings.TrimSpace(string(out)))
+			defer os.RemoveAll(extractDir)
+			vmaPath := validatedDiskPath
+			if strings.HasSuffix(lower, ".vma.zst") {
+				vmaPath = filepath.Join(extractDir, "archive.vma")
+				if out, err := exec.Command("zstd", "-dc", validatedDiskPath, "-o", vmaPath).CombinedOutput(); err != nil {
+					return nil, fmt.Errorf("zstd decompress failed: %v (%s)", err, strings.TrimSpace(string(out)))
+				}
 			}
-			if out, err := exec.Command("vma", "extract", tmpVma, extractDir).CombinedOutput(); err != nil {
+			if out, err := exec.Command("vma", "extract", vmaPath, extractDir).CombinedOutput(); err != nil {
 				return nil, fmt.Errorf("vma extract failed: %v (%s)", err, strings.TrimSpace(string(out)))
 			}
-			_ = os.Remove(tmpVma)
+			if vmaPath != validatedDiskPath {
+				_ = os.Remove(vmaPath)
+			}
+			extractedRaw, _ := filepath.Glob(filepath.Join(extractDir, "*.raw"))
+			if len(extractedRaw) == 0 {
+				return nil, fmt.Errorf("vma extract produced no .raw disk image in %s", extractDir)
+			}
+			if out, err := exec.Command("qemu-img", "convert", "-O", "raw", extractedRaw[0], zvolDev).CombinedOutput(); err != nil {
+				return nil, fmt.Errorf("qemu-img convert extracted vma disk failed: %v (%s)", err, strings.TrimSpace(string(out)))
+			}
 		}
 	}
 

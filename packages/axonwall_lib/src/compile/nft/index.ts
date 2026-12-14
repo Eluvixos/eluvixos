@@ -466,6 +466,7 @@ function buildNasAndK3sInputRules(
   if (k3sEnabled) {
     hostRules.push('    # Kubernetes Plugin (core-k3s): K3s Control Plane & OpenEBS Distributed Storage');
     hostRules.push(`    ${devSet}tcp dport { 6443, 10250, 2379, 2380, 10124, 9500 } accept comment "k3s-and-openebs-tcp"`);
+    hostRules.push(`    ${devSet}tcp dport 636 accept comment "lan-k3s-openldap-ldaps"`);
     hostRules.push(`    ${devSet}udp dport { 8472, 51820, 51821 } accept comment "k3s-flannel-mesh"`);
     hostRules.push('    iifname "cni0" accept comment "k3s-cni0"');
     hostRules.push('    iifname "flannel*" accept comment "k3s-flannel"');

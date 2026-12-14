@@ -154,6 +154,9 @@ func (m *VirtManager) UpsertBackupSchedule(s VirtBackupSchedule) (VirtBackupSche
 	if s.DestType == "" {
 		s.DestType = "local"
 	}
+	if s.DestType != "local" && s.DestType != "s3" && s.DestType != "nfs" {
+		return VirtBackupSchedule{}, fmt.Errorf("invalid destType %q: must be local, s3, or nfs", s.DestType)
+	}
 	if s.IntervalHours <= 0 {
 		s.IntervalHours = 24
 	}
@@ -313,13 +316,14 @@ func (m *VirtManager) runDueBackupSchedulesOnce(now time.Time) []string {
 	var executed []string
 	for _, s := range due {
 		targets := m.resolveScheduleTargets(s)
-		var lastErr string
+		var errs []string
 		for _, tgt := range targets {
 			if _, err := virtSchedRunBackup(m, tgt.kind, tgt.id, s.Pool, s.DestType, "backup-scheduler@axonwall"); err != nil {
-				lastErr = err.Error()
+				errs = append(errs, fmt.Sprintf("%s-%d: %v", tgt.kind, tgt.id, err))
 				slog.Error("Scheduled backup failed", "schedule", s.ID, "targetType", tgt.kind, "targetId", tgt.id, "error", err)
 			}
 		}
+		lastErr := strings.Join(errs, "; ")
 		if s.KeepLast > 0 {
 			if _, err := virtSchedPruneBackups(m, s.Pool, s.KeepLast); err != nil {
 				slog.Warn("Scheduled backup GFS prune warning", "schedule", s.ID, "pool", s.Pool, "error", err)

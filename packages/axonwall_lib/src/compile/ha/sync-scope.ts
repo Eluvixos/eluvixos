@@ -126,13 +126,20 @@ function mergeInterfaces(localList: unknown, incomingList: unknown): unknown {
     if (l.device) byDev.set(String(l.device), l);
   }
   const out: AnyObj[] = [];
+  const matchedLocal = new Set<AnyObj>();
   for (const r of incomingList) {
     if (!isObj(r)) continue;
     const l = (r.name && byName.get(String(r.name))) || (r.device && byDev.get(String(r.device)));
     if (!l) continue; // never adopt a peer-only interface (its IPs/MACs would land here)
+    matchedLocal.add(l);
     const merged = clone(r);
     for (const k of HOST_INTERFACE_KEYS) if (k in l) merged[k] = clone(l[k]);
     out.push(merged);
+  }
+  for (const l of localList) {
+    if (isObj(l) && !matchedLocal.has(l)) {
+      out.push(clone(l));
+    }
   }
   return out;
 }
@@ -147,9 +154,9 @@ function mergeHa(localHa: AnyObj | undefined, incomingHa: AnyObj | undefined): A
   }
   if (Array.isArray(merged.vrrpInstances) && Array.isArray(localHa?.vrrpInstances)) {
     merged.vrrpInstances = merged.vrrpInstances.map((vi: AnyObj) => {
-      const lv = localHa!.vrrpInstances.find(
-        (x: AnyObj) => (vi.name && x.name === vi.name) || (vi.vrid != null && x.vrid === vi.vrid)
-      );
+      const lv =
+        (vi.name && localHa!.vrrpInstances.find((x: AnyObj) => x.name === vi.name)) ||
+        (!vi.name && vi.vrid != null ? localHa!.vrrpInstances.find((x: AnyObj) => x.vrid === vi.vrid) : undefined);
       if (!lv) return vi;
       const out = { ...vi };
       for (const k of HOST_VRRP_KEYS) {

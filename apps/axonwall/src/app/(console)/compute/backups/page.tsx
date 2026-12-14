@@ -419,12 +419,20 @@ export default function WorkloadBackupsPage() {
                     <td className="px-6 py-3 text-right">
                       <button
                         type="button"
+                        disabled={triggering}
                         onClick={async () => {
-                          const res = await deleteBackupScheduleAction(s.id);
-                          setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
-                          await loadData();
+                          setTriggering(true);
+                          try {
+                            const res = await deleteBackupScheduleAction(s.id);
+                            setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
+                            await loadData();
+                          } catch (err: any) {
+                            setStatusBanner({ type: 'error', message: err?.message || 'Failed to delete schedule' });
+                          } finally {
+                            setTriggering(false);
+                          }
                         }}
-                        className="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-sans"
+                        className="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-sans disabled:opacity-50"
                       >
                         Delete
                       </button>
@@ -495,24 +503,32 @@ export default function WorkloadBackupsPage() {
               <button type="button" onClick={() => setShowSchedModal(false)} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Cancel</button>
               <button
                 type="button"
+                disabled={triggering}
                 onClick={async () => {
-                  const res = await upsertBackupScheduleAction({
-                    name: schedName,
-                    enabled: true,
-                    targetType: schedTargetType,
-                    targetIds: [],
-                    pool,
-                    destType: 'local',
-                    intervalHours: schedIntervalHours,
-                    keepLast: schedKeepLast,
-                  });
-                  setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
-                  if (res.success) {
-                    setShowSchedModal(false);
-                    await loadData();
+                  setTriggering(true);
+                  try {
+                    const res = await upsertBackupScheduleAction({
+                      name: schedName,
+                      enabled: true,
+                      targetType: schedTargetType,
+                      targetIds: [],
+                      pool,
+                      destType: 'local',
+                      intervalHours: schedIntervalHours,
+                      keepLast: schedKeepLast,
+                    });
+                    setStatusBanner({ type: res.success ? 'success' : 'error', message: res.message });
+                    if (res.success) {
+                      setShowSchedModal(false);
+                      await loadData();
+                    }
+                  } catch (err: any) {
+                    setStatusBanner({ type: 'error', message: err?.message || 'Failed to save schedule' });
+                  } finally {
+                    setTriggering(false);
                   }
                 }}
-                className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white"
+                className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white disabled:opacity-50"
               >
                 Save Schedule
               </button>

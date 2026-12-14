@@ -671,9 +671,13 @@ func (m *SqliteSyncManager) peerClient(timeout time.Duration) (*http.Client, str
 }
 
 func (m *SqliteSyncManager) startMasterServer() error {
-	listenAddr := net.JoinHostPort("0.0.0.0", strconv.Itoa(m.cfg.ListenPort))
+	listenPort := m.cfg.ListenPort
+	if listenPort <= 0 {
+		listenPort = 9876
+	}
+	listenAddr := net.JoinHostPort("0.0.0.0", strconv.Itoa(listenPort))
 	if m.cfg.LocalAddress != "" && m.cfg.LocalAddress != "0.0.0.0" {
-		listenAddr = net.JoinHostPort(m.cfg.LocalAddress, strconv.Itoa(m.cfg.ListenPort))
+		listenAddr = net.JoinHostPort(m.cfg.LocalAddress, strconv.Itoa(listenPort))
 	}
 
 	m.server = &http.Server{
@@ -1217,8 +1221,11 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 
 	if statusResp == nil {
 		// No candidate currently advertises nodeRole=master (for example,
-		// all masters temporarily demoted during election); do not pull
-		// config from a backup peer. Still attempt PKI enrollment if needed.
+		// all masters temporarily demoted during election); clear stale
+		// roundPeer and do not pull config from a backup peer.
+		m.mu.Lock()
+		m.roundPeer = ""
+		m.mu.Unlock()
 		if firstReachable != nil {
 			m.tryEnrollPKIFromPeer(firstReachable.Address, firstReachable.Port, cfg.AuthToken)
 		}
@@ -1467,6 +1474,7 @@ func (m *SqliteSyncManager) syncPluginsFromPeer(peerPort int, client *http.Clien
 	}
 
 	var changed []string
+	allSucceeded := true
 	for _, p := range parsed.Plugins {
 		if pollerStopped(stopCh) {
 			return
@@ -1502,10 +1510,12 @@ func (m *SqliteSyncManager) syncPluginsFromPeer(peerPort int, client *http.Clien
 				slog.Info("HA plugin sync updated plugin", "plugin", p.ID, "state", action)
 				changed = append(changed, p.ID+":"+action)
 			} else {
+				allSucceeded = false
 				slog.Warn("HA plugin sync action failed", "plugin", p.ID, "desiredEnabled", p.Enabled, "message", res.Message)
 				changed = append(changed, p.ID+":failed")
 			}
 		case <-time.After(20 * time.Second):
+			allSucceeded = false
 			slog.Warn("HA plugin sync action timed out", "plugin", p.ID, "desiredEnabled", p.Enabled)
 			changed = append(changed, p.ID+":timeout")
 		case <-stopCh:
@@ -1514,7 +1524,9 @@ func (m *SqliteSyncManager) syncPluginsFromPeer(peerPort int, client *http.Clien
 	}
 
 	m.mu.Lock()
-	m.lastPluginSyncSha = contentSha
+	if allSucceeded {
+		m.lastPluginSyncSha = contentSha
+	}
 	m.pluginSyncAt = time.Now().UTC()
 	m.pluginSyncResult = changed
 	m.mu.Unlock()

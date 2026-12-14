@@ -1451,6 +1451,12 @@ export async function cloneVmAction(
   assertActionPermitted(session, 'admin');
   await assertPluginEnabled('core-virt');
   const cleanName = (newName || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '-');
+  if (!Number.isInteger(sourceVmid) || sourceVmid < 100 || sourceVmid > 99999) {
+    throw new Error('Source VMID must be an integer between 100 and 99999');
+  }
+  if (!Number.isInteger(newVmid) || newVmid < 100 || newVmid > 99999) {
+    throw new Error('New VMID must be an integer between 100 and 99999');
+  }
   if (!cleanName) {
     throw new Error('Clone name is required');
   }
@@ -1637,6 +1643,12 @@ export async function importProxmoxVmAction(req: {
   await assertPluginEnabled('core-virt');
   if (!Number.isInteger(req.vmid) || req.vmid < 100 || req.vmid > 99999) {
     throw new Error('VMID must be an integer between 100 and 99999');
+  }
+  if (req.pool && !/^[a-zA-Z0-9_.-]+$/.test(req.pool)) {
+    throw new Error('Invalid ZFS pool name');
+  }
+  if (req.diskPath && req.diskPath.includes('..')) {
+    throw new Error('diskPath must not contain path traversal (..)');
   }
   if (!req.qmConf?.trim()) {
     throw new Error('Proxmox qm.conf content is required');
