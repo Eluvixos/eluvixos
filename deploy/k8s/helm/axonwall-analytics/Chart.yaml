@@ -2,8 +2,8 @@ apiVersion: v2
 name: axonwall-analytics
 description: Axonwall Centralized Network & Security Analytics Stack (ClickHouse + VictoriaMetrics + VictoriaLogs + Collector/UI) on OpenEBS ZFS-LocalPV
 type: application
-version: 0.22.7
-appVersion: "0.22.7"
+version: 0.22.8
+appVersion: "0.22.8"
 home: https://axonwall.com
 keywords:
   - axonwall
