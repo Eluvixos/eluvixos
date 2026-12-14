@@ -88,7 +88,7 @@ func TestBatch6ConfirmRequiresExactJobID(t *testing.T) {
 	}
 
 	// The exact pending job id confirms.
-	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "batch6-job-1"})
+	resp, err = s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: s.pendingJobID})
 	if err != nil {
 		t.Fatalf("Confirm failed: %v", err)
 	}

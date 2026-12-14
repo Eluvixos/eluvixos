@@ -569,7 +569,7 @@ axonwall:
     ]) {
       expect(redactedYaml).not.toContain(secret);
     }
-    const parsedRedacted = parseCloudInitYaml(redactedYaml);
+    const parsedRedacted = parseCloudInitYaml(redactedYaml, { rejectPlaceholderCredentials: false });
     expect(parsedRedacted.axonwall?.desired_state?.k3s?.externalDatastoreEndpoint).toBe(
       REDACTED_SECRET_PLACEHOLDER,
     );

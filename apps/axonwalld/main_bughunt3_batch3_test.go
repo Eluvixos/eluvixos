@@ -54,6 +54,7 @@ func TestBughunt3OverlappingApplyRejected(t *testing.T) {
 	dir := t.TempDir()
 	allowTestBundlePrefix(t, dir)
 	bughunt3Apply(t, s, "bughunt3-m1-job-a", filepath.Join(dir, "a.txt"))
+	pendingJobA := s.pendingJobID
 
 	// The first bundle is pending confirmation: a second apply for a
 	// different job must fail, not silently supersede it.
@@ -75,8 +76,8 @@ func TestBughunt3OverlappingApplyRejected(t *testing.T) {
 	if st.Code() != codes.FailedPrecondition {
 		t.Fatalf("second ApplyBundle error code = %v, want FailedPrecondition (%v)", st.Code(), err)
 	}
-	if !strings.Contains(st.Message(), "bughunt3-m1-job-a") {
-		t.Fatalf("second ApplyBundle error %q does not name the pending job", st.Message())
+	if !strings.Contains(st.Message(), pendingJobA) {
+		t.Fatalf("second ApplyBundle error %q does not name the pending job %q", st.Message(), pendingJobA)
 	}
 	// The rejected apply wrote nothing.
 	if _, err := os.Stat(filepath.Join(dir, "b.txt")); !os.IsNotExist(err) {
@@ -84,7 +85,7 @@ func TestBughunt3OverlappingApplyRejected(t *testing.T) {
 	}
 
 	// The first job is still pending and confirmable under its own id.
-	confirmResp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "bughunt3-m1-job-a"})
+	confirmResp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: pendingJobA})
 	if err != nil {
 		t.Fatalf("Confirm(job A): unexpected error: %v", err)
 	}
@@ -104,6 +105,7 @@ func TestBughunt3SameJobReapplyRejectedWhilePending(t *testing.T) {
 	dir := t.TempDir()
 	allowTestBundlePrefix(t, dir)
 	bughunt3Apply(t, s, "bughunt3-m1-job-a", filepath.Join(dir, "a.txt"))
+	pendingJobA := s.pendingJobID
 
 	// A retry of the same job id is rejected too: that job is
 	// already pending and confirmable under its own id.
@@ -120,7 +122,7 @@ func TestBughunt3SameJobReapplyRejectedWhilePending(t *testing.T) {
 	}
 
 	// The pending job is still confirmable.
-	confirmResp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "bughunt3-m1-job-a"})
+	confirmResp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: pendingJobA})
 	if err != nil {
 		t.Fatalf("Confirm(job A): unexpected error: %v", err)
 	}

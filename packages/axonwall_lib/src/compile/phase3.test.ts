@@ -105,7 +105,7 @@ describe('Phase 3: Captive Portal Engine & Session Manager', () => {
     };
 
     const sess = mgr.createSession(zone, '192.168.200.45', 'aa:bb:cc:dd:ee:ff', 'john.doe');
-    expect(mgr.isClientAuthenticated('192.168.200.45')).toBe(true);
+    expect(mgr.isClientAuthenticated('192.168.200.45', 'aa:bb:cc:dd:ee:ff')).toBe(true);
     expect(mgr.getActiveSessions()).toHaveLength(1);
 
     mgr.terminateSession(sess.sessionId);

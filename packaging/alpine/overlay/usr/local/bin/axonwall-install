@@ -896,13 +896,21 @@ elif [ "$MODE" = "unattended" ]; then
     fi
 
     ci_luks_pw="$(grep -E '^[[:space:]]*luks_passphrase:' "$CI_FILE" 2>/dev/null | head -n1 | sed -e 's/.*luks_passphrase:[[:space:]]*//' -e 's/^["'\'']//' -e 's/["'\'']$//' || true)"
-    [ "$ci_luks_pw" = "CHANGE_ME_ON_DEPLOY" ] && ci_luks_pw=""
+    # Audit H-05: a placeholder is not a passphrase — treat it as unset so a
+    # random value is generated instead of deploying a known credential.
+    case "$ci_luks_pw" in
+      CHANGE_ME_ON_DEPLOY|__GENERATE_RANDOM_PASSPHRASE__|__GENERATE_RANDOM_PASSWORD__|__GENERATE_RANDOM_TOKEN__) ci_luks_pw="" ;;
+    esac
     if [ -n "$ci_luks_pw" ]; then
       LUKS_PASSPHRASE="$ci_luks_pw"
     fi
 
     ci_pw="$(grep -A 10 "auth:" "$CI_FILE" 2>/dev/null | grep "admin_password:" | head -n1 | sed -e 's/.*admin_password:[[:space:]]*//' -e 's/^["'\'']//' -e 's/["'\'']$//' || true)"
-    [ "$ci_pw" = "CHANGE_ME_ON_DEPLOY" ] && ci_pw=""
+    # Audit H-05: a placeholder is not a password — treat it as unset so a
+    # random value is generated instead of deploying a known credential.
+    case "$ci_pw" in
+      CHANGE_ME_ON_DEPLOY|__GENERATE_RANDOM_PASSPHRASE__|__GENERATE_RANDOM_PASSWORD__|__GENERATE_RANDOM_TOKEN__) ci_pw="" ;;
+    esac
     if [ -n "$ci_pw" ]; then
       ADMIN_PASSWORD="$ci_pw"
     fi
@@ -1224,13 +1232,13 @@ else
     PW_EMPTY=0
     while [ $PW_ATTEMPT -lt 3 ]; do
       PW_ATTEMPT=$((PW_ATTEMPT + 1))
-      printf "Set a new admin password for the installed system (leave empty to keep default): "
+      printf "Set a new admin password for the installed system (leave empty to keep the randomly generated password (see /etc/axonwall/initial-admin-password)): "
       stty -echo 2>/dev/null || true
       read -r PW_FIRST || PW_FIRST=""
       stty echo 2>/dev/null || true
       echo ""
       if [ -z "$PW_FIRST" ]; then
-        # Explicit empty input: the operator chose to keep the default.
+        # Explicit empty input: the operator chose to keep the randomly generated password.
         PW_EMPTY=1
         break
       fi
@@ -1248,20 +1256,20 @@ else
       PW_FIRST=""; PW_SECOND=""
       echo "[!] Passwords do not match -- please try again."
     done
-    # R4-D-M1: three mismatches must never silently fall back to the
-    # well-known default password. Abort the install; the operator can
+    # R4-D-M1: three mismatches must never silently fall back to a
+    # fixed password. Abort the install; the operator can
     # re-run it and either type the same password twice or leave the
-    # prompt empty to keep the default explicitly.
+    # prompt empty to keep the randomly generated password explicitly.
     if [ "$PW_MATCHED" -eq 0 ] && [ "$PW_EMPTY" -eq 0 ]; then
       echo ""
       echo "[!] Error: admin password confirmation failed 3 times. Aborting the install"
-      echo "    rather than proceeding with the default admin password."
+      echo "    rather than proceeding with a fixed admin password."
       echo "    Re-run the installer and enter the same password twice, or leave the"
-      echo "    prompt empty to keep the default explicitly."
+      echo "    prompt empty to keep the randomly generated password explicitly."
       exit 1
     fi
     if [ "$PW_EMPTY" -eq 1 ]; then
-      echo "[+] Keeping the default admin password (empty input); change it at first login."
+      echo "[+] Keeping the randomly generated admin password (empty input; see /etc/axonwall/initial-admin-password); change it at first login."
     fi
   fi
 

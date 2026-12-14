@@ -38,7 +38,7 @@ func TestBatch9ConfirmFailsWhenLkgPersistFails(t *testing.T) {
 	}
 	s.bundleDir = filepath.Join(blocker, "bundles")
 
-	resp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: "batch9-l4"})
+	resp, err := s.Confirm(context.Background(), &pb.ConfirmRequest{JobId: s.pendingJobID})
 	if err != nil {
 		t.Fatalf("Confirm failed: %v", err)
 	}

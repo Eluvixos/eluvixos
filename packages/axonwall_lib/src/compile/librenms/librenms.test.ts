@@ -63,7 +63,7 @@ describe('LibreNMS K3s Monitoring Plugin & Compiler', () => {
     expect(compiled.enabled).toBe(true);
     expect(compiled.k3sDependencyMet).toBe(true);
     expect(compiled.endpointUrl).toBe('https://nms.lab.internal');
-    expect(compiled.podLdapUrl).toBe('ldap://10.20.0.1:389');
+    expect(compiled.podLdapUrl).toBe('ldaps://10.20.0.1:636');
     expect(compiled.ldapConfigPhp).toContain("cn=svc-librenms,ou=services,dc=lab,dc=internal");
     expect(compiled.ldapConfigPhp).toContain("'librenms-admin' => ['level' => 10]");
     expect(compiled.discoveryConfigPhp).toContain("10.20.10.0/24");

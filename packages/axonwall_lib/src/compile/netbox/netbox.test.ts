@@ -140,7 +140,7 @@ describe('NetBox DCIM & IPAM Plugin Compiler & Schema', () => {
     const compiled = compileNetBoxBundle(state);
     expect(compiled.enabled).toBe(true);
     expect(compiled.k3sDependencyMet).toBe(true);
-    expect(compiled.podLdapUrl).toBe('ldap://10.80.0.1:389');
+    expect(compiled.podLdapUrl).toBe('ldaps://10.80.0.1:636');
     expect(compiled.unboundOverrides).toContain('local-data: "netbox.axonwall.local. IN A 10.80.0.1"');
     expect(compiled.k3sManifestsYaml).toContain('kind: StatefulSet');
     expect(compiled.k3sManifestsYaml).toContain('netboxcommunity/netbox:v4.2');

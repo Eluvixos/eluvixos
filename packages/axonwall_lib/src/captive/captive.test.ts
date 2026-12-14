@@ -30,8 +30,8 @@ describe('CaptiveSessionManager security invariants (SEC-M24)', () => {
       expect(mgr.isClientAuthenticated('10.99.0.50', 'aa:bb:cc:dd:ee:99')).toBe(false);
       // Matching MAC with mismatched IP must be rejected (prevents MAC-spoofing across IPs)
       expect(mgr.isClientAuthenticated('10.99.0.51', 'aa:bb:cc:dd:ee:01')).toBe(false);
-      // IP-only lookup still works when clientMac is unknown/omitted
-      expect(mgr.isClientAuthenticated('10.99.0.50')).toBe(true);
+      // Audit L-34: a session created with a MAC is MAC-bound; IP-only lookup must be rejected
+      expect(mgr.isClientAuthenticated('10.99.0.50')).toBe(false);
 
       // Advance past sessionTimeoutMinutes (60m) and ensure expired session is pruned
       vi.advanceTimersByTime(61 * 60 * 1000);

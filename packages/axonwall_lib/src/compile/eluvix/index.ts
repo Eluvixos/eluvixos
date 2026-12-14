@@ -505,7 +505,9 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
   const userSearchBase = config.ldapAuth.userSearchBase || shape.userSearchBase;
   const groupSearchBase = config.ldapAuth.groupSearchBase || shape.groupSearchBase;
   const ldapUrl =
-    config.ldapAuth.url && config.ldapAuth.url !== 'ldap://127.0.0.1:389'
+    config.ldapAuth.url &&
+    config.ldapAuth.url !== 'ldap://127.0.0.1:389' &&
+    config.ldapAuth.url !== 'ldaps://127.0.0.1:636'
       ? config.ldapAuth.url
       : shape.uri;
 
