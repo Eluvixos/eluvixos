@@ -1,0 +1,23 @@
+#cloud-config
+# LAB ONLY template. Replace hostname/IP/key per VM before use.
+hostname: axlab-a
+fqdn: axlab-a.lab.home.arpa
+manage_etc_hosts: true
+timezone: UTC
+users:
+  - name: admin
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ssh-ed25519 REPLACE_WITH_LAB_PUBLIC_KEY
+packages:
+  - curl
+  - jq
+  - nftables
+  - openldap-clients
+  - qemu-guest-agent
+runcmd:
+  - systemctl enable --now qemu-guest-agent || true
+  - systemctl enable --now nftables || true
