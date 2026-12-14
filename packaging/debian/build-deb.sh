@@ -334,11 +334,18 @@ write_core_k3s_bundled_json() {
       printf '    "k9s": "%s"' "${_k9s_src_sum}"
     fi
     printf '\n  },\n  "files": [\n'
+    local _first_file=1
     if [[ -n "${_k3s_sum}" ]]; then
       printf '    {\n      "path": "bin/k3s",\n      "sha256": "%s",\n      "entry": "k3s",\n      "kind": "binary"\n    }' "${_k3s_sum}"
-      if [[ -n "${_k9s_sum}" ]]; then printf ',\n'; fi
+      _first_file=0
+      for _sym in crictl ctr kubectl; do
+        if [[ -L "${_dir}/bin/${_sym}" ]]; then
+          printf ',\n    {\n      "path": "bin/%s",\n      "linkTarget": "k3s",\n      "entry": "k3s",\n      "kind": "generated"\n    }' "${_sym}"
+        fi
+      done
     fi
     if [[ -n "${_k9s_sum}" ]]; then
+      if [[ "${_first_file}" -eq 0 ]]; then printf ',\n'; fi
       printf '    {\n      "path": "bin/k9s",\n      "sha256": "%s",\n      "entry": "k9s",\n      "kind": "archive"\n    }' "${_k9s_sum}"
     fi
     printf '\n  ]\n}\n'

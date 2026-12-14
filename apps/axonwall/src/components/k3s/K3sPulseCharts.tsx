@@ -1554,9 +1554,25 @@ export function K3sPulseCharts({
                     key={`${ev.namespace}-${ev.involvedName}-${ev.reason}-${idx}`}
                     onClick={() => {
                       if (ev.involvedKind && ev.involvedName) {
-                        const plural = ev.involvedKind.toLowerCase().endsWith('s')
-                          ? `${ev.involvedKind.toLowerCase()}es`
-                          : `${ev.involvedKind.toLowerCase()}s`;
+                        const k = ev.involvedKind.trim().toLowerCase();
+                        const irregular: Record<string, string> = {
+                          endpoints: 'endpoints',
+                          endpointslice: 'endpointslices',
+                          ingress: 'ingresses',
+                          ingressclass: 'ingressclasses',
+                          networkpolicy: 'networkpolicies',
+                          storageclass: 'storageclasses',
+                          runtimeclass: 'runtimeclasses',
+                          priorityclass: 'priorityclasses',
+                          gatewayclass: 'gatewayclasses',
+                        };
+                        const plural =
+                          irregular[k] ||
+                          (k.endsWith('y') && !/[aeiou]y$/.test(k)
+                            ? `${k.slice(0, -1)}ies`
+                            : /(?:s|sh|ch|x|z)$/.test(k)
+                              ? `${k}es`
+                              : `${k}s`);
                         onInspectResource({
                           resource: plural,
                           namespace: ev.namespace,

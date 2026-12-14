@@ -39,6 +39,9 @@ import {
   QuickCertsConfigSchema,
   EnterpriseMailConfigSchema,
   FreeIpaConfigSchema,
+  GatusNtfyConfigSchema,
+  AlertStackConfigSchema,
+  GlitchTipConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -2203,6 +2206,15 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'enterprise-mail') {
     return isServiceExtensionEnabled(state.enterpriseMail?.enabled, state.plugins, 'enterprise-mail');
   }
+  if (pluginId === 'gatus-ntfy') {
+    return isServiceExtensionEnabled(state.gatusNtfy?.enabled, state.plugins, 'gatus-ntfy');
+  }
+  if (pluginId === 'alert-stack') {
+    return isServiceExtensionEnabled(state.alertStack?.enabled, state.plugins, 'alert-stack');
+  }
+  if (pluginId === 'glitchtip') {
+    return isServiceExtensionEnabled(state.glitchtip?.enabled, state.plugins, 'glitchtip');
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2438,6 +2450,18 @@ export function enablePluginWithDependencies(
       next.freeipa = next.freeipa
         ? { ...next.freeipa, enabled: true }
         : FreeIpaConfigSchema.parse({ enabled: true });
+    } else if (id === 'gatus-ntfy') {
+      next.gatusNtfy = next.gatusNtfy
+        ? { ...next.gatusNtfy, enabled: true }
+        : GatusNtfyConfigSchema.parse({ enabled: true });
+    } else if (id === 'alert-stack') {
+      next.alertStack = next.alertStack
+        ? { ...next.alertStack, enabled: true }
+        : AlertStackConfigSchema.parse({ enabled: true });
+    } else if (id === 'glitchtip') {
+      next.glitchtip = next.glitchtip
+        ? { ...next.glitchtip, enabled: true }
+        : GlitchTipConfigSchema.parse({ enabled: true });
     }
 
     const plugins = next.plugins || [];
@@ -2623,6 +2647,14 @@ export function disablePluginWithDependents(
       // Disable removes the HelmChart manifest only; PVCs and
       // secrets are retained (identity data is never auto-deleted).
       if (next.freeipa) next.freeipa.enabled = false;
+    } else if (id === 'enterprise-mail') {
+      if (next.enterpriseMail) next.enterpriseMail.enabled = false;
+    } else if (id === 'gatus-ntfy') {
+      if (next.gatusNtfy) next.gatusNtfy.enabled = false;
+    } else if (id === 'alert-stack') {
+      if (next.alertStack) next.alertStack.enabled = false;
+    } else if (id === 'glitchtip') {
+      if (next.glitchtip) next.glitchtip.enabled = false;
     }
 
     const plugins = next.plugins || [];

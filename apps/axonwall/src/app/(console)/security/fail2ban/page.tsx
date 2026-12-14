@@ -67,9 +67,9 @@ function Fail2banPageContent() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [state, res] = await Promise.all([
+      const [state, rawRes] = await Promise.all([
         getCurrentDesiredState(),
-        fetch('/api/v1/security/fail2ban').then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/security/fail2ban'),
       ]);
       setFullState(state);
       if (state.fail2ban) {
@@ -81,10 +81,18 @@ function Fail2banPageContent() {
         setRecidiveEnabled(state.fail2ban.recidiveEnabled !== false);
         setIgnoreIpsText((state.fail2ban.ignoreIps ?? ['127.0.0.1/8', '::1']).join(', '));
       }
-      if (res) {
-        setApiData(res as Fail2banApiResponse);
-        const firstJail = res.compiled?.jails?.[0]?.name;
-        if (firstJail) setBanJail((prev) => prev || firstJail);
+      const resBody = await rawRes.json().catch(() => null);
+      if (!rawRes.ok || !resBody) {
+        setNotice({
+          tone: 'err',
+          text: resBody?.message || resBody?.error || `Failed to load Fail2ban telemetry (HTTP ${rawRes.status}).`,
+        });
+      } else {
+        setApiData(resBody as Fail2banApiResponse);
+        const jailNames: string[] = (resBody.compiled?.jails ?? []).map((j: { name: string }) => j.name);
+        if (jailNames.length > 0) {
+          setBanJail((prev) => (jailNames.includes(prev) ? prev : jailNames[0]));
+        }
       }
     } catch {
       setNotice({ tone: 'err', text: 'Failed to load Fail2ban configuration or runtime status.' });
@@ -200,6 +208,13 @@ function Fail2banPageContent() {
           Refresh
         </button>
       </div>
+
+      {apiData?.status.error && (
+        <div className="rounded-lg px-4 py-3 text-xs font-mono border flex items-center gap-2 bg-amber-500/10 border-amber-500/40 text-amber-200">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>Daemon runtime notice: {apiData.status.error}</span>
+        </div>
+      )}
 
       {notice && (
         <div

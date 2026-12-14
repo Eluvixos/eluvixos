@@ -5241,13 +5241,6 @@ func main() {
 			}
 
 			targetSlot := strings.ToUpper(strings.TrimSpace(req.Slot))
-			if targetSlot == "A" || targetSlot == "B" {
-				if err := watchdog.ActivateSlot(targetSlot); err != nil {
-					http.Error(w, fmt.Sprintf("failed to activate target slot %s: %v", targetSlot, err), http.StatusBadRequest)
-					return
-				}
-				log.Printf("[Agent] Armed Slot %s in bootloader before reboot", targetSlot)
-			}
 
 			// L8: the handler used to answer success and only then fire
 			// a goroutine that discarded every command error, so a
@@ -5305,6 +5298,14 @@ func main() {
 						log.Printf("[Agent] Staged signed kexec kernel %s for %s", filepath.Base(res.KernelPath), res.Target)
 					}
 				}
+			}
+
+			if targetSlot == "A" || targetSlot == "B" {
+				if err := watchdog.ActivateSlot(targetSlot); err != nil {
+					http.Error(w, fmt.Sprintf("failed to activate target slot %s: %v", targetSlot, err), http.StatusBadRequest)
+					return
+				}
+				log.Printf("[Agent] Armed Slot %s in bootloader before reboot", targetSlot)
 			}
 
 			effectiveMode := "cold"

@@ -1,5 +1,6 @@
 import type { DesiredState, K3sConfig } from '../../schemas/index.js';
 import { isValidDevice } from '../../util/index.js';
+import { isPluginEnabled } from '../../plugins/index.js';
 import { haEffectiveRole, haPrimaryPeerAddress } from '../ha/topology.js';
 
 export interface CompiledK3s {
@@ -241,7 +242,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
   if (k3s.disableTraefik) {
     disabledAddons.push('traefik');
   }
-  if (k3s.disableServiceLb || (k3s.serviceLbPools ?? []).length > 0 || useCilium) {
+  if (k3s.disableServiceLb || useCilium) {
     disabledAddons.push('servicelb');
   }
   if (k3s.disableLocalStorage || zfsLocalPvEnabled) {
@@ -512,6 +513,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
     }
   }
 
+  const frrBgpActive = Boolean(isPluginEnabled('frr-routing', state) && state.frr?.enabled && state.frr?.bgp?.enabled);
   let ciliumManifestYaml: string | undefined;
   if (useCilium) {
     const k8sHost = primaryNodeIp || '127.0.0.1';
@@ -538,7 +540,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
       '    l2announcements:',
       '      enabled: true',
       '    bgpControlPlane:',
-      `      enabled: ${Boolean(state.frr?.bgp?.enabled)}`,
+      `      enabled: ${frrBgpActive}`,
       '    hubble:',
       `      enabled: ${k3s.ciliumHubbleEnabled !== false}`,
       '      relay:',
@@ -549,7 +551,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
 
   let serviceLbManifestYaml: string | undefined;
   const lbPools = k3s.serviceLbPools ?? [];
-  if (lbPools.length > 0) {
+  if (useCilium && lbPools.length > 0) {
     const lbDocs: string[] = ['# Axonwall Bare-Metal LoadBalancer IP Pools (Cilium LB-IPAM + FRR BGP / L2 ARP)'];
     for (const pool of lbPools) {
       const safePoolName = sanitizeK8sId(pool.name);
@@ -578,7 +580,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
           ].join('\n'),
         );
       }
-      if ((pool.mode === 'bgp' || pool.mode === 'both') && state.frr?.bgp?.enabled) {
+      if ((pool.mode === 'bgp' || pool.mode === 'both') && frrBgpActive && state.frr?.bgp) {
         lbDocs.push(
           [
             'apiVersion: cilium.io/v2alpha1',

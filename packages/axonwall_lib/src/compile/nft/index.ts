@@ -23,6 +23,7 @@ import { isPluginEnabled, resolveCapabilities } from '../../plugins/index.js';
 import {
   collectHookFail2banContributions,
   collectHookRecordDeclarations,
+  getFreeIpaExposedPorts,
   getNftPluginHook,
   resolveWafSslCertStem,
   sanitizeHaProxyHostname,
@@ -740,7 +741,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
           cniPlugin: state.k3s?.cniPlugin || 'flannel',
           haTopology: state.k3s?.haTopology || 'embedded-etcd',
           etcdSnapshots: state.k3s?.etcdSnapshots,
-          zfsLocalPvPool: state.k3s?.openEbs?.zfsLocalPvPool || 'tank',
+          zfsLocalPvPool:
+            state.k3s?.openEbs?.zfsLocalPvPool ||
+            (state.k3s?.profile === 'barebones-storage' ? 'tank/k8s' : 'tank'),
           replicatedPool: state.k3s?.openEbs?.replicatedBackingPool || 'tank/openebs-replicated',
           k3sConfigYaml: k3sCompiled.k3sConfigYaml,
           openEbsManifestYaml: k3sCompiled.openEbsManifestYaml,
@@ -1039,6 +1042,8 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   emitHookFiles('netboot-pxe');
   emitHookFiles('reverse-proxy-waf');
   emitHookFiles('decknexus');
+  emitHookFiles('freeipa');
+  emitHookFiles('enterprise-mail');
 
   // Emit mDNS Reflector, UPnP IGD, and DDNS configurations when enabled
   if (capabilities.firewallEnabled && state.mdnsReflector?.enabled) {
@@ -1282,6 +1287,11 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
         if (fe.name === 'fe_headscale_wan_invite') continue;
         if (Number.isInteger(fe.bindPort) && fe.bindPort >= 1 && fe.bindPort <= 65535) {
           haproxyOpenPorts.add(fe.bindPort);
+        }
+      }
+      for (const p of getFreeIpaExposedPorts(state)) {
+        if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+          haproxyOpenPorts.add(p);
         }
       }
       emitHookFiles('haproxy', {
@@ -2276,6 +2286,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   );
   const hasSharedWgInboundRules = wgSharedExplicitRules.some((r) => r.direction !== 'out');
   const hasExplicitWgInboundRules = wgExplicitRules.some((r) => r.direction !== 'out');
+  const hasSharedWgOutboundRules =
+    wgSharedExplicitRules.some((r) => r.direction === 'out') ||
+    (hasSharedWgInboundRules && state.rules.some((r) => r.enabled && r.direction === 'out' && isFloating(r.interface)));
   const hasExplicitWgOutboundRules =
     wgExplicitRules.some((r) => r.direction === 'out') ||
     (hasExplicitWgInboundRules && state.rules.some((r) => r.enabled && r.direction === 'out' && isFloating(r.interface)));
@@ -2550,11 +2563,14 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       forwardEgressIfaceLines.push(`    oifname "${iface.device}" jump forward_out_${safeChainName}`);
     }
   }
-  if (state.wireguard?.enabled && !hasExplicitWg0Interface && hasExplicitWgOutboundRules) {
+  if (state.wireguard?.enabled && !hasExplicitWg0Interface && hasSharedWgOutboundRules) {
     forwardEgressIfaceLines.push(`    oifname "wg0" jump forward_out_wireguard`);
   }
-  if (hasExplicitWgOutboundRules) {
-    for (const inst of unboundExtraWgInstances) {
+  for (const inst of unboundExtraWgInstances) {
+    const instOutRules = state.rules.some((r) => r.enabled && r.interface === inst.name && r.direction === 'out');
+    if (instOutRules) {
+      forwardEgressIfaceLines.push(`    oifname "${inst.name}" jump forward_out_${inst.name}`);
+    } else if (inst.role !== 'client' && hasSharedWgOutboundRules) {
       forwardEgressIfaceLines.push(`    oifname "${inst.name}" jump forward_out_wireguard`);
     }
   }
@@ -2595,11 +2611,14 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       lines.push(`    oifname "${iface.device}" jump output_${safeChainName}`);
     }
   }
-  if (state.wireguard?.enabled && !hasExplicitWg0Interface && hasExplicitWgOutboundRules) {
+  if (state.wireguard?.enabled && !hasExplicitWg0Interface && hasSharedWgOutboundRules) {
     lines.push(`    oifname "wg0" jump output_wireguard`);
   }
-  if (hasExplicitWgOutboundRules) {
-    for (const inst of unboundExtraWgInstances) {
+  for (const inst of unboundExtraWgInstances) {
+    const instOutRules = state.rules.some((r) => r.enabled && r.interface === inst.name && r.direction === 'out');
+    if (instOutRules) {
+      lines.push(`    oifname "${inst.name}" jump output_${inst.name}`);
+    } else if (inst.role !== 'client' && hasSharedWgOutboundRules) {
       lines.push(`    oifname "${inst.name}" jump output_wireguard`);
     }
   }
@@ -3066,11 +3085,31 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       lines.push('  }');
       lines.push('');
     }
+    const instOutRules = instRules.filter((r) => r.direction === 'out');
+    if (instOutRules.length > 0) {
+      lines.push(`  chain forward_out_${inst.name} {`);
+      for (const rule of instOutRules) {
+        for (const stmt of formatRuleStatements(rule, state.aliases, state.interfaces, emittedSets, nflogOptions)) {
+          lines.push(`    ${stmt}`);
+        }
+      }
+      lines.push('  }');
+      lines.push('');
+
+      lines.push(`  chain output_${inst.name} {`);
+      for (const rule of instOutRules) {
+        for (const stmt of formatRuleStatements(rule, state.aliases, state.interfaces, emittedSets, nflogOptions)) {
+          lines.push(`    ${stmt}`);
+        }
+      }
+      lines.push('  }');
+      lines.push('');
+    }
   }
 
   const hasAnyUnboundServerWgInterface =
     (Boolean(state.wireguard?.enabled) && !hasExplicitWg0Interface) || unboundServerWgInstances.length > 0;
-  if (hasAnyUnboundServerWgInterface && (hasSharedWgInboundRules || hasExplicitWgOutboundRules)) {
+  if (hasAnyUnboundServerWgInterface && (hasSharedWgInboundRules || hasSharedWgOutboundRules)) {
     const wgRules = state.rules
       .filter((r) => r.enabled && (r.interface === 'wg0' || r.interface === 'wireguard' || isFloating(r.interface)))
       .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -3099,7 +3138,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       lines.push('');
     }
 
-    if (hasExplicitWgOutboundRules) {
+    if (hasSharedWgOutboundRules) {
       const wgOutRules = wgRules.filter((r) => r.direction === 'out');
       lines.push(`  chain forward_out_wireguard {`);
       for (const rule of wgOutRules) {

@@ -2162,23 +2162,27 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		return "", fmt.Errorf("failed to set active_slot in grubenv: %w", err)
 	}
 
-	currentRunningVer := readInstalledVersion()
+	currentRunningVer := we.getInstalledVersion()
+	runningSlot := we.status.ActiveSlot
+	if detectedSlot, ok := detectRunningSlotFromCmdline(we.cmdlinePath); ok {
+		runningSlot = detectedSlot
+	}
 	if targetSlot == "A" {
 		we.status.SlotAVersion = targetVersion
-		if we.status.ActiveSlot == "B" {
+		if runningSlot == "B" {
 			we.status.SlotBVersion = currentRunningVer
 		}
 	} else {
 		we.status.SlotBVersion = targetVersion
-		if we.status.ActiveSlot == "A" {
+		if runningSlot == "A" {
 			we.status.SlotAVersion = currentRunningVer
 		}
 	}
 
 	we.saveSlotVersionsLocked()
 
-	// If updating the active slot directly, update /etc/axonwall/version immediately
-	if targetSlot == we.status.ActiveSlot {
+	// If updating the actually running slot directly, update /etc/axonwall/version immediately
+	if targetSlot == runningSlot {
 		if err := os.MkdirAll("/etc/axonwall", 0770); err == nil {
 			_ = os.WriteFile("/etc/axonwall/version", []byte(targetVersion+"\n"), 0644)
 		}

@@ -2737,7 +2737,9 @@ func (d *DirectoryManager) EnsurePluginLDAPIntegration(pluginID string, spec Plu
 		return nil, cmdErr
 	}
 	ouCmd.Stdin = strings.NewReader(ouLdif)
-	_ = ouCmd.Run()
+	if ouOut, ouErr := ouCmd.CombinedOutput(); ouErr != nil && !strings.Contains(string(ouOut), "Already exists") {
+		return nil, fmt.Errorf("failed to ensure ou=services,%s: %s (%w)", baseDN, strings.TrimSpace(string(ouOut)), ouErr)
+	}
 
 	svcCN := spec.ServiceAccountCN
 	if svcCN == "" {
@@ -2789,6 +2791,8 @@ userPassword: %s
 		if modOut, modErr := mCmd.CombinedOutput(); modErr != nil {
 			return nil, fmt.Errorf("failed to rotate plugin LDAP service account password for %s: %s (%w)", pluginID, string(modOut), modErr)
 		}
+	} else if addErr != nil {
+		return nil, fmt.Errorf("failed to create plugin LDAP service account %s: %s (%w)", svcCN, strings.TrimSpace(string(out)), addErr)
 	}
 
 	roleGroups := make(map[string][]string)
@@ -2801,7 +2805,9 @@ userPassword: %s
 	// Ensure groups exist
 	for _, g := range spec.Groups {
 		if g.CN != "" {
-			_, _ = d.EnsureLDAPGroupExists(g.CN, g.GIDNumber)
+			if _, gErr := d.EnsureLDAPGroupExists(g.CN, g.GIDNumber); gErr != nil {
+				return nil, fmt.Errorf("failed to ensure plugin LDAP group %s for %s: %w", g.CN, pluginID, gErr)
+			}
 			if g.Role != "" {
 				roleGroups[g.Role] = append(roleGroups[g.Role], g.CN)
 			}

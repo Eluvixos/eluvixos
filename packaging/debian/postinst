@@ -87,6 +87,10 @@ fi
 # no-op on a normal install; it self-heals the file if it was deleted
 # and postinst runs on reconfigure (dpkg --configure does not unpack).
 printf '%s\n' "${AXONWALL_EDITION}" > /etc/axonwall/edition
+if [ ! -s /etc/axonwall/release-channel ]; then
+    printf 'stable\n' > /etc/axonwall/release-channel
+    chmod 0644 /etc/axonwall/release-channel
+fi
 
 case "$1" in
     configure)

@@ -88,33 +88,27 @@ export async function POST(req: NextRequest) {
     }
     const slot: 'A' | 'B' = body?.slot;
 
+    const statusForResult = (result: { success: boolean; message?: string }) => {
+      if (result.success) return 200;
+      const msg = result.message || '';
+      if (msg.includes('Administrator') || msg.includes('Admin') || msg.includes('Forbidden')) return 403;
+      if (msg.includes('Unauthorized')) return 401;
+      return 400;
+    };
+
     if (action === 'set-channel') {
       const result = await setReleaseChannel(typeof body?.channel === 'string' ? body.channel : '');
-      return NextResponse.json(result, { status: result.success ? 200 : 400 });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'update') {
       const result = await applySystemFirmwareUpdate(slot);
-      const status = result.success
-        ? 200
-        : result.message.includes('Unauthorized')
-          ? 401
-          : result.message.includes('Administrator') || result.message.includes('Forbidden')
-            ? 403
-            : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'activate') {
       const result = await activatePartitionSlot(slot);
-      const status = result.success
-        ? 200
-        : result.message.includes('Unauthorized')
-          ? 401
-          : result.message.includes('Admin') || result.message.includes('Forbidden')
-            ? 403
-            : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'verify') {
@@ -126,12 +120,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, ...result });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
-        const status = message.includes('Unauthorized')
-          ? 401
-          : message.includes('Admin') || message.includes('Forbidden')
-            ? 403
-            : 400;
-        return NextResponse.json({ success: false, message }, { status });
+        return NextResponse.json(
+          { success: false, message },
+          { status: statusForResult({ success: false, message }) }
+        );
       }
     }
 
@@ -141,62 +133,52 @@ export async function POST(req: NextRequest) {
         body?.label || '',
         body?.newBeName || undefined
       );
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'zbm-delete-snapshot') {
       const result = await deleteZbmSnapshot(body?.snapshot || '');
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'zbm-rollback-snapshot') {
       const result = await rollbackZbmSnapshot(body?.snapshot || '');
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'zbm-clone') {
       const result = await cloneZbmSnapshot(body?.snapshot || '', body?.newBeName || '');
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'zbm-activate') {
       const result = await activateZbmBootEnvironment(body?.beName || '');
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'zbm-delete') {
       const result = await deleteZbmBootEnvironment(body?.beName || '');
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'btrfs-snapshot') {
       const result = await createBtrfsSnapshot(String(body?.description || ''), Boolean(body?.important));
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'btrfs-delete-snapshot') {
       const result = await deleteBtrfsSnapshot(Number(body?.snapshotId));
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'btrfs-rollback-snapshot') {
       const result = await rollbackBtrfsSnapshot(Number(body?.snapshotId));
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     if (action === 'btrfs-sync-grub') {
       const result = await syncBtrfsGrubSnapshots();
-      const status = result.success ? 200 : result.message.includes('Unauthorized') ? 401 : 400;
-      return NextResponse.json(result, { status });
+      return NextResponse.json(result, { status: statusForResult(result) });
     }
 
     // Unreachable: `action` was validated against knownActions above,

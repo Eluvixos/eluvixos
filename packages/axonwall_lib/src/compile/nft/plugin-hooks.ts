@@ -900,7 +900,7 @@ const haproxyHook: NftPluginHook = {
     if (!ctx?.haproxyConfig) return EMPTY_FILES;
     // FreeIPA TCP fronting (4.6) rides the one haproxy.cfg; there is
     // no conf.d include to fragment into.
-    const freeIpaExposure = state.freeipa?.enabled
+    const freeIpaExposure = isPluginEnabled('freeipa', state)
       ? compileFreeIpaExposure(state).haproxyTcp
       : '';
     return {
@@ -1323,6 +1323,11 @@ const dnsAuthorityHook: NftPluginHook = {
   },
 };
 
+export function getFreeIpaExposedPorts(state: Partial<DesiredState>): number[] {
+  if (!isPluginEnabled('freeipa', state)) return [];
+  return compileFreeIpaExposure(state).exposedPorts;
+}
+
 // freeipa (Phase 4, slice 4.5). The hook emits only the secret-free
 // managed config; the daemon manager (engine/freeipa.go) owns DM/
 // admin secret generation+persistence and the atomic HelmChart
@@ -1614,12 +1619,19 @@ function buildMonitoringPluginHook<T extends { enabled: boolean; k3sManifestYaml
     source: BUILTIN_PLUGIN_SOURCE,
     compileFiles(state) {
       const stateBlock = state[stateField] as { enabled?: boolean; syncUnboundDns?: boolean } | undefined;
+      const pluginEntry = state.plugins?.find((p) => p.id === pluginId);
       const requested =
-        stateBlock?.enabled !== undefined
-          ? stateBlock.enabled
-          : Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
+        pluginEntry?.enabled === false
+          ? false
+          : stateBlock?.enabled !== undefined
+            ? stateBlock.enabled
+            : Boolean(pluginEntry?.enabled);
       if (!(stateBlock || requested)) return EMPTY_FILES;
-      const compiled = compiler(state);
+      const compiled = compiler(
+        pluginEntry?.enabled === false && stateBlock
+          ? { ...state, [stateField]: { ...stateBlock, enabled: false } }
+          : state,
+      );
       const files: CompileFile[] = [
         {
           path: `/etc/axonwall/managed/${configJsonName}`,

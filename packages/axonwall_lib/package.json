@@ -254,6 +254,42 @@
     "./compile/dns-authority": {
       "types": "./dist/compile/dns-authority-integration.d.ts",
       "default": "./dist/compile/dns-authority-integration.js"
+    },
+    "./compile/freeipa": {
+      "types": "./dist/compile/freeipa/index.d.ts",
+      "default": "./dist/compile/freeipa/index.js"
+    },
+    "./compile/freeipa/exposure": {
+      "types": "./dist/compile/freeipa/exposure.d.ts",
+      "default": "./dist/compile/freeipa/exposure.js"
+    },
+    "./compile/freeipa/dns-secondary": {
+      "types": "./dist/compile/freeipa/dns-secondary.d.ts",
+      "default": "./dist/compile/freeipa/dns-secondary.js"
+    },
+    "./compile/enterprise-mail": {
+      "types": "./dist/compile/enterprise-mail/index.d.ts",
+      "default": "./dist/compile/enterprise-mail/index.js"
+    },
+    "./compile/mail-gateway": {
+      "types": "./dist/compile/mail-gateway/index.d.ts",
+      "default": "./dist/compile/mail-gateway/index.js"
+    },
+    "./compile/decknexus": {
+      "types": "./dist/compile/decknexus/index.d.ts",
+      "default": "./dist/compile/decknexus/index.js"
+    },
+    "./compile/monitoring/gatus-ntfy": {
+      "types": "./dist/compile/monitoring/gatus-ntfy.d.ts",
+      "default": "./dist/compile/monitoring/gatus-ntfy.js"
+    },
+    "./compile/monitoring/alert-stack": {
+      "types": "./dist/compile/monitoring/alert-stack.d.ts",
+      "default": "./dist/compile/monitoring/alert-stack.js"
+    },
+    "./compile/monitoring/glitchtip": {
+      "types": "./dist/compile/monitoring/glitchtip.d.ts",
+      "default": "./dist/compile/monitoring/glitchtip.js"
     }
   },
   "scripts": {

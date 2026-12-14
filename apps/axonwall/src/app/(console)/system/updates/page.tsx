@@ -94,6 +94,8 @@ export default function SystemUpdatesPage() {
   const [pendingRebootSlot, setPendingRebootSlot] = useState<'A' | 'B' | null>(null);
   const [isRebooting, setIsRebooting] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
+  const [releaseChannel, setReleaseChannel] = useState<'stable' | 'beta' | 'nightly' | null>(null);
+  const [isSwitchingChannel, setIsSwitchingChannel] = useState(false);
 
   const activeSlot = slots.find((s) => s.isActive) || slots[0] || null;
   const standbySlot = slots.find((s) => !s.isActive) || slots[1] || slots[0] || null;
@@ -154,6 +156,11 @@ export default function SystemUpdatesPage() {
         }
         if (data.releaseInfo) {
           setReleaseInfo(data.releaseInfo);
+        }
+        if (data.releaseChannel?.channel) {
+          setReleaseChannel(data.releaseChannel.channel);
+        } else if (data.releaseInfo?.channel) {
+          setReleaseChannel(data.releaseInfo.channel);
         }
         setTelemetryLoading(false);
         return data;
@@ -281,8 +288,8 @@ export default function SystemUpdatesPage() {
           newBeName: cleanNewBe || undefined,
         }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message || 'Snapshot creation failed');
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
 
       if (cloneImmediately && cleanNewBe && armClonedBeNext) {
         await armClonedBe(cleanNewBe);
@@ -327,8 +334,8 @@ export default function SystemUpdatesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'zbm-snapshot', beName, label: labelToUse }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
       setAlertMessage(data.message || `Snapshot ${data.snapshot} created successfully.`);
       setCustomSnapLabel(makeTimestampLabel('manual'));
       await refreshTelemetryAndRelease();
@@ -370,8 +377,8 @@ export default function SystemUpdatesPage() {
           newBeName: cleanNewBe,
         }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
 
       if (cloneModalState.armNext) {
         await armClonedBe(cleanNewBe);
@@ -401,8 +408,8 @@ export default function SystemUpdatesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'zbm-delete-snapshot', snapshot }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
       setAlertMessage(data.message || `Deleted snapshot ${snapshot}.`);
       await refreshTelemetryAndRelease();
     } catch (err: any) {
@@ -428,8 +435,8 @@ export default function SystemUpdatesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'zbm-rollback-snapshot', snapshot }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
       setAlertMessage(data.message || `Rolled back to snapshot ${snapshot}.`);
       await refreshTelemetryAndRelease();
     } catch (err: any) {
@@ -448,8 +455,8 @@ export default function SystemUpdatesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'zbm-activate', beName }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
       setAlertMessage(data.message || `Boot Environment ${beName} armed for next boot.`);
       await refreshTelemetryAndRelease();
     } catch (err: any) {
@@ -471,8 +478,8 @@ export default function SystemUpdatesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'zbm-delete', beName }),
       });
-      const data = await resp.json();
-      if (!data.success) throw new Error(data.message);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
       setAlertMessage(data.message || `Boot Environment ${beName} deleted.`);
       await refreshTelemetryAndRelease();
     } catch (err: any) {
@@ -558,6 +565,29 @@ export default function SystemUpdatesPage() {
       );
     } catch (err: any) {
       alert(`Rollback staging failed: ${err?.message || String(err)}`);
+    }
+  };
+
+  const handleChangeReleaseChannel = async (nextChannel: 'stable' | 'beta' | 'nightly') => {
+    setIsSwitchingChannel(true);
+    setErrorMessage(null);
+    try {
+      const resp = await fetch('/api/system/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set-channel', channel: nextChannel }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
+      }
+      setReleaseChannel(data.channel || nextChannel);
+      setAlertMessage(data.message || `Release channel set to ${nextChannel}.`);
+      await refreshTelemetryAndRelease(true);
+    } catch (err: any) {
+      setErrorMessage(`Failed to change release channel: ${err?.message || String(err)}`);
+    } finally {
+      setIsSwitchingChannel(false);
     }
   };
 
@@ -872,7 +902,18 @@ export default function SystemUpdatesPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <select
+            aria-label="Release channel"
+            value={releaseChannel || releaseInfo?.channel || 'stable'}
+            disabled={isSwitchingChannel}
+            onChange={(e) => void handleChangeReleaseChannel(e.target.value as 'stable' | 'beta' | 'nightly')}
+            className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono text-xs cursor-pointer disabled:opacity-50"
+          >
+            <option value="stable">Channel: Stable</option>
+            <option value="beta">Channel: Beta</option>
+            <option value="nightly">Channel: Nightly</option>
+          </select>
           <button
             onClick={handleCheckCloud}
             disabled={isCheckingCloud}

@@ -2897,6 +2897,10 @@ export interface ReleaseChannelInfo {
 }
 
 export async function getReleaseChannel(): Promise<ReleaseChannelInfo> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  if (isPasswordChangeEnforced(session)) throw new Error('Forbidden: Password change required');
+
   const res = await callAgentApiDetailed<{ success?: boolean; channel?: string | null; error?: string }>(
     '/v1/system/release-channel',
     'GET',
@@ -2951,6 +2955,7 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
   let publishedAt = new Date().toISOString();
   let downloadUrl = 'https://github.com/axonwall/axonwall/releases';
   let remoteResolved = false;
+  let activeChannel: ReleaseChannel = 'stable';
 
   const applyReleasePayload = (data: any): boolean => {
     if (data && typeof data.tag_name === 'string' && data.tag_name.trim()) {
@@ -2968,7 +2973,10 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
     const timeoutId = setTimeout(() => controller.abort(), 12000);
 
     const chInfo = await getReleaseChannel().catch(() => ({ channel: null as ReleaseChannel | null, error: 'Release channel unavailable' }));
-    const activeChannel = chInfo.channel;
+    if (chInfo.channel) {
+      activeChannel = chInfo.channel;
+    }
+    const resolvedChannel = chInfo.channel;
     const res = await fetch('https://api.github.com/repos/axonwall/axonwall/releases?per_page=20', {
       headers: {
         'User-Agent': `Axonwall-Appliance-Updater/${currentVersion}`,
@@ -2982,12 +2990,12 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
     if (res.ok) {
       const releases = await res.json();
       const list = Array.isArray(releases) ? releases : [];
-      const matching = activeChannel
+      const matching = resolvedChannel
         ? list.find((r: any) => {
             if (!r || r.draft) return false;
             const tag = String(r.tag_name || '');
-            if (activeChannel === 'stable') return !r.prerelease && !/-(rc|beta|nightly)/i.test(tag);
-            if (activeChannel === 'beta') return Boolean(r.prerelease) || /-(rc|beta)/i.test(tag);
+            if (resolvedChannel === 'stable') return !r.prerelease && !/-(rc|beta|nightly)/i.test(tag);
+            if (resolvedChannel === 'beta') return Boolean(r.prerelease) || /-(rc|beta)/i.test(tag);
             return /nightly/i.test(tag);
           })
         : null;
@@ -3060,7 +3068,7 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
     currentVersion,
     latestVersion,
     isUpToDate,
-    channel: 'stable',
+    channel: activeChannel,
     releaseNotes,
     publishedAt,
     downloadUrl,
@@ -3493,7 +3501,23 @@ export async function getSystemPartitionsTelemetry(): Promise<SystemPartitionsTe
                 lastUpdated: slotBVersion || 'Btrfs + Snapper Snapshots',
               },
             ]
-          : [
+          : localInstallMode === 'zbm'
+            ? [
+                {
+                  slot: 'A',
+                  name: 'ZFSBootMenu Boot Environment (Active)',
+                  isActive: true,
+                  isHealthy: false,
+                  healthKnown: false,
+                  version: slotAVersion,
+                  kernel,
+                  device: 'zroot/ROOT',
+                  label: 'zroot',
+                  size: 'ZFS Root Pool + Boot Environments',
+                  lastUpdated: 'Offline fallback (daemon unreachable)',
+                },
+              ]
+            : [
             {
               slot: 'A',
               name: 'Slot A (Primary Rootfs)',
@@ -4854,11 +4878,32 @@ export async function syncDdnsNowAction(): Promise<{
       message: 'Daemon unavailable: DDNS sync was not triggered.',
     };
   }
-  const count = Array.isArray(daemonResp.entries) ? daemonResp.entries.length : 0;
+  const entries = Array.isArray(daemonResp.entries) ? daemonResp.entries : [];
+  if (daemonResp.enabled === false || entries.length === 0) {
+    return {
+      success: false,
+      message:
+        daemonResp.enabled === false
+          ? 'DDNS client is disabled in runtime config.'
+          : 'No DDNS entries are active or configured.',
+      entries,
+    };
+  }
+  const failed = entries.filter(
+    (e: any) => e && (e.status === 'error' || e.status === 'failed' || Boolean(e.error)),
+  );
+  if (failed.length > 0) {
+    const firstErr = failed.map((e: any) => `${e.hostname || 'entry'}: ${e.error || e.status}`).join('; ');
+    return {
+      success: false,
+      message: `DDNS sync reported errors (${failed.length}/${entries.length}): ${firstErr}`,
+      entries,
+    };
+  }
   return {
     success: true,
-    message: `Triggered DDNS sync across ${count} configured record(s).`,
-    entries: daemonResp.entries,
+    message: `Triggered DDNS sync across ${entries.length} configured record(s).`,
+    entries,
   };
 }
 

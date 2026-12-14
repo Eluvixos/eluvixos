@@ -272,6 +272,12 @@ function mergeRawYamlConfigFiles(
             keyToSourceFile.set(k, filename);
           }
         }
+      } else if (parsed !== null && parsed !== undefined) {
+        errors.push({
+          file: filename,
+          path: 'root',
+          message: 'Expected a YAML mapping/object at document root',
+        });
       }
     } catch (err: any) {
       errors.push({

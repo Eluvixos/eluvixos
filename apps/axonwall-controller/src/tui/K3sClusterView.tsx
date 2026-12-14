@@ -95,6 +95,7 @@ export interface K3sPvcSummaryData {
 
 export interface K3sPvSummaryItem {
   name?: string;
+  phase?: string;
   status?: string;
   capacity?: string;
   capacityBytes?: number;
@@ -530,7 +531,7 @@ export function K3sClusterView({
     pvItems = rawPvs;
     pvStats.total = rawPvs.length || pvStats.total;
     for (const pv of rawPvs) {
-      const s = (pv.status || '').toLowerCase();
+      const s = (pv.phase || pv.status || '').toLowerCase();
       if (s === 'bound') pvStats.bound++;
       else if (s === 'available') pvStats.available++;
       else if (s === 'released') pvStats.released++;
@@ -836,7 +837,7 @@ export function K3sClusterView({
 
           {pvItems.length > 0 && (
             <Text color="gray" wrap="truncate-end">
-              PV Health: {pvItems.slice(0, 4).map((pv) => `${pv.name || 'pv'}[${pv.status || '?'} ${pv.capacity || formatBytesCompact(pv.capacityBytes)}]`).join(' · ')}
+              PV Health: {pvItems.slice(0, 4).map((pv) => `${pv.name || 'pv'}[${pv.phase || pv.status || '?'} ${pv.capacity || formatBytesCompact(pv.capacityBytes)}]`).join(' · ')}
             </Text>
           )}
 

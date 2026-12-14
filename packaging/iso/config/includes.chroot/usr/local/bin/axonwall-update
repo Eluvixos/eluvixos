@@ -1803,22 +1803,12 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
         fi
         if [ -f "${STAGE_DIR}/usr/local/bin/axonwall-update" ]; then
           if sh -n "${STAGE_DIR}/usr/local/bin/axonwall-update" 2>/dev/null; then
-            atomic_install_bin "${STAGE_DIR}/usr/local/bin/axonwall-update" "/usr/local/bin" "axonwall-update" 2>/dev/null || true
+            LIVE_UPDATER_STAGED=1
           elif [ -f /usr/local/bin/axonwall-update ]; then
             atomic_install_bin "/usr/local/bin/axonwall-update" "${STAGE_DIR}/usr/local/bin" "axonwall-update" 2>/dev/null || true
           fi
         fi
-        if [ -d "${PKG_STAGE}/usr/local/bin" ]; then
-          for bin_f in "${PKG_STAGE}/usr/local/bin/"*; do
-            if [ -e "$bin_f" ] || [ -L "$bin_f" ]; then
-              bname="$(basename "$bin_f")"
-              if [ ! -e "/usr/local/bin/${bname}" ]; then
-                atomic_install_bin "$bin_f" "/usr/local/bin" "$bname" 2>/dev/null || true
-              fi
-            fi
-          done
-        fi
-        ensure_cli_symlinks "/"
+        DEFER_LIVE_BIN_STAGE=1
       else
         # E2-1: mirror the ZBM branch — a verified .deb that fails to
         # extract must fail the update, not silently skip the apply
@@ -1831,7 +1821,6 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
         rmdir "${STAGE_DIR}" 2>/dev/null || true
         exit 1
       fi
-      rm -rf "${PKG_STAGE}"
     elif [ -d /opt/axonwall ]; then
       mkdir -p "${STAGE_DIR}/opt/axonwall" 2>/dev/null || true
       if command -v rsync >/dev/null 2>&1; then
@@ -1987,6 +1976,24 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
     mkdir -p /etc/axonwall /var/lib/axonwall 2>/dev/null || true
     printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || true
     printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null || true
+  fi
+  # Apply live-root updater and new CLI helpers only AFTER STAGING_OK=1 and GRUB arming succeed.
+  if [ "${DEFER_LIVE_BIN_STAGE:-0}" = "1" ]; then
+    if [ "${LIVE_UPDATER_STAGED:-0}" = "1" ] && [ -f "${PKG_STAGE}/usr/local/bin/axonwall-update" ]; then
+      atomic_install_bin "${PKG_STAGE}/usr/local/bin/axonwall-update" "/usr/local/bin" "axonwall-update" 2>/dev/null || true
+    fi
+    if [ -d "${PKG_STAGE}/usr/local/bin" ]; then
+      for bin_f in "${PKG_STAGE}/usr/local/bin/"*; do
+        if [ -e "$bin_f" ] || [ -L "$bin_f" ]; then
+          bname="$(basename "$bin_f")"
+          if [ ! -e "/usr/local/bin/${bname}" ]; then
+            atomic_install_bin "$bin_f" "/usr/local/bin" "$bname" 2>/dev/null || true
+          fi
+        fi
+      done
+    fi
+    ensure_cli_symlinks "/"
+    rm -rf "${PKG_STAGE}"
   fi
 elif [ "$BTRFS_MODE" = "1" ]; then
   echo "[+] Running in Btrfs + Snapper Root mode. Taking pre-update snapshot before in-place upgrade..."

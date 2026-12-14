@@ -6,6 +6,15 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.2` (2026-12-14) — Patch Release: Updater, Compiler Parity & Console/TUI Fixes
+
+### Highlights
+- **Release Channel Seeding, Updater Atomicity & `core-k3s` Manifests**: Seed `/etc/axonwall/release-channel` (`stable`) in Debian postinst and ISO builds; include `kubectl`/`crictl`/`ctr` symlink records in `core-k3s/bundled.json`; defer live `/usr/local/bin` overwrites in `axonwall-update` until `STAGING_OK=1`, GRUB arming, and Slot-A mirroring succeed; use `detectRunningSlotFromCmdline` + `getInstalledVersion()` in `WatchdogEngine.ApplyFirmwareUpdate`; validate `powerAvailable` and `kexec` staging before calling `ActivateSlot` on reboot; propagate OpenLDAP service account/group errors in `EnsurePluginLDAPIntegration`.
+- **Core Firewall, Fail2ban, K3s & Plugin Registry Compiler Fixes**: Emit `freeipa` and `enterprise-mail` plugin hook files and open FreeIPA HAProxy TCP fronting ports automatically; prevent dangling WireGuard `role: 'client'` outbound chains and compile per-instance outbound chains; harden `axonwall-slapd` regex, matching `recidive` `banaction`, and `Number.isFinite`/INI sanitization in Fail2ban; gate Cilium BGP on `frr-routing` (`frr.enabled && frr.bgp.enabled`) and Klipper `servicelb` disable on `cilium-ebpf`; align `barebones-storage` `k3s_config.json` `zfsLocalPvPool` (`tank/k8s`); map `gatus-ntfy`, `alert-stack`, `glitchtip`, and `enterprise-mail` across plugin lifecycle helpers and report invalid root YAML document types.
+- **Web Console & Ink TUI Reliability**: Add auth guards on `getReleaseChannel()`, preserve selected release channel across `/api/system/update` + **System → Updates**, add offline `zbm` slot fallback, return `403` for unauthorized admin actions, and surface HTTP/ZBM/DDNS/Fail2ban errors; add `freemyip` + `customUpdateUrl` in **Services → DHCP & DDNS**; clear stale Browser K9s inspector data, reset YAML dirty state on apply, fix Kubernetes kind pluralization on event clicks, and align Ink TUI DDNS (`entries`), DNS blocklist (`blacklist`), and PV `phase` fields.
+
+---
+
 ## Unreleased — Capability program: two-tier identity, DNS authority, mail gateway
 
 Merged in PR #290 (monorepo), with axonwall/charts#1 and

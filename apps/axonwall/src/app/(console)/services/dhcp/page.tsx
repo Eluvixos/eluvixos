@@ -81,6 +81,7 @@ export default function DhcpPage() {
   const [ddnsZone, setDdnsZone] = useState('example.com');
   const [ddnsToken, setDdnsToken] = useState('');
   const [ddnsSecret, setDdnsSecret] = useState('');
+  const [ddnsCustomUrl, setDdnsCustomUrl] = useState('');
   const [ddnsIpVer, setDdnsIpVer] = useState<DdnsEntry['ipVersion']>('dual');
 
   const getDraft = (idx: number): ReservationDraft =>
@@ -324,6 +325,7 @@ export default function DhcpPage() {
             ipVersion: ddnsIpVer,
             ...(ddnsToken.trim() ? { apiToken: ddnsToken.trim() } : {}),
             ...(ddnsSecret.trim() ? { apiSecret: ddnsSecret.trim() } : {}),
+            ...(ddnsProvider === 'custom' && ddnsCustomUrl.trim() ? { customUpdateUrl: ddnsCustomUrl.trim() } : {}),
             checkIntervalSeconds: 300,
             proxied: false,
             enabled: true,
@@ -333,6 +335,7 @@ export default function DhcpPage() {
     });
     setDdnsToken('');
     setDdnsSecret('');
+    setDdnsCustomUrl('');
   };
 
   const handleRemoveDdnsEntry = async (hostname: string) => {
@@ -889,6 +892,7 @@ export default function DhcpPage() {
               <option value="duckdns">DuckDNS</option>
               <option value="desec">deSEC.io</option>
               <option value="linode">Linode DNS</option>
+              <option value="freemyip">FreeMyIP</option>
               <option value="custom">Custom HTTPS</option>
             </select>
             <select
@@ -928,6 +932,15 @@ export default function DhcpPage() {
               value={ddnsSecret}
               onChange={(e) => setDdnsSecret(e.target.value)}
               placeholder="AWS Secret Access Key (apiSecret)"
+              className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white font-mono"
+            />
+          )}
+          {ddnsProvider === 'custom' && (
+            <input
+              type="url"
+              value={ddnsCustomUrl}
+              onChange={(e) => setDdnsCustomUrl(e.target.value)}
+              placeholder="Custom Update URL (https://dns.example.com/nic/update)"
               className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white font-mono"
             />
           )}

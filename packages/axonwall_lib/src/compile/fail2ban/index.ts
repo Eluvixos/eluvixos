@@ -99,7 +99,7 @@ const CORE_FILTERS: Fail2banFilterSpec[] = [
     name: 'axonwall-slapd',
     description: 'OpenLDAP (slapd) invalid credential bind failures',
     failregex: [
-      '^.*slapd\\[\\d+\\]: conn=\\d+ op=\\d+ RESULT tag=97 err=49.*(?:IP=<HOST>)?',
+      '^.*slapd\\[\\d+\\]: conn=\\d+ op=\\d+ RESULT tag=97 err=49.*? IP=<HOST>(?::\\d+|\\s|$)',
       '^.*ldap.*authentication failed.*from <HOST>(?:\\s|$)',
     ],
     ignoreregex: [],
@@ -114,7 +114,7 @@ const CORE_FILTERS: Fail2banFilterSpec[] = [
   },
 ];
 
-function buildCoreJails(state: DesiredState): Fail2banJailSpec[] {
+function buildCoreJails(state: DesiredState, banAction: string): Fail2banJailSpec[] {
   const cfg = state.fail2ban;
   const sshPort = sanitizeFail2banPort(
     state.system?.sshPort !== undefined ? String(state.system.sshPort) : undefined,
@@ -166,7 +166,7 @@ function buildCoreJails(state: DesiredState): Fail2banJailSpec[] {
       bantime: '1w',
       findtime: '1d',
       maxretry: 5,
-      banaction: 'nftables-allports',
+      banaction: banAction === 'iptables-multiport' ? 'iptables-allports' : 'nftables-allports',
       description: 'Long-term repeat-offender jail across all Axonwall jails',
     },
   ];
@@ -228,10 +228,13 @@ export function compileFail2banBundle(
   pluginContributions: Fail2banContribution[] = [],
 ): CompiledFail2banBundle {
   const cfg = state.fail2ban;
-  const banAction = cfg?.banAction ?? 'nftables-multiport';
+  const banAction = sanitizeIniValue(cfg?.banAction ?? '') || 'nftables-multiport';
   const bantime = sanitizeFail2banDuration(cfg?.bantime, '1h');
   const findtime = sanitizeFail2banDuration(cfg?.findtime, '10m');
-  const maxretry = Math.max(1, Math.min(100, Math.trunc(cfg?.maxretry ?? 5)));
+  const maxretry =
+    typeof cfg?.maxretry === 'number' && Number.isFinite(cfg.maxretry)
+      ? Math.max(1, Math.min(100, Math.trunc(cfg.maxretry)))
+      : 5;
   const bantimeIncrement = cfg?.bantimeIncrement !== false;
   const ignoreIps = sanitizeIgnoreIps(cfg?.ignoreIps);
 
@@ -266,13 +269,13 @@ export function compileFail2banBundle(
       bantime: raw.bantime ? sanitizeFail2banDuration(raw.bantime, bantime) : undefined,
       findtime: raw.findtime ? sanitizeFail2banDuration(raw.findtime, findtime) : undefined,
       maxretry:
-        typeof raw.maxretry === 'number'
+        typeof raw.maxretry === 'number' && Number.isFinite(raw.maxretry)
           ? Math.max(1, Math.min(100, Math.trunc(raw.maxretry)))
           : undefined,
     });
   };
 
-  for (const j of buildCoreJails(state)) registerJail(j);
+  for (const j of buildCoreJails(state, banAction)) registerJail(j);
   for (const contrib of pluginContributions) {
     for (const j of contrib.jails ?? []) registerJail(j);
   }
@@ -302,7 +305,7 @@ export function compileFail2banBundle(
       ...jail,
       enabled: ov?.enabled ?? jail.enabled ?? true,
       maxretry:
-        typeof ov?.maxretry === 'number'
+        typeof ov?.maxretry === 'number' && Number.isFinite(ov.maxretry)
           ? Math.max(1, Math.min(100, Math.trunc(ov.maxretry)))
           : jail.maxretry,
       findtime: ov?.findtime ? sanitizeFail2banDuration(ov.findtime, findtime) : jail.findtime,
@@ -331,8 +334,8 @@ export function compileFail2banBundle(
     lines.push(`enabled = ${jail.enabled !== false ? 'true' : 'false'}`);
     lines.push(`filter = ${jail.filter}`);
     if (jail.port) lines.push(`port = ${jail.port}`);
-    if (jail.protocol) lines.push(`protocol = ${jail.protocol}`);
-    if (jail.backend) lines.push(`backend = ${jail.backend}`);
+    if (jail.protocol) lines.push(`protocol = ${sanitizeIniValue(jail.protocol)}`);
+    if (jail.backend) lines.push(`backend = ${sanitizeIniValue(jail.backend)}`);
     if (jail.journalmatch) lines.push(`journalmatch = ${sanitizeIniValue(jail.journalmatch)}`);
     if (jail.logpath) lines.push(`logpath = ${sanitizeIniValue(jail.logpath)}`);
     if (jail.banaction) lines.push(`banaction = ${sanitizeIniValue(jail.banaction)}`);

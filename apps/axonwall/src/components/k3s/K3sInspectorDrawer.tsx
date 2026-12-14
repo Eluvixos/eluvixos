@@ -340,6 +340,9 @@ export function K3sInspectorDrawer({
         text: res.message || res.output || `${label} ${res.success ? 'succeeded' : 'failed'}`,
       });
       if (res.success) {
+        if (payload.action === 'apply-yaml') {
+          setYamlDirty(false);
+        }
         if (isDelete) {
           onActionSuccess(res.message || `${label} completed`, true);
         } else {

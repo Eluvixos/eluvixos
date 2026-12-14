@@ -1008,7 +1008,7 @@ export function AxonwallTuiApp({
       id: 'dnsBlocklist',
       name: 'DNS Blocklist & Sinkhole (RPZ)',
       enabled: Boolean(state.dns?.blocklist?.enabled ?? (state as any).dnsBlocklist?.enabled),
-      detail: `${state.dns?.blocklist?.feeds?.length || 0} threat feeds, ${(state.dns?.blocklist as any)?.customBlockedDomains?.length || 0} custom domains`,
+      detail: `${state.dns?.blocklist?.feeds?.length || 0} threat feeds, ${state.dns?.blocklist?.blacklist?.length || 0} blocked domains`,
     },
     {
       id: 'wireguard',
@@ -1091,8 +1091,14 @@ export function AxonwallTuiApp({
     {
       id: 'ddns',
       name: 'Dynamic DNS (DDNS) Client',
-      enabled: Boolean((state as any).ddns?.enabled),
-      detail: `Provider: ${(state as any).ddns?.provider || 'cloudflare'} (${(state as any).ddns?.hostname || 'unconfigured'})`,
+      enabled: Boolean(state.ddns?.enabled),
+      detail:
+        (state.ddns?.entries?.length ?? 0) > 0
+          ? `${state.ddns!.entries.length} record(s): ${state.ddns!.entries
+              .slice(0, 2)
+              .map((e) => `${e.hostname} (${e.provider})`)
+              .join(', ')}`
+          : 'No DDNS records configured',
     },
     {
       id: 'mdns',

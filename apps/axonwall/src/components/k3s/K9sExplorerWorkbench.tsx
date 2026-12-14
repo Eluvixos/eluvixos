@@ -298,6 +298,7 @@ export function K9sExplorerWorkbench() {
     }) => {
       const res = resolveK9sResourceAlias(opts.resource);
       setDrawerOpen(true);
+      setDrawerData(null);
       setDrawerLoading(true);
       setDrawerError(null);
       setDrawerPrevLogs(Boolean(opts.previousLogs));
