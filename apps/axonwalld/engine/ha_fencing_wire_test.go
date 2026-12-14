@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -215,5 +217,85 @@ func TestPollerEpochGuardSelectsAuthority(t *testing.T) {
 	m.mu.Unlock()
 	if roundPeer != authHost {
 		t.Fatalf("roundPeer %q, want authority %q (stale %q rejected)", roundPeer, authHost, staleHost)
+	}
+}
+
+// Slice 4: VIP in HA PKI SANs. Flag-off derivation is the base
+// set unchanged (F10 negative control); fencing appends the VIP.
+func TestHaPkiSanIPs(t *testing.T) {
+	base := []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
+	if got := HaPkiSanIPs(base, false, "10.0.0.254"); strings.Join(got, ",") != "10.0.0.1,10.0.0.2,10.0.0.3" {
+		t.Fatalf("flag-off SANs %v, want base unchanged", got)
+	}
+	if got := HaPkiSanIPs(base, true, "10.0.0.254/24"); strings.Join(got, ",") != "10.0.0.1,10.0.0.2,10.0.0.3,10.0.0.254" {
+		t.Fatalf("fencing SANs %v, want base + VIP last (CIDR stripped)", got)
+	}
+	if got := HaPkiSanIPs(base, true, "10.0.0.2"); len(got) != 3 {
+		t.Fatalf("VIP already present duplicated: %v", got)
+	}
+	if got := HaPkiSanIPs(base, true, "not-an-ip"); len(got) != 3 {
+		t.Fatalf("invalid VIP added: %v", got)
+	}
+	if got := HaPkiSanIPs(base, true, "fd00::254"); got[len(got)-1] != "fd00::254" {
+		t.Fatalf("ipv6 VIP SANs %v", got)
+	}
+	// Base slice must not be mutated.
+	if len(base) != 3 {
+		t.Fatalf("base mutated: %v", base)
+	}
+}
+
+// Cert-level: enabling fencing (VIP joins the required SAN set)
+// reissues the shared node leaf with the VIP SAN on a CA-key
+// holder; re-ensuring flag-off leaves the leaf byte-identical.
+func TestHaPkiVipSanReissueAndFlagOffIdentical(t *testing.T) {
+	dir := t.TempDir()
+	caCert := filepath.Join(dir, "ca.crt")
+	caKey := filepath.Join(dir, "ca.key")
+	nodeCert := filepath.Join(dir, "node.crt")
+	nodeKey := filepath.Join(dir, "node.key")
+	nodes := []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
+	ensure := func(sans []string) {
+		t.Helper()
+		if err := ensurePKICertsInDir(dir, caCert, caKey, nodeCert, nodeKey, "axonwall-ha", "Axonwall High Availability Cluster", "Axonwall HA Internal Root CA", sans); err != nil {
+			t.Fatalf("ensurePKICertsInDir %v: %v", sans, err)
+		}
+	}
+	ensure(HaPkiSanIPs(nodes, false, "10.0.0.254"))
+	before, err := os.ReadFile(nodeCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Flag-off re-ensure: byte-identical leaf (negative control).
+	ensure(HaPkiSanIPs(nodes, false, "10.0.0.254"))
+	again, _ := os.ReadFile(nodeCert)
+	if string(before) != string(again) {
+		t.Fatal("flag-off re-ensure changed the node certificate")
+	}
+	// Fencing on: VIP SAN missing -> leaf reissued carrying it.
+	ensure(HaPkiSanIPs(nodes, true, "10.0.0.254"))
+	after, _ := os.ReadFile(nodeCert)
+	if string(before) == string(after) {
+		t.Fatal("fencing-on ensure did not reissue the leaf for the VIP SAN")
+	}
+	block, _ := pem.Decode(after)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ip := range leaf.IPAddresses {
+		if ip.String() == "10.0.0.254" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("reissued leaf IP SANs %v missing VIP 10.0.0.254", leaf.IPAddresses)
+	}
+	// Idempotent once the VIP SAN is present.
+	ensure(HaPkiSanIPs(nodes, true, "10.0.0.254"))
+	final, _ := os.ReadFile(nodeCert)
+	if string(after) != string(final) {
+		t.Fatal("fencing-on re-ensure churned the node certificate")
 	}
 }

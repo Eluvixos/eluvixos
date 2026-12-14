@@ -69,6 +69,36 @@ func HaFencedDirectoryURI(fencingEnabled bool, vip string) string {
 	return "ldaps://" + net.JoinHostPort(vip, "636")
 }
 
+// HaPkiSanIPs is the HA PKI node-certificate IP SAN derivation
+// (slice 4): the base set (sync address + every declared node,
+// #298) plus the directory VIP when fencing is enabled, so LDAPS
+// to the VIP (F5 consumers: SSSD, FreeRADIUS, DeckNexus) validates
+// against the shared node certificate slapd serves. Flag-off the
+// base set is returned unchanged (F10 negative control). The VIP
+// is appended last, CIDR-stripped, only when it parses as an IP
+// and is not already present. A CA-key holder reissues its leaf
+// when the VIP SAN is missing (ensurePKICertsInDir); a
+// CSR-enrolled node cannot reissue and must re-enroll to pick
+// the VIP SAN up (see the enablement steps in
+// docs/ha-n-node-topology.md).
+func HaPkiSanIPs(base []string, fencingEnabled bool, vip string) []string {
+	out := append([]string(nil), base...)
+	if !fencingEnabled {
+		return out
+	}
+	clean, _, _ := strings.Cut(strings.TrimSpace(vip), "/")
+	if net.ParseIP(clean) == nil {
+		return out
+	}
+	for _, ip := range out {
+		existing, _, _ := strings.Cut(strings.TrimSpace(ip), "/")
+		if existing == clean {
+			return out
+		}
+	}
+	return append(out, clean)
+}
+
 // fencing SSSD endpoint, set by the daemon from HA config. Zero
 // value = flag off: EnsureSSSDConfiguredWithPeer renders exactly
 // as before. A package-level because the syncrepl configurator

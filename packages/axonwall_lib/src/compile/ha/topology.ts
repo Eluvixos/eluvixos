@@ -1,4 +1,5 @@
 import type { HaNode, HighAvailabilityConfig } from '../../schemas/index.js';
+import { haDirectoryVip, type FencingEndpointState } from '../../ldap/shape.js';
 
 // N-node topology assessment (capability program slice 4.13).
 //
@@ -244,4 +245,30 @@ export function haFailbackEligible(opts: {
     opts.replicationLagSeconds === 0 &&
     opts.stableForSeconds >= (opts.failbackStabilitySeconds ?? 600)
   );
+}
+
+/**
+ * HA PKI node-certificate IP SANs (slice 4), compiler-side mirror
+ * of the daemon's HaPkiSanIPs: every declared node address (the
+ * #298 all-node set slapd/mTLS validate against), plus the
+ * directory VIP when fencing is enabled so LDAPS to the VIP (F5
+ * consumers) validates. Flag-off the set is exactly the declared
+ * node addresses (F10 negative control). The daemon additionally
+ * includes its local sync-interface address at apply time; a
+ * CSR-enrolled node must re-enroll to pick up a VIP SAN added
+ * after enrollment.
+ */
+export function haPkiSanIps(
+  state:
+    | (FencingEndpointState & {
+        ha?: FencingEndpointState['ha'] & { nodes?: { address: string }[] };
+      })
+    | null
+    | undefined,
+): string[] {
+  const sans = (state?.ha?.nodes ?? []).map((n) => n.address);
+  if (!state?.ha?.enabled || !state?.ha?.fencing?.enabled) return sans;
+  const vip = haDirectoryVip(state);
+  if (vip && !sans.includes(vip)) sans.push(vip);
+  return sans;
 }

@@ -67,6 +67,10 @@ type SqliteSyncConfig struct {
 	// authority at a current epoch (F5). Off = today's behaviour.
 	FencingEnabled bool   `json:"-"`
 	FencingNodeID  string `json:"-"`
+	// FencingVip is the directory VIP (slice 4): enrollment
+	// requests it as an extra IP SAN so LDAPS to the VIP
+	// validates. Empty / fencing off = today's SAN set.
+	FencingVip string `json:"-"`
 	// HeartbeatOnly runs only the mTLS status server (F7 target)
 	// when fencing is on but sqlite sync is disabled: no poller,
 	// no state/db/zfs pulls the operator turned off.
@@ -1177,6 +1181,7 @@ func (m *SqliteSyncManager) tryEnrollPKIFromPeer(peerAddress string, peerPort in
 	if cfg.LocalAddress != "" {
 		extraIPs = append(extraIPs, cfg.LocalAddress)
 	}
+	extraIPs = HaPkiSanIPs(extraIPs, cfg.FencingEnabled, cfg.FencingVip)
 	csrResp, err := EnrollPKIFromPeerWithExtraIPs(peerAddress, peerPort, authToken, extraIPs)
 	if err != nil || csrResp == nil {
 		return false

@@ -4,7 +4,7 @@ import { directoryShapeFromState, fencedDirectoryUri, haDirectoryVip } from '../
 import { compileFreeRadiusLdapModule } from '../freeradius/index.js';
 import { decknexusHook } from '../decknexus-integration.js';
 import { compileKeepalived } from './index.js';
-import { haFailbackEligible, haFencingAssessment } from './topology.js';
+import { haFailbackEligible, haFencingAssessment, haPkiSanIps } from './topology.js';
 
 // Quorum write fencing slice 1 (grill-me F1-F10): schema +
 // topology/fencing model + VIP-centric consumer rendering.
@@ -210,5 +210,47 @@ describe('VIP-centric consumer rendering (F5/F10)', () => {
     const on = fencedState().ha!;
     const off = fencedState({ enabled: false }).ha!;
     expect(compileKeepalived(on)).toBe(compileKeepalived(off));
+  });
+});
+
+describe('haPkiSanIps VIP SAN (slice 4)', () => {
+  it('fencing on: declared nodes plus the directory VIP, last', () => {
+    expect(haPkiSanIps(fencedState())).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.254']);
+  });
+
+  it('flag off / absent / ha disabled: exactly the declared nodes (F10)', () => {
+    const nodesOnly = ['10.0.0.1', '10.0.0.2', '10.0.0.3'];
+    expect(haPkiSanIps(fencedState({ enabled: false }))).toEqual(nodesOnly);
+    expect(
+      haPkiSanIps({
+        ha: { enabled: true, nodes: nodes3, vrrpInstances: vrrp },
+      }),
+    ).toEqual(nodesOnly);
+    expect(
+      haPkiSanIps({
+        ha: { enabled: false, fencing: { enabled: true }, nodes: nodes3, vrrpInstances: vrrp },
+      }),
+    ).toEqual(nodesOnly);
+    expect(haPkiSanIps(undefined)).toEqual([]);
+    expect(haPkiSanIps(null)).toEqual([]);
+  });
+
+  it('top-level virtualIps fallback; VIP already a node is not duplicated', () => {
+    expect(
+      haPkiSanIps({
+        ha: { enabled: true, fencing: { enabled: true }, nodes: nodes3 },
+        virtualIps: [{ ip: '10.0.0.254' }],
+      }),
+    ).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.254']);
+    expect(
+      haPkiSanIps({
+        ha: {
+          enabled: true,
+          fencing: { enabled: true },
+          nodes: nodes3,
+          vrrpInstances: [{ virtualIps: ['10.0.0.2/24'] }],
+        },
+      }),
+    ).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3']);
   });
 });

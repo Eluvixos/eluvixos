@@ -10,6 +10,7 @@ export {
   haLocalAddress,
   haLocalNode,
   haPeerAddresses,
+  haPkiSanIps,
   haPrimaryPeerAddress,
   haTopologyAssessment,
   type HaFenceState,

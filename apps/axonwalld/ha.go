@@ -863,6 +863,9 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 				// SANs for the sync interface address plus every
 				// declared node, so mTLS validates to any peer.
 				sanIPs := append([]string{localSyncIP, topology.Local.Address}, topology.PeerAddresses()...)
+				// Slice 4: fencing adds the directory VIP as a
+				// SAN so LDAPS to the VIP validates (F5).
+				sanIPs = engine.HaPkiSanIPs(sanIPs, cfg.Fencing.Enabled, e.fencingVIP(cfg))
 				pkiErr = haEnsurePKICertsForNodesFn("axonwall-ha", sanIPs)
 			} else {
 				pkiErr = haEnsurePKICertsFn("axonwall-ha", localSyncIP, cfg.PeerIp)
@@ -891,6 +894,7 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 				var enrollErr error
 				if topology.Declared {
 					extraIPs := append([]string{topology.Local.Address}, topology.PeerAddresses()...)
+					extraIPs = engine.HaPkiSanIPs(extraIPs, cfg.Fencing.Enabled, e.fencingVIP(cfg))
 					_, enrollErr = haEnrollPKIFromPeerWithExtraIPsFn(cfg.PeerIp, peerPort, authToken, extraIPs)
 				} else {
 					_, enrollErr = haEnrollPKIFromPeerFn(cfg.PeerIp, peerPort, authToken)
@@ -931,6 +935,7 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		hb.HeartbeatOnly = true
 		hb.FencingEnabled = true
 		hb.FencingNodeID = topology.Local.ID
+		hb.FencingVip = e.fencingVIP(cfg)
 		hb.NodeRole = topology.Local.Role
 		if hb.PeerAddress == "" {
 			hb.PeerAddress = cfg.PeerIp
@@ -951,6 +956,7 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 	} else if cfg.SqliteSync.Enabled {
 		cfg.SqliteSync.FencingEnabled = cfg.Fencing.Enabled
 		cfg.SqliteSync.FencingNodeID = topology.Local.ID
+		cfg.SqliteSync.FencingVip = e.fencingVIP(cfg)
 		if topology.Declared {
 			cfg.SqliteSync.NodeRole = topology.Local.Role
 			cfg.SqliteSync.ServerID = topology.ServerID
