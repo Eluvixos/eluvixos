@@ -643,6 +643,11 @@ func TestBtrfsSnapperModeAndSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	we.updaterPaths = []string{mockUpdater}
+	releaseChannelFile := filepath.Join(tempDir, "release-channel")
+	if err := os.WriteFile(releaseChannelFile, []byte("stable\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	we.releaseChannelPath = releaseChannelFile
 	updMsg, err := we.ApplyFirmwareUpdate("B", "0.12.5")
 	if err != nil {
 		t.Fatalf("ApplyFirmwareUpdate btrfs failed: %v", err)
@@ -651,8 +656,8 @@ func TestBtrfsSnapperModeAndSnapshots(t *testing.T) {
 		t.Errorf("expected Snapper in update message, got %q", updMsg)
 	}
 	gotArgs, _ := os.ReadFile(argsOut)
-	if !strings.Contains(string(gotArgs), "--btrfs --version 0.12.5") {
-		t.Errorf("expected updater args '--btrfs --version 0.12.5', got %q", string(gotArgs))
+	if !strings.Contains(string(gotArgs), "--btrfs --channel stable --version 0.12.5") {
+		t.Errorf("expected updater args '--btrfs --channel stable --version 0.12.5', got %q", string(gotArgs))
 	}
 }
 
