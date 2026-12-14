@@ -288,6 +288,42 @@ describe('CA-scenario matrix validation (D10, 4.4)', () => {
     ).toBe(true);
   });
 
+  it('non-integrated caMode with replicas > 1 is refused (fail-closed)', () => {
+    for (const freeipa of [
+      {
+        enabled: true, mode: 'ha', replicas: 3, caMode: 'external',
+        caExternalSigner: 'step-ca', caExternalChainSecretName: 'ipa-ca-chain',
+      },
+      {
+        enabled: true, mode: 'ha', replicas: 2, caMode: 'ca-less',
+        caLessLeafSecretName: 'ipa-leafs',
+      },
+    ]) {
+      const res = DesiredStateSchema.safeParse({ ...base, freeipa });
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join(' ')).toContain('single server');
+      }
+    }
+    // Integrated HA and single-server non-integrated stay legal.
+    expect(
+      DesiredStateSchema.safeParse({
+        ...base,
+        ha: {
+          enabled: true,
+          nodeId: 'node-a',
+          nodes: [
+            { id: 'node-a', address: '10.0.0.1', role: 'master', vrrpPriority: 150 },
+            { id: 'node-b', address: '10.0.0.2', role: 'backup', vrrpPriority: 120 },
+            { id: 'node-c', address: '10.0.0.3', role: 'backup', vrrpPriority: 110 },
+          ],
+        },
+        identity: { domain: 'id.example.com', topology: 'ha-3-node', superMode: true },
+        freeipa: { enabled: true, mode: 'ha', replicas: 3, caMode: 'integrated' },
+      }).success,
+    ).toBe(true);
+  });
+
   it('DNS-off is orthogonal; dnsAuthority freeipa requires integrated DNS', () => {
     expect(
       DesiredStateSchema.safeParse({ ...base, freeipa: { enabled: true, dnsEnabled: false } })

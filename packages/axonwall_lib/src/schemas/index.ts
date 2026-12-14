@@ -5006,6 +5006,14 @@ export function validateCapabilityBackends(
         message: 'freeipa.mode single requires freeipa.replicas 1 (use mode ha for replicas)',
       });
     }
+    if (replicas > 1 && ipa.caMode !== undefined && ipa.caMode !== 'integrated') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['freeipa', 'caMode'],
+        message:
+          'freeipa.caMode external/ca-less requires a single server (replicas 1): Dogtag replicates to replicas via setupCa, the external chain is master install material, and ca-less has no per-replica leaf certificates. Use integrated CA for HA, or a single server for external/ca-less (fail-closed).',
+      });
+    }
     if (mode === 'ha' && replicas < 2) {
       ctx.addIssue({
         code: 'custom',
