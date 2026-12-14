@@ -107,6 +107,7 @@ lb config \
   --linux-flavours amd64 \
   --archive-areas "main contrib non-free non-free-firmware" \
   --apt-recommends false \
+  --apt-options "--yes -o Acquire::Check-Valid-Until=false" \
   --firmware-chroot false \
   --firmware-binary false \
   --chroot-squashfs-compression-type xz \
@@ -122,6 +123,10 @@ lb config \
   --iso-volume "${ISO_VOLUME}" \
   --memtest none \
   --system live
+
+# Ensure all live-build apt invocations ignore Valid-Until expiry on pinned historical snapshots
+mkdir -p config/apt
+printf 'Acquire::Check-Valid-Until "false";\n' > config/apt/99snapshot-valid-until.conf
 
 # 3. Copy customized overlays (sysctl, firstboot service, systemd units, hooks)
 echo "[+] Copying Axonwall system includes, overlays & chroot hooks..."

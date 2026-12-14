@@ -178,7 +178,7 @@ jobs:
           # Retry update up to 5 times with exponential backoff
           for attempt in 1 2 3 4 5; do
             echo "Update attempt $attempt (snapshot ${SNAP_TS})..."
-            if sudo apt-get -o Dir::Etc::sourcelist="$SNAP_SOURCES" -o Dir::Etc::sourceparts=- update -y; then
+            if sudo apt-get -o Dir::Etc::sourcelist="$SNAP_SOURCES" -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false update -y; then
               echo "Update successful"
               break
             fi

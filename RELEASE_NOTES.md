@@ -6,6 +6,14 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.3` (2026-12-14) — Patch Release: CI Helm Template & Debian Snapshot Fixes
+
+### Highlights
+- **Helm Chart CI Smoke Tests (`.github/workflows/containers.yml`)**: Pass `--set allowUnpinnedImages=true` to `helm template` CI checks for `axonwall` and `axonwall-analytics` while keeping production `allowUnpinnedImages: false` digest enforcement fail-closed.
+- **Reproducible Debian/Ubuntu Snapshot Builds (`packaging/iso/build-iso.sh`, `.github/workflows/build-iso.yml`)**: Add `Acquire::Check-Valid-Until=false` (`lb config --apt-options`, `config/apt/99snapshot-valid-until.conf`, and Ubuntu snapshot `apt-get update`) so dated `snapshot.debian.org`/`snapshot.ubuntu.com` archives remain usable past their 7-day `Valid-Until` header while preserving full GPG signature verification.
+
+---
+
 ## `v0.22.2` (2026-12-14) — Patch Release: Updater, Compiler Parity & Console/TUI Fixes
 
 ### Highlights
