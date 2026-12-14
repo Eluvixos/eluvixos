@@ -123,6 +123,33 @@ describe('compileFreeIpa (4.5)', () => {
     expect(caLess.warnings.join(' ')).toContain('manual');
   });
 
+  it('ca.mode fence: non-integrated CA with replicas emits no CR (fail-closed)', () => {
+    for (const ca of [
+      { caMode: 'external', caExternalSigner: 'step-ca', caExternalChainSecretName: 'ipa-ca-chain' },
+      { caMode: 'ca-less', caLessLeafSecretName: 'ipa-leafs' },
+    ]) {
+      const compiled = compileFreeIpa(
+        state({
+          identity: { domain: 'id.example.com', topology: 'ha-3-node', superMode: true },
+          freeipa: { enabled: true, mode: 'ha', replicas: 3, ...ca },
+        }),
+      );
+      expect(compiled.enabled).toBe(false);
+      expect(compiled.helmChartYaml).toBe('');
+      expect(compiled.warnings.join(' ')).toContain('single-server only');
+    }
+    // Integrated HA: replicas render integrated CA, no signer/chain.
+    const ha = compileFreeIpa(
+      state({
+        identity: { domain: 'id.example.com', topology: 'ha-3-node', superMode: true },
+        freeipa: { enabled: true, mode: 'ha', replicas: 3 },
+      }),
+    );
+    expect(ha.helmChartYaml.match(/mode: integrated/g)).toHaveLength(3);
+    expect(ha.helmChartYaml).not.toContain('mode: external');
+    expect(ha.helmChartYaml).not.toContain('mode: ca-less');
+  });
+
   it('fail-closed: no CR without k3s or a valid identity domain', () => {
     const noK3s = compileFreeIpa(state({ k3s: { enabled: false } }));
     expect(noK3s.enabled).toBe(false);

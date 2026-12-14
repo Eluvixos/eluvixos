@@ -60,6 +60,10 @@ describe('compileDnsAuthority', () => {
     expect(zone.content).toContain(
       '; BEGIN axonwall mediated records (daemon-managed)\n; END axonwall mediated records\n',
     );
+    // Exactly one marker block: the pinned submodule compiler emits
+    // it and the integration layer must not append a second one.
+    expect(zone.content.match(/BEGIN axonwall mediated records/g)).toHaveLength(1);
+    expect(zone.content.match(/END axonwall mediated records/g)).toHaveLength(1);
     expect(zone.content).not.toContain('_domainkey');
   });
 

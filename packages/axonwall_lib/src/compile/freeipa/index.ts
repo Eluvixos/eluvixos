@@ -143,13 +143,20 @@ function chartValuesYaml(
     'dns:',
     `  enabled: ${config.dnsEnabled ? 'true' : 'false'}`,
     `  forwarders: [${config.dnsForwarders.map((f) => yamlStr(f)).join(', ')}]`,
+    // CA block is master-only for non-integrated modes: Dogtag
+    // replicates to replicas via replica.setupCa, the external
+    // chain is master install material, and ca-less has no
+    // per-replica leafs. Replicas always render integrated (the
+    // chart fences non-integrated replica ca.mode, charts #3);
+    // schema + compiler fence non-integrated modes with
+    // replicas > 1 entirely (fail-closed).
     'ca:',
-    `  mode: ${config.caMode}`,
+    `  mode: ${server.chartMode === 'master' ? config.caMode : 'integrated'}`,
     '  external:',
-    `    signer: ${yamlStr(config.caExternalSigner)}`,
-    `    chainSecretName: ${yamlStr(config.caExternalChainSecretName)}`,
+    `    signer: ${yamlStr(server.chartMode === 'master' ? config.caExternalSigner : '')}`,
+    `    chainSecretName: ${yamlStr(server.chartMode === 'master' ? config.caExternalChainSecretName : '')}`,
     '  caLess:',
-    `    leafSecretName: ${yamlStr(config.caLessLeafSecretName)}`,
+    `    leafSecretName: ${yamlStr(server.chartMode === 'master' ? config.caLessLeafSecretName : '')}`,
     'persistence:',
     `  size: ${config.pvcSizeGiB}Gi`,
     `  storageClass: ${yamlStr(config.storageClass)}`,
@@ -222,7 +229,17 @@ export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFr
     );
   }
 
-  const enabled = config.enabled && k3sDependencyMet && domain !== '';
+  // Non-integrated CA modes are single-server only (see ca block
+  // in chartValuesYaml). Schema refuses the combination; the
+  // compiler fails closed too so a hand-built state cannot emit
+  // replica CRs the chart would reject.
+  const caReplicaFence = config.replicas > 1 && config.caMode !== 'integrated';
+  if (config.enabled && caReplicaFence) {
+    warnings.push(
+      `freeipa.caMode ${config.caMode} with ${config.replicas} replicas is refused (fail-closed): non-integrated CA modes are single-server only; replicas receive Dogtag via replication. No HelmChart CR is emitted.`,
+    );
+  }
+  const enabled = config.enabled && k3sDependencyMet && domain !== '' && !caReplicaFence;
   if (config.enabled && !k3sDependencyMet) {
     warnings.push('freeipa.enabled but core-k3s is disabled: no HelmChart CR is emitted.');
   }
