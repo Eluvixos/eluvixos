@@ -24,7 +24,7 @@ spec:
         - operator: Exists
       containers:
         - name: axonwalld
-          image: ghcr.io/axonwall/axonwalld:v0.21.1
+          image: ghcr.io/axonwall/axonwalld:v0.22.0
           env:
             - name: AXONWALL_SOCKET_GROUP
               value: "1001"
