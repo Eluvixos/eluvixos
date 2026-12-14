@@ -1,7 +1,10 @@
-# PLACEHOLDER — NOT A REAL KEY (Audit D6)
+# Release signing key — documentation only (Audit D6, closed)
 #
-# This file is documentation only. It must NEVER be copied to
+# This file is not a key. It must NEVER be copied to
 # /etc/axonwall/release-signing.pub or packaged as a trust anchor.
+# The active RSA-4096 public key ships at the chroot path below and
+# was verified on 2026-12-14 to match the key held on file by the
+# maintainers byte-for-byte.
 #
 # Why it exists
 # ------------
