@@ -1800,6 +1800,60 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   validatePluginManifest(reverseProxyWafManifest),
   validatePluginManifest(decknexusManifest),
   validatePluginManifest(dnsAuthorityManifest),
+  {
+    id: 'gatus-ntfy',
+    name: 'Gatus Synthetic Probing + ntfy Push Alerts',
+    version: '5.16.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    description:
+      'Automated blackbox HTTP/TLS-expiry/TCP/ICMP probing (Gatus) wired to self-hosted ntfy push notifications, Discord/Slack, and AxonWall DesiredState auto-discovery.',
+    author: 'TwiN / binwiederhier / Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.monitoring', 'system.config.write'],
+    menuEntry: {
+      title: 'Alerting & Status',
+      path: '/reporting/alerting',
+      icon: 'BellRing',
+    },
+  },
+  {
+    id: 'alert-stack',
+    name: 'Alertmanager + vmalert + K8s Event Watcher',
+    version: '0.28.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    description:
+      'Central Prometheus/VictoriaMetrics alert correlation (Alertmanager), vmalert SLO/VIP/disk rules, and K8s event watcher alerting on CrashLoopBackOff, FailedMount, OOMKilled, and Certificate failures.',
+    author: 'Prometheus / VictoriaMetrics / Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.monitoring', 'system.config.write'],
+    menuEntry: {
+      title: 'Alerting & Status',
+      path: '/reporting/alerting',
+      icon: 'BellRing',
+    },
+  },
+  {
+    id: 'glitchtip',
+    name: 'GlitchTip Application Error Tracking (Sentry-Compatible)',
+    version: '4.2.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s'],
+    description:
+      'Self-hosted Sentry-SDK-compatible error and performance tracker capturing Next.js/Go frontend & API exceptions (like React #441 or TLS errors) with PostgreSQL and Valkey.',
+    author: 'GlitchTip / Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.monitoring', 'system.config.write'],
+    menuEntry: {
+      title: 'Alerting & Status',
+      path: '/reporting/alerting',
+      icon: 'BellRing',
+    },
+  },
 ];
 
 export function resolveCapabilities(state?: Partial<DesiredState>): CoreCapabilities {

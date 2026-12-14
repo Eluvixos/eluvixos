@@ -66,6 +66,9 @@ import { compileLibreNmsBundle } from '../librenms/index.js';
 import { compileTopologyBundle } from '../topology/index.js';
 import { compileNetFlowBundle, resolveNetFlowConfig } from '../netflow/index.js';
 import { compileObservabilityBundle } from '../observability/index.js';
+import { compileGatusNtfyBundle } from '../monitoring/gatus-ntfy.js';
+import { compileAlertStackBundle } from '../monitoring/alert-stack.js';
+import { compileGlitchTipBundle } from '../monitoring/glitchtip.js';
 import { compileHaProxy } from '../haproxy/index.js';
 import {
   compileFreeRadiusClients,
@@ -1403,6 +1406,85 @@ const captiveHook: NftPluginHook = {
   },
 };
 
+function buildMonitoringPluginHook<T extends { enabled: boolean; k3sManifestYaml: string; unboundConf: string }>(
+  pluginId: string,
+  stateField: 'gatusNtfy' | 'alertStack' | 'glitchtip',
+  configJsonName: string,
+  manifestName: string,
+  unboundName: string,
+  compiler: (state: Partial<DesiredState>) => T,
+): NftPluginHook {
+  return {
+    pluginId,
+    source: BUILTIN_PLUGIN_SOURCE,
+    compileFiles(state) {
+      const stateBlock = state[stateField] as { enabled?: boolean; syncUnboundDns?: boolean } | undefined;
+      const requested =
+        stateBlock?.enabled !== undefined
+          ? stateBlock.enabled
+          : Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
+      if (!(stateBlock || requested)) return EMPTY_FILES;
+      const compiled = compiler(state);
+      const files: CompileFile[] = [
+        {
+          path: `/etc/axonwall/managed/${configJsonName}`,
+          content: JSON.stringify(compiled, null, 2),
+          fileMode: 0o600,
+        },
+      ];
+      if (compiled.enabled) {
+        files.push({
+          path: `/var/lib/rancher/k3s/server/manifests/${manifestName}`,
+          content: compiled.k3sManifestYaml,
+          fileMode: 0o644,
+        });
+      }
+      const capabilities = resolveCapabilities(state);
+      if (
+        capabilities.firewallEnabled &&
+        state.dns?.enabled &&
+        compiled.enabled &&
+        stateBlock?.syncUnboundDns !== false &&
+        compiled.unboundConf
+      ) {
+        files.push({
+          path: `/etc/unbound/unbound.conf.d/${unboundName}`,
+          content: compiled.unboundConf,
+          fileMode: 0o644,
+        });
+      }
+      return { files };
+    },
+  };
+}
+
+const gatusNtfyHook = buildMonitoringPluginHook(
+  'gatus-ntfy',
+  'gatusNtfy',
+  'gatus_ntfy_config.json',
+  'axonwall-gatus-ntfy.yaml',
+  'gatus-ntfy.conf',
+  compileGatusNtfyBundle,
+);
+
+const alertStackHook = buildMonitoringPluginHook(
+  'alert-stack',
+  'alertStack',
+  'alert_stack_config.json',
+  'axonwall-alert-stack.yaml',
+  'alert-stack.conf',
+  compileAlertStackBundle,
+);
+
+const glitchtipHook = buildMonitoringPluginHook(
+  'glitchtip',
+  'glitchtip',
+  'glitchtip_config.json',
+  'axonwall-glitchtip.yaml',
+  'glitchtip.conf',
+  compileGlitchTipBundle,
+);
+
 /** Every built-in hook, in the order the nft compiler used to import them. */
 export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   suricataHook,
@@ -1418,6 +1500,9 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   topologyHook,
   netflowHook,
   observabilityHook,
+  gatusNtfyHook,
+  alertStackHook,
+  glitchtipHook,
   haproxyHook,
   freeradiusHook,
   snmpHook,

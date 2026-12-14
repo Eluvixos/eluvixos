@@ -5274,6 +5274,64 @@ export function validateCapabilityBackends(
  * zod refuses .partial() on refined schemas (cloudinit embeds a
  * partial DesiredState).
  */
+export const GatusEndpointSchema = z.object({
+  name: z.string().min(1).max(120).regex(/^[^\r\n]+$/),
+  group: z.string().min(1).max(64).regex(/^[^\r\n]+$/).default('core'),
+  url: z.string().min(1).max(512).regex(/^[^\s\r\n]+$/),
+  interval: z.string().regex(/^[0-9]+[smh]$/).default('60s'),
+  conditions: z.array(z.string().min(1).max(256).regex(/^[^\r\n]+$/)).default(['[STATUS] == 200']),
+  clientInsecure: z.boolean().default(false),
+});
+export type GatusEndpoint = z.infer<typeof GatusEndpointSchema>;
+
+export const GatusNtfyConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  namespace: z.string().min(1).max(63).regex(/^[a-z0-9-]+$/).default('monitoring'),
+  gatusHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('status.axonwall.local'),
+  ntfyHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('ntfy.axonwall.local'),
+  ntfyTopic: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/).default('axonwall-alerts'),
+  ingressEnabled: z.boolean().default(true),
+  tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
+  probeInterval: z.string().regex(/^[0-9]+[smh]$/).default('60s'),
+  certExpiryWarnHours: z.number().int().min(24).max(2160).default(168),
+  autoDiscoverFromState: z.boolean().default(true),
+  endpoints: z.array(GatusEndpointSchema).default([]),
+  discordWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  slackWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  syncUnboundDns: z.boolean().default(true),
+});
+export type GatusNtfyConfig = z.infer<typeof GatusNtfyConfigSchema>;
+
+export const AlertStackConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  namespace: z.string().min(1).max(63).regex(/^[a-z0-9-]+$/).default('monitoring'),
+  alertmanagerHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('alerts.axonwall.local'),
+  ingressEnabled: z.boolean().default(true),
+  tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
+  ntfyWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  discordWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  slackWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  enableVmAlert: z.boolean().default(true),
+  enableK8sEventWatcher: z.boolean().default(true),
+  victoriaMetricsUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).default('http://10.80.0.200:8428'),
+  syncUnboundDns: z.boolean().default(true),
+});
+export type AlertStackConfig = z.infer<typeof AlertStackConfigSchema>;
+
+export const GlitchTipConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  namespace: z.string().min(1).max(63).regex(/^[a-z0-9-]+$/).default('monitoring'),
+  hostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('errors.axonwall.local'),
+  ingressEnabled: z.boolean().default(true),
+  tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
+  storageClass: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('axonwall-zfs-local'),
+  postgresStorageSize: z.string().regex(/^[0-9]+(Gi|Mi)$/).default('10Gi'),
+  enableRegistration: z.boolean().default(false),
+  defaultFromEmail: z.string().email().default('alerts@axonwall.local'),
+  syncUnboundDns: z.boolean().default(true),
+});
+export type GlitchTipConfig = z.infer<typeof GlitchTipConfigSchema>;
+
 export const DesiredStateBaseSchema = z.object({
   version: z.number().int().default(1),
   capabilities: CoreCapabilitiesSchema.optional(),
@@ -5344,6 +5402,9 @@ export const DesiredStateBaseSchema = z.object({
   reverseProxyWaf: ReverseProxyWafConfigSchema.optional(),
   lookingGlass: LookingGlassConfigSchema.optional(),
   decknexus: DeckNexusConfigSchema.optional(),
+  gatusNtfy: GatusNtfyConfigSchema.optional(),
+  alertStack: AlertStackConfigSchema.optional(),
+  glitchtip: GlitchTipConfigSchema.optional(),
 });
 
 export const DesiredStateSchema =

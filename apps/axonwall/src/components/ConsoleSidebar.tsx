@@ -54,6 +54,7 @@ import {
   Target,
   GitBranch,
   Crosshair,
+  BellRing,
 } from 'lucide-react';
 
 export interface SubItem {
@@ -245,6 +246,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { name: 'System Telemetry', href: '/reporting/health', icon: Activity },
       { name: 'Observability & Offload', href: '/reporting/observability', icon: Radio },
+      { name: 'Alerting & Status', href: '/reporting/alerting', icon: BellRing, badge: 'SRE' },
       { name: 'Log Explorer', href: '/reporting/logs', icon: FileText },
       { name: 'eBPF & K3s Observability', href: '/reporting/ebpf', icon: Cpu, badge: 'eBPF', pluginId: 'coroot-ebpf-apm' },
       { name: 'Insight Flow Analytics', href: '/reporting/insight', icon: Compass },
