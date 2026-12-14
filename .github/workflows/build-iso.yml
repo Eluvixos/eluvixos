@@ -230,7 +230,7 @@ jobs:
                 -o Dir::Etc::sourcelist="$SNAP_SOURCES" \
                 -o Dir::Etc::sourceparts=- \
                 install -fy --fix-broken --allow-downgrades || true
-              sudo apt-get -o Dir::Etc::sourcelist="$SNAP_SOURCES" -o Dir::Etc::sourceparts=- update -y || true
+              sudo apt-get -o Dir::Etc::sourcelist="$SNAP_SOURCES" -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false update -y || true
               sleep $((attempt * 10))
             else
               echo "Failed to install ISO build dependencies after 3 attempts" >&2

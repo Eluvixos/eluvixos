@@ -124,9 +124,13 @@ lb config \
   --memtest none \
   --system live
 
-# Ensure all live-build apt invocations ignore Valid-Until expiry on pinned historical snapshots
+# Ensure all live-build chroot_apt invocations (including lb installer, where
+# live-build 1:20250814's installer_debian-installer runs bare `apt-get update`
+# without $APT_OPTIONS in a fresh chroot copied from cache/bootstrap) ignore
+# Valid-Until expiry on pinned historical snapshots. lb chroot_apt copies
+# config/apt/apt.conf -> chroot/etc/apt/apt.conf and removes it on teardown.
 mkdir -p config/apt
-printf 'Acquire::Check-Valid-Until "false";\n' > config/apt/99snapshot-valid-until.conf
+printf 'Acquire::Check-Valid-Until "false";\n' > config/apt/apt.conf
 
 # 3. Copy customized overlays (sysctl, firstboot service, systemd units, hooks)
 echo "[+] Copying Axonwall system includes, overlays & chroot hooks..."

@@ -6,6 +6,17 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.7` (2026-12-14) — Patch Release: ISO `chroot_apt` Snapshot Configuration Fix
+
+Fixes the remaining `lb installer_debian-installer` `Valid-Until` failure in the Hybrid Debian 13 ISO build when building against pinned historical `snapshot.debian.org` archives.
+
+### Changes
+
+- **Packaging (`packaging/iso/build-iso.sh`)**: Write the build-time `Acquire::Check-Valid-Until "false";` setting to `config/apt/apt.conf` (rather than `config/apt/99snapshot-valid-until.conf`) so `live-build`'s `lb chroot_apt install` / `remove` hooks actually pick it up inside the fresh `cache/bootstrap` chroot created by `lb installer_chroot`—covering `live-build 1:20250814`'s bare `apt-get update` inside `installer_debian-installer` without leaking into the shipped `filesystem.squashfs`.
+- **Workflows (`.github/workflows/build-iso.yml`)**: Add `-o Acquire::Check-Valid-Until=false` to the `Install ISO Build Dependencies` retry `apt-get update` path for Ubuntu `20261207T000000Z` snapshot resilience.
+
+---
+
 ## `v0.22.6` (2026-12-14) — Patch Release: ISO Installer Snapshot Build Fix
 
 ### Highlights
