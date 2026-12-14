@@ -10,7 +10,7 @@
     "vigilante-vigil": "./src/cli/vigil.js"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/*.test.js"
+    "test": "node -e \"import('node:fs').then(async fs=>{const {execFileSync}=await import('node:child_process');const [maj,min]=process.versions.node.split('.').map(Number);const args=(maj>22||(maj===22&&min>=8))?['--test','--test-isolation=none']:['--test'];for(const f of fs.readdirSync('test').filter(n=>n.endsWith('.test.js')).sort())execFileSync(process.execPath,[...args,'test/'+f],{stdio:'inherit'})})\""
   },
   "exports": {
     ".": "./src/index.js",

@@ -6,6 +6,13 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.4` (2026-12-14) — Patch Release: CI `node:test` Runner Stability
+
+### Highlights
+- **Fix Node 22 `node:test` IPC deserialization flake (`packages/vigilante_lib/package.json`)**: Run each `test/*.test.js` suite sequentially in its own Node process with `--test-isolation=none` (avoiding Node 22 `FileTest.#processRawBuffer` IPC corruption under concurrent Turbo CI runs while preserving full per-file process isolation).
+
+---
+
 ## `v0.22.3` (2026-12-14) — Patch Release: CI Helm Template & Debian Snapshot Fixes
 
 ### Highlights
