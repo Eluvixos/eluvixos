@@ -99,11 +99,57 @@ export function groupDnForShape(shape: DirectoryProviderShape, cn: string): stri
  * per-consumer overrides in their own config still win at the call
  * site.
  */
+/** Structural slice of DesiredState the fencing endpoint reads. */
+export interface FencingEndpointState {
+  ha?: {
+    enabled?: boolean;
+    fencing?: { enabled?: boolean };
+    vrrpInstances?: { virtualIps?: string[] }[];
+  };
+  virtualIps?: { ip?: string }[];
+}
+
+/**
+ * The VRRP VIP consumers render as the directory endpoint under
+ * quorum write fencing (F5): first ha.vrrpInstances[].virtualIps
+ * entry (CIDR stripped), else first top-level virtualIps[].ip --
+ * the same precedence the k3s compiler uses. '' when none.
+ */
+export function haDirectoryVip(state: FencingEndpointState | null | undefined): string {
+  const raw =
+    state?.ha?.vrrpInstances?.flatMap((vi) => vi.virtualIps ?? []).find((v) => Boolean(v?.trim())) ||
+    state?.virtualIps?.find((v) => Boolean(v.ip?.trim()))?.ip ||
+    '';
+  const vip = raw.split('/')[0]?.trim() ?? '';
+  // VIPs land in rendered URIs/config lines: IP characters only.
+  return /^[0-9a-fA-F:.]+$/.test(vip) && /[0-9]/.test(vip) ? vip : '';
+}
+
+/**
+ * VIP-centric directory URI when ha.fencing.enabled (F5), else
+ * undefined so callers keep today's endpoint byte-identical (F10).
+ * LDAPS on 636 for both backends: slapd serves ldaps:/// on all
+ * interfaces and FreeIPA is LDAPS-only; plaintext off-loopback
+ * would leak bind credentials. Undefined (today's URI) when
+ * fencing is on but no VIP resolves -- validated DesiredState
+ * fences that shape, compilers stay total on unvalidated input.
+ * All-peer replication (syncrepl) never uses this URI.
+ */
+export function fencedDirectoryUri(
+  state: FencingEndpointState | null | undefined,
+): string | undefined {
+  if (!state?.ha?.enabled || !state?.ha?.fencing?.enabled) return undefined;
+  const vip = haDirectoryVip(state);
+  if (!vip) return undefined;
+  const host = vip.includes(':') ? `[${vip}]` : vip;
+  return `ldaps://${host}:636`;
+}
+
 export function directoryShapeFromState(state: {
   identity?: { backend?: string; baseDn?: string; domain?: string };
   system?: { domain?: string };
   freeipa?: { domain?: string; serverFqdns?: string[] };
-}): DirectoryProviderShape {
+} & FencingEndpointState): DirectoryProviderShape {
   const domain =
     state.freeipa?.domain || state.identity?.domain || state.system?.domain || 'axonwall.local';
   const derivedBaseDn = domain
@@ -122,7 +168,12 @@ export function directoryShapeFromState(state: {
   const fqdn =
     state.freeipa?.serverFqdns?.[0]?.trim().toLowerCase().replace(/\.$/, '') ||
     (domain && domain !== 'axonwall.local' ? `ipa.${domain.toLowerCase().replace(/\.$/, '')}` : '');
+  const fencedUri = fencedDirectoryUri(state);
   return directoryShapeForBackend(backend, baseDn, {
-    ...(backend === 'freeipa' && fqdn ? { uri: `ldaps://${fqdn}:636` } : {}),
+    ...(fencedUri
+      ? { uri: fencedUri }
+      : backend === 'freeipa' && fqdn
+        ? { uri: `ldaps://${fqdn}:636` }
+        : {}),
   });
 }

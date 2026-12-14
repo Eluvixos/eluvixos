@@ -949,8 +949,24 @@ export const HaNodeSchema = z.object({
 });
 export type HaNode = z.infer<typeof HaNodeSchema>;
 
+// Quorum write fencing (grill-me F1-F10, slice 1). Default-off:
+// flag-off rendering is byte-identical to pre-fencing output (F10).
+// When enabled, control-plane/directory writes require quorum
+// (majority of declared nodes, F2; reads continue, F1); a 2-node
+// survivor auto-promotes after promotionTimeoutSeconds (F2/F7);
+// failback waits failbackStabilitySeconds of stability plus zero
+// replication lag (F8). Consumers render the VRRP VIP as the
+// directory endpoint (F5); all-peer replication is unchanged.
+export const HaFencingConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  promotionTimeoutSeconds: z.number().int().min(30).max(1800).default(90),
+  failbackStabilitySeconds: z.number().int().min(60).max(3600).default(600),
+});
+export type HaFencingConfig = z.infer<typeof HaFencingConfigSchema>;
+
 export const HighAvailabilityConfigSchema = z.object({
   enabled: z.boolean().default(false),
+  fencing: HaFencingConfigSchema.prefault({}),
   // Local node identity within `nodes` (slice 4.13).
   nodeId: z.string().max(63).optional(),
   nodes: z.array(HaNodeSchema).max(7).optional(),
@@ -4662,7 +4678,10 @@ interface CapabilityBackendState {
     peerAddress?: string;
     peerIp?: string;
     nodes?: { id: string; address: string; role?: string; vrrpPriority?: number }[];
+    fencing?: { enabled?: boolean };
+    vrrpInstances?: { virtualIps?: string[] }[];
   };
+  virtualIps?: { ip?: string }[];
   mailGateway?: {
     backend?: string;
     enabled?: boolean;
@@ -4800,6 +4819,39 @@ export function validateCapabilityBackends(
         path: ['ha', 'nodes'],
         message:
           '2 ha nodes with embedded-etcd cannot satisfy identity.topology ha-3-node (2-member etcd loses quorum on either death); declare degraded-2-node or add a third node',
+      });
+    }
+  }
+  // Quorum write fencing fences: fencing a disabled HA, a legacy
+  // peerAddress pair, or a single node is a silent no-op (no
+  // declared topology to take quorum of), and VIP-centric
+  // consumers (F5) have nothing to render without a VRRP VIP.
+  if (state.ha?.fencing?.enabled) {
+    if (!state.ha?.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'fencing', 'enabled'],
+        message: 'ha.fencing.enabled but ha.enabled is false: fencing that never runs is a silent no-op',
+      });
+    }
+    if (haNodes.length < 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'fencing', 'enabled'],
+        message:
+          'ha.fencing.enabled requires a declared topology (ha.nodes >= 2): quorum is a majority of declared nodes, a legacy pair/single node cannot be fenced',
+      });
+    }
+    const hasVip =
+      (state.ha?.vrrpInstances ?? []).some((vi) =>
+        (vi.virtualIps ?? []).some((v) => Boolean(v?.trim())),
+      ) || (state.virtualIps ?? []).some((v) => Boolean(v.ip?.trim()));
+    if (!hasVip) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ha', 'fencing', 'enabled'],
+        message:
+          'ha.fencing.enabled requires a VRRP VIP (ha.vrrpInstances[].virtualIps or virtualIps): fenced consumers render the VIP as the directory endpoint',
       });
     }
   }

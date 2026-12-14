@@ -89,6 +89,7 @@ import {
 import {
   directoryShapeForBackend,
   directoryShapeFromState,
+  fencedDirectoryUri,
 } from '../../ldap/shape.js';
 import { deriveBaseDn } from '../../schemas/index.js';
 // Batch 1 M2: caching-proxy moved to the official `axonwall/plugins`
@@ -1053,12 +1054,16 @@ const mailGatewayHook: NftPluginHook = {
       cfg.tlsKeyPath = '/etc/axonwall/mail-gateway/tls.key';
     }
     const backend = state.identity?.backend ?? 'openldap';
+    // Quorum fencing (F5): binding renders the VIP endpoint when
+    // enabled; undefined flag-off keeps today's URI (F10).
+    const fencedUri = fencedDirectoryUri(state);
     const binding =
       backend === 'openldap' && isPluginEnabled('directory-ldap', state)
         ? mailBindingFromShape(
             directoryShapeForBackend(
               backend,
               state.identity?.baseDn || deriveBaseDn(state.system?.domain || 'axonwall.local'),
+              fencedUri ? { uri: fencedUri } : {},
             ),
           )
         : undefined;
