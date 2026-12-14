@@ -2007,12 +2007,50 @@ func appendAxonwallLDAPTag(gecos string) string {
 	return gecos + " [axonwall-ldap]"
 }
 
+// writeAtomicNSSFile replaces an NSS file (/etc/passwd, /etc/group,
+// /etc/shadow, mirrored state) via tmp+rename in the same directory,
+// so readers always see the old file or the new file, never a torn
+// one. The tmp name is unique and created O_EXCL (os.CreateTemp):
+// the previous fixed "<target>.axon_tmp" name let a planted symlink
+// redirect this root daemon's write (and the rename would then
+// replace the target with the symlink), and concurrent writers
+// collided on the shared tmp path. Same shape as
+// writeJSONFileAtomic. The tmp starts 0600 and is chmodded to perm
+// before the rename, so /etc/shadow content is never briefly
+// world-readable.
 func writeAtomicNSSFile(targetPath string, data []byte, perm os.FileMode) error {
-	tmpPath := targetPath + ".axon_tmp"
-	if err := os.WriteFile(tmpPath, data, perm); err != nil {
+	dir := filepath.Dir(targetPath)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(targetPath)+".axon_tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, targetPath)
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // syncLocalNSSMirrorIfNoSSSD mirrors OpenLDAP POSIX users and groups into /etc/passwd, /etc/group, and /etc/shadow
