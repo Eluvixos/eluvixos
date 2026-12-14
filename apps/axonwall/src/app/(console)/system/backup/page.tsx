@@ -59,7 +59,10 @@ export default function BackupPage() {
     wasV1?: boolean;
     reencryptedBackupBase64?: string;
     reencryptedBackupFilename?: string;
-    reencryptionSkippedReason?: string;
+    // Audit 2026-12-14 L-29: persistent legacy-v1 warning flag from
+    // the restore result — the stored v1 copy is still in use until
+    // the operator saves the v2 archive and deletes it.
+    legacyV1Warning?: boolean;
   } | null>(null);
 
   // Cloud S3 states
@@ -269,8 +272,7 @@ export default function BackupPage() {
             typeof data.reencryptedBackupBase64 === 'string' ? data.reencryptedBackupBase64 : undefined,
           reencryptedBackupFilename:
             typeof data.reencryptedBackupFilename === 'string' ? data.reencryptedBackupFilename : undefined,
-          reencryptionSkippedReason:
-            typeof data.reencryptionSkippedReason === 'string' ? data.reencryptionSkippedReason : undefined,
+          legacyV1Warning: data.legacyV1Warning === true,
         });
       } else {
         setRestoreStatus({
@@ -734,8 +736,9 @@ export default function BackupPage() {
                     <p>
                       {restoreStatus.reencryptedBackupBase64
                         ? 'Deprecated v1 backup upgraded to v2 (600k PBKDF2). Download the new archive below and remove the legacy v1 file.'
-                        : restoreStatus.reencryptionSkippedReason ||
-                          'Deprecated v1 backup restored. Export a new v2 backup with at least an 8-character passphrase.'}
+                        : restoreStatus.legacyV1Warning
+                          ? 'Deprecated v1 backup restored. Save the re-encrypted v2 archive and delete the legacy v1 copy — the v1 copy is still in use until you replace it.'
+                          : 'Deprecated v1 backup restored. Export a new v2 backup with at least an 8-character passphrase.'}
                     </p>
                   </div>
                   {restoreStatus.reencryptedBackupBase64 && (

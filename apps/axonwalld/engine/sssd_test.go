@@ -87,13 +87,22 @@ func TestSSSDBindCredentialProviderIssued(t *testing.T) {
 // Slice 2.4/2.5: FreeIPA shape renders cn=users bases, member
 // group semantics, and ipaSshPubKey -- no OpenLDAP DIT remains.
 func TestBuildSSSDConfigFreeIPAShape(t *testing.T) {
+	// Audit 2026-12-14 (L-36): a non-loopback LDAP URI with no CA
+	// certificate fails closed instead of emitting
+	// `ldap_tls_reqcert = never` for a remote peer.
 	shape := FreeIPAShape("dc=example,dc=org", "ldaps://ipa.example.org:636", "")
+	if _, err := BuildSSSDConfigForShape(shape, "", "cn=svc-sssd,cn=sysaccounts,cn=etc,dc=example,dc=org", "0123456789abcdef0123"); err == nil {
+		t.Fatal("expected remote FreeIPA URI without a CA certificate to fail closed, got no error")
+	}
+	// The FreeIPA shape still renders (search bases, SSH key
+	// attribute, group membership) for a loopback URI.
+	shape = FreeIPAShape("dc=example,dc=org", "ldaps://127.0.0.1:636", "")
 	cfg, err := BuildSSSDConfigForShape(shape, "", "cn=svc-sssd,cn=sysaccounts,cn=etc,dc=example,dc=org", "0123456789abcdef0123")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ldap_uri = ldaps://ipa.example.org:636",
+		"ldap_uri = ldaps://127.0.0.1:636",
 		"ldap_user_search_base = cn=users,cn=accounts,dc=example,dc=org",
 		"ldap_group_search_base = cn=groups,cn=accounts,dc=example,dc=org",
 		"ldap_group_member = member",

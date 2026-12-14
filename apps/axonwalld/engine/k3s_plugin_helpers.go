@@ -3,11 +3,16 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -48,39 +53,176 @@ func isDisallowedPluginIP(ip net.IP) bool {
 	return isDisallowedPluginAddr(addr)
 }
 
+// k3sInternalCACertPaths are the CA bundles the internal K3s plugin API
+// client (NetBox / LibreNMS via the Traefik ingress) verifies against.
+// The K3s server CA signs the API server certificate; an operator may
+// point AXONWALL_K3S_CA_CERT at the Traefik CA instead.
+var k3sInternalCACertPaths = []string{
+	"/var/lib/rancher/k3s/server/tls/server-ca.crt",
+}
+
+// k3sInternalLeafFingerprint returns the operator-pinned SHA-256 leaf
+// fingerprint (hex, colons optional) from AXONWALL_K3S_LEAF_FINGERPRINT.
+func k3sInternalLeafFingerprint() ([]byte, error) {
+	raw := strings.TrimSpace(os.Getenv("AXONWALL_K3S_LEAF_FINGERPRINT"))
+	if raw == "" {
+		return nil, nil
+	}
+	raw = strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(raw), ":", ""), " ", "")
+	fp, err := hex.DecodeString(raw)
+	if err != nil || len(fp) != sha256.Size {
+		return nil, fmt.Errorf("AXONWALL_K3S_LEAF_FINGERPRINT must be a SHA-256 hex fingerprint (64 hex chars)")
+	}
+	return fp, nil
+}
+
+// k3sInternalSkipVerifyOptIn reports whether the operator explicitly
+// opted into unverified TLS for internal K3s plugin APIs. Off by
+// default; enabling it exposes plugin API credentials to MITM on the
+// cluster network.
+func k3sInternalSkipVerifyOptIn() bool {
+	return strings.TrimSpace(os.Getenv("AXONWALL_K3S_INSECURE_SKIP_VERIFY")) == "1"
+}
+
+// k3sHTTPSRefusedTransport passes plain-HTTP plugin API requests
+// through (there is no TLS to verify) but refuses HTTPS requests:
+// with no CA, no pin, and no opt-in, credentials must never be sent
+// over unverified TLS (M-05). The LibreNMS/NetBox test fixtures and
+// loopback plugin APIs use plain HTTP; production Traefik ingresses
+// are HTTPS, so those still fail closed until a CA or pin is set.
+type k3sHTTPSRefusedTransport struct {
+	plain *http.Transport
+}
+
+func (t *k3sHTTPSRefusedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.EqualFold(req.URL.Scheme, "https") {
+		return nil, fmt.Errorf("refusing internal K3s plugin API request over unverified TLS: no K3s/Traefik CA certificate found (checked AXONWALL_K3S_CA_CERT and /var/lib/rancher/k3s/server/tls/server-ca.crt) and no leaf fingerprint pinned — set AXONWALL_K3S_CA_CERT or AXONWALL_K3S_LEAF_FINGERPRINT, or AXONWALL_K3S_INSECURE_SKIP_VERIFY=1 to explicitly allow unverified TLS")
+	}
+	return t.plain.RoundTrip(req)
+}
+
+// newInternalK3sHTTPClient builds the HTTP client for internal K3s
+// plugin APIs (NetBox / LibreNMS via the Traefik ingress).
+//
+// Security audit 2026-12-14 (M-05): the old client unconditionally set
+// InsecureSkipVerify, so any MITM on the cluster network could present
+// any certificate and harvest plugin API tokens. Verification now
+// resolves in this order:
+//
+//  1. Explicit operator opt-in (AXONWALL_K3S_INSECURE_SKIP_VERIFY=1)
+//     restores skip-verify, with a loud log line.
+//  2. A pinned SHA-256 leaf fingerprint
+//     (AXONWALL_K3S_LEAF_FINGERPRINT) is checked in
+//     VerifyPeerCertificate.
+//  3. Otherwise the leaf chain is verified against the K3s/Traefik CA
+//     (AXONWALL_K3S_CA_CERT, else the K3s server CA).
+//  4. With no CA, no pin, and no opt-in, HTTPS requests fail closed
+//     instead of silently sending credentials over unverified TLS.
+//     Plain-HTTP requests still go through: there is no TLS to
+//     verify on them (loopback plugin APIs and the test fixtures
+//     use HTTP; production Traefik ingresses are HTTPS).
 func newInternalK3sHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
 	dialer := &net.Dialer{Timeout: timeout}
+	dialContext := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		h, p, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, lookupErr := net.DefaultResolver.LookupIPAddr(ctx, h)
+		if lookupErr != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("failed to resolve plugin endpoint host %s: %v", h, lookupErr)
+		}
+		for _, ipAddr := range ips {
+			if isDisallowedPluginIP(ipAddr.IP) {
+				return nil, fmt.Errorf("disallowed link-local/IMDS/multicast target IP %s for %s", ipAddr.IP.String(), h)
+			}
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), p))
+	}
+	checkRedirect := func(req *http.Request, via []*http.Request) error {
+		return errors.New("outbound HTTP redirects are disallowed for plugin API requests")
+	}
+
+	if k3sInternalSkipVerifyOptIn() {
+		log.Printf("[K3sPlugins] WARNING: AXONWALL_K3S_INSECURE_SKIP_VERIFY=1 set — internal K3s plugin API TLS verification is DISABLED (plugin API credentials exposed to MITM on the cluster network)")
+		return &http.Client{
+			Timeout: timeout,
+			Transport: &http.Transport{
+				DialContext: dialContext,
+				TLSClientConfig: &tls.Config{
+					MinVersion:         tls.VersionTLS12,
+					InsecureSkipVerify: true, // #nosec G402 -- explicit operator opt-in only (M-05)
+				},
+			},
+			CheckRedirect: checkRedirect,
+		}
+	}
+
+	if fp, err := k3sInternalLeafFingerprint(); err != nil {
+		return &http.Client{
+			Timeout:   timeout,
+			Transport: errRoundTripper{err: fmt.Errorf("internal K3s plugin API client misconfigured: %w", err)},
+		}
+	} else if fp != nil {
+		return &http.Client{
+			Timeout: timeout,
+			Transport: &http.Transport{
+				DialContext: dialContext,
+				TLSClientConfig: &tls.Config{
+					MinVersion:         tls.VersionTLS12,
+					InsecureSkipVerify: true, // #nosec G402 -- leaf is pinned by fingerprint below (M-05)
+					VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+						if len(rawCerts) == 0 {
+							return fmt.Errorf("K3s plugin endpoint presented no TLS certificate")
+						}
+						sum := sha256.Sum256(rawCerts[0])
+						if subtle.ConstantTimeCompare(sum[:], fp) != 1 {
+							return fmt.Errorf("K3s plugin endpoint leaf certificate fingerprint does not match AXONWALL_K3S_LEAF_FINGERPRINT pin")
+						}
+						return nil
+					},
+				},
+			},
+			CheckRedirect: checkRedirect,
+		}
+	}
+
+	pool := x509.NewCertPool()
+	caPaths := k3sInternalCACertPaths
+	if envCA := strings.TrimSpace(os.Getenv("AXONWALL_K3S_CA_CERT")); envCA != "" {
+		caPaths = append([]string{envCA}, caPaths...)
+	}
+	for _, caPath := range caPaths {
+		if caBytes, err := os.ReadFile(caPath); err == nil && len(caBytes) > 0 {
+			// Accept a PEM bundle or a bare PEM certificate.
+			if block, _ := pem.Decode(caBytes); block != nil {
+				pool.AppendCertsFromPEM(caBytes)
+			}
+		}
+	}
+	if len(pool.Subjects()) == 0 {
+		// No CA, no pin, no opt-in: HTTPS requests fail closed, but
+		// plain-HTTP plugin API requests still go through — there is
+		// no TLS to verify on them (see k3sHTTPSRefusedTransport).
+		return &http.Client{
+			Timeout:       timeout,
+			Transport:     &k3sHTTPSRefusedTransport{plain: &http.Transport{DialContext: dialContext}},
+			CheckRedirect: checkRedirect,
+		}
+	}
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				h, p, err := net.SplitHostPort(addr)
-				if err != nil {
-					return nil, err
-				}
-				ips, lookupErr := net.DefaultResolver.LookupIPAddr(ctx, h)
-				if lookupErr != nil || len(ips) == 0 {
-					return nil, fmt.Errorf("failed to resolve plugin endpoint host %s: %v", h, lookupErr)
-				}
-				for _, ipAddr := range ips {
-					if isDisallowedPluginIP(ipAddr.IP) {
-						return nil, fmt.Errorf("disallowed link-local/IMDS/multicast target IP %s for %s", ipAddr.IP.String(), h)
-					}
-				}
-				return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), p))
-			},
+			DialContext: dialContext,
 			TLSClientConfig: &tls.Config{
 				MinVersion: tls.VersionTLS12,
-				// Internal K3s Ingress services (NetBox / LibreNMS) frequently serve self-signed Traefik certificates
-				InsecureSkipVerify: true, // #nosec G402 -- local/K3s internal TLS option
+				RootCAs:    pool,
 			},
 		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return errors.New("outbound HTTP redirects are disallowed for plugin API requests")
-		},
+		CheckRedirect: checkRedirect,
 	}
 }
 

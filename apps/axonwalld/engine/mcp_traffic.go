@@ -238,6 +238,13 @@ func NewMcpTrafficManager() *McpTrafficManager {
 		stopTicker:       make(chan struct{}),
 	}
 	mgr.loadState()
+	// Security audit 2026-12-14 (H-01): the table is NOT loaded at
+	// daemon start when there are no active leases — with zero leases
+	// ReconcileKernelState deletes the `axonwall_mcp` table instead
+	// of building it (see reconcileKernelStateLocked), so the
+	// startup reconcile below never leaves hook chains loaded that
+	// serve no lease. A failed startup reconcile still marks the
+	// manager dirty (M9) so the janitor retries it.
 	if err := mgr.ReconcileKernelState(); err != nil {
 		log.Printf("[MCP Traffic] Initial kernel reconciliation warning: %v", err)
 		// M9: the startup rebuild failed, so the leases reloaded from
@@ -248,6 +255,21 @@ func NewMcpTrafficManager() *McpTrafficManager {
 	}
 	go mgr.janitorLoop()
 	return mgr
+}
+
+// removeKernelTable deletes `table inet axonwall_mcp` when it exists.
+// A missing table (or a host without nftables) is not an error: the
+// point is that no MCP hook chain is loaded while no lease needs one.
+func (m *McpTrafficManager) removeKernelTable() error {
+	cmd := exec.Command("nft", "delete", "table", "inet", "axonwall_mcp")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "No such file or directory") ||
+			strings.Contains(string(out), "does not exist") {
+			return nil
+		}
+		return fmt.Errorf("nft delete table inet axonwall_mcp failed: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // ReconcileDirty reports whether a kernel rebuild failed and has not
@@ -461,7 +483,37 @@ func (m *McpTrafficManager) reconcileKernelStateWith(leases []*McpTacticalLease)
 
 // reconcileKernelStateLocked executes the kernel table and DNS rebuild.
 // Callers must hold m.reconcileMu (and must NOT hold m.mu).
+//
+// Security audit 2026-12-14 (H-01): with zero leases there is nothing
+// to enforce, so the `axonwall_mcp` table is deleted instead of built —
+// the daemon never leaves hook chains loaded that serve no lease. The
+// filter chains below keep `policy accept` deliberately: in nftables
+// an accept verdict is NOT terminal when a later base chain exists at
+// the same hook (nftables wiki, "Configuring chains") — packets the
+// MCP chains accept still traverse the main table at priority
+// `filter`, which can drop them, while a drop verdict IS terminal.
+// Changing these chains to `policy drop` (or adding a final `drop`
+// rule) would terminally drop every packet the MCP rules do not match
+// before the main firewall ever sees it, breaking all non-lease
+// traffic whenever any lease exists. The fail-closed posture is
+// achieved by not loading the table at all when it has no leases
+// (see NewMcpTrafficManager and the zero-lease branch below).
 func (m *McpTrafficManager) reconcileKernelStateLocked(leases []*McpTacticalLease) error {
+	if len(leases) == 0 {
+		// Nothing to enforce: remove the table and drop any sinkhole
+		// config, so no MCP hook chain stays loaded with zero leases.
+		// A failed removal is an error, not a silent success (M9 /
+		// A-M13): callers mark the manager dirty or keep the lease
+		// records so the failure is retried instead of reported as
+		// success while enforcement may persist. A missing table is
+		// not an error (removeKernelTable treats it as success).
+		rmErr := m.removeKernelTable()
+		dnsErr := m.reconcileDnsSinkholes(leases)
+		if rmErr != nil {
+			return rmErr
+		}
+		return dnsErr
+	}
 
 	posture := DiscoverProtectedPosture()
 	protectedV4 := []string{"127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4"}

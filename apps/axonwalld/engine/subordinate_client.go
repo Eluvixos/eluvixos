@@ -93,12 +93,30 @@ func buildSubordinateControllerHTTPClient(timeout time.Duration) *http.Client {
 				for _, ic := range certs[1:] {
 					intermediates.AddCert(ic)
 				}
-				_, vErr := certs[0].Verify(x509.VerifyOptions{
-					Roots:         pool,
-					Intermediates: intermediates,
-					KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-				})
-				return vErr
+				// Audit 2026-12-14 (L-07): chain-of-trust alone is
+				// not enough — any certificate signed by the
+				// appliance CA, for any name, used to be accepted.
+				// Also verify the leaf SAN/DNS name against the
+				// names the loopback controller is expected to
+				// serve as (appliance hostname, localhost,
+				// axonwall.local, or the 127.0.0.1 IP SAN).
+				expectedNames := []string{"localhost", "axonwall.local", "127.0.0.1"}
+				if hostname, herr := os.Hostname(); herr == nil && strings.TrimSpace(hostname) != "" {
+					expectedNames = append([]string{strings.TrimSpace(hostname)}, expectedNames...)
+				}
+				var vErr error
+				for _, name := range expectedNames {
+					_, vErr = certs[0].Verify(x509.VerifyOptions{
+						DNSName:       name,
+						Roots:         pool,
+						Intermediates: intermediates,
+						KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+					})
+					if vErr == nil {
+						return nil
+					}
+				}
+				return fmt.Errorf("controller certificate SAN/DNS name verification failed for %v (leaf DNSNames %v, IP SANs %v): %w", expectedNames, certs[0].DNSNames, certs[0].IPAddresses, vErr)
 			}
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -273,7 +274,30 @@ func (ke *KexecEngine) StageUpdate(ctx context.Context, p KexecUpdatePayload) (s
 	if err != nil {
 		return "", fmt.Errorf("build image download request: %w", err)
 	}
-	resp, err := ke.httpClient.Do(req)
+	// Audit L-14: redirects stay on the configured kexec image host —
+	// the image URL is operator-supplied, but a redirect must never hand
+	// the download to a different host. https + <=3 redirects are still
+	// enforced (the constructor's CheckRedirect is the same policy
+	// without the host pin; this per-request clone pins the host).
+	baseClient := ke.httpClient
+	if baseClient == nil {
+		baseClient = http.DefaultClient
+	}
+	client := *baseClient
+	allowedHost := u.Host
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || req.URL.User != nil {
+			return errors.New("refusing redirect to non-https or credentialed URL")
+		}
+		if req.URL.Host != allowedHost {
+			return fmt.Errorf("refusing redirect to different host %q (kexec image host is %q)", req.URL.Host, allowedHost)
+		}
+		if len(via) >= 3 {
+			return errors.New("too many redirects fetching kexec image")
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download kexec image: %w", err)
 	}
@@ -406,9 +430,19 @@ func (ke *KexecEngine) verifyOptionalRSASignature(digest []byte, sigB64 string) 
 		return fmt.Errorf("parse RSA release public key: %w", err)
 	}
 
-	if err := rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, digest, sigBytes); err != nil {
-		return fmt.Errorf("RSA release signature verification failed: %w", err)
+	// Audit L-06: new signatures are RSA-PSS; PKCS#1 v1.5 is kept as a
+	// verification fallback during the migration overlap so images
+	// signed with the old scheme keep working. Which method verified is
+	// logged so the fallback can be retired once nothing signs v1.5.
+	pssOpts := &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto, Hash: crypto.SHA256}
+	if err := rsa.VerifyPSS(rsaPub, crypto.SHA256, digest, sigBytes, pssOpts); err == nil {
+		slog.Info("kexec release signature verified", "method", "RSA-PSS")
+		return nil
 	}
+	if err := rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, digest, sigBytes); err != nil {
+		return fmt.Errorf("RSA release signature verification failed (tried RSA-PSS, then PKCS#1 v1.5): %w", err)
+	}
+	slog.Info("kexec release signature verified", "method", "RSA-PKCS1v15-legacy")
 	return nil
 }
 

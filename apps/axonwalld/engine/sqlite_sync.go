@@ -40,8 +40,13 @@ type SqliteSyncConfig struct {
 	Transport             string   `json:"transport"`             // "token-http" = legacy shared token over HTTP; "" or "mtls" = HA PKI mutual TLS (D-04 P1; default since P4)
 	RequireSignedPayloads bool     `json:"requireSignedPayloads"` // reject unsigned /db and /state payloads from the peer (D-04 P2)
 	LocalAddress          string   `json:"localAddress"`
-	AutoPromoteHeadscale  bool     `json:"autoPromoteHeadscale"`
-	CheckpointOnSync      bool     `json:"checkpointOnSync"`
+	// TokenHTTPEnrollmentWindowSeconds bounds the cleartext token-HTTP
+	// bootstrap (audit 2026-12-14 H-02): seconds after the first
+	// token-HTTP start during which the pair may still serve token-HTTP
+	// while HA PKI enrollment is pending. Zero selects the 24h default.
+	TokenHTTPEnrollmentWindowSeconds int  `json:"tokenHttpEnrollmentWindowSeconds,omitempty"`
+	AutoPromoteHeadscale             bool `json:"autoPromoteHeadscale"`
+	CheckpointOnSync                 bool `json:"checkpointOnSync"`
 	// ServerID is this node's unique OpenLDAP olcServerID in a
 	// declared N-node topology (master 1, backups 2..N). Zero keeps
 	// the legacy pair assignment (backup enrolls as serverID 2).
@@ -146,6 +151,32 @@ type SqliteSyncManager struct {
 	// flag off, poller/status behaviour unchanged.
 	fencingGuard    func(epoch uint64, sourceNodeID string) error
 	fencingIdentity func() (nodeID string, epoch uint64, enabled bool)
+	// tokenHTTPMu guards mtlsEnrolledOnce, tokenHTTPDeadlineAt and
+	// tokenHTTPDeadlineLoaded. It is deliberately separate from m.mu:
+	// startMasterServer is called with m.mu held (ApplyConfig,
+	// OnStateChange, and the Batch4 test all hold it), and the
+	// token-HTTP checks run from inside it — sharing m.mu deadlocked
+	// the test suite (20-minute timeout, goroutine blocked in
+	// tokenHTTPAllowed). No tokenHTTPMu-guarded code ever takes m.mu.
+	tokenHTTPMu sync.Mutex
+	// mtlsEnrolledOnce records that HA PKI mTLS has succeeded at least
+	// once on this node. Audit 2026-12-14 (H-02): once enrollment has
+	// succeeded, the node must never fall back to token-HTTP, even if
+	// the PKI material later goes missing.
+	mtlsEnrolledOnce bool
+	// tokenHTTPDeadline is the cached end of the token-HTTP bootstrap
+	// window (H-02), persisted in tokenHTTPDeadlineFile so restarts do
+	// not extend it. tokenHTTPDeadlineLoaded reports whether the cached
+	// value was read/computed.
+	tokenHTTPDeadlineAt     time.Time
+	tokenHTTPDeadlineLoaded bool
+	// replicaStateVersion is the stateVersion of the last verified peer
+	// state replica written by the poller (H-03); it becomes the local
+	// version when the replica is promoted to the live state file.
+	replicaStateVersion uint64
+	// stateVersionMu serialises stateVersion record read/bump/write
+	// (H-03) across the /state handler and the poller.
+	stateVersionMu sync.Mutex
 }
 
 // hostScopedPlugins mirror packages/axonwall_lib/src/compile/ha/sync-scope.ts:
@@ -377,6 +408,13 @@ func (m *SqliteSyncManager) OnStateChange(state string) {
 			if err != nil {
 				slog.Warn("HA sync: failed to promote verified peer state replica", "live", livePath, "error", err)
 			} else if promoted {
+				// H-03: the promoted live file adopts the verified
+				// replica's version, so this node does not serve a
+				// stale version for state it just took over.
+				m.mu.Lock()
+				replicaVersion := m.replicaStateVersion
+				m.mu.Unlock()
+				m.setLocalStateVersion(livePath, replicaVersion)
 				slog.Info("HA sync: promoted verified peer state replica to live state", "live", livePath)
 			}
 		}
@@ -582,6 +620,230 @@ func (m *SqliteSyncManager) mtlsRequested() bool {
 	return resolvedTransport(m.cfg.Transport) == "mtls"
 }
 
+// tokenHTTPDeadlineFile persists the token-HTTP enrollment deadline so a
+// daemon restart cannot reset the bootstrap window (audit 2026-12-14
+// H-02). Package variable so tests can point it at a temp dir.
+var tokenHTTPDeadlineFile = "/var/lib/axonwall/ha-token-http-enrollment-deadline"
+
+// tokenHTTPWindowFromSeconds converts the configured bootstrap window
+// (seconds; <= 0 means the 24h default) to a duration.
+func tokenHTTPWindowFromSeconds(secs int) time.Duration {
+	if secs <= 0 {
+		return 24 * time.Hour
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// tokenHTTPEnrollmentWindow returns the configured token-HTTP bootstrap
+// window, defaulting to 24h.
+func (m *SqliteSyncManager) tokenHTTPEnrollmentWindow() time.Duration {
+	m.mu.Lock()
+	secs := m.cfg.TokenHTTPEnrollmentWindowSeconds
+	m.mu.Unlock()
+	return tokenHTTPWindowFromSeconds(secs)
+}
+
+// tokenHTTPDeadline returns the end of this node's token-HTTP bootstrap
+// window: the persisted deadline when one exists, otherwise now + the
+// enrollment window, persisted for future starts/restarts.
+func (m *SqliteSyncManager) tokenHTTPDeadline() (time.Time, error) {
+	return m.tokenHTTPDeadlineWithWindow(m.tokenHTTPEnrollmentWindow())
+}
+
+// tokenHTTPDeadlineWithWindow is tokenHTTPDeadline with the window
+// supplied by the caller. startMasterServer runs with m.mu held, so it
+// passes the window directly instead of this wrapper, which would try
+// to take m.mu again. The cached deadline state is guarded by
+// tokenHTTPMu, never m.mu.
+func (m *SqliteSyncManager) tokenHTTPDeadlineWithWindow(window time.Duration) (time.Time, error) {
+	m.tokenHTTPMu.Lock()
+	cached := m.tokenHTTPDeadlineAt
+	loaded := m.tokenHTTPDeadlineLoaded
+	m.tokenHTTPMu.Unlock()
+	if loaded {
+		return cached, nil
+	}
+	if data, err := os.ReadFile(tokenHTTPDeadlineFile); err == nil {
+		deadline, perr := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+		if perr != nil {
+			return time.Time{}, fmt.Errorf("token-HTTP enrollment deadline file %s is corrupt (%v); refusing token-HTTP fallback — delete the file to re-bootstrap, or enroll HA PKI", tokenHTTPDeadlineFile, perr)
+		}
+		m.tokenHTTPMu.Lock()
+		m.tokenHTTPDeadlineAt = deadline
+		m.tokenHTTPDeadlineLoaded = true
+		m.tokenHTTPMu.Unlock()
+		return deadline, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, fmt.Errorf("cannot read token-HTTP enrollment deadline file %s: %w", tokenHTTPDeadlineFile, err)
+	}
+	deadline := time.Now().Add(window)
+	if err := os.MkdirAll(filepath.Dir(tokenHTTPDeadlineFile), 0755); err == nil {
+		_ = writeSecretFile(tokenHTTPDeadlineFile, []byte(deadline.UTC().Format(time.RFC3339)+"\n"), 0600)
+	}
+	m.tokenHTTPMu.Lock()
+	m.tokenHTTPDeadlineAt = deadline
+	m.tokenHTTPDeadlineLoaded = true
+	m.tokenHTTPMu.Unlock()
+	return deadline, nil
+}
+
+// markMTLSEnrolled records that HA PKI mTLS has succeeded at least once.
+func (m *SqliteSyncManager) markMTLSEnrolled() {
+	m.tokenHTTPMu.Lock()
+	m.mtlsEnrolledOnce = true
+	m.tokenHTTPMu.Unlock()
+}
+
+// tokenHTTPAllowed reports whether cleartext token-HTTP bootstrap may
+// still be used (audit 2026-12-14 H-02): never once mTLS enrollment has
+// succeeded, and never after the enrollment deadline (24h from the
+// first token-HTTP start by default). Callers fail closed when false.
+func (m *SqliteSyncManager) tokenHTTPAllowed() (bool, string) {
+	return m.tokenHTTPAllowedWithWindow(m.tokenHTTPEnrollmentWindow())
+}
+
+// tokenHTTPAllowedWithWindow is tokenHTTPAllowed with the window
+// supplied by the caller; see tokenHTTPDeadlineWithWindow for why
+// startMasterServer uses this form.
+func (m *SqliteSyncManager) tokenHTTPAllowedWithWindow(window time.Duration) (bool, string) {
+	m.tokenHTTPMu.Lock()
+	enrolled := m.mtlsEnrolledOnce
+	m.tokenHTTPMu.Unlock()
+	if enrolled {
+		return false, "HA PKI mTLS enrollment has already succeeded; token-HTTP fallback is permanently disabled"
+	}
+	deadline, err := m.tokenHTTPDeadlineWithWindow(window)
+	if err != nil {
+		return false, err.Error()
+	}
+	if time.Now().After(deadline) {
+		return false, fmt.Sprintf("token-HTTP enrollment window expired at %s; enroll HA PKI (mTLS) to restore sync", deadline.UTC().Format(time.RFC3339))
+	}
+	return true, ""
+}
+
+// --- Appliance-state versioning (audit 2026-12-14 H-03) ---
+//
+// state.json has no version of its own, so a stale, rolled-back, or
+// compromised peer's state used to overwrite newer local config. The
+// daemon tracks a monotonic stateVersion in a sidecar file
+// `<statePath>.version` (JSON: {"version": N, "sha256": "<hex>"}), served
+// on /api/v1/sync/state as the X-Axonwall-State-Version header and bound
+// into the payload signature (M-01). The record also stores the SHA-256
+// of the state file it was computed from: the console (not the daemon)
+// authors state.json, so when the file's content changes without a
+// version bump the version is incremented on next read — a local write
+// is always a newer version. A peer state with version <= the local
+// version is refused.
+
+// stateVersionRecord is the persisted H-03 version for one state file.
+type stateVersionRecord struct {
+	Version uint64 `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+
+func stateVersionFilePath(statePath string) string { return statePath + ".version" }
+
+func readStateVersionRecord(statePath string) (stateVersionRecord, bool) {
+	var rec stateVersionRecord
+	data, err := os.ReadFile(stateVersionFilePath(statePath))
+	if err != nil {
+		return rec, false
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return stateVersionRecord{}, false
+	}
+	return rec, true
+}
+
+func writeStateVersionRecord(statePath string, rec stateVersionRecord) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(stateVersionFilePath(statePath))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".state-version-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	_ = tmp.Chmod(0600)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, stateVersionFilePath(statePath))
+}
+
+// localStateVersion returns the monotonic version for the state file at
+// statePath, bumping (and persisting) it when the file's content changed
+// since the version record was written. A missing file yields version 0.
+func (m *SqliteSyncManager) localStateVersion(statePath string) uint64 {
+	m.stateVersionMu.Lock()
+	defer m.stateVersionMu.Unlock()
+	return localStateVersionLocked(statePath)
+}
+
+func localStateVersionLocked(statePath string) uint64 {
+	data, err := os.ReadFile(statePath)
+	if err != nil || len(data) == 0 {
+		if rec, ok := readStateVersionRecord(statePath); ok {
+			return rec.Version
+		}
+		return 0
+	}
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	rec, ok := readStateVersionRecord(statePath)
+	if ok && rec.SHA256 == sha {
+		return rec.Version
+	}
+	next := uint64(1)
+	if ok {
+		next = rec.Version + 1
+	}
+	if err := writeStateVersionRecord(statePath, stateVersionRecord{Version: next, SHA256: sha}); err != nil {
+		// Persisting failed: stay at the recorded version rather
+		// than advertising a version that will not survive restart.
+		slog.Warn("HA sync: failed to persist state version record; serving recorded version", "path", statePath, "error", err)
+		if ok {
+			return rec.Version
+		}
+		return 0
+	}
+	return next
+}
+
+// setLocalStateVersion records version as the version of the state file
+// at statePath (used when a verified peer state is promoted: the live
+// file adopts the peer's version). It never moves the version backwards.
+func (m *SqliteSyncManager) setLocalStateVersion(statePath string, version uint64) {
+	if version == 0 {
+		return
+	}
+	m.stateVersionMu.Lock()
+	defer m.stateVersionMu.Unlock()
+	data, err := os.ReadFile(statePath)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	if rec, ok := readStateVersionRecord(statePath); ok && rec.Version >= version && rec.SHA256 == sha {
+		return
+	}
+	if err := writeStateVersionRecord(statePath, stateVersionRecord{Version: version, SHA256: sha}); err != nil {
+		slog.Warn("HA sync: failed to persist promoted state version record", "path", statePath, "version", version, "error", err)
+	}
+}
+
 // verifyPeerPayload applies the payload-signature policy (audit D-04
 // Phase 2, capability gate Phase 4b) to one downloaded payload. digest
 // is the SHA-256 the receiver computed over the received bytes (already
@@ -593,6 +855,15 @@ func (m *SqliteSyncManager) mtlsRequested() bool {
 // payload means stripping or misconfiguration) from a pre-signing one
 // (whose unsigned payloads are still applied, with a warning).
 func (m *SqliteSyncManager) verifyPeerPayload(what string, digest []byte, sigHeader string) error {
+	return m.verifyPeerPayloadVersioned(what, digest, sigHeader, "")
+}
+
+// verifyPeerPayloadVersioned is verifyPeerPayload with the payload
+// version the receiver independently expects (e.g. the peer
+// stateVersion for appliance state, "" for /db and /plugins). The
+// version is bound into v1 signatures (M-01); it is never taken from
+// the signature itself.
+func (m *SqliteSyncManager) verifyPeerPayloadVersioned(what string, digest []byte, sigHeader string, version string) error {
 	m.mu.Lock()
 	require := m.cfg.RequireSignedPayloads
 	peerSigns := m.peerSignsPayloads
@@ -605,10 +876,10 @@ func (m *SqliteSyncManager) verifyPeerPayload(what string, digest []byte, sigHea
 		if peerSigns {
 			return fmt.Errorf("%s: peer advertises payload signing but did not sign the payload; refusing to apply", what)
 		}
-		slog.Warn("HA sync payload is unsigned; applying because the peer does not advertise signing and requireSignedPayloads is off", "payload", what)
+		slog.Warn("SECURITY: HA sync payload is unsigned; applying because the peer does not advertise signing and requireSignedPayloads is off — enable requireSignedPayloads once the pair has enrolled (audit 2026-12-14 H-02/M-01)", "payload", what)
 		return nil
 	}
-	if !haVerifyPayloadSignature(digest, sigHeader) {
+	if !haVerifyPayloadSignatureVersioned(digest, sigHeader, version) {
 		return fmt.Errorf("%s: payload signature verification FAILED; refusing to apply", what)
 	}
 	return nil
@@ -737,6 +1008,7 @@ func (m *SqliteSyncManager) peerClient(timeout time.Duration) (*http.Client, str
 	if m.mtlsRequested() {
 		tlsCfg, missingEnrollment, err := loadValidatedHAPKIConfig()
 		if err == nil {
+			m.markMTLSEnrolled()
 			return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tlsCfg}}, "https"
 		}
 		if !missingEnrollment {
@@ -744,6 +1016,25 @@ func (m *SqliteSyncManager) peerClient(timeout time.Duration) (*http.Client, str
 			return &http.Client{
 				Timeout:   timeout,
 				Transport: errRoundTripper{err: fmt.Errorf("HA sync mTLS fail-closed: %w", err)},
+			}, "https"
+		}
+		// Genuinely unenrolled: token-HTTP only inside the bootstrap
+		// window, and never after mTLS has succeeded once (H-02).
+		if ok, reason := m.tokenHTTPAllowed(); !ok {
+			slog.Error("HA sync peer client refusing cleartext token-HTTP fallback", "reason", reason)
+			return &http.Client{
+				Timeout:   timeout,
+				Transport: errRoundTripper{err: fmt.Errorf("HA sync token-HTTP refused: %s", reason)},
+			}, "https"
+		}
+	}
+	// Explicit token-http transport is time-boxed the same way (H-02).
+	if !m.mtlsRequested() {
+		if ok, reason := m.tokenHTTPAllowed(); !ok {
+			slog.Error("HA sync peer client refusing cleartext token-HTTP (enrollment window expired)", "reason", reason)
+			return &http.Client{
+				Timeout:   timeout,
+				Transport: errRoundTripper{err: fmt.Errorf("HA sync token-HTTP refused: %s", reason)},
 			}, "https"
 		}
 	}
@@ -755,8 +1046,13 @@ func (m *SqliteSyncManager) startMasterServer() error {
 	if listenPort <= 0 {
 		listenPort = 9876
 	}
-	listenAddr := net.JoinHostPort("0.0.0.0", strconv.Itoa(listenPort))
-	if m.cfg.LocalAddress != "" && m.cfg.LocalAddress != "0.0.0.0" {
+	// Audit 2026-12-14 (H-02): the sync listener binds loopback by
+	// default (127.0.0.1), not 0.0.0.0 — the sync endpoints serve the
+	// headscale DB, appliance state, ZFS streams and the K3s join
+	// token. An explicit LocalAddress (e.g. the HA interface address)
+	// still overrides the default.
+	listenAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(listenPort))
+	if m.cfg.LocalAddress != "" {
 		listenAddr = net.JoinHostPort(m.cfg.LocalAddress, strconv.Itoa(listenPort))
 	}
 
@@ -772,6 +1068,11 @@ func (m *SqliteSyncManager) startMasterServer() error {
 		slog.Error("HA sync master server has NO auth token configured: every sync request will be rejected (fail-closed) until sqliteSync.authToken is set")
 	}
 
+	// Callers (ApplyConfig, OnStateChange) hold m.mu, so the window is
+	// read from cfg directly here and passed to the WithWindow
+	// token-HTTP checks, which must not take m.mu (see tokenHTTPMu).
+	tokenWindow := tokenHTTPWindowFromSeconds(m.cfg.TokenHTTPEnrollmentWindowSeconds)
+
 	// D-04 Phase 1: serve mutual TLS when the operator selected the mtls
 	// transport AND HA PKI material exists. Only fall back to token-http
 	// when enrollment certs are genuinely absent (os.ErrNotExist); if PKI
@@ -786,12 +1087,36 @@ func (m *SqliteSyncManager) startMasterServer() error {
 			tlsCfg.ClientAuth = tls.VerifyClientCertIfGiven
 			m.server.TLSConfig = tlsCfg
 			serveTLS = true
+			// Audit 2026-12-14 (H-02): mTLS enrollment has now
+			// succeeded — token-HTTP must never be used again on
+			// this node, even if the PKI material later goes missing.
+			m.markMTLSEnrolled()
 		} else if !missingEnrollment {
 			slog.Error("HA sync transport 'mtls' requested and PKI material exists but failed validation; refusing cleartext token-http downgrade", "error", err)
 			m.effectiveTransport = "mtls"
 			return fmt.Errorf("HA sync mTLS fail-closed (invalid or expired PKI material): %w", err)
 		} else {
-			slog.Error("HA sync transport 'mtls' requested but HA PKI material is unavailable; serving token-http until the pair has enrolled (check /api/v1/sync/status transport field)", "error", err)
+			// Audit 2026-12-14 (H-02): token-HTTP is a time-boxed
+			// bootstrap only. Once the enrollment window has
+			// expired (or mTLS has succeeded before), serving
+			// token-HTTP fails closed instead of serving the sync
+			// database in cleartext indefinitely.
+			if ok, reason := m.tokenHTTPAllowedWithWindow(tokenWindow); !ok {
+				slog.Error("HA sync transport 'mtls' requested but HA PKI material is unavailable and token-HTTP bootstrap is no longer allowed; failing closed", "reason", reason, "error", err)
+				m.effectiveTransport = "mtls"
+				return fmt.Errorf("HA sync token-HTTP bootstrap refused: %s", reason)
+			}
+			deadline, _ := m.tokenHTTPDeadlineWithWindow(tokenWindow)
+			slog.Error("HA sync transport 'mtls' requested but HA PKI material is unavailable; serving token-http until the pair has enrolled or the enrollment window expires (check /api/v1/sync/status transport field)", "error", err, "tokenHttpDeadline", deadline.UTC().Format(time.RFC3339))
+		}
+	}
+	// An explicitly configured token-http transport is time-boxed the
+	// same way (H-02): cleartext sync must not run indefinitely.
+	if !serveTLS {
+		if ok, reason := m.tokenHTTPAllowedWithWindow(tokenWindow); !ok {
+			slog.Error("HA sync token-HTTP transport refused; failing closed", "reason", reason)
+			m.effectiveTransport = "token-http"
+			return fmt.Errorf("HA sync token-HTTP refused: %s", reason)
 		}
 	}
 	// Callers (ApplyConfig, OnStateChange) hold m.mu.
@@ -1069,7 +1394,17 @@ func (m *SqliteSyncManager) handleDownloadDb(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Create a safe, point-in-time snapshot whose SHA-256 matches handleStatus.
-	tmpBackup := fmt.Sprintf("%s.snap.%d", targetPath, time.Now().UnixNano())
+	// Audit 2026-12-14 (L-11): the temp name is allocated with
+	// os.CreateTemp (O_EXCL, unpredictable suffix) instead of a
+	// guessable UnixNano suffix opened with O_TRUNC, so a pre-planted
+	// symlink cannot redirect the daemon's DB snapshot write.
+	tmpSnap, err := os.CreateTemp(filepath.Dir(targetPath), ".snap-*")
+	if err != nil {
+		http.Error(w, "Failed to create database snapshot", http.StatusInternalServerError)
+		return
+	}
+	tmpBackup := tmpSnap.Name()
+	_ = tmpSnap.Close()
 	defer os.Remove(tmpBackup)
 
 	if walInfo, walErr := os.Stat(targetPath + "-wal"); walErr == nil && walInfo.Size() > 0 {
@@ -1459,8 +1794,15 @@ func (m *SqliteSyncManager) handleDownloadState(w http.ResponseWriter, r *http.R
 	sum := sha256.Sum256(data)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Checksum-SHA256", hex.EncodeToString(sum[:]))
+	// Audit 2026-12-14 (H-03): serve the monotonic stateVersion so a
+	// peer can refuse stale/rolled-back state (version <= its local
+	// version). The version is also bound into the payload signature
+	// (M-01), so a captured signed payload cannot be replayed against
+	// a newer local version.
+	stateVersion := m.localStateVersion(statePath)
+	w.Header().Set("X-Axonwall-State-Version", strconv.FormatUint(stateVersion, 10))
 	// D-04 Phase 2: see handleDownloadDb.
-	if sig, err := haSignPayloadDigest(sum[:]); err == nil {
+	if sig, err := haSignPayloadDigestVersioned(sum[:], strconv.FormatUint(stateVersion, 10)); err == nil {
 		w.Header().Set("X-Axonwall-Payload-Signature", sig)
 	}
 	_, _ = w.Write(data)
@@ -2296,6 +2638,31 @@ func (m *SqliteSyncManager) syncApplianceStateFromPeer(peerPort int, client *htt
 		return
 	}
 
+	// Audit 2026-12-14 (H-03): refuse peer state whose version is not
+	// newer than the local version — a stale, rolled-back, or
+	// compromised peer must not overwrite newer local config, and two
+	// masters must not flap state back and forth. A peer that does not
+	// send a version (pre-H-03 build) is still accepted, with a
+	// warning, until the fleet is upgraded.
+	peerVersionStr := strings.TrimSpace(resp.Header.Get("X-Axonwall-State-Version"))
+	var peerVersion uint64
+	if peerVersionStr != "" {
+		if v, err := strconv.ParseUint(peerVersionStr, 10, 64); err == nil {
+			peerVersion = v
+		} else {
+			slog.Warn("Peer state version header is not a valid integer; ignoring version check for this round", "header", peerVersionStr)
+			peerVersionStr = ""
+		}
+	}
+	localVersion := m.localStateVersion(localPath)
+	if peerVersionStr != "" && localVersion > 0 && peerVersion <= localVersion {
+		slog.Warn("Peer appliance state is stale (version <= local version); refusing to apply", "peerVersion", peerVersion, "localVersion", localVersion, "peer", peerAddr)
+		return
+	}
+	if peerVersionStr == "" {
+		slog.Warn("Peer appliance state carries no state version (pre-H-03 peer); applying without a version check — upgrade the peer so stale state is refused")
+	}
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
 	if err != nil || len(body) == 0 {
 		return
@@ -2308,7 +2675,9 @@ func (m *SqliteSyncManager) syncApplianceStateFromPeer(peerPort int, client *htt
 	}
 	// D-04 Phase 2: verify the payload signature before the replica is
 	// written; an unverifiable payload changes nothing on this node.
-	if err := m.verifyPeerPayload("appliance state", actualSum[:], resp.Header.Get("X-Axonwall-Payload-Signature")); err != nil {
+	// The signature is bound to the peer stateVersion (M-01), so a
+	// replayed signed payload for an older version fails here.
+	if err := m.verifyPeerPayloadVersioned("appliance state", actualSum[:], resp.Header.Get("X-Axonwall-Payload-Signature"), peerVersionStr); err != nil {
 		slog.Warn("Peer state signature check failed, skipping sync", "error", err)
 		return
 	}
@@ -2325,12 +2694,16 @@ func (m *SqliteSyncManager) syncApplianceStateFromPeer(peerPort int, client *htt
 	m.replicaSha = actualSha
 	m.replicaPeer = peerAddr
 	m.replicaAt = time.Now().UTC()
+	// H-03: remember the verified peer version so the live file adopts
+	// it when this replica is promoted (here or at MASTER takeover).
+	m.replicaStateVersion = peerVersion
 	m.mu.Unlock()
 
 	if liveApply {
 		if promoted, err := promoteStateReplicaFile(localPath, replicaPath); err != nil {
 			slog.Warn("HA sync liveApply: failed to merge cluster state onto local state.json", "path", localPath, "error", err)
 		} else if promoted {
+			m.setLocalStateVersion(localPath, peerVersion)
 			slog.Info("HA sync liveApply: updated cluster-scoped config in live state.json while preserving local host identity", "path", localPath, "writer", peerAddr)
 		}
 	}
@@ -2417,11 +2790,18 @@ func (m *SqliteSyncManager) fetchAndApplyDb(dbPath string, peerPort int, client 
 		return fmt.Errorf("failed to create db directory: %w", err)
 	}
 
-	tmpFile := fmt.Sprintf("%s.tmp.%d", dbPath, time.Now().UnixNano())
-	out, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0640)
+	// Audit 2026-12-14 (L-11): allocate the staging file with
+	// os.CreateTemp (O_EXCL, unpredictable suffix) instead of a
+	// guessable UnixNano name opened with O_TRUNC, so a pre-planted
+	// symlink cannot redirect the daemon's DB write; it is renamed
+	// into place below.
+	out, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp db file: %w", err)
 	}
+	tmpFile := out.Name()
+	// CreateTemp yields 0600; the replaced database was staged 0640.
+	_ = out.Chmod(0640)
 
 	hasher := sha256.New()
 	writer := io.MultiWriter(out, hasher)

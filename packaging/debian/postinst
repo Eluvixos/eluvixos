@@ -546,6 +546,14 @@ ENV_EOF
             chown axonwall-controller:axonwall-controller /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
             chmod 0600 /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
         fi
+        # Audit M-18 / #205: re-anchor any legacy unkeyed-SHA-256 audit log
+        # to the freshly provisioned HMAC key. Best-effort: on a fresh
+        # install there is no legacy log and reanchor-audit reports
+        # "nothing to re-anchor"; a failure here must not fail the package
+        # install (the key itself is already provisioned above).
+        if command -v axonwallctl >/dev/null 2>&1; then
+            axonwallctl mcp reanchor-audit || echo "WARNING: axonwallctl mcp reanchor-audit did not complete; run it manually once the controller is up." >&2
+        fi
         fi # AXONWALL_EDITION == axonwall: end of NGFW secrets
 
         # 5. Snapshot /etc if etckeeper-audit was already initialized on upgrade

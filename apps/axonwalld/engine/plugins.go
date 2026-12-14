@@ -5037,6 +5037,10 @@ type offlineCacheManifestFile struct {
 	Package  string   `json:"package,omitempty"`
 	Provides []string `json:"provides,omitempty"`
 	Depends  []string `json:"depends,omitempty"`
+	// Version is the package version (optional; when present it is the
+	// pin used for live-repo installs — audit 2026-12-14 M-10).
+	// When absent, the version is derived from the archive filename.
+	Version string `json:"version,omitempty"`
 }
 
 type offlineCacheManifest struct {
@@ -5098,6 +5102,21 @@ func verifyAndCollectOfflinePackages(cacheDir, osFamily string, pkgs []string) (
 	var verifiedEntries []offlineCacheManifestFile
 
 	if manifestBytes, err := os.ReadFile(manifestPath); err == nil {
+		// Audit 2026-12-14 (L-20): when a detached signature for
+		// the manifest exists (manifest.json.sig, made with the
+		// release-signing key), verify it before trusting anything
+		// the manifest says. A present-but-bad signature, or a
+		// signature that cannot be verified because no release
+		// keyring is configured, fails closed.
+		if _, statErr := os.Lstat(manifestPath + ".sig"); statErr == nil {
+			sigBytes, sigErr := os.ReadFile(manifestPath + ".sig")
+			if sigErr != nil {
+				return nil, false, fmt.Errorf("failed reading offline cache manifest signature %s: %w", manifestPath+".sig", sigErr)
+			}
+			if err := verifyDetachedReleaseSignature(manifestBytes, sigBytes, defaultReleaseSigningPubkeyPaths()); err != nil {
+				return nil, false, fmt.Errorf("offline cache manifest signature verification failed for %s: %w", manifestPath, err)
+			}
+		}
 		var manifest offlineCacheManifest
 		if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 			return nil, false, fmt.Errorf("invalid offline cache manifest %s: %w", manifestPath, err)
@@ -5233,6 +5252,89 @@ var optionalPackageBinaries = map[string]string{
 	"starship":     "starship",
 }
 
+// livePluginInstallAllowed is the explicit operator opt-in for live-repo
+// plugin package installs when the offline cache does not cover the
+// request (audit 2026-12-14 M-10). Off by default: core packages fail
+// closed without a covering offline cache.
+func livePluginInstallAllowed() bool {
+	return strings.TrimSpace(os.Getenv("AXONWALL_ALLOW_LIVE_PLUGIN_INSTALL")) == "1"
+}
+
+// offlinePkgVersionFromFilename derives a package version from an
+// offline cache archive filename: pkg_version_arch.deb (Debian) or
+// pkg-version-rN.apk (Alpine). Returns "" when the filename does not
+// carry a parseable version for pkg.
+func offlinePkgVersionFromFilename(pkg, filename, osFamily string) string {
+	if osFamily == "debian" {
+		if !strings.HasPrefix(filename, pkg+"_") || !strings.HasSuffix(filename, ".deb") {
+			return ""
+		}
+		rest := strings.TrimSuffix(strings.TrimPrefix(filename, pkg+"_"), ".deb")
+		if idx := strings.LastIndex(rest, "_"); idx > 0 {
+			return rest[:idx]
+		}
+		return ""
+	}
+	if osFamily == "alpine" {
+		if !strings.HasPrefix(filename, pkg+"-") || !strings.HasSuffix(filename, ".apk") {
+			return ""
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(filename, pkg+"-"), ".apk")
+	}
+	return ""
+}
+
+// offlineCachePinnedVersions reads the offline cache manifest (when
+// present) and returns pkg -> version pins for the requested packages,
+// from each entry's Version field or the version embedded in its
+// archive filename. Live-repo installs use these pins (M-10) so an
+// install does not drift to whatever version the repo serves today.
+func offlineCachePinnedVersions(cacheDir, osFamily string, pkgs []string) map[string]string {
+	pins := make(map[string]string)
+	if len(pkgs) == 0 || (osFamily != "debian" && osFamily != "alpine") {
+		return pins
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(cacheDir, osFamily, "manifest.json"))
+	if err != nil {
+		return pins
+	}
+	var manifest offlineCacheManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return pins
+	}
+	for _, pkg := range pkgs {
+		for _, entry := range manifest.Files {
+			if !entryProvidesPackage(entry, pkg, osFamily) {
+				continue
+			}
+			if v := strings.TrimSpace(entry.Version); v != "" {
+				pins[pkg] = v
+				break
+			}
+			if v := offlinePkgVersionFromFilename(pkg, entry.Filename, osFamily); v != "" {
+				pins[pkg] = v
+				break
+			}
+		}
+	}
+	return pins
+}
+
+// pinnedPackageArgs renders pkgList with pkg=version pins where the
+// offline manifest provides a version (M-10). apk and apt-get both
+// accept the pkg=version form.
+func pinnedPackageArgs(pkgs []string, pins map[string]string) []string {
+	out := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		if v, ok := pins[p]; ok && v != "" {
+			out = append(out, p+"="+v)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (pm *PluginManager) installOSPackages(pkgs []string, output *strings.Builder, requiredBinaries []string) error {
 	if len(pkgs) == 0 {
 		return nil
@@ -5263,7 +5365,12 @@ func (pm *PluginManager) installOSPackages(pkgs []string, output *strings.Builde
 			}
 			var cmd *exec.Cmd
 			if pm.osFamily == "alpine" {
-				args := append([]string{"add", "--no-network", "--allow-untrusted"}, cachedPaths...)
+				// Audit 2026-12-14 (L-20): no --allow-untrusted.
+				// The archives were SHA-256-verified against the
+				// (optionally signature-verified) manifest, and
+				// APK's own signature check stays on as the second
+				// layer.
+				args := append([]string{"add", "--no-network"}, cachedPaths...)
 				cmd = exec.Command("apk", args...)
 			} else {
 				args := append([]string{"install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-unsafe-io"}, cachedPaths...)
@@ -5279,6 +5386,14 @@ func (pm *PluginManager) installOSPackages(pkgs []string, output *strings.Builde
 			}
 			return nil
 		}
+		// Audit 2026-12-14 (M-10): the offline cache is preferred and
+		// core packages fail closed when it does not cover them — a
+		// live-repo install would drift versions per install. Only an
+		// explicit operator opt-in restores the live install.
+		if !livePluginInstallAllowed() {
+			return fmt.Errorf("offline plugin cache %s does not cover required core packages %v; refusing live-repo install (audit 2026-12-14 M-10) — generate the cache with packaging/generate-plugin-cache-manifest.sh, or set AXONWALL_ALLOW_LIVE_PLUGIN_INSTALL=1 to explicitly allow a live install", pluginCacheDir(), corePkgs)
+		}
+		log.Printf("[PluginManager] WARNING: AXONWALL_ALLOW_LIVE_PLUGIN_INSTALL=1 set — installing core packages %v from the live repo (versions pinned from the offline manifest where available)", corePkgs)
 	}
 
 	ranAptUpdate := false
@@ -5289,7 +5404,13 @@ func (pm *PluginManager) installOSPackages(pkgs []string, output *strings.Builde
 		ranAptUpdate = true
 	}
 
+	// M-10: pin live installs to the versions the offline manifest
+	// provides, so a live install does not drift to the repo's current
+	// version. Packages with no known pin install unpinned.
+	pins := offlineCachePinnedVersions(pluginCacheDir(), pm.osFamily, pkgs)
+
 	runInstall := func(pkgList []string) ([]byte, error) {
+		pkgList = pinnedPackageArgs(pkgList, pins)
 		var cmd *exec.Cmd
 		switch pm.osFamily {
 		case "alpine":

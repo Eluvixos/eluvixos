@@ -77,8 +77,14 @@ export const McpApiKeySchema = z.object({
   agentType: z.enum(['vigilsoc', 'soar', 'custom-ai', 'readonly-analyst']).default('vigilsoc'),
   /** Prefix visible in UI for identification, e.g. axw_mcp_7f3a9b */
   keyPrefix: z.string().min(1),
-  /** Hex-encoded SHA-256 hash of the full bearer token */
-  secretHashSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  /** Hex-encoded SHA-256 hash of the full bearer token — legacy format.
+   * Audit 2026-12-14 L-03: new keys store a salted scrypt hash in the
+   * `scrypt$<salt hex>$<hash hex>` format (same as service tokens);
+   * legacy 64-hex SHA-256 digests remain valid and are migrated to
+   * scrypt on successful verify. NOTE: this schema change is the
+   * minimal companion to L-03 — without it, McpApiKeySchema.parse
+   * rejects every newly created scrypt-hashed key. */
+  secretHashSha256: z.string().regex(/^(?:[a-f0-9]{64}|scrypt\$[0-9a-f]{32}\$[0-9a-f]{128})$/),
   scopes: z.array(McpScopeSchema).min(1),
   /** Optional list of source IPv4/IPv6 CIDRs permitted to authenticate with this key (empty = any reachable management interface) */
   allowedSourceCidrs: z.array(z.string()).default([]),

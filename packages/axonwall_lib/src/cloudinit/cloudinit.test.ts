@@ -182,7 +182,11 @@ describe('Cloud-Init Exporter & System Replicator', () => {
     expect(yamlText).not.toContain('real-admin-password');
     expect(yamlText).not.toContain('real-ztp-token');
 
-    const parsed = parseCloudInitYaml(yamlText);
+    // Audit H-05: this round-trips a *redacted export for display*, so the
+    // placeholder-credential rejection is explicitly opted out here. Any
+    // deploy/apply path parses with the default strict mode and refuses
+    // these placeholders.
+    const parsed = parseCloudInitYaml(yamlText, { rejectPlaceholderCredentials: false });
     expect(parsed.hostname).toBe('edge-fw-01');
     expect(parsed.packages).toContain('frr');
     expect(parsed.packages).toContain('wireguard-tools');

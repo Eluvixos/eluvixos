@@ -277,6 +277,9 @@ describe('PR #262 audit follow-up regressions (#192, #196)', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(json.success).toBe(true);
     expect(json.wasV1).toBe(true);
+    // Audit 2026-12-14 L-29: every v1 restore carries the persistent
+    // legacy-v1 warning flag until the operator replaces the v1 copy.
+    expect(json.legacyV1Warning).toBe(true);
     expect(json.reencryptedBackupFilename).toMatch(/^axonwall-backup-.*\.axb$/);
     expect(json.reencryptedBackupFilename).not.toContain('..');
     expect(json.reencryptedBackupFilename).not.toContain('/');
@@ -289,7 +292,7 @@ describe('PR #262 audit follow-up regressions (#192, #196)', () => {
     expect(verifiedV2.state.system.hostname).toBe(validState.system.hostname);
   });
 
-  it('#196 v1 backup with <8-char passphrase or missing metadata restores cleanly without false Decryption failed', async () => {
+  it('#196 v1 backup with <8-char passphrase is refused (audit 2026-12-14 L-29) instead of restoring the weak archive', async () => {
     hoisted.sessionRef.current = {
       userId: 'local_admin:admin',
       username: 'admin',
@@ -315,10 +318,11 @@ describe('PR #262 audit follow-up regressions (#192, #196)', () => {
     const res = await backupRestorePost(req);
     const json = await res.json();
 
-    expect(res.status).toBe(200);
-    expect(json.success).toBe(true);
-    expect(json.wasV1).toBe(true);
+    // Refused, not restored: no weak archive is applied and no v2
+    // replacement is issued for a passphrase that cannot secure one.
+    expect(res.status).toBe(400);
+    expect(json.success).toBe(false);
+    expect(json.error).toContain('shorter than 8 characters');
     expect(json.reencryptedBackupBase64).toBeUndefined();
-    expect(json.reencryptionSkippedReason).toContain('shorter than 8 characters');
   });
 });

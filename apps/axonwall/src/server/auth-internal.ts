@@ -22,11 +22,39 @@ import {
 import { passwordChangeRequiredNow } from './auth-guard';
 import { stampSessionEpoch } from './session-revocation';
 
+// Audit 2026-12-14 M-15: LDAP must not default to plaintext. The
+// default URL is LDAPS on the loopback slapd listener (slapd serves
+// ldaps:/// with a local CA; see EnsureStandaloneSlapdTLS), and the
+// client verifies the server against that CA when it can be read.
+// An operator pointing LDAP_URL at a remote plaintext ldap:// host
+// is refused by @axonwall/lib/ldap unless StartTLS is explicitly
+// enabled (LDAP_STARTTLS=1).
+function loadLdapTlsCa(): { ca: Buffer } | undefined {
+  const candidates = [
+    process.env.LDAP_CA_CERT?.trim() || undefined,
+    path.join(getStateDir(), 'ldap', 'tls', 'ca.crt'),
+    '/var/lib/axonwall/ldap/tls/ca.crt',
+    path.join(getEtcConfigDir(), 'ldap', 'tls', 'ca.crt'),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      if (fs.existsSync(candidate)) {
+        const data = fs.readFileSync(candidate);
+        if (data.length > 0) return { ca: data };
+      }
+    } catch {}
+  }
+  return undefined;
+}
+
 export const LDAP_CONFIG: LdapConfig = {
-  url: process.env.LDAP_URL || 'ldap://127.0.0.1:389',
+  url: process.env.LDAP_URL || 'ldaps://127.0.0.1:636',
   baseDn: process.env.LDAP_BASE_DN || 'dc=axonwall,dc=local',
   bindDn: process.env.LDAP_BIND_DN || 'cn=admin,dc=axonwall,dc=local',
   bindPassword: process.env.LDAP_BIND_PASSWORD || '',
+  startTls: process.env.LDAP_STARTTLS === '1' || process.env.LDAP_STARTTLS === 'true',
+  tlsOptions: loadLdapTlsCa(),
   userSearchFilter: process.env.LDAP_USER_FILTER || '(&(objectClass=inetOrgPerson)(uid={{username}}))',
   groupSearchFilter: process.env.LDAP_GROUP_FILTER || '(&(objectClass=groupOfNames)(member={{userDn}}))',
   groupRoleMap: {
@@ -106,6 +134,39 @@ function normalizeIpLiteral(raw: string | null | undefined): string {
   const stripped =
     trimmed.startsWith('::ffff:') && net.isIPv4(trimmed.slice(7)) ? trimmed.slice(7) : trimmed;
   return net.isIP(stripped) ? stripped : '';
+}
+
+// Audit 2026-12-14 L-08: session/OIDC cookies must be Secure whenever
+// the request arrived over HTTPS — in any environment, not only
+// NODE_ENV=production — and must never be set over plain HTTP in
+// production (fail closed). HTTPS is detected from the forwarded
+// proto (when a proxy sets it), or from an https: Origin/Referer.
+// Trusting x-forwarded-proto here is safe in the only direction an
+// attacker can push it: forging "https" merely marks the cookie
+// Secure, which can only restrict where the browser sends it.
+export function isHttpsRequest(reqHeaders: Pick<Headers, 'get'>): boolean {
+  const proto = reqHeaders.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  const origin = reqHeaders.get('origin') || reqHeaders.get('referer') || '';
+  return origin.toLowerCase().startsWith('https://');
+}
+
+export interface SessionCookieSecurity {
+  /** Set Secure=true on the cookie. */
+  secure: boolean;
+  /** True when the cookie must not be set at all (plain HTTP in production). */
+  refuse: boolean;
+}
+
+export function resolveSessionCookieSecurity(
+  reqHeaders: Pick<Headers, 'get'>
+): SessionCookieSecurity {
+  if (isHttpsRequest(reqHeaders)) return { secure: true, refuse: false };
+  if (process.env.NODE_ENV === 'production') {
+    return { secure: false, refuse: true };
+  }
+  return { secure: false, refuse: false };
 }
 
 /**

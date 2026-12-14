@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -370,8 +371,16 @@ func normalizeConfigTreePermissions() {
 				name == "state.json" || name == "admin.env" || name == "mfa.env" ||
 				name == "mcp-keys.json" || name == "mcp-settings.json" {
 				ensureSharedConfigPerm(fullPath, 0660)
-			} else if name == "controller.env" || name == "ztp.token" || name == "fleet-admin.token" {
+			} else if name == "controller.env" || name == "ztp.token" {
 				ensureSharedConfigPerm(fullPath, 0640)
+			} else if name == "fleet-admin.token" {
+				// Audit 2026-12-14 (L-02): the fleet-admin token is
+				// a bearer credential like the 0600 audit HMAC key,
+				// not a shared config file — owner-only, split out
+				// of the shared 0640 group. (Group membership for
+				// the old 0640 file on deployed appliances is
+				// unknown; re-running normalize tightens it.)
+				ensureSharedConfigPerm(fullPath, 0600)
 			} else if name == "interfaces.conf" || name == "slot_versions.json" {
 				ensureSharedConfigPerm(fullPath, 0664)
 			}
@@ -1164,6 +1173,21 @@ func runWithTimeout(fn func() error, timeout time.Duration) error {
 	}
 }
 
+// newServerJobID issues a server-side, single-use Apply/Confirm nonce
+// (audit 2026-12-14 L-17). The daemon — never the client — mints the
+// JobID in the Apply response; Confirm binds to it and consumes it, so
+// a captured authenticated Apply/Confirm cannot be replayed inside the
+// confirm deadline window.
+func newServerJobID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// crypto/rand failure must not mint a predictable ID; use a
+		// time+pid fallback rather than reusing anything.
+		return fmt.Sprintf("job_%d_%d", time.Now().UnixNano(), os.Getpid())
+	}
+	return "job_" + hex.EncodeToString(b[:])
+}
+
 func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleRequest) (*pb.ApplyBundleResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, status.FromContextError(err).Err()
@@ -1728,7 +1752,16 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 	}
 
 	s.pendingConfirm = true
-	s.pendingJobID = req.JobId
+	// Audit 2026-12-14 (L-17): the JobID is server-issued. A
+	// client-supplied JobId is ignored — the issued ID is returned in
+	// the Apply response (and via /v1/status pendingJobId) and Confirm
+	// binds to it, consuming it on success. Any JobID the daemon did
+	// not issue is rejected by Confirm's pendingJobID check.
+	jobID := newServerJobID()
+	if req.JobId != "" {
+		log.Printf("[Agent] Ignoring client-supplied JobId %q; using server-issued job %s", req.JobId, jobID)
+	}
+	s.pendingJobID = jobID
 	s.confirmDeadline = time.Now().Add(time.Duration(timeoutSec) * time.Second)
 	_ = os.MkdirAll("/run/axonwall", 0755)
 	_ = os.WriteFile("/run/axonwall/commit-confirm.pending", []byte(fmt.Sprintf("COMMIT-CONFIRM (%ds)", timeoutSec)), 0644)
@@ -1736,7 +1769,7 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 	s.rollbackGen++
 	rollbackGen := s.rollbackGen
 	s.rollbackTimer = time.AfterFunc(time.Duration(timeoutSec)*time.Second, func() {
-		s.triggerAutoRollback(req.JobId, rollbackGen)
+		s.triggerAutoRollback(jobID, rollbackGen)
 	})
 	if shouldGateConfirmWithForwardingProbe() {
 		go func() {
@@ -1749,17 +1782,17 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			}
 		}()
 	}
-	schedulePostApplyForwardingProbe(s, req.JobId, rollbackGen, appliedVirt)
+	schedulePostApplyForwardingProbe(s, jobID, rollbackGen, appliedVirt)
 
 	if err := writePendingConfirmState(s.bundleDir, pendingConfirmState{
-		JobID:        req.JobId,
+		JobID:        jobID,
 		DeadlineUnix: s.confirmDeadline.Unix(),
 		ActiveHash:   s.activeHash,
 	}, s.candidateScript); err != nil {
 		log.Printf("[Agent] WARNING: failed to persist pending-confirm state: %v (a restart will roll back to last-known-good)", err)
 	}
 
-	log.Printf("[Agent] Configuration applied successfully. Pending confirmation for job %s (deadline: %v)", req.JobId, s.confirmDeadline)
+	log.Printf("[Agent] Configuration applied successfully. Pending confirmation for job %s (deadline: %v)", jobID, s.confirmDeadline)
 
 	applyMsg := "Configuration applied. Pending confirmation before timeout."
 	if len(applyWarnings) > 0 {
@@ -4032,6 +4065,16 @@ func httpMaxBodyMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// httpErrorInternal logs an internal error server-side and returns a
+// generic 500 body to the client (audit 2026-12-14 L-27): internal Go
+// errors (file paths, internal state, wrapped causes) must not be
+// returned verbatim to API clients, even token-authenticated ones on
+// the Unix socket.
+func httpErrorInternal(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("[Agent] HTTP %s %s: internal error: %v", r.Method, r.URL.Path, err)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
 func unmarshalApplyBundleHTTP(bodyBytes []byte, req *pb.ApplyBundleRequest) error {
 	unmarshaler := protojson.UnmarshalOptions{DiscardUnknown: true}
 	if err := unmarshaler.Unmarshal(bodyBytes, req); err == nil {
@@ -4112,7 +4155,7 @@ func handleAgentConfirmHTTP(w http.ResponseWriter, r *http.Request, agentServer 
 	}
 	resp, err := agentServer.Confirm(r.Context(), &req)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpErrorInternal(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -4143,7 +4186,7 @@ func handleAgentRollbackHTTP(w http.ResponseWriter, r *http.Request, agentServer
 	}
 	resp, err := agentServer.Rollback(r.Context(), &req)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpErrorInternal(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -4709,7 +4752,7 @@ func main() {
 		mux.HandleFunc("/v1/status", func(w http.ResponseWriter, r *http.Request) {
 			resp, err := agentServer.GetStatus(r.Context(), &pb.GetStatusRequest{})
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -4756,11 +4799,24 @@ func main() {
 			}
 			resp, err := agentServer.ApplyBundle(r.Context(), &req)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
+			// L-17: the Apply response carries the server-issued
+			// JobID (single-use nonce); the client must Confirm
+			// with this ID, fetched here or from /v1/status.
+			agentServer.mu.Lock()
+			issuedJobID := agentServer.pendingJobID
+			agentServer.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(resp)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"success":               resp.Success,
+				"message":               resp.Message,
+				"confirmDeadlineUnix":   resp.ConfirmDeadlineUnix,
+				"confirm_deadline_unix": resp.ConfirmDeadlineUnix,
+				"jobId":                 issuedJobID,
+				"job_id":                issuedJobID,
+			})
 		})
 		mux.HandleFunc("/v1/routes/reconcile", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
@@ -4768,7 +4824,7 @@ func main() {
 				return
 			}
 			if err := ReconcileStaticRoutes(); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -4792,7 +4848,7 @@ func main() {
 			}
 			resp, err := agentServer.ExecuteDiagnostic(r.Context(), &req)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -4807,7 +4863,7 @@ func main() {
 			if r.Method == http.MethodGet {
 				bes, err := watchdog.ListBootEnvironments()
 				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -4838,7 +4894,7 @@ func main() {
 			case "list":
 				bes, err := watchdog.ListBootEnvironments()
 				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -4944,7 +5000,7 @@ func main() {
 			if r.Method == http.MethodGet {
 				snaps, err := watchdog.ListBtrfsSnapshots()
 				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -4974,7 +5030,7 @@ func main() {
 			case "list":
 				snaps, err := watchdog.ListBtrfsSnapshots()
 				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -5023,7 +5079,7 @@ func main() {
 				})
 			case "sync-grub":
 				if err := watchdog.SyncBtrfsGrubMenu(); err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -5329,7 +5385,7 @@ func main() {
 		mux.HandleFunc("/v1/system/telemetry/hardware", func(w http.ResponseWriter, r *http.Request) {
 			telem, err := hardwareMgr.CollectTelemetry()
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -5418,7 +5474,7 @@ func main() {
 			}
 			resp, err := terminalMgr.Execute(r.Context(), req)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -5977,7 +6033,7 @@ func main() {
 				case "start":
 					upid, err := virtManager.StartVM(req.VMID, user)
 					if err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -5985,28 +6041,28 @@ func main() {
 				case "stop":
 					upid, err := virtManager.StopVM(req.VMID, req.Force, user)
 					if err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "upid": upid})
 				case "reset":
 					if err := virtManager.ResetVM(req.VMID); err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 				case "pause":
 					if err := virtManager.PauseVM(req.VMID); err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 				case "resume":
 					if err := virtManager.ResumeVM(req.VMID); err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -6048,7 +6104,7 @@ func main() {
 				case "start":
 					upid, err := virtManager.StartContainer(req.CTID, user)
 					if err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -6056,7 +6112,7 @@ func main() {
 				case "stop":
 					upid, err := virtManager.StopContainer(req.CTID, req.Force, user)
 					if err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -6086,21 +6142,21 @@ func main() {
 				switch req.Action {
 				case "bind":
 					if err := vfioManager.BindVfio(req.BDF); err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 				case "unbind":
 					if err := vfioManager.UnbindVfio(req.BDF); err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 				case "sriov":
 					if err := vfioManager.ConfigureSriov(req.BDF, req.NumVfs); err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -6112,7 +6168,7 @@ func main() {
 			}
 			devices, err := vfioManager.DiscoverPciDevices()
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6134,7 +6190,7 @@ func main() {
 				user := "root@axonwall"
 				upid, err := virtManager.DownloadISO(req.URL, req.Filename, req.Pool, req.Sha256, user)
 				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -6211,7 +6267,7 @@ func main() {
 				default:
 					upid, err := virtManager.RunBackup(req.TargetType, req.TargetID, req.Pool, req.DestType, user)
 					if err != nil {
-						http.Error(w, err.Error(), http.StatusInternalServerError)
+						httpErrorInternal(w, r, err)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -6501,7 +6557,7 @@ func main() {
 			}
 			creds, err := freeIpaManager.GetBreakGlassCredentials(r.URL.Query().Get("reveal") == "true")
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6566,7 +6622,7 @@ func main() {
 			}
 			pem, err := quickCertsManager.RootCertPEM()
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6596,7 +6652,7 @@ func main() {
 				return
 			}
 			if err := quickCertsManager.RotateRoot(); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6646,7 +6702,7 @@ func main() {
 			reveal := r.URL.Query().Get("reveal") == "true"
 			creds, err := netboxManager.GetBootstrapCredentials(reveal)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6722,7 +6778,7 @@ func main() {
 			reveal := r.URL.Query().Get("reveal") == "true"
 			creds, err := librenmsManager.GetBootstrapCredentials(reveal)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6933,7 +6989,7 @@ func main() {
 			}
 			n, err := netflowManager.InjectTestBurst(req.Protocol, req.Count)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -6993,7 +7049,7 @@ func main() {
 			}
 			rep, savedPath, err := netflowManager.GenerateAndSaveReport(req)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -7013,7 +7069,7 @@ func main() {
 				})
 			case http.MethodDelete:
 				if err := netflowManager.ResetBaselines(); err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+					httpErrorInternal(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -7425,7 +7481,7 @@ func main() {
 				return
 			}
 			if err := etckeeperManager.Init(); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			_ = etckeeperManager.Commit("Initial /etc baseline commit via Axonwall", "admin")
@@ -7484,7 +7540,7 @@ func main() {
 				return
 			}
 			if err := etckeeperManager.Commit(req.Message, req.Author); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -7507,7 +7563,7 @@ func main() {
 			pathFilter := strings.TrimSpace(r.URL.Query().Get("path"))
 			history, err := etckeeperManager.GetHistoryFiltered(limit, pathFilter)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -7523,7 +7579,7 @@ func main() {
 			commitHash := r.URL.Query().Get("commit")
 			diff, err := etckeeperManager.GetDiff(commitHash)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				httpErrorInternal(w, r, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -9545,13 +9601,13 @@ func registerFleetPairingAndUkiRoutes(
 		}
 		f, err := os.Open(efiPath)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			httpErrorInternal(w, r, err)
 			return
 		}
 		defer f.Close()
 		info, err := f.Stat()
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			httpErrorInternal(w, r, err)
 			return
 		}
 		w.Header().Set("X-Axonwall-UKI-SHA256", shaHex)

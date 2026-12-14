@@ -1027,6 +1027,16 @@ if [[ -f /etc/axonwall/mcp-audit-hmac.key ]]; then
   chmod 0600 /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
 fi
 
+# Audit M-18 / #205: re-anchor any legacy unkeyed-SHA-256 audit log to the
+# freshly provisioned HMAC key, so the audit trail is usable from first
+# boot. Best-effort: on a truly fresh install there is no legacy log and
+# reanchor-audit exits 0 with "nothing to re-anchor"; a failure here must
+# not block firstboot (the key itself is already provisioned above).
+if command -v axonwallctl >/dev/null 2>&1; then
+  axonwallctl mcp reanchor-audit || \
+    echo "[Axonwall Firstboot] WARNING: axonwallctl mcp reanchor-audit did not complete; run it manually once the controller is up." >&2
+fi
+
 # Ensure immutable root ownership of Axonwall application code directory
 chown -R root:root /opt/axonwall 2>/dev/null || true
 chmod -R go-w /opt/axonwall 2>/dev/null || true

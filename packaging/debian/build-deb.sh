@@ -938,8 +938,12 @@ elif command -v docker &>/dev/null; then
   # if testing against a pre-cached offline or newer local Debian Trixie image.
   DEBIAN_BUILDER_IMAGE="${DEBIAN_BUILDER_IMAGE:-debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5}"
   echo "[+] Running dpkg-deb inside ${DEBIAN_BUILDER_IMAGE} container..."
+  # Audit L-26: the repo is mounted read-only; only the output directory
+  # gets a separate read-write mount, so a compromised/malicious builder
+  # image cannot modify the packaging tree.
   docker run --rm \
-    -v "${SCRIPT_DIR}:/workspace" \
+    -v "${SCRIPT_DIR}:/workspace:ro" \
+    -v "${OUTPUT_DIR}:/workspace/output" \
     "${DEBIAN_BUILDER_IMAGE}" \
     dpkg-deb -Zxz --build --root-owner-group "/workspace/build" "/workspace/output/${PKG_NAME}.deb"
 else

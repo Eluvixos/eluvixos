@@ -1,0 +1,22 @@
+# Audit M-12 (2026-12-14): never copy secrets, VCS metadata, or build
+# outputs into a Docker build context. Applies to every Dockerfile built
+# with the repo root as context (the other Dockerfiles already use scoped
+# COPYs; this is the backstop for `COPY . .` and for `docker build .`).
+# Keep .env.example (it carries no real secret) so example configs can
+# still be copied deliberately.
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.gitmodules
+node_modules
+dist
+build
+.turbo
+coverage
+*.log
+*.tgz
+.terraform
+test-tf
+.DS_Store

@@ -96,7 +96,13 @@ export async function restoreEncryptedBackup(
   wasV1?: boolean;
   reencryptedBuffer?: Buffer;
   reencryptedBackupId?: string;
-  reencryptionSkippedReason?: string;
+  /**
+   * Audit 2026-12-14 L-29: set on every v1 restore. The stored v1
+   * copy is still the weak 100k-PBKDF2 archive until the operator
+   * saves the returned v2 archive and deletes the v1 copy; clients
+   * surface this flag as a persistent warning until then.
+   */
+  legacyV1Warning?: boolean;
 }> {
   const session = await getSession();
   assertInteractiveSession(session);
@@ -157,28 +163,32 @@ export async function restoreEncryptedBackup(
   }
 
   if (isV1) {
-    // Audit A8 (#196): v1 archives still derive their key with only 100k
-    // PBKDF2 iterations (v2 uses 600k). Re-encrypt outside the decryption
-    // try/catch so a <8-char legacy passphrase never reports as "Decryption failed".
+    // Audit A8 (#196) / audit 2026-12-14 L-29: v1 archives still
+    // derive their key with only 100k PBKDF2 iterations (v2 uses
+    // 600k). A v1 restore with a <8-char passphrase is REFUSED
+    // outright — re-encrypting under a weak passphrase would return
+    // a v2 archive that is no stronger than the v1 it replaces, and
+    // silently applying the weak archive leaves it in use. The
+    // operator must re-export from a v2 backup created with a
+    // strong (≥8-char) passphrase instead. This check runs outside
+    // the decryption try/catch so a short legacy passphrase never
+    // reports as "Decryption failed".
     console.warn(
       '[backup] Restoring a v1 (AXB1) backup — 100k PBKDF2 iterations are deprecated.'
     );
-    if (passphrase.length >= 8) {
-      const reencrypted = await createEncryptedBackup(validatedState, passphrase);
-      return {
-        metadata: safeMetadata,
-        state: validatedState,
-        wasV1: true,
-        reencryptedBuffer: reencrypted.buffer,
-        reencryptedBackupId: sanitizeBackupId(reencrypted.id),
-      };
+    if (passphrase.length < 8) {
+      throw new Error(
+        'Legacy v1 backup passphrase is shorter than 8 characters; restore refused. Create a new v2 backup with a passphrase of at least 8 characters and restore that instead.'
+      );
     }
+    const reencrypted = await createEncryptedBackup(validatedState, passphrase);
     return {
       metadata: safeMetadata,
       state: validatedState,
       wasV1: true,
-      reencryptionSkippedReason:
-        'Legacy backup passphrase is shorter than 8 characters; export a new v2 backup with a stronger passphrase.',
+      reencryptedBuffer: reencrypted.buffer,
+      reencryptedBackupId: sanitizeBackupId(reencrypted.id),
+      legacyV1Warning: true,
     };
   }
 

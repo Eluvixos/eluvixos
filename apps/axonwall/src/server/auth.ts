@@ -28,6 +28,7 @@ import {
   performAuthentication,
   recordPasswordHistoryHash,
   recordPasswordHistoryPassword,
+  resolveSessionCookieSecurity,
   totpPlugins,
   userMfaLastStepKey,
   validateStrongPassword,
@@ -114,8 +115,9 @@ export async function loginAction(arg1: any, arg2?: any) {
   const totpCode = (formData.get('totpCode') as string) || undefined;
 
   let clientIp: string | undefined;
+  let reqHeaders: Headers | null = null;
   try {
-    const reqHeaders = await headers();
+    reqHeaders = await headers();
     clientIp = extractClientIpFromHeaders(reqHeaders);
   } catch {}
 
@@ -124,12 +126,20 @@ export async function loginAction(arg1: any, arg2?: any) {
     return { error: authRes.error || 'Authentication failed' };
   }
 
+  // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS; fail
+  // closed (no session cookie at all) over plain HTTP in production.
+  const cookieSecurity = reqHeaders ? resolveSessionCookieSecurity(reqHeaders) : { secure: false, refuse: false };
+  if (cookieSecurity.refuse) {
+    console.error('[auth] Refusing to set a session cookie over plain HTTP in production');
+    return { error: 'Sign-in is only available over HTTPS in production' };
+  }
+
   // 3. Mint JWT and set secure session cookie
   const token = await mintSupabaseToken(authRes.session, getJwtSecret());
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
+    secure: cookieSecurity.secure,
     sameSite: 'lax',
     path: '/',
     maxAge: 8 * 3600, // 8 hours
@@ -388,18 +398,28 @@ export async function changeAdminPasswordAction(formData: FormData) {
     bumpSessionEpoch();
 
     // Mint a fresh session cookie for the caller with updated epoch and passwordChangeRequired=false
+    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
+    // over plain HTTP in production no fresh cookie is minted (the
+    // password change already succeeded and bumped the session epoch,
+    // so the caller simply signs in again over HTTPS).
     try {
       const freshSession = { ...session, passwordChangeRequired: false };
       stampSessionEpoch(freshSession);
       const freshToken = await mintSupabaseToken(freshSession, getJwtSecret());
-      const cookieStore = await cookies();
-      cookieStore.set(SESSION_COOKIE, freshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
-        sameSite: 'lax',
-        maxAge: 8 * 3600,
-        path: '/',
-      });
+      let cookieSecurity = { secure: false, refuse: false };
+      try {
+        cookieSecurity = resolveSessionCookieSecurity(await headers());
+      } catch {}
+      if (!cookieSecurity.refuse) {
+        const cookieStore = await cookies();
+        cookieStore.set(SESSION_COOKIE, freshToken, {
+          httpOnly: true,
+          secure: cookieSecurity.secure,
+          sameSite: 'lax',
+          maxAge: 8 * 3600,
+          path: '/',
+        });
+      }
     } catch {}
 
     process.env.LOCAL_ADMIN_PASSWORD = hashedSecret;

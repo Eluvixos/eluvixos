@@ -375,7 +375,7 @@ describe('Track 4 API Routes & Server Actions Hardening', () => {
       expect(matrix).toEqual({ techniques: [], coveragePercent: 0, totalSimulations: 0 });
     });
 
-    it('sends empty body on fleet sync, normalizes syncedSatellites, and sets isMac: true for MAC targets', async () => {
+    it('sends versioned fleet sync body with a monotonically increasing revision, normalizes syncedSatellites, and sets isMac: true for MAC targets', async () => {
       seedState((s) => enablePluginWithDependencies('fleet-controller', s).state);
       const requests: Array<{ path: string; body: string; contentType?: string }> = [];
       const srv = http.createServer((req, res) => {
@@ -412,7 +412,14 @@ describe('Track 4 API Routes & Server Actions Hardening', () => {
         expect(blockRes.reachable).toBe(true);
 
         expect(requests).toHaveLength(2);
-        expect(requests[0]).toEqual({ path: '/api/v1/fleet/sync', body: '', contentType: undefined });
+        // Audit 2026-12-14 M-19 (#218): the sync body is non-empty and
+        // carries a monotonically increasing `revision`; the old
+        // empty-body re-sync is no longer used for state-changing syncs.
+        expect(requests[0]!.contentType).toBe('application/json');
+        const syncBody = JSON.parse(requests[0]!.body);
+        expect(typeof syncBody.revision).toBe('number');
+        expect(Number.isSafeInteger(syncBody.revision)).toBe(true);
+        expect(syncBody.revision).toBeGreaterThanOrEqual(1);
         expect(JSON.parse(requests[1]!.body)).toEqual({
           target: 'aa:bb:cc:dd:ee:ff',
           isMac: true,

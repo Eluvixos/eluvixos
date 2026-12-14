@@ -11,8 +11,12 @@ global:
   imagePullPolicy: IfNotPresent
 
 config:
-  DEV_MODE: "true"
-  VIGIL_COOKIE_SECURE: "false"
+  # Audit M-17 (2026-12-14): DEV_MODE bypasses all authentication, so the
+  # shipped default is "false" (matching the vigil-soc chart prod
+  # default) and cookies are Secure. The auth bypass lives only in the
+  # explicitly labelled values-dev.yaml profile.
+  DEV_MODE: "false"
+  VIGIL_COOKIE_SECURE: "true"
   BIND_HOST: "0.0.0.0"
 
 backend:

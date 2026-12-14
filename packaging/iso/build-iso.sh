@@ -8,6 +8,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="${WORK_DIR:-${SCRIPT_DIR}/build}"
 OUTPUT_DIR="${OUTPUT_DIR:-${SCRIPT_DIR}/output}"
 
+# Audit M-09 (2026-12-14): the ISO payload must come from a dated
+# snapshot.debian.org timestamp so the build is reproducible — the same
+# pattern already used for the Ubuntu host deps in build-iso.yml
+# (SNAP_TS=20261207T000000Z there). Override with
+# AXONWALL_DEBIAN_SNAPSHOT_TIMESTAMP. The timestamp must exist on
+# snapshot.debian.org (verified: 20261201T000000Z serves trixie); a bad
+# timestamp fails the build closed at `apt-get update` time (set -e).
+# Recorded in ${OUTPUT_DIR}/build-info.txt at the end of the build.
+SNAPSHOT_TIMESTAMP="${AXONWALL_DEBIAN_SNAPSHOT_TIMESTAMP:-20261201T000000Z}"
+SNAPSHOT_BASE="https://snapshot.debian.org/archive/debian/${SNAPSHOT_TIMESTAMP}"
+SNAPSHOT_SECURITY_BASE="https://snapshot.debian.org/archive/debian-security/${SNAPSHOT_TIMESTAMP}"
+
 # Appliance flavor: "axonwall" (the firewall, default), "minimal"
 # (Reduced Attack Surface Host), "vault" (Vault Edition: SeaweedFS
 # immutable-backup appliance), or "k3s-storage" (Barebones K3s + OpenZFS
@@ -80,15 +92,16 @@ cd "${WORK_DIR}"
 
 # 2. Configure live-build for Debian 13 (Trixie)
 echo "[+] Configuring live-build for Debian 13 (Trixie)..."
+echo "[+] Debian snapshot timestamp: ${SNAPSHOT_TIMESTAMP} (audit M-09)"
 lb config \
   --mode debian \
   --distribution trixie \
-  --mirror-bootstrap "https://deb.debian.org/debian/" \
-  --mirror-chroot "https://deb.debian.org/debian/" \
-  --mirror-chroot-security "https://deb.debian.org/debian-security/" \
-  --mirror-binary "https://deb.debian.org/debian/" \
-  --mirror-binary-security "https://deb.debian.org/debian-security/" \
-  --mirror-debian-installer "https://deb.debian.org/debian/" \
+  --mirror-bootstrap "${SNAPSHOT_BASE}" \
+  --mirror-chroot "${SNAPSHOT_BASE}" \
+  --mirror-chroot-security "${SNAPSHOT_SECURITY_BASE}" \
+  --mirror-binary "${SNAPSHOT_BASE}" \
+  --mirror-binary-security "${SNAPSHOT_SECURITY_BASE}" \
+  --mirror-debian-installer "${SNAPSHOT_BASE}" \
   --keyring-packages debian-archive-keyring \
   --architectures amd64 \
   --linux-flavours amd64 \
@@ -1365,9 +1378,20 @@ if [[ -f live-image-amd64.hybrid.iso ]]; then
   chmod 0755 "${OUTPUT_DIR}"
   chmod 0644 "${OUTPUT_DIR}/${ISO_NAME}"
   (cd "${OUTPUT_DIR}" && sha256sum "${ISO_NAME}" > "${ISO_NAME}.sha256")
+  # Audit M-09: record the snapshot timestamp (and flavor) the ISO payload
+  # was built from, so any ISO can be traced back to its package set.
+  {
+    echo "iso=${ISO_NAME}"
+    echo "flavor=${FLAVOR}"
+    echo "debian_snapshot_timestamp=${SNAPSHOT_TIMESTAMP}"
+    echo "debian_snapshot_base=${SNAPSHOT_BASE}"
+    echo "debian_security_snapshot_base=${SNAPSHOT_SECURITY_BASE}"
+    echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "${OUTPUT_DIR}/build-info.txt"
   echo "=================================================="
   echo "[✓] Successfully built Axonwall Appliance ISO:"
   echo "    ${OUTPUT_DIR}/${ISO_NAME}"
+  echo "    Debian snapshot: ${SNAPSHOT_TIMESTAMP}"
   echo "=================================================="
 else
   echo "[!] Error: live-image-amd64.hybrid.iso was not generated in $(pwd)"

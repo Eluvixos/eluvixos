@@ -1,13 +1,16 @@
 'use server';
 
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
+import * as net from 'node:net';
+import * as tls from 'node:tls';
 import * as path from 'node:path';
 import { getSession } from './auth';
 import { assertActionPermitted } from './auth-guard';
 import { callAgentApiDetailed, getAgentToken } from './agent-client';
-import { getEtcConfigDir, getStateDir } from './dev-paths';
+import { getEtcConfigDir, getPersistConfigDir, getStateDir, getStateJsonPath } from './dev-paths';
 import { getDesiredStateInternal } from './desired-state-internal';
 import { assertPluginEnabled } from './plugin-guard';
 import { assertSafeOutboundUrl, createPinnedLookup } from './ssrf-guard';
@@ -83,9 +86,45 @@ async function resolveControllerConnection(): Promise<{ baseUrl: string; token: 
   return { baseUrl, token };
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  return clean === '127.0.0.1' || clean === 'localhost' || clean === '::1';
+// Audit 2026-12-14 M-04: the old code silently disabled TLS verification
+// (rejectUnauthorized: false) for loopback HTTPS controllers when no CA
+// was configured, letting a local attacker impersonate the controller
+// and harvest the fleet-admin Bearer token. There is no unverified
+// fallback any more: an HTTPS controller connection requires either
+// the appliance CA or an explicitly pinned leaf SHA-256 fingerprint
+// (AXONWALL_FLEET_CONTROLLER_PIN, as in topology.go). Otherwise the
+// request is refused before anything is sent.
+function normalizeTlsPin(raw: string | undefined): string | undefined {
+  const clean = (raw || '').trim().toLowerCase().replace(/^sha256:/, '').replace(/:/g, '');
+  return /^[0-9a-f]{64}$/.test(clean) ? clean : undefined;
+}
+
+function resolveFleetControllerPin(): { pin?: string; error?: string } {
+  const raw = process.env.AXONWALL_FLEET_CONTROLLER_PIN?.trim();
+  if (!raw) return {};
+  const pin = normalizeTlsPin(raw);
+  if (!pin) {
+    return {
+      error:
+        'AXONWALL_FLEET_CONTROLLER_PIN is set but is not a valid SHA-256 leaf fingerprint (64 hex chars, optional sha256: prefix)',
+    };
+  }
+  return { pin };
+}
+
+function peerCertificateFingerprintMatches(socket: tls.TLSSocket, pin: string): boolean {
+  try {
+    const cert = socket.getPeerCertificate();
+    const fp = String((cert as { fingerprint256?: unknown } | null)?.fingerprint256 || '')
+      .replace(/:/g, '')
+      .toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(fp)) return false;
+    const a = Buffer.from(fp, 'hex');
+    const b = Buffer.from(pin, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 function readFirstExistingFile(candidates: Array<string | undefined>): Buffer | undefined {
@@ -172,76 +211,141 @@ async function requestControllerJson<T>(
 
     const transport = isHttps ? https : http;
     const mtlsOpts = isHttps ? loadFleetMtlsOptions() : {};
-    const req = transport.request(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port || (isHttps ? 443 : 80),
-        path: `${parsed.pathname}${parsed.search}`,
-        method,
-        headers,
-        timeout: timeoutMs,
-        lookup: createPinnedLookup(addresses),
-        ...(isHttps ? mtlsOpts : {}),
-        ...(isHttps && isLoopbackHost(parsed.hostname) && !mtlsOpts.ca
-          ? { rejectUnauthorized: false }
-          : {}),
-      },
-      (res) => {
-        const status = res.statusCode ?? 500;
-        if (status >= 300 && status < 400) {
-          res.resume();
-          finish({ reachable: false, status, error: `Controller redirect (${status}) blocked by SSRF policy` });
+    // Audit 2026-12-14 M-04: fail closed when no CA and no pin are
+    // available — never send the fleet-admin token over an unverified
+    // TLS connection, loopback included.
+    const { pin, error: pinError } = isHttps ? resolveFleetControllerPin() : {};
+    if (isHttps && pinError) {
+      finish({ reachable: false, error: pinError });
+      return;
+    }
+    if (isHttps && !mtlsOpts.ca && !pin) {
+      finish({
+        reachable: false,
+        error:
+          'Controller TLS verification unavailable: no appliance CA certificate (AXONWALL_FLEET_CA_CERT or certs/ca.crt) and no pinned controller leaf fingerprint (AXONWALL_FLEET_CONTROLLER_PIN) are configured; refusing to send the fleet-admin token over an unverified TLS connection',
+      });
+      return;
+    }
+
+    const handleResponse = (req: http.ClientRequest, res: http.IncomingMessage) => {
+      const status = res.statusCode ?? 500;
+      if (status >= 300 && status < 400) {
+        res.resume();
+        finish({ reachable: false, status, error: `Controller redirect (${status}) blocked by SSRF policy` });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      res.on('data', (chunk: Buffer) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > MAX_FLEET_RESPONSE_BYTES) {
+          res.destroy();
+          req.destroy();
+          finish({ reachable: false, error: 'Controller response exceeded maximum allowed size' });
           return;
         }
-        const chunks: Buffer[] = [];
-        let totalBytes = 0;
-        res.on('data', (chunk: Buffer) => {
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          totalBytes += buf.length;
-          if (totalBytes > MAX_FLEET_RESPONSE_BYTES) {
-            res.destroy();
-            req.destroy();
-            finish({ reachable: false, error: 'Controller response exceeded maximum allowed size' });
-            return;
-          }
-          chunks.push(buf);
-        });
-        res.on('error', (err: any) => {
-          finish({ reachable: false, error: err?.message || 'Controller response stream failed' });
-        });
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          let json: any = null;
-          try {
-            json = raw ? JSON.parse(raw) : null;
-          } catch {
-            json = null;
-          }
-          if (status >= 200 && status < 300) {
-            finish({ reachable: true, status, data: json as T });
-          } else {
-            finish({
-              reachable: true,
-              status,
-              error: json?.error || json?.message || `Controller HTTP ${status}`,
-              data: json as T,
-            });
-          }
-        });
-      }
-    );
+        chunks.push(buf);
+      });
+      res.on('error', (err: any) => {
+        finish({ reachable: false, error: err?.message || 'Controller response stream failed' });
+      });
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let json: any = null;
+        try {
+          json = raw ? JSON.parse(raw) : null;
+        } catch {
+          json = null;
+        }
+        if (status >= 200 && status < 300) {
+          finish({ reachable: true, status, data: json as T });
+        } else {
+          finish({
+            reachable: true,
+            status,
+            error: json?.error || json?.message || `Controller HTTP ${status}`,
+            data: json as T,
+          });
+        }
+      });
+    };
 
-    req.on('timeout', () => {
-      req.destroy();
-      finish({ reachable: false, error: 'Controller request timed out' });
-    });
-    req.on('error', (err: any) => {
-      finish({ reachable: false, error: err?.message || 'Controller unreachable' });
-    });
-    if (payload) {
-      req.write(payload);
+    const doRequest = (extraOpts: Record<string, unknown> = {}) => {
+      // `req` is assigned synchronously, before any response can arrive,
+      // so the callback's closure over it is safe.
+      let req: http.ClientRequest;
+      req = transport.request(
+        {
+          hostname: parsed.hostname,
+          port: parsed.port || (isHttps ? 443 : 80),
+          path: `${parsed.pathname}${parsed.search}`,
+          method,
+          headers,
+          timeout: timeoutMs,
+          lookup: createPinnedLookup(addresses),
+          ...(isHttps ? mtlsOpts : {}),
+          ...extraOpts,
+        },
+        (res) => handleResponse(req, res)
+      );
+      // handleResponse needs the request for the oversize destroy; bind it.
+      req.on('timeout', () => {
+        req.destroy();
+        finish({ reachable: false, error: 'Controller request timed out' });
+      });
+      req.on('error', (err: any) => {
+        finish({ reachable: false, error: err?.message || 'Controller unreachable' });
+      });
+      if (payload) {
+        req.write(payload);
+      }
+      req.end();
+      return req;
+    };
+
+    if (isHttps && pin && !mtlsOpts.ca) {
+      // Pinned-leaf verification (topology.go pattern): open the TLS
+      // connection first and check the presented leaf SHA-256
+      // fingerprint against the pin. No request bytes — in particular
+      // no fleet-admin Bearer token — are sent until the pin matches;
+      // on mismatch the socket is destroyed without a request.
+      // (A checkServerIdentity callback cannot enforce this: with
+      // rejectUnauthorized: false its error is ignored, and with
+      // rejectUnauthorized: true the chain check fails before it runs
+      // for a self-signed leaf.)
+      const port = Number(parsed.port) || 443;
+      const socket = tls.connect({
+        host: parsed.hostname,
+        port,
+        // SNI only for DNS names (Node warns for IP literals).
+        ...(net.isIP(parsed.hostname) ? {} : { servername: parsed.hostname }),
+        rejectUnauthorized: false,
+        lookup: createPinnedLookup(addresses),
+      });
+      socket.setTimeout(timeoutMs, () => {
+        socket.destroy();
+        finish({ reachable: false, error: 'Controller request timed out' });
+      });
+      socket.once('secureConnect', () => {
+        if (!peerCertificateFingerprintMatches(socket, pin)) {
+          socket.destroy();
+          finish({
+            reachable: false,
+            error: 'Controller TLS leaf fingerprint mismatch; refusing unverified connection',
+          });
+          return;
+        }
+        doRequest({ createConnection: () => socket });
+      });
+      socket.once('error', (err: any) => {
+        finish({ reachable: false, error: err?.message || 'Controller unreachable' });
+      });
+      return;
     }
-    req.end();
+
+    doRequest();
   });
 }
 
@@ -284,6 +388,80 @@ export async function getLiveFleetFlowsAction(): Promise<FleetApiEnvelope<Record
 
 const MAC_TARGET_RE = /^([0-9a-fA-F]{2}[:-]){5}([0-9a-fA-F]{2})$/;
 
+// Audit 2026-12-14 M-19 (#218): the controller enforces a monotonically
+// increasing `revision` on non-empty fleet-sync bodies (missing -> 400,
+// stale -> 409). The UI is the in-repo sync caller, so it persists the
+// last sent revision next to state.json, increments it per sync, and
+// always sends a non-empty body — the old empty-body re-sync is no
+// longer used for state-changing syncs. A revision is consumed
+// (persisted) even if the request then fails: gaps are safe, the
+// controller only rejects revision <= applied, and re-sending an
+// already-applied revision would 409.
+function fleetSyncRevisionPath(): string {
+  // Resolved lazily: AXONWALL_STATE_JSON_PATH / AXONWALL_STATE_DIR are
+  // honoured at call time, not module load.
+  return path.join(path.dirname(getStateJsonPath()), 'fleet-sync-revision.json');
+}
+
+function readLastFleetSyncRevision(): { revision: number } | { error: string } {
+  const filePath = fleetSyncRevisionPath();
+  try {
+    if (!fs.existsSync(filePath)) return { revision: 0 };
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const rev = (parsed as { revision?: unknown } | null)?.revision;
+    if (typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 0) {
+      return {
+        error: `Fleet sync revision state at ${filePath} is corrupt (expected { "revision": <non-negative integer> }); refusing to sync rather than risk a stale replay`,
+      };
+    }
+    return { revision: rev };
+  } catch (err: any) {
+    return {
+      error: `Cannot read fleet sync revision state at ${filePath} (${err?.message || err}); refusing to sync`,
+    };
+  }
+}
+
+function persistFleetSyncRevision(revision: number): boolean {
+  const filePath = fleetSyncRevisionPath();
+  try {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+    const tmpPath = path.join(
+      dir,
+      `.fleet-sync-revision.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    );
+    fs.writeFileSync(
+      tmpPath,
+      `${JSON.stringify({ revision, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+      { mode: 0o600 }
+    );
+    fs.renameSync(tmpPath, filePath);
+    return true;
+  } catch (err: any) {
+    console.error(`[fleet-sync] Failed to persist fleet sync revision ${revision}: ${err?.message || err}`);
+    return false;
+  }
+}
+
+// getDesiredStateInternal() synthesises (and persists) factory-default
+// state when no config exists at all; sending that as a sync body
+// would overwrite every satellite with defaults. Only sync when real
+// local config exists.
+function hasLocalDesiredStateFiles(): boolean {
+  try {
+    if (fs.existsSync(getStateJsonPath())) return true;
+  } catch {}
+  for (const dir of [getPersistConfigDir(), getEtcConfigDir()]) {
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        if (/\.ya?ml$/i.test(name)) return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
 export async function triggerFleetSyncAction(
   _nodeId?: string
 ): Promise<FleetApiEnvelope<{ syncedCount?: number; syncedSatellites?: number; message?: string }>> {
@@ -291,12 +469,44 @@ export async function triggerFleetSyncAction(
   assertActionPermitted(session, 'admin');
   await assertPluginEnabled('fleet-controller');
   const { baseUrl, token } = await resolveControllerConnection();
-  // Controller /api/v1/fleet/sync expects an empty body to re-sync from on-disk /etc/axonwall/state.json.
+  if (!hasLocalDesiredStateFiles()) {
+    return {
+      reachable: false,
+      error:
+        'No local DesiredState on disk; refusing to sync factory defaults to the fleet. Configure the appliance state first.',
+    };
+  }
+  let desired: Awaited<ReturnType<typeof getDesiredStateInternal>>;
+  try {
+    desired = await getDesiredStateInternal();
+  } catch (err: any) {
+    return { reachable: false, error: `Cannot load local DesiredState for fleet sync: ${err?.message || err}` };
+  }
+  const last = readLastFleetSyncRevision();
+  if ('error' in last) {
+    return { reachable: false, error: last.error };
+  }
+  const revision = last.revision + 1;
+  if (!persistFleetSyncRevision(revision)) {
+    return {
+      reachable: false,
+      error: 'Cannot persist the fleet sync revision; refusing to sync without a durable revision counter',
+    };
+  }
   const res = await requestControllerJson<{
     syncedCount?: number;
     syncedSatellites?: number;
     message?: string;
-  }>(baseUrl, token, 'POST', '/api/v1/fleet/sync');
+  }>(baseUrl, token, 'POST', '/api/v1/fleet/sync', { ...desired, revision });
+  if (res.status === 409) {
+    // The controller has already applied a newer revision than ours
+    // (e.g. another sync source advanced it, or our revision file was
+    // lost). Do not auto-bump past an unknown newer revision — that
+    // would defeat the stale-replay protection. Surface the
+    // controller's error; an operator must reconcile the revision
+    // state before syncing again.
+    console.error(`[fleet-sync] Stale fleet sync revision ${revision} rejected by controller: ${res.error || ''}`);
+  }
   if (res.data) {
     const count = res.data.syncedCount ?? res.data.syncedSatellites;
     res.data = {

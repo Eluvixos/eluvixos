@@ -28,6 +28,12 @@ const rateLimitBuckets = new Map<string, number[]>();
 let rateLimitDiskMtimeMs = -1;
 let rateLimitDiskLoaded = false;
 
+// Audit 2026-12-14 M-06: MCP API key lifetime, matching service
+// tokens (service-tokens.ts) — 30 days by default, 90 days maximum.
+const MCP_KEY_DEFAULT_TTL_DAYS = 30;
+const MCP_KEY_MAX_TTL_DAYS = 90;
+const MCP_KEY_MAX_TTL_MS = MCP_KEY_MAX_TTL_DAYS * 24 * 60 * 60 * 1000;
+
 export function resolveMcpRateLimitPath(): string {
   // Audit B7: AXONWALL_MCP_RATE_LIMIT_PATH is validated by
   // validateEnvPath (dev-paths.ts) — in production it must stay
@@ -280,8 +286,87 @@ function verifyMcpKeysMutation(check: (keys: McpApiKey[]) => boolean, what: stri
   }
 }
 
+// Audit 2026-12-14 L-03: MCP key secrets are stored as salted scrypt
+// hashes, in exactly the `scrypt$<salt hex>$<hash hex>` format service
+// tokens use (service-tokens.ts) — scrypt N=32768, r=8, p=1 (Node
+// defaults), 16-byte random salt, 64-byte derived key. Legacy
+// unsalted SHA-256 hex digests are still accepted by
+// verifyMcpTokenHash below and re-hashed to scrypt on successful
+// verify (migration); see authenticateMcpToken.
+const MCP_TOKEN_SCRYPT_KEYLEN = 64;
+
 export function hashMcpToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(rawToken.trim(), salt, MCP_TOKEN_SCRYPT_KEYLEN).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function isScryptMcpHash(stored: string): boolean {
+  const parts = stored.split('$');
+  return (
+    parts.length === 3 &&
+    parts[0] === 'scrypt' &&
+    /^[0-9a-f]{32}$/.test(parts[1] ?? '') &&
+    /^[0-9a-f]{128}$/.test(parts[2] ?? '')
+  );
+}
+
+/**
+ * Verifies a presented token against a stored hash. Accepts the
+ * current scrypt format and legacy unsalted SHA-256 hex digests
+ * (pre-2026-12-14 keys). Comparison is constant-time in both cases.
+ * Callers use the `needsMigration` signal (below) to re-hash legacy
+ * entries to scrypt after a successful authentication.
+ */
+export function verifyMcpTokenHash(rawToken: string, stored: string): boolean {
+  const clean = rawToken.trim();
+  if (isScryptMcpHash(stored)) {
+    const [, salt, expectedHex] = stored.split('$');
+    let actual: Buffer;
+    try {
+      actual = crypto.scryptSync(clean, salt!, MCP_TOKEN_SCRYPT_KEYLEN);
+    } catch {
+      return false;
+    }
+    const expected = Buffer.from(expectedHex!, 'hex');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  }
+  if (/^[a-f0-9]{64}$/.test(stored)) {
+    const candidate = crypto.createHash('sha256').update(clean).digest();
+    const expected = Buffer.from(stored, 'hex');
+    return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+  }
+  return false;
+}
+
+/** True when a stored hash is a legacy SHA-256 digest needing migration to scrypt. */
+function mcpHashNeedsMigration(stored: string): boolean {
+  return !stored.startsWith('scrypt$');
+}
+
+/**
+ * Re-hashes one key's stored secret to scrypt after a successful
+ * legacy-hash authentication. Best-effort and race-safe: the record
+ * is re-loaded under the keys lock and re-verified against the
+ * presented token, so a concurrent revocation/replacement is never
+ * clobbered. Failures are logged, never fatal to the request that
+ * just authenticated.
+ */
+function migrateMcpKeyHashToScrypt(keyId: string, rawToken: string): void {
+  try {
+    withMcpKeysLock(() => {
+      const keys = loadMcpKeysInternal();
+      const target = keys.find((k) => k.id === keyId);
+      if (!target || !mcpHashNeedsMigration(target.secretHashSha256)) return;
+      if (!verifyMcpTokenHash(rawToken, target.secretHashSha256)) return;
+      target.secretHashSha256 = hashMcpToken(rawToken);
+      saveMcpKeysInternal(keys);
+    });
+  } catch (err: any) {
+    console.warn(
+      `[MCP Auth] Failed to migrate legacy SHA-256 hash for key ${keyId} to scrypt (${err?.message || err}); the legacy hash remains usable until the next successful authentication.`
+    );
+  }
 }
 
 // B-S1: last-used metadata lives in a sidecar file next to the keys
@@ -377,8 +462,22 @@ export function createMcpApiKeyRecord(input: CreateMcpApiKeyInput): CreatedMcpAp
   const secretHashSha256 = hashMcpToken(rawToken);
 
   const now = new Date();
-  let expiresAt: string | undefined;
-  if (input.expiresInDays && input.expiresInDays > 0) {
+  // Audit 2026-12-14 M-06: MCP keys expire like service tokens —
+  // 30 days by default, never more than 90. A request beyond the
+  // 90-day maximum is refused rather than silently clamped, so the
+  // caller knows the key they got.
+  let expiresAt: string;
+  if (input.expiresInDays === undefined || input.expiresInDays === null) {
+    expiresAt = new Date(now.getTime() + MCP_KEY_DEFAULT_TTL_DAYS * 86400 * 1000).toISOString();
+  } else if (
+    !Number.isFinite(input.expiresInDays) ||
+    input.expiresInDays < 1 ||
+    input.expiresInDays > MCP_KEY_MAX_TTL_DAYS
+  ) {
+    throw new Error(
+      `MCP API key expiry must be between 1 and ${MCP_KEY_MAX_TTL_DAYS} days (default ${MCP_KEY_DEFAULT_TTL_DAYS} days)`
+    );
+  } else {
     expiresAt = new Date(now.getTime() + input.expiresInDays * 86400 * 1000).toISOString();
   }
 
@@ -586,8 +685,6 @@ export function authenticateMcpToken(
     };
   }
 
-  const candidateHashHex = hashMcpToken(rawToken);
-  const candidateBuf = Buffer.from(candidateHashHex, 'hex');
   // Audit B13: loadMcpKeysInternal throws on a corrupt/unreadable
   // keys file. Fail closed (503, no key can match) rather than
   // treating the file as an empty key list.
@@ -605,10 +702,13 @@ export function authenticateMcpToken(
   }
 
   let matchedKey: McpApiKey | undefined;
+  let matchedNeedsMigration = false;
   for (const k of keys) {
-    const storedBuf = Buffer.from(k.secretHashSha256, 'hex');
-    if (storedBuf.length === candidateBuf.length && crypto.timingSafeEqual(storedBuf, candidateBuf)) {
+    // Audit 2026-12-14 L-03: scrypt verify, with legacy unsalted
+    // SHA-256 accepted for migration (see verifyMcpTokenHash).
+    if (verifyMcpTokenHash(rawToken, k.secretHashSha256)) {
       matchedKey = k;
+      matchedNeedsMigration = mcpHashNeedsMigration(k.secretHashSha256);
       break;
     }
   }
@@ -632,17 +732,24 @@ export function authenticateMcpToken(
     };
   }
 
-  if (matchedKey.expiresAt) {
-    const expMs = Date.parse(matchedKey.expiresAt);
-    if (!Number.isNaN(expMs) && expMs <= Date.now()) {
-      return {
-        authenticated: false,
-        key: matchedKey,
-        clientIp: cleanIp,
-        errorStatus: 403,
-        errorMessage: `MCP API key '${matchedKey.name}' expired at ${matchedKey.expiresAt}`,
-      };
-    }
+  // Audit 2026-12-14 M-06: enforce expiry for every key. Keys created
+  // before expiry became mandatory have no expiresAt; cap those at 90
+  // days from creation instead of letting them live forever. A key
+  // with no usable createdAt either is refused.
+  const effectiveExpMs = matchedKey.expiresAt
+    ? Date.parse(matchedKey.expiresAt)
+    : (() => {
+        const createdMs = Date.parse(matchedKey.createdAt || '');
+        return Number.isNaN(createdMs) ? NaN : createdMs + MCP_KEY_MAX_TTL_MS;
+      })();
+  if (Number.isNaN(effectiveExpMs) || effectiveExpMs <= Date.now()) {
+    return {
+      authenticated: false,
+      key: matchedKey,
+      clientIp: cleanIp,
+      errorStatus: 403,
+      errorMessage: `MCP API key '${matchedKey.name}' expired at ${matchedKey.expiresAt || '90 days after creation (legacy key without expiry)'}`,
+    };
   }
 
   // Enforce source CIDR allowlist if configured
@@ -697,6 +804,14 @@ export function authenticateMcpToken(
     writeLastUsedSidecar(resolveMcpKeysPath(), matchedKey.id, { lastUsedAt: now, lastUsedIp: cleanIp });
   } catch {
     // Non-fatal metadata update
+  }
+
+  // Audit 2026-12-14 L-03: a legacy SHA-256 hash that just
+  // authenticated is re-hashed to scrypt now (migration). This runs
+  // only after the key passed every check above, and never rewrites
+  // the keys file on a failed authentication.
+  if (matchedNeedsMigration) {
+    migrateMcpKeyHashToScrypt(matchedKey.id, rawToken);
   }
 
   return {

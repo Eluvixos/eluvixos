@@ -393,6 +393,7 @@ SBOX_UPDATER="${SBOX}/usr/local/bin/axonwall-update"
 sed -E \
   -e "s|([[:space:]\"'])/etc/axonwall|\1${SBOX}/etc/axonwall|g" \
   -e "s|([[:space:]\"'])/var/lib/axonwall|\1${SBOX}/var/lib/axonwall|g" \
+  -e "s|([[:space:]\"'])/var/log/axonwall|\1${SBOX}/var/log/axonwall|g" \
   -e "s|([[:space:]\"'])/usr/local/bin|\1${SBOX}/usr/local/bin|g" \
   -e "s|([[:space:]\"'])/usr/sbin|\1${SBOX}/usr/sbin|g" \
   -e "s|([[:space:]\"'])/usr/share/axonwall|\1${SBOX}/usr/share/axonwall|g" \
@@ -524,10 +525,16 @@ else
   fail "sandboxed main() upgrade 0.16.3 -> 0.16.4 failed"
 fi
 
-# 5d. Downgrade 0.16.4 -> 0.16.2 succeeds with --allow-downgrade
-if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d.log" 2>&1; then
+# 5d. Downgrade 0.16.4 -> 0.16.2 succeeds with --allow-downgrade + typed YES (audit L-32)
+# The typed confirmation is piped in deliberately; the audit log goes to the sandbox.
+if printf 'YES\n' | AXONWALL_UPDATE_AUDIT_LOG="${SBOX}/var/log/axonwall/update-audit.log" PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d.log" 2>&1; then
   VER_NOW="$(cat "${SBOX}/etc/axonwall/version")"
   assert_eq "$VER_NOW" "0.16.2" "sandboxed main() downgrade succeeds with --allow-downgrade"
+  if grep -q "override-confirmed allow_unsigned=0 allow_downgrade=1 target=0.16.2 running=0.16.4" "${SBOX}/var/log/axonwall/update-audit.log" 2>/dev/null; then
+    pass "audit L-32: --allow-downgrade wrote an audit-log entry"
+  else
+    fail "audit L-32: --allow-downgrade did not write an audit-log entry"
+  fi
 else
   cat "${TEST_TMP}/sbox_5d.log" >&2 || true
   fail "sandboxed main() downgrade with --allow-downgrade failed"
@@ -543,6 +550,13 @@ if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel bogus --versio
   fail "sandboxed main() accepted invalid --channel bogus"
 else
   pass "sandboxed main() refuses update when --channel is invalid"
+fi
+
+# 5d2. Downgrade with --allow-downgrade but WITHOUT the typed YES aborts (audit L-32)
+if printf '' | AXONWALL_UPDATE_AUDIT_LOG="${SBOX}/var/log/axonwall/update-audit.log" PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d2.log" 2>&1; then
+  fail "sandboxed main() downgrade with --allow-downgrade but no YES confirmation should abort"
+else
+  pass "audit L-32: --allow-downgrade without typed YES aborts"
 fi
 
 echo "=== Results: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ==="

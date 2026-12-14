@@ -2636,7 +2636,11 @@ func (m *NetFlowManager) triggerRuleAlertLocked(rule NetFlowAlertRulePayload, cu
 }
 
 func postAlertWebhook(webhookURL string, rule NetFlowAlertRulePayload, culpritIP, summary string) {
-	client, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 4 * time.Second})
+	// Audit 2026-12-14 (M-02): webhook targets are operator/rule
+	// configured, so the client must not be usable to reach RFC 1918
+	// internal services (SSRF). Block private addresses; loopback
+	// webhooks are not a supported target either.
+	client, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 4 * time.Second, BlockPrivate: true, AllowLoopback: false})
 	defer tr.CloseIdleConnections()
 	_ = postAlertWebhookWithClient(webhookURL, rule, culpritIP, summary, client)
 }

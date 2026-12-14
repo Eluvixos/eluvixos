@@ -113,6 +113,22 @@ function buildLdapClientConfig(config: LdapConfig, isLdaps: boolean, tlsOpts?: t
   };
 }
 
+function isLoopbackLdapHost(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (clean === 'localhost' || clean === '::1') return true;
+  // 127.0.0.0/8 (loopback range, not just 127.0.0.1) and ::1.
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(clean)) return true;
+  return false;
+}
+
+function ldapUrlHost(url: string): string | null {
+  try {
+    return new URL(url.trim()).hostname;
+  } catch {
+    return null;
+  }
+}
+
 export async function authenticateLdap(
   config: LdapConfig,
   username: string,
@@ -124,6 +140,28 @@ export async function authenticateLdap(
 
   const isLdaps = config.url.trim().toLowerCase().startsWith('ldaps://');
   const useStartTls = !isLdaps && Boolean(config.startTls);
+  // Audit 2026-12-14 M-15: fail closed for plaintext ldap:// to a
+  // non-loopback host without StartTLS — the service bind password
+  // and user passwords would otherwise cross the network in
+  // cleartext. Loopback plaintext is still permitted (local slapd);
+  // ldaps:// and StartTLS are unaffected.
+  if (!isLdaps && !useStartTls) {
+    const host = ldapUrlHost(config.url);
+    if (host !== null && !isLoopbackLdapHost(host)) {
+      console.error(
+        `[ldap] Refusing plaintext ldap:// authentication to non-loopback host ${host} without StartTLS; configure ldaps:// or startTls`
+      );
+      return { success: false, error: 'Invalid username or password' };
+    }
+  }
+  // Audit 2026-12-14 M-15: never silently fall back to an anonymous
+  // bind when a bind DN is configured but its password is empty or
+  // missing. Anonymous search with a configured service identity is
+  // a misconfiguration, not a mode — require explicit config.
+  if (config.bindDn?.trim() && !config.bindPassword) {
+    console.error('[ldap] Refusing LDAP authentication: bindDn is configured but no bind password is set; anonymous bind is not permitted with a configured service identity');
+    return { success: false, error: 'Invalid username or password' };
+  }
   const tlsOpts: tls.ConnectionOptions | undefined =
     isLdaps || useStartTls || config.tlsOptions
       ? { rejectUnauthorized: true, ...(config.tlsOptions ?? {}) }
@@ -136,7 +174,9 @@ export async function authenticateLdap(
       await client.startTLS(tlsOpts);
     }
 
-    // 1. Initial bind as service account or anonymous
+    // 1. Initial bind as service account. Anonymous bind is only
+    // reached when no bind DN is configured at all (a bind DN with
+    // an empty password is refused above, M-15).
     if (config.bindDn && config.bindPassword) {
       await client.bind(config.bindDn, config.bindPassword);
     }

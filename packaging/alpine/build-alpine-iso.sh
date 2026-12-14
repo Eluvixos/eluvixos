@@ -103,6 +103,101 @@ if [[ "${ALPINE_BUILDER_IMAGE}" =~ (^|/)alpine:([0-9]+\.[0-9]+) ]]; then
   ALPINE_BRANCH="v${BASH_REMATCH[2]}"
 fi
 ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}"
+
+# Audit M-13 (2026-12-14): every apk package is pinned to an exact
+# version resolved from the Alpine v3.23 main+community APKINDEX on
+# 2026-12-14. pin_apk_pkgs converts bare names to `pkg=version` and fails
+# the build closed on any unpinned name, so live-index drift can never
+# silently change the ISO payload. Bump a pin together with the Alpine
+# point release; re-resolve from
+# https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/APKINDEX.tar.gz
+# (and community/). `zfs-lts`/`zfs-virt` are the kernel-flavour ZFS
+# modules selected via "zfs-${ALPINE_KERNEL_FLAVOR}".
+declare -A PINNED_APK_VERSIONS=(
+  [abuild]=3.16.0-r0
+  [alpine-base]=3.23.8-r0
+  [alpine-conf]=3.21.0-r0
+  [binutils]=2.45.1-r0
+  [bridge]=1.5-r5
+  [btrfs-progs]=6.17.1-r0
+  [busybox]=1.37.0-r31
+  [busybox-mdev-openrc]=1.37.0-r31
+  [busybox-openrc]=1.37.0-r31
+  [bzip2]=1.0.8-r6
+  [ca-certificates]=20261020-r0
+  [chrony]=4.8-r2
+  [chrony-openrc]=4.8-r2
+  [cni-plugins]=1.8.0-r6
+  [conntrack-tools]=1.4.8-r0
+  [cpio]=2.15-r0
+  [cryptsetup]=2.8.1-r0
+  [curl]=8.23.0-r0
+  [dhcpcd]=10.5.2-r1
+  [dosfstools]=4.2-r2
+  [e2fsprogs]=1.47.3-r0
+  [efibootmgr]=18-r2
+  [ethtool]=6.15-r0
+  [grub]=2.12-r8
+  [grub-bios]=2.12-r8
+  [grub-efi]=2.12-r8
+  [gzip]=1.14-r3
+  [ifupdown-ng]=0.12.1-r7
+  [iproute2]=6.17.0-r0
+  [iptables]=1.8.11-r1
+  [jq]=1.8.2-r0
+  [kea-dhcp4]=3.0.3-r0
+  [kmod]=34.2-r1
+  [less]=685-r0
+  [linux-firmware-bnx2]=20251125-r1
+  [linux-firmware-bnx2x]=20251125-r1
+  [linux-firmware-intel]=20251125-r1
+  [linux-firmware-rtl_nic]=20251125-r1
+  [mdadm]=4.3-r2
+  [mtools]=4.0.49-r0
+  [nftables]=1.1.5-r2
+  [nftables-openrc]=1.1.5-r2
+  [nodejs]=24.24.0-r0
+  [openrc]=0.63-r1
+  [openssh]=10.2_p1-r2
+  [openssl]=3.5.10-r0
+  [parted]=3.6-r2
+  [python3]=3.12.16-r0
+  [rsync]=3.5.2-r1
+  [sgdisk]=1.0.10-r1
+  [shadow]=4.18.0-r0
+  [smartmontools]=7.5-r0
+  [sqlite]=3.53.4-r0
+  [squashfs-tools]=4.7.4-r0
+  [sudo]=1.9.17_p2-r0
+  [syslinux]=6.04_pre1-r19
+  [tar]=1.35-r4
+  [tcpdump]=4.99.5-r1
+  [unbound]=1.25.2-r1
+  [unzip]=6.0-r16
+  [wireguard-tools]=1.0.20250521-r1
+  [xorriso]=1.5.6-r0
+  [xz]=5.8.5-r0
+  [zfs]=2.4.5-r0
+  [zfs-lts]=6.18.67-r0
+  [zfs-openrc]=2.4.5-r0
+  [zfs-virt]=6.18.67-r0
+  [zstd]=1.6.0-r1
+)
+
+# Resolve bare APK package names to their pinned `pkg=version` forms
+# (one per line on stdout). Fails closed on any name without a pin.
+pin_apk_pkgs() {
+  local name ver out=()
+  for name in "$@"; do
+    ver="${PINNED_APK_VERSIONS[$name]:-}"
+    if [[ -z "$ver" ]]; then
+      echo "[!] ERROR: no pinned version for APK package '${name}' in PINNED_APK_VERSIONS — resolve it from the Alpine ${ALPINE_BRANCH} APKINDEX and pin it." >&2
+      return 1
+    fi
+    out+=("${name}=${ver}")
+  done
+  printf '%s\n' "${out[@]}"
+}
 WORK_DIR="$(mktemp -d /tmp/axonwall-alpine-build.XXXXXX)"
 chmod 0700 "${WORK_DIR}"
 trap 'rm -rf "${WORK_DIR}"' EXIT INT TERM
@@ -125,23 +220,11 @@ echo "=== Axonwall Alpine Linux ISO Builder (Edition: ${EDITION}, Profile: ${PRO
 
 # 1. Install ISO build tools inside Alpine
 apk update
-apk add --no-cache \
-  xorriso \
-  syslinux \
-  grub \
-  grub-bios \
-  grub-efi \
-  mtools \
-  dosfstools \
-  squashfs-tools \
-  curl \
-  tar \
-  gzip \
-  xz \
-  openssl \
-  ca-certificates \
-  abuild \
-  cpio
+# Audit M-13: install pinned tool versions, never unpinned names from the
+# live index.
+PINNED_TOOLS_TXT="$(pin_apk_pkgs xorriso syslinux grub grub-bios grub-efi mtools dosfstools squashfs-tools curl tar gzip xz openssl ca-certificates abuild cpio)" || exit 1
+mapfile -t PINNED_TOOLS <<<"$PINNED_TOOLS_TXT"
+apk add --no-cache "${PINNED_TOOLS[@]}"
 
 mkdir -p "${WORK_DIR}/iso/boot/grub" \
          "${WORK_DIR}/iso/boot/syslinux" \
@@ -456,7 +539,15 @@ if [[ "$PROFILE" == "lts" ]]; then
 fi
 
 echo "[+] Resolving and caching ${#CORE_PKGS[@]} packages and transitive dependencies into /apks/x86_64..."
-apk fetch --recursive --output "${WORK_DIR}/iso/apks/x86_64" "${CORE_PKGS[@]}"
+# Audit M-13: fetch pinned versions only, and record the exact resolved
+# list in the build output so the ISO payload is reproducible.
+PINNED_CORE_TXT="$(pin_apk_pkgs "${CORE_PKGS[@]}")" || exit 1
+mapfile -t PINNED_CORE_PKGS <<<"$PINNED_CORE_TXT"
+apk fetch --recursive --output "${WORK_DIR}/iso/apks/x86_64" "${PINNED_CORE_PKGS[@]}"
+{
+  echo "# Alpine ${ALPINE_BRANCH} package pins resolved $(date -u +%Y-%m-%dT%H:%M:%SZ) (audit M-13)"
+  printf '%s\n' "${PINNED_CORE_PKGS[@]}"
+} > "${OUTPUT_DIR}/apk-pinned-versions.txt"
 # Generate RSA keypair and sign APKINDEX so apk verifies it offline.
 #
 # Trust model for this key (audit C-S4, decided 2026-10-22): the key is
@@ -472,9 +563,33 @@ apk fetch --recursive --output "${WORK_DIR}/iso/apks/x86_64" "${CORE_PKGS[@]}"
 # together with the release-signing enablement, not here.
 echo "[+] Generating Axonwall signing key and indexing APK repository..."
 mkdir -p /root/.abuild "${WORK_DIR}/ovl/etc/apk/keys"
-abuild-keygen -a -n -q
-SIGN_KEY_PUB="$(ls /root/.abuild/*.rsa.pub 2>/dev/null | head -n 1)"
-SIGN_KEY_PRIV="$(ls /root/.abuild/*.rsa 2>/dev/null | grep -v '\.pub$' | head -n 1)"
+# Audit L-19: by default the APK signing key stays ephemeral per build
+# (the documented trust decision below — intra-image integrity only;
+# cross-release identity belongs to the release-signing key). To use a
+# persistent key instead, set AXONWALL_APK_SIGNING_KEY to the path of an
+# RSA private key file; its public half must sit next to it as
+# <key>.pub (abuild format) and is baked into the overlay like the
+# ephemeral key's. Ephemeral remains the default.
+if [[ -n "${AXONWALL_APK_SIGNING_KEY:-}" ]]; then
+  if [[ ! -f "${AXONWALL_APK_SIGNING_KEY}" ]]; then
+    echo "[!] ERROR: AXONWALL_APK_SIGNING_KEY='${AXONWALL_APK_SIGNING_KEY}' does not exist." >&2
+    exit 1
+  fi
+  if [[ ! -f "${AXONWALL_APK_SIGNING_KEY}.pub" ]]; then
+    echo "[!] ERROR: persistent APK signing key requires its public half at '${AXONWALL_APK_SIGNING_KEY}.pub'." >&2
+    exit 1
+  fi
+  echo "[+] Using persistent APK signing key ${AXONWALL_APK_SIGNING_KEY} (audit L-19)."
+  cp -f "${AXONWALL_APK_SIGNING_KEY}" /root/.abuild/axonwall-apk-signing.rsa
+  cp -f "${AXONWALL_APK_SIGNING_KEY}.pub" /root/.abuild/axonwall-apk-signing.rsa.pub
+  chmod 0600 /root/.abuild/axonwall-apk-signing.rsa
+  SIGN_KEY_PUB="/root/.abuild/axonwall-apk-signing.rsa.pub"
+  SIGN_KEY_PRIV="/root/.abuild/axonwall-apk-signing.rsa"
+else
+  abuild-keygen -a -n -q
+  SIGN_KEY_PUB="$(ls /root/.abuild/*.rsa.pub 2>/dev/null | head -n 1)"
+  SIGN_KEY_PRIV="$(ls /root/.abuild/*.rsa 2>/dev/null | grep -v '\.pub$' | head -n 1)"
+fi
 PUBKEY_NAME="$(basename "${SIGN_KEY_PUB}")"
 
 apk index \

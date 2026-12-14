@@ -327,7 +327,9 @@ func (m *TaskManager) HandleStreamTaskLogSSE(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	// Audit 2026-12-14 (L-16): no wildcard Access-Control-Allow-Origin
+	// on the task-log SSE stream (defence in depth; the mux is only
+	// reachable via the Unix-socket API, which a browser cannot reach).
 
 	ctx := r.Context()
 	lineCursor := 1

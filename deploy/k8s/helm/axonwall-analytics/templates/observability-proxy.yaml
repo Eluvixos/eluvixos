@@ -1,3 +1,4 @@
+{{- include "axonwall-analytics.requireImageDigests" . }}
 {{- if and .Values.ingress.enabled (or .Values.victoriametrics.enabled .Values.victorialogs.enabled) }}
 {{- $fullname := include "axonwall-analytics.fullname" . -}}
 {{- $ns := include "axonwall-analytics.namespace" . -}}

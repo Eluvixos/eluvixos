@@ -49,6 +49,29 @@ Instead of shipping a traditional Linux distribution (Debian, Alpine, or OpenWrt
   --cmdline "axonwall.id=edge-vm-01 axonwall.token=ztp_axon_... axonwall.wan=eth0:dhcp axonwall.lan=eth1:10.0.0.1/24"
 ```
 
+### UKI signing status (audit L-18, 2026-12-14)
+
+Shipped UKIs are **unsigned by default**: `build-edge-uki.sh` only
+PE-signs the UKI (`sbsign`) when `--kexec-sign-key` / `--kexec-sign-cert`
+are passed, and CI (`.github/workflows/build-iso.yml`) passes them only
+when the `AXONWALL_UKI_SIGNING_KEY` / `AXONWALL_UKI_SIGNING_CERT`
+secrets are provisioned. No signing key is provisioned in this repo and
+none is invented here.
+
+Consequences of an unsigned UKI:
+
+- **Secure Boot rejects it.** Do not enable Secure Boot enforcement for
+  an unsigned build.
+- **kexec signature enforcement has no key for it.** The satellite's
+  `kexec_file_load` path verifies the release signature over the UKI
+  bytes (`.efi.sha256` / `signatureBase64`) instead — that is the
+  authentication layer for unsigned UKIs, not Secure Boot.
+
+To ship signed UKIs, provision a Secure Boot/kexec keypair offline,
+store the private key as the `AXONWALL_UKI_SIGNING_KEY` CI secret and
+the certificate as `AXONWALL_UKI_SIGNING_CERT`, and enroll the
+certificate in the target firmware / satellite trust store.
+
 ---
 
 ## 5. Autonomous Zero-Touch Deployment via Cloud-Init (Zero Python / Zero Shell)

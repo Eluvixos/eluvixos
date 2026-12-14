@@ -172,12 +172,11 @@ interface OidcDiscovery {
 let discoveryCache: { issuer: string; doc: OidcDiscovery; fetchedAt: number } | null = null;
 
 export function isOidcHttpAllowed(cfg: Pick<OidcConfig, 'issuerUrl'>): boolean {
-  return (
-    cfg.issuerUrl.startsWith('http://') &&
-    (process.env.NODE_ENV !== 'production' ||
-      process.env.OIDC_ALLOW_HTTP === '1' ||
-      process.env.AXONWALL_INSECURE_HTTP === '1')
-  );
+  // Audit 2026-12-14 L-31: plain-HTTP OIDC is allowed only outside
+  // production. The old OIDC_ALLOW_HTTP / AXONWALL_INSECURE_HTTP
+  // overrides that permitted it in production are removed — there is
+  // no env opt-in to run OIDC over HTTP in production any more.
+  return cfg.issuerUrl.startsWith('http://') && process.env.NODE_ENV !== 'production';
 }
 
 export function validateOidcAuthorizationEndpoint(rawUrl: string, allowHttp: boolean): URL {

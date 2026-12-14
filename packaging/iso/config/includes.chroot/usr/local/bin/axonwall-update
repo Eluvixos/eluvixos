@@ -14,8 +14,8 @@ Usage: axonwall-update [--slot A|B] [--version <ver>] [--channel stable|beta|nig
   --zbm               ZFSBootMenu Boot Environment update
   --btrfs             Btrfs + Snapper pre/post snapshot update
   --apt               Also run an APT upgrade
-  --allow-unsigned    Allow SHA-256 + TLS verification when no release signing key is installed
-  --allow-downgrade   Allow installing a version older than /etc/axonwall/version
+  --allow-unsigned    Allow SHA-256 + TLS verification when no release signing key is installed (requires typing YES + an audit-log entry; audit L-32)
+  --allow-downgrade   Allow installing a version older than /etc/axonwall/version (requires typing YES + an audit-log entry; audit L-32)
 USAGE_EOF
 }
 
@@ -145,6 +145,47 @@ check_downgrade() {
     echo "[-] ERROR: refusing to downgrade from v${_cd_running} to v${_cd_target} (pass --allow-downgrade to override)." >&2
     return 1
   fi
+  return 0
+}
+
+# Audit L-32: audit-log for dangerous update overrides. Appends one line
+# per override use; the updater refuses the override if the log cannot be
+# written (fail closed). Override the path with AXONWALL_UPDATE_AUDIT_LOG
+# (tests). The path is resolved inside the function (not at top level) so
+# the file keeps no executable top-level statements before main().
+audit_log_override() {
+  _al_file="${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/axonwall/update-audit.log}"
+  _al_msg="$1"
+  _al_dir="$(dirname "$_al_file")"
+  mkdir -p "$_al_dir" 2>/dev/null || return 1
+  printf '%s user=%s pid=%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown-time)" "${USER:-$(id -un 2>/dev/null || echo unknown)}" "$$" "$_al_msg" >> "$_al_file" 2>/dev/null || return 1
+  chmod 0600 "$_al_file" 2>/dev/null || true
+  return 0
+}
+
+# Audit L-32: require the operator to type YES (exactly) to proceed with
+# --allow-unsigned and/or --allow-downgrade, and record the override in
+# the audit log. Reads from stdin, so a scripted caller must deliberately
+# pipe YES; anything else (including EOF) aborts the update.
+confirm_override_flags() {
+  _co_unsigned="$1"; _co_downgrade="$2"; _co_target="$3"; _co_running="$4"
+  echo "[!] WARNING: you requested a dangerous update override:" >&2
+  [ "$_co_unsigned" = "1" ] && echo "    --allow-unsigned: the update will be accepted on SHA-256 + TLS only, with NO release-signature verification." >&2
+  [ "$_co_downgrade" = "1" ] && echo "    --allow-downgrade: installing ${_co_target} over running ${_co_running} (a downgrade)." >&2
+  echo "    This bypasses the signature/version safety checks that protect the appliance." >&2
+  printf "    Type YES (exactly) to proceed, or anything else to abort: " >&2
+  _co_answer=""
+  IFS= read -r _co_answer || true
+  if [ "$_co_answer" != "YES" ]; then
+    echo "[-] Override not confirmed (expected YES); aborting update." >&2
+    return 1
+  fi
+  _co_desc="override-confirmed allow_unsigned=${_co_unsigned} allow_downgrade=${_co_downgrade} target=${_co_target} running=${_co_running}"
+  if ! audit_log_override "$_co_desc"; then
+    echo "[-] ERROR: could not write audit log ${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/axonwall/update-audit.log}; refusing override (fail closed)." >&2
+    return 1
+  fi
+  echo "[+] Override confirmed and recorded in ${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/axonwall/update-audit.log}."
   return 0
 }
 
@@ -1018,6 +1059,13 @@ main() {
     if [ -n "$_raw_running_ver" ]; then
       RUNNING_VER="$_raw_running_ver"
     fi
+  fi
+
+  # Audit L-32: --allow-unsigned / --allow-downgrade require an explicit
+  # typed YES confirmation plus an audit-log entry, before anything is
+  # downloaded or staged. Default behaviour stays fail-closed.
+  if [ "$ALLOW_UNSIGNED" = "1" ] || [ "$ALLOW_DOWNGRADE" = "1" ]; then
+    confirm_override_flags "$ALLOW_UNSIGNED" "$ALLOW_DOWNGRADE" "$CLEAN_VER" "$RUNNING_VER" || exit 1
   fi
 
   if [ -n "$CLEAN_VER" ] && [ "$RUNNING_VER" != "unknown" ]; then

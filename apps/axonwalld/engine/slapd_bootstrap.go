@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha512"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"log"
 	"net"
 	"os"
@@ -71,35 +74,63 @@ func DeriveBaseDN(domain string) (string, string) {
 	return strings.Join(dcs, ","), labels[0]
 }
 
-// HashSSHA generates an OpenLDAP-compatible {SSHA} password digest in pure Go
-// without spawning external processes or exposing secrets via argv.
+// HashSSHA generates an OpenLDAP-compatible {SSHA512} password digest in
+// pure Go without spawning external processes or exposing secrets via
+// argv.
+//
+// Security audit 2026-12-14 (H-04): new passwords are hashed with
+// SHA-512 and a 32-byte random salt ({SSHA512}), not single-iteration
+// SHA-1 ({SSHA}). VerifySSHA still accepts legacy {SSHA} entries so
+// existing credentials keep working until their next password change,
+// when the call sites below re-hash them with this function.
 func HashSSHA(password string) (string, error) {
-	salt := make([]byte, 8)
+	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("failed to generate salt: %w", err)
 	}
-	h := sha1.New()
+	h := sha512.New()
 	h.Write([]byte(password))
 	h.Write(salt)
 	digest := append(h.Sum(nil), salt...)
-	return "{SSHA}" + base64.StdEncoding.EncodeToString(digest), nil
+	return "{SSHA512}" + base64.StdEncoding.EncodeToString(digest), nil
 }
 
-// VerifySSHA verifies a plaintext password against an OpenLDAP {SSHA} hash in pure Go.
+// VerifySSHA verifies a plaintext password against an OpenLDAP {SSHA512}
+// or legacy {SSHA} hash in pure Go. The digest comparison is
+// constant-time (audit 2026-12-14 L-09).
 func VerifySSHA(password, sshaHash string) bool {
-	if !strings.HasPrefix(sshaHash, "{SSHA}") {
+	var digestSize int
+	var hashFn func() hash.Hash
+	switch {
+	case strings.HasPrefix(sshaHash, "{SSHA512}"):
+		sshaHash = strings.TrimPrefix(sshaHash, "{SSHA512}")
+		digestSize = sha512.Size
+		hashFn = sha512.New
+	case strings.HasPrefix(sshaHash, "{SSHA}"):
+		sshaHash = strings.TrimPrefix(sshaHash, "{SSHA}")
+		digestSize = sha1.Size
+		hashFn = sha1.New
+	default:
 		return false
 	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sshaHash, "{SSHA}"))
-	if err != nil || len(raw) <= sha1.Size {
+	raw, err := base64.StdEncoding.DecodeString(sshaHash)
+	if err != nil || len(raw) <= digestSize {
 		return false
 	}
-	digest := raw[:sha1.Size]
-	salt := raw[sha1.Size:]
-	h := sha1.New()
+	digest := raw[:digestSize]
+	salt := raw[digestSize:]
+	h := hashFn()
 	h.Write([]byte(password))
 	h.Write(salt)
-	return bytes.Equal(h.Sum(nil), digest)
+	return subtle.ConstantTimeCompare(h.Sum(nil), digest) == 1
+}
+
+// IsLegacySSHAHash reports whether hash is a pre-H-04 single-iteration
+// SHA-1 {SSHA} digest. Callers that hold the plaintext (password
+// changes, credential reconciliation) re-hash legacy entries with
+// HashSSHA ({SSHA512}) instead of leaving them at SHA-1.
+func IsLegacySSHAHash(hash string) bool {
+	return strings.HasPrefix(hash, "{SSHA}") && !strings.HasPrefix(hash, "{SSHA512}")
 }
 
 func ensureRandomSecretFile(path string) (string, error) {
@@ -189,8 +220,19 @@ func EnsureSSSDBindAccount(baseDN string) error {
 	}
 	if out, err := checkCmd.CombinedOutput(); err == nil {
 		entries := ParseLDIFEntries(string(out))
-		if len(entries) > 0 && VerifySSHA(sssdPass, firstAttr(entries[0], "userPassword")) {
-			return nil
+		if len(entries) > 0 {
+			storedHash := firstAttr(entries[0], "userPassword")
+			if VerifySSHA(sssdPass, storedHash) {
+				if IsLegacySSHAHash(storedHash) {
+					// H-04 migration: the credential verifies
+					// but is still SHA-1 {SSHA}; fall
+					// through and re-hash it as {SSHA512}
+					// below instead of returning early.
+					log.Printf("[Directory] Migrating svc-sssd password hash from legacy {SSHA} to {SSHA512}")
+				} else {
+					return nil
+				}
+			}
 		}
 	}
 

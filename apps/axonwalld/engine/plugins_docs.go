@@ -62,17 +62,12 @@ func readRunningAxonwallVersion() string {
 	return ""
 }
 
-func (pm *PluginManager) collectReleaseSigningPubkeys() []string {
-	if len(pm.releaseKeyPaths) > 0 {
-		var out []string
-		for _, p := range pm.releaseKeyPaths {
-			if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-				out = append(out, p)
-			}
-		}
-		return out
-	}
-
+// defaultReleaseSigningPubkeyPaths returns the shipped release-signing
+// public key paths (/etc/axonwall/release-signing.pub plus
+// release-signing.d/*.pub), honouring AXONWALL_ETC_DIR. Used by the
+// docs-bundle verifier and by offline plugin-cache manifest signature
+// verification (audit 2026-12-14 L-20).
+func defaultReleaseSigningPubkeyPaths() []string {
 	etcDir := strings.TrimSpace(os.Getenv("AXONWALL_ETC_DIR"))
 	if etcDir == "" {
 		etcDir = "/etc/axonwall"
@@ -90,6 +85,20 @@ func (pm *PluginManager) collectReleaseSigningPubkeys() []string {
 		}
 	}
 	return paths
+}
+
+func (pm *PluginManager) collectReleaseSigningPubkeys() []string {
+	if len(pm.releaseKeyPaths) > 0 {
+		var out []string
+		for _, p := range pm.releaseKeyPaths {
+			if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	return defaultReleaseSigningPubkeyPaths()
 }
 
 func verifyDetachedReleaseSignature(messageBytes, sigBytes []byte, pubkeyPaths []string) error {
@@ -177,7 +186,15 @@ func parseSHA256FileBytes(data []byte, expectedFilename string) (string, error) 
 }
 
 func fetchSmallURL(rawURL string) ([]byte, int, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	// Audit 2026-12-14 (L-12): checksum/signature fetches use the
+	// SSRF-hardened client (as downloadVerified does) instead of a
+	// plain redirect-following client, so an operator-chosen docs
+	// base URL cannot make the daemon request internal hosts.
+	// Loopback stays allowed: a local docs mirror is a legitimate
+	// operator choice, and the safe client's link-local/IMDS prefix
+	// block still applies.
+	client, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 30 * time.Second, AllowLoopback: true})
+	defer tr.CloseIdleConnections()
 	resp, err := client.Get(rawURL)
 	if err != nil {
 		return nil, 0, fmt.Errorf("fetch %s: %w", rawURL, err)

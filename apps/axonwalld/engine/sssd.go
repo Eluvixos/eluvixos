@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,37 @@ func BuildSSSDConfig(baseDN string, peerLDAPURI string) (string, error) {
 		bindPassword = cred
 	}
 	return BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword)
+}
+
+// isLoopbackLDAPURI reports whether every host in a (possibly
+// comma-separated) LDAP URI list is loopback (127.0.0.0/8, ::1, or
+// localhost). Audit 2026-12-14 (L-36): `ldap_tls_reqcert = never` may
+// only be emitted for such URIs.
+func isLoopbackLDAPURI(rawURI string) bool {
+	if strings.TrimSpace(rawURI) == "" {
+		return false
+	}
+	seen := false
+	for _, part := range strings.Split(rawURI, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		seen = true
+		u, err := url.Parse(part)
+		if err != nil || u.Host == "" {
+			return false
+		}
+		host := u.Hostname()
+		if host == "localhost" {
+			continue
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	return seen
 }
 
 // sssdAllowUnverifiedPeerTLS is the explicit operator opt-in for the
@@ -132,6 +165,15 @@ ldap_tls_reqcert = never`
 ldap_tls_reqcert = demand
 ldap_tls_cacert = %s`, caCertPath)
 	} else {
+		// Audit 2026-12-14 (L-36): `ldap_tls_reqcert = never` is
+		// only safe when the URI is loopback (the bind password
+		// never leaves the box). Assert that before emitting it; a
+		// non-loopback URI without a CA certificate fails closed
+		// instead of silently sending the bind password to an
+		// unverified remote peer.
+		if !isLoopbackLDAPURI(ldapURI) {
+			return "", fmt.Errorf("refusing to emit SSSD config: LDAP URI %s is not loopback and no CA certificate exists; the bind password would cross the network over unverified TLS — enroll HA PKI first, or set AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS=1 explicitly for a lab peer", ldapURI)
+		}
 		tlsBlock = `ldap_id_use_start_tls = False
 ldap_tls_reqcert = never`
 	}

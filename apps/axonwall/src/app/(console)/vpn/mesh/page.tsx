@@ -106,7 +106,9 @@ export default function MeshVpnPage() {
   const [serverUrl, setServerUrl] = useState('');
   const [magicDnsDomain, setMagicDnsDomain] = useState('tailnet.axonwall.local');
   const [portalUrl, setPortalUrl] = useState('');
-  const [allowSelfRegistration, setAllowSelfRegistration] = useState(true);
+  // Audit 2026-12-14 M-14: Headscale mesh self-registration defaults
+  // OFF (opt-in). The toggle starts off; enabling it is explicit.
+  const [allowSelfRegistration, setAllowSelfRegistration] = useState(false);
   const [defaultKeyExpiryHours, setDefaultKeyExpiryHours] = useState(24);
   const [savingConfig, setSavingConfig] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);

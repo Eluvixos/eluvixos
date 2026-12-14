@@ -238,8 +238,8 @@ function McpControlPlanePageContent() {
             ? 'Max lease TTL must be between 10 and 604800 seconds.'
             : !Number.isFinite(limits.rateLimitPerMinute) || limits.rateLimitPerMinute < 1 || limits.rateLimitPerMinute > 6000
               ? 'Rate limit must be between 1 and 6000 per minute.'
-              : !Number.isFinite(expiresInDays) || expiresInDays < 0
-                ? 'Key expiration must be 0 (never expires) or a positive number of days.'
+              : !Number.isFinite(expiresInDays) || expiresInDays < 1 || expiresInDays > 90
+                ? 'Key expiration must be between 1 and 90 days (default 30). Keys no longer expire never.'
                 : null;
     if (rangeError) {
       setStatusMsg({ type: 'error', text: rangeError });
@@ -1138,7 +1138,7 @@ function McpControlPlanePageContent() {
                   <input
                     type="number"
                     min={1}
-                    max={3650}
+                    max={90}
                     value={expiresInDays}
                     onChange={(e) => setExpiresInDays(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"

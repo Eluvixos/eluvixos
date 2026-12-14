@@ -21,8 +21,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "turbo": "^2.11.14",
-    "typescript": "^7.0.2"
+    "turbo": "2.11.14",
+    "typescript": "7.0.2"
   },
   "resolutions": {
     "postcss": ">=8.5.23",
