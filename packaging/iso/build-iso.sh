@@ -17,8 +17,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-${SCRIPT_DIR}/output}"
 # timestamp fails the build closed at `apt-get update` time (set -e).
 # Recorded in ${OUTPUT_DIR}/build-info.txt at the end of the build.
 SNAPSHOT_TIMESTAMP="${AXONWALL_DEBIAN_SNAPSHOT_TIMESTAMP:-20261201T000000Z}"
-SNAPSHOT_BASE="https://snapshot.debian.org/archive/debian/${SNAPSHOT_TIMESTAMP}"
-SNAPSHOT_SECURITY_BASE="https://snapshot.debian.org/archive/debian-security/${SNAPSHOT_TIMESTAMP}"
+SNAPSHOT_BASE="${AXONWALL_DEBIAN_MIRROR:-https://snapshot.debian.org/archive/debian/${SNAPSHOT_TIMESTAMP}}"
+SNAPSHOT_SECURITY_BASE="${AXONWALL_DEBIAN_SECURITY_MIRROR:-https://snapshot.debian.org/archive/debian-security/${SNAPSHOT_TIMESTAMP}}"
 
 # Appliance flavor: "axonwall" (the firewall, default), "minimal"
 # (Reduced Attack Surface Host), "vault" (Vault Edition: SeaweedFS
@@ -1382,9 +1382,16 @@ if compgen -G "${SCRIPT_DIR}/../kernel/output/linux-image-*axonwall*.deb" >/dev/
   fi
 fi
 
-# 5. Build ISO
-echo "[+] Executing lb build..."
-lb build
+# 5. Build ISO (stage-by-stage so snapshot Valid-Until override covers lb installer too without leaking into squashfs)
+echo "[+] Executing lb bootstrap/chroot/installer/binary..."
+mkdir -p config/includes.chroot/etc/apt/apt.conf.d
+printf 'Acquire::Check-Valid-Until "false";\n' > config/includes.chroot/etc/apt/apt.conf.d/99axonwall-build-snapshot.conf
+lb bootstrap
+lb chroot
+lb installer
+rm -f config/includes.chroot/etc/apt/apt.conf.d/99axonwall-build-snapshot.conf \
+      chroot/etc/apt/apt.conf.d/99axonwall-build-snapshot.conf
+lb binary
 
 # 6. Move output image
 if [[ -f live-image-amd64.hybrid.iso ]]; then

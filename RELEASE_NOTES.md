@@ -6,6 +6,13 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.6` (2026-12-14) — Patch Release: ISO Installer Snapshot Build Fix
+
+### Highlights
+- **Fix `live-build` `installer_debian-installer` snapshot expiry (`packaging/iso/build-iso.sh`)**: Execute `lb bootstrap`, `lb chroot`, `lb installer`, remove the temporary build-time `Acquire::Check-Valid-Until "false"` drop-in before squashfs packing, and run `lb binary` so Debian `installer_debian-installer`'s `appstream` index refresh respects the pinned `snapshot.debian.org` timestamp without shipping disabled `Valid-Until` checks on the live appliance.
+
+---
+
 ## `v0.22.5` (2026-12-14) — Patch Release: Node 22 Compatible Per-File Test Execution
 
 ### Highlights
