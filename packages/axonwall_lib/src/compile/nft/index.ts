@@ -21,6 +21,7 @@ import { isPluginEnabled, resolveCapabilities } from '../../plugins/index.js';
 // (./plugin-hooks.js), which is the single composition root; the core
 // firewall/DHCP/DNS/VPN compilers below are not plugins and stay direct.
 import {
+  collectHookFail2banContributions,
   collectHookRecordDeclarations,
   getNftPluginHook,
   resolveWafSslCertStem,
@@ -1378,6 +1379,10 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     rules: [],
   };
   emitHookFiles('crowdsec-bouncer');
+
+  // Emit Fail2ban configuration (collecting jail/filter contributions from all enabled plugin hooks)
+  const fail2banContributions = collectHookFail2banContributions(state);
+  emitHookFiles('fail2ban', { fail2banContributions });
 
   const explicitEnabledDevices = new Set(state.interfaces.filter((i) => i.enabled).map((i) => i.device));
   const openvpnEnabled = isPluginEnabled('openvpn', state) && Boolean(state.openvpn?.enabled);

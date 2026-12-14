@@ -69,6 +69,7 @@ const PLUGIN_FILTER_PILLS: Array<{ id: PluginFilterGroup; label: string }> = [
 const PLUGIN_GROUP_MAP: Record<string, Exclude<PluginFilterGroup, 'all' | 'active' | 'installed'>> = {
   'suricata-ids': 'security',
   'crowdsec-bouncer': 'security',
+  fail2ban: 'security',
   'tls-decryption': 'security',
   'captive-portal': 'security',
   'identity-aware-proxy': 'security',

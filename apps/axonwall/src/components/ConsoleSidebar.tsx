@@ -134,6 +134,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { name: 'Suricata IDS/IPS', href: '/security/ids', icon: ShieldAlert, pluginId: 'suricata-ids' },
       { name: 'CrowdSec Bouncer', href: '/security/crowdsec', icon: Radio, pluginId: 'crowdsec-bouncer' },
+      { name: 'Fail2ban Intrusion Ban', href: '/security/fail2ban', icon: Ban, pluginId: 'fail2ban' },
       { name: 'DNS Sinkhole (RPZ)', href: '/security/dns-blocklist', icon: Ban },
       { name: 'TLS Decryption', href: '/security/tls-decryption', icon: Eye, pluginId: 'tls-decryption' },
       { name: 'Identity-Aware Proxy', href: '/security/iap', icon: Lock, pluginId: 'identity-aware-proxy' },

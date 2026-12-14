@@ -14,6 +14,7 @@ import {
 const EXPECTED_PLUGIN_IDS = [
   'suricata-ids',
   'crowdsec-bouncer',
+  'fail2ban',
   'frr-routing',
   'bgp-looking-glass',
   'rosenpass',
@@ -235,5 +236,29 @@ describe('nft plugin hook registry (Batch 0)', () => {
     expect(files.files[0]!.content).toContain('lg.axonwall.example {');
     expect(files.files[0]!.content).toContain('rewrite * /lg');
     expect(files.reloadServices).toEqual(['caddy']);
+  });
+
+  it('fail2ban hook aggregates core jails and plugin-contributed jails when plugins are enabled', () => {
+    const state = DesiredStateSchema.parse({
+      plugins: [
+        { id: 'fail2ban', enabled: true },
+        { id: 'haproxy', enabled: true },
+        { id: 'mail-gateway', enabled: true },
+      ],
+      fail2ban: { enabled: true },
+      haproxy: { enabled: true, frontends: [], backends: [] },
+      mailGateway: { enabled: true },
+    });
+    const hook = getNftPluginHook('fail2ban')!;
+    const out = hook.compileFiles!(state);
+    const paths = out.files.map((f) => f.path);
+    expect(paths).toContain('/etc/fail2ban/jail.d/axonwall.conf');
+    expect(paths).toContain('/etc/fail2ban/filter.d/axonwall-console.conf');
+    expect(paths).toContain('/etc/fail2ban/filter.d/axonwall-haproxy.conf');
+    const jailConf = out.files.find((f) => f.path === '/etc/fail2ban/jail.d/axonwall.conf')!.content;
+    expect(jailConf).toContain('[haproxy-http-auth]');
+    expect(jailConf).toContain('[postfix]');
+    expect(jailConf).toContain('[postfix-sasl]');
+    expect(out.reloadServices).toEqual(['fail2ban']);
   });
 });

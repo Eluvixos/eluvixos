@@ -67,6 +67,10 @@
       "types": "./dist/compile/crowdsec/index.d.ts",
       "default": "./dist/compile/crowdsec/index.js"
     },
+    "./compile/fail2ban": {
+      "types": "./dist/compile/fail2ban/index.d.ts",
+      "default": "./dist/compile/fail2ban/index.js"
+    },
     "./compile/geoip": {
       "types": "./dist/compile/geoip/index.d.ts",
       "default": "./dist/compile/geoip/index.js"

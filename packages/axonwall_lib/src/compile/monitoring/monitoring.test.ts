@@ -126,4 +126,22 @@ describe('Monitoring & Alerting Plugins (Gatus+ntfy, AlertStack, GlitchTip)', ()
     expect(bundle.k3sManifestYaml).toContain('errors.axonwall.com');
     expect(bundle.unboundConf).toContain('errors.axonwall.com');
   });
+
+  it('compiles Gatus+ntfy with Matrix alerting when homeserver, roomId, and accessToken are set', () => {
+    const bundle = compileGatusNtfyBundle({
+      ...baseState,
+      gatusNtfy: {
+        enabled: true,
+        matrixHomeserverUrl: 'https://matrix.org',
+        matrixRoomId: '!room123:matrix.org',
+        matrixAccessToken: 'syt_test_token',
+      },
+    });
+
+    expect(bundle.enabled).toBe(true);
+    expect(bundle.gatusConfigYaml).toContain('matrix:');
+    expect(bundle.gatusConfigYaml).toContain('server-url: "https://matrix.org"');
+    expect(bundle.gatusConfigYaml).toContain('room-id: "!room123:matrix.org"');
+    expect(bundle.gatusConfigYaml).toContain('- type: matrix');
+  });
 });

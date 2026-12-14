@@ -148,6 +148,14 @@ export function compileGatusNtfyBundle(
       `    webhook-url: ${yamlStr(cfg.slackWebhookUrl)}`,
     );
   }
+  if (cfg.matrixHomeserverUrl && cfg.matrixRoomId && cfg.matrixAccessToken) {
+    alertingBlocks.push(
+      `  matrix:`,
+      `    server-url: ${yamlStr(cfg.matrixHomeserverUrl)}`,
+      `    access-token: ${yamlStr(cfg.matrixAccessToken)}`,
+      `    room-id: ${yamlStr(cfg.matrixRoomId)}`,
+    );
+  }
 
   const endpointYaml = endpoints.map((ep) => {
     const lines = [
@@ -170,6 +178,9 @@ export function compileGatusNtfyBundle(
     );
     if (cfg.discordWebhookUrl) lines.push(`      - type: discord`);
     if (cfg.slackWebhookUrl) lines.push(`      - type: slack`);
+    if (cfg.matrixHomeserverUrl && cfg.matrixRoomId && cfg.matrixAccessToken) {
+      lines.push(`      - type: matrix`);
+    }
     return lines.join('\n');
   });
 

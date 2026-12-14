@@ -56,6 +56,7 @@ import { isValidDevice, isValidIPv4, isValidIPv6, sanitizeIdentifier } from '../
 import { isPluginEnabled, resolveCapabilities } from '../../plugins/index.js';
 import { compileSuricata } from '../suricata/index.js';
 import { compileCrowdSec } from '../crowdsec/index.js';
+import { compileFail2banBundle, type Fail2banContribution } from '../fail2ban/index.js';
 import { compileFrr } from '../frr/index.js';
 import { compileRosenpass } from '../rosenpass/index.js';
 import { compileVigilanteBundle } from '../vigilante/index.js';
@@ -261,6 +262,10 @@ export interface NftHookContext {
    * backend hook so it renders other plugins' records into its zones.
    */
   recordDeclarations?: DnsRecordDeclaration[];
+  /**
+   * Fail2ban jail & filter contributions collected from enabled plugin hooks.
+   */
+  fail2banContributions?: Fail2banContribution[];
 }
 
 /** What a plugin contributes as owned DNS records (slice 1.3). */
@@ -291,6 +296,10 @@ export interface NftPluginHook<TBundle = unknown> {
     state: DesiredState,
     ctx?: NftHookContext,
   ) => RecordDeclarationContribution;
+  /**
+   * Fail2ban jails and custom filters contributed by this plugin when enabled.
+   */
+  compileFail2ban?: (state: DesiredState, ctx?: NftHookContext) => Fail2banContribution;
 }
 
 /** The compiled virt bundle plus the Hosted Edge VM it was merged with. */
@@ -416,6 +425,27 @@ const crowdsecHook: NftPluginHook = {
         },
       ],
       reloadServices: ['crowdsec-firewall-bouncer'],
+    };
+  },
+};
+
+const fail2banHook: NftPluginHook = {
+  pluginId: 'fail2ban',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileFiles(state, ctx) {
+    if (!isPluginEnabled('fail2ban', state)) return EMPTY_FILES;
+    const contribs = ctx?.fail2banContributions ?? collectHookFail2banContributions(state);
+    const compiled = compileFail2banBundle(state, contribs);
+    return {
+      files: [
+        {
+          path: '/etc/fail2ban/jail.d/axonwall.conf',
+          content: compiled.jailConf,
+          fileMode: 0o644,
+        },
+        ...compiled.filterFiles,
+      ],
+      reloadServices: ['fail2ban'],
     };
   },
 };
@@ -886,6 +916,29 @@ const haproxyHook: NftPluginHook = {
       reloadServices: ['haproxy'],
     };
   },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('haproxy', state) && state.haproxy?.enabled)) return {};
+    return {
+      filters: [
+        {
+          name: 'axonwall-haproxy',
+          description: 'HAProxy 401/403 authentication and abuse rate failures',
+          failregex: ['^.*haproxy\\[\\d+\\]: <HOST>:\\d+ .* (?:401|403) \\d+ .*$'],
+        },
+      ],
+      jails: [
+        {
+          name: 'haproxy-http-auth',
+          owner: 'haproxy',
+          filter: 'axonwall-haproxy',
+          port: '80,443',
+          protocol: 'tcp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=haproxy.service',
+        },
+      ],
+    };
+  },
 };
 
 const freeradiusHook: NftPluginHook = {
@@ -907,6 +960,29 @@ const freeradiusHook: NftPluginHook = {
         },
       ],
       reloadServices: ['freeradius'],
+    };
+  },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('freeradius', state) && state.freeradius?.enabled)) return {};
+    return {
+      filters: [
+        {
+          name: 'axonwall-freeradius',
+          description: 'FreeRADIUS Login incorrect failures',
+          failregex: ['^.*radiusd\\[\\d+\\]: .*Login incorrect.*from client .* port \\d+.*<HOST>'],
+        },
+      ],
+      jails: [
+        {
+          name: 'axonwall-freeradius',
+          owner: 'freeradius',
+          filter: 'axonwall-freeradius',
+          port: '1812,1813',
+          protocol: 'udp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=freeradius.service',
+        },
+      ],
     };
   },
 };
@@ -983,6 +1059,29 @@ const ipsecHook: NftPluginHook<CompiledIpsec | undefined> = {
       reloadServices: ['strongswan'],
     };
   },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('ipsec-strongswan', state) && state.ipsec?.enabled)) return {};
+    return {
+      filters: [
+        {
+          name: 'axonwall-strongswan',
+          description: 'strongSwan IKEv2 authentication failures',
+          failregex: ['^.*charon(?:\\[\\d+\\])?: .*(?:authentication of .* failed|IKE_AUTH .* failed).*<HOST>'],
+        },
+      ],
+      jails: [
+        {
+          name: 'axonwall-strongswan',
+          owner: 'ipsec-strongswan',
+          filter: 'axonwall-strongswan',
+          port: '500,4500',
+          protocol: 'udp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=strongswan.service',
+        },
+      ],
+    };
+  },
 };
 
 const openvpnHook: NftPluginHook = {
@@ -1026,6 +1125,29 @@ const openvpnHook: NftPluginHook = {
       reloadServices.push(`openvpn-server@${safeSrv}`);
     }
     return { files, reloadServices };
+  },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('openvpn', state) && state.openvpn?.enabled)) return {};
+    return {
+      filters: [
+        {
+          name: 'axonwall-openvpn',
+          description: 'OpenVPN TLS handshake & auth failures',
+          failregex: ['^.*openvpn.*\\[\\d+\\]: <HOST>(?::\\d+)? (?:TLS Error|AUTH-FAIL|VERIFY ERROR)'],
+        },
+      ],
+      jails: [
+        {
+          name: 'axonwall-openvpn',
+          owner: 'openvpn',
+          filter: 'axonwall-openvpn',
+          port: '1194',
+          protocol: 'udp',
+          backend: 'systemd',
+          journalmatch: '_COMM=openvpn',
+        },
+      ],
+    };
   },
 };
 
@@ -1121,6 +1243,31 @@ const mailGatewayHook: NftPluginHook = {
       return { declarations: [], warnings: [] };
     }
     return compileMailRecordDeclarations(state.mailGateway);
+  },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('mail-gateway', state) && state.mailGateway?.enabled)) return {};
+    return {
+      jails: [
+        {
+          name: 'postfix',
+          owner: 'mail-gateway',
+          filter: 'postfix',
+          port: '25,465,587',
+          protocol: 'tcp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=postfix.service',
+        },
+        {
+          name: 'postfix-sasl',
+          owner: 'mail-gateway',
+          filter: 'postfix[mode=auth]',
+          port: '25,465,587,143,993',
+          protocol: 'tcp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=postfix.service',
+        },
+      ],
+    };
   },
 };
 
@@ -1266,6 +1413,29 @@ const cachingProxyHook: NftPluginHook = {
       reloadServices: ['squid'],
     };
   },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('caching-proxy', state) && state.cachingProxy?.enabled)) return {};
+    return {
+      filters: [
+        {
+          name: 'axonwall-squid',
+          description: 'Squid proxy TCP_DENIED / auth brute-force failures',
+          failregex: ['^.*squid\\[\\d+\\]: .*TCP_DENIED/(?:401|403|407).*<HOST>'],
+        },
+      ],
+      jails: [
+        {
+          name: 'axonwall-squid',
+          owner: 'caching-proxy',
+          filter: 'axonwall-squid',
+          port: String(state.cachingProxy.listenPort ?? 3128),
+          protocol: 'tcp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=squid.service',
+        },
+      ],
+    };
+  },
 };
 
 const netbootPxeHook: NftPluginHook = {
@@ -1294,6 +1464,31 @@ const reverseProxyWafHook: NftPluginHook = {
     return {
       files: [{ path: '/etc/nginx/conf.d/axonwall-waf.conf', content: nginxConf, fileMode: 0o644 }],
       reloadServices: ['nginx'],
+    };
+  },
+  compileFail2ban(state) {
+    if (!(isPluginEnabled('reverse-proxy-waf', state) && state.reverseProxyWaf?.enabled)) return {};
+    return {
+      jails: [
+        {
+          name: 'nginx-http-auth',
+          owner: 'reverse-proxy-waf',
+          filter: 'nginx-http-auth',
+          port: '80,443',
+          protocol: 'tcp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=nginx.service',
+        },
+        {
+          name: 'nginx-botsearch',
+          owner: 'reverse-proxy-waf',
+          filter: 'nginx-botsearch',
+          port: '80,443',
+          protocol: 'tcp',
+          backend: 'systemd',
+          journalmatch: '_SYSTEMD_UNIT=nginx.service',
+        },
+      ],
     };
   },
 };
@@ -1489,6 +1684,7 @@ const glitchtipHook = buildMonitoringPluginHook(
 export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   suricataHook,
   crowdsecHook,
+  fail2banHook,
   frrHook,
   bgpLookingGlassHook,
   rosenpassHook,
@@ -1572,6 +1768,21 @@ export function collectHookRecordDeclarations(
     if (out.warnings) warnings.push(...out.warnings);
   }
   return { declarations, warnings };
+}
+
+export function collectHookFail2banContributions(
+  state: DesiredState,
+  registry: NftPluginHookRegistry = defaultNftPluginHookRegistry,
+): Fail2banContribution[] {
+  const contribs: Fail2banContribution[] = [];
+  for (const hook of registry.list()) {
+    const out = hook.compileFail2ban?.(state);
+    if (!out) continue;
+    if ((out.filters?.length ?? 0) > 0 || (out.jails?.length ?? 0) > 0) {
+      contribs.push(out);
+    }
+  }
+  return contribs;
 }
 
 export function getNftPluginHook<TBundle = unknown>(

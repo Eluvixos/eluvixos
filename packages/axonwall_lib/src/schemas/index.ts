@@ -855,6 +855,46 @@ export const CrowdSecConfigSchema = z.object({
 });
 export type CrowdSecConfig = z.infer<typeof CrowdSecConfigSchema>;
 
+export const Fail2banJailOverrideSchema = z.object({
+  enabled: z.boolean().optional(),
+  maxretry: z.number().int().min(1).max(100).optional(),
+  findtime: z.string().trim().max(32).optional(),
+  bantime: z.string().trim().max(32).optional(),
+  port: z.string().trim().max(128).optional(),
+});
+export type Fail2banJailOverride = z.infer<typeof Fail2banJailOverrideSchema>;
+
+export const Fail2banCustomJailSchema = z.object({
+  name: z.string().trim().min(1).max(63),
+  filter: z.string().trim().min(1).max(63),
+  enabled: z.boolean().default(true),
+  port: z.string().trim().max(128).optional(),
+  protocol: z.enum(['tcp', 'udp', 'all']).optional(),
+  backend: z.enum(['systemd', 'auto', 'polling']).optional(),
+  journalmatch: z.string().trim().max(256).optional(),
+  logpath: z.string().trim().max(256).optional(),
+  maxretry: z.number().int().min(1).max(100).optional(),
+  findtime: z.string().trim().max(32).optional(),
+  bantime: z.string().trim().max(32).optional(),
+});
+export type Fail2banCustomJail = z.infer<typeof Fail2banCustomJailSchema>;
+
+export const Fail2banConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  banAction: z
+    .enum(['nftables-multiport', 'nftables-allports', 'iptables-multiport'])
+    .default('nftables-multiport'),
+  bantime: z.string().trim().max(32).default('1h'),
+  findtime: z.string().trim().max(32).default('10m'),
+  maxretry: z.number().int().min(1).max(100).default(5),
+  bantimeIncrement: z.boolean().default(true),
+  recidiveEnabled: z.boolean().default(true),
+  ignoreIps: z.array(z.string().trim().max(64)).default(['127.0.0.1/8', '::1']),
+  jailOverrides: z.record(z.string(), Fail2banJailOverrideSchema).default({}),
+  customJails: z.array(Fail2banCustomJailSchema).default([]),
+});
+export type Fail2banConfig = z.infer<typeof Fail2banConfigSchema>;
+
 export const VrrpInstanceSchema = z.object({
   name: z.string().min(1).default('VI_WAN'),
   vrid: z.number().int().min(1).max(255).default(1),
@@ -5298,6 +5338,9 @@ export const GatusNtfyConfigSchema = z.object({
   endpoints: z.array(GatusEndpointSchema).default([]),
   discordWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   slackWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  matrixHomeserverUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  matrixRoomId: z.string().min(1).max(255).regex(/^![^\s\r\n]+$/).optional(),
+  matrixAccessToken: z.string().min(1).max(512).regex(/^[^\s\r\n]+$/).optional(),
   syncUnboundDns: z.boolean().default(true),
 });
 export type GatusNtfyConfig = z.infer<typeof GatusNtfyConfigSchema>;
@@ -5311,6 +5354,9 @@ export const AlertStackConfigSchema = z.object({
   ntfyWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   discordWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   slackWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  matrixHomeserverUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  matrixRoomId: z.string().min(1).max(255).regex(/^![^\s\r\n]+$/).optional(),
+  matrixAccessToken: z.string().min(1).max(512).regex(/^[^\s\r\n]+$/).optional(),
   enableVmAlert: z.boolean().default(true),
   enableK8sEventWatcher: z.boolean().default(true),
   victoriaMetricsUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).default('http://10.80.0.200:8428'),
@@ -5364,6 +5410,7 @@ export const DesiredStateBaseSchema = z.object({
   captivePortal: CaptivePortalConfigSchema.optional(),
   acme: AcmeConfigSchema.optional(),
   crowdsec: CrowdSecConfigSchema.optional(),
+  fail2ban: Fail2banConfigSchema.optional(),
   geoip: GeoIpConfigSchema.optional(),
   sso: SsoConfigSchema.optional(),
   identity: IdentityConfigSchema.optional(),

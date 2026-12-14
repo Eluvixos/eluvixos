@@ -21,6 +21,7 @@ import {
   ObservabilityConfigSchema,
   SuricataConfigSchema,
   CrowdSecConfigSchema,
+  Fail2banConfigSchema,
   FrrConfigSchema,
   OpenVpnConfigSchema,
   IpsecConfigSchema,
@@ -1347,6 +1348,29 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     },
   },
   {
+    id: 'fail2ban',
+    name: 'Fail2ban Intrusion Prevention',
+    version: '1.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    description:
+      'Automated nftables brute-force and intrusion prevention covering SSH, Axonwall Console/Controller, OpenLDAP, Headscale, and pluggable service jails.',
+    author: 'Fail2ban / Axonwall Core',
+    systemdUnits: ['fail2ban.service'],
+    privileges: ['firewall.rules', 'security.ids'],
+    packages: {
+      debian: ['fail2ban', 'python3-systemd'],
+      alpine: ['fail2ban'],
+      arch: ['fail2ban'],
+    },
+    cliBinaries: ['fail2ban-client'],
+    menuEntry: {
+      title: 'Fail2ban Intrusion Ban',
+      path: '/security/fail2ban',
+      icon: 'Ban',
+    },
+  },
+  {
     id: 'frr-routing',
     name: 'FRRouting Dynamic Routing (BGP / OSPF / BFD)',
     version: '10.2.0',
@@ -2108,6 +2132,9 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'crowdsec-bouncer') {
     return isServiceExtensionEnabled(state.crowdsec?.enabled, state.plugins, 'crowdsec-bouncer');
   }
+  if (pluginId === 'fail2ban') {
+    return isServiceExtensionEnabled(state.fail2ban?.enabled, state.plugins, 'fail2ban');
+  }
   if (pluginId === 'frr-routing') {
     return isServiceExtensionEnabled(state.frr?.enabled, state.plugins, 'frr-routing');
   }
@@ -2329,6 +2356,10 @@ export function enablePluginWithDependencies(
       next.crowdsec = next.crowdsec
         ? { ...next.crowdsec, enabled: true }
         : CrowdSecConfigSchema.parse({ enabled: true });
+    } else if (id === 'fail2ban') {
+      next.fail2ban = next.fail2ban
+        ? { ...next.fail2ban, enabled: true }
+        : Fail2banConfigSchema.parse({ enabled: true });
     } else if (id === 'frr-routing') {
       next.frr = next.frr ? { ...next.frr, enabled: true } : FrrConfigSchema.parse({ enabled: true });
     } else if (id === 'openvpn') {
@@ -2547,6 +2578,8 @@ export function disablePluginWithDependents(
       if (next.suricata) next.suricata.enabled = false;
     } else if (id === 'crowdsec-bouncer') {
       if (next.crowdsec) next.crowdsec.enabled = false;
+    } else if (id === 'fail2ban') {
+      if (next.fail2ban) next.fail2ban.enabled = false;
     } else if (id === 'frr-routing') {
       if (next.frr) next.frr.enabled = false;
     } else if (id === 'openvpn') {

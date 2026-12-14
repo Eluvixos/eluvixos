@@ -228,6 +228,34 @@ export default function AlertingAndStatusPage() {
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
             />
           </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-400">Matrix Homeserver URL (optional)</span>
+            <input
+              value={gatusNtfy.matrixHomeserverUrl || ''}
+              onChange={(e) => setGatusNtfy((p) => ({ ...p, matrixHomeserverUrl: e.target.value || undefined }))}
+              placeholder="https://matrix.org"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-400">Matrix Room ID (optional)</span>
+            <input
+              value={gatusNtfy.matrixRoomId || ''}
+              onChange={(e) => setGatusNtfy((p) => ({ ...p, matrixRoomId: e.target.value || undefined }))}
+              placeholder="!roomid:matrix.org"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-400">Matrix Access Token (optional)</span>
+            <input
+              type="password"
+              value={gatusNtfy.matrixAccessToken || ''}
+              onChange={(e) => setGatusNtfy((p) => ({ ...p, matrixAccessToken: e.target.value || undefined }))}
+              placeholder="syt_..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+            />
+          </label>
         </div>
 
         <div className="space-y-2">

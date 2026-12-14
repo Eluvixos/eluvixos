@@ -8366,6 +8366,59 @@ func main() {
 			_ = json.NewEncoder(w).Encode(audit)
 		})
 
+		mux.HandleFunc("/v1/security/fail2ban/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(engine.GetFail2banStatus(r.Context()))
+		})
+
+		mux.HandleFunc("/v1/security/fail2ban/ban", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Jail string `json:"jail"`
+				IP   string `json:"ip"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err := engine.BanFail2banIP(r.Context(), req.Jail, req.IP); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "IP banned"})
+		})
+
+		mux.HandleFunc("/v1/security/fail2ban/unban", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Jail string `json:"jail"`
+				IP   string `json:"ip"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err := engine.UnbanFail2banIP(r.Context(), req.Jail, req.IP); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "IP unbanned"})
+		})
+
 		// =====================================================================
 		// Unified eBPF Dataplane, Linux 6.9+ BPF_TOKEN Delegation & Cross-Duty Telemetry
 		// =====================================================================
