@@ -1,0 +1,26 @@
+mode: replica
+realm: IDENTITY.LAB.HOME.ARPA
+domain: identity.lab.home.arpa
+fqdn: ipa2.identity.lab.home.arpa
+secrets:
+  dm: { name: freeipa-dm, key: password }
+  admin: { name: freeipa-admin, key: password }
+replica:
+  masterFqdn: ipa1.identity.lab.home.arpa
+  otpSecretRef: { name: freeipa-freeipa2-otp, key: otp }
+  setupCa: true
+dns:
+  enabled: true
+  forwarders: []
+ca:
+  mode: integrated
+persistence:
+  size: 20Gi
+  storageClass: axonwall-zfs-local
+  accessMode: ReadWriteOnce
+affinity:
+  antiAffinity: required
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: DoNotSchedule
