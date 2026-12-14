@@ -128,7 +128,12 @@ function loadAuditHmacKey(): Buffer {
   try {
     st = fs.lstatSync(keyPath);
   } catch (err: any) {
-    if (process.env.NODE_ENV === 'test') {
+    // Audit 2026-12-14 L-01: the deterministic test key is a
+    // publicly-known string (it is in the public source), so it must
+    // never be usable by merely setting NODE_ENV=test outside a test
+    // run. It now requires an explicit separate opt-in flag IN
+    // ADDITION to NODE_ENV=test; anything else fails closed.
+    if (process.env.NODE_ENV === 'test' && process.env.AXONWALL_ALLOW_TEST_AUDIT_KEY === '1') {
       cachedAuditHmacKey = crypto.createHash('sha256').update('axonwall-test-audit-hmac-key').digest();
       return cachedAuditHmacKey;
     }

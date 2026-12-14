@@ -1,3 +1,4 @@
+{{- include "axonwall-analytics.requireImageDigests" . }}
 {{- if .Values.collector.enabled }}
 {{- $fullname := include "axonwall-analytics.fullname" . -}}
 {{- $ns := include "axonwall-analytics.namespace" . -}}

@@ -1073,17 +1073,155 @@ func loadHANodeCert() (*x509.Certificate, error) {
 // signPayloadDigestFromPKI signs with the packaged HA node key. It fails
 // when the pair has not enrolled (no PKI material), in which case callers
 // serve the payload unsigned and the receiver's policy decides.
+// The signature is the v1 freshness-bound format (see
+// signPayloadDigestVersioned): digest||timestamp||version, so a captured
+// signed payload cannot be replayed after the freshness window.
 func signPayloadDigestFromPKI(digest []byte) (string, error) {
+	return signPayloadDigestVersionedFromPKI(digest, "")
+}
+
+// --- HA payload signing, freshness + version binding (audit 2026-12-14 M-01) ---
+//
+// Pre-M-01 signatures covered only the payload SHA-256 digest, so a
+// captured signed state/DB/plugin payload could be replayed to a backup
+// node indefinitely and would still verify. Signatures now bind the
+// digest to the signing time and a payload version (the appliance
+// stateVersion for /state, "" for /db and /plugins) and are rejected
+// outside a freshness window. Wire format:
+//
+//	v1.<unix-timestamp>.<base64(ECDSA-ASN.1 over SHA-256(digest || 0x00 || timestamp || 0x00 || version))>
+//
+// Bare base64 signatures from pre-M-01 peers are still accepted
+// (transitional, loudly logged) so a mixed-version pair keeps syncing
+// until both sides are upgraded.
+
+// haPayloadSignatureMaxAge is the freshness window for v1 payload
+// signatures. Package variable so tests can shorten it; operators may
+// override it with AXONWALL_HA_PAYLOAD_SIGNATURE_MAX_AGE_SECONDS.
+var haPayloadSignatureMaxAge = 15 * time.Minute
+
+func payloadSignatureMaxAge() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("AXONWALL_HA_PAYLOAD_SIGNATURE_MAX_AGE_SECONDS")); v != "" {
+		if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return haPayloadSignatureMaxAge
+}
+
+// signedPayloadMaterial binds a payload digest to its signing time and
+// payload version: SHA-256(digest || 0x00 || decimal-timestamp || 0x00 || version).
+func signedPayloadMaterial(digest []byte, timestamp int64, version string) []byte {
+	material := make([]byte, 0, len(digest)+len(version)+24)
+	material = append(material, digest...)
+	material = append(material, 0)
+	material = append(material, []byte(strconv.FormatInt(timestamp, 10))...)
+	material = append(material, 0)
+	material = append(material, []byte(version)...)
+	sum := sha256.Sum256(material)
+	return sum[:]
+}
+
+// signPayloadDigestVersioned signs digest||timestamp||version with key
+// and returns the v1 wire format.
+func signPayloadDigestVersioned(key *ecdsa.PrivateKey, digest []byte, version string) (string, error) {
+	if key == nil {
+		return "", fmt.Errorf("no HA node key")
+	}
+	ts := time.Now().Unix()
+	sig, err := ecdsa.SignASN1(rand.Reader, key, signedPayloadMaterial(digest, ts, version))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("v1.%d.%s", ts, base64.StdEncoding.EncodeToString(sig)), nil
+}
+
+// signPayloadDigestVersionedFromPKI signs with the packaged HA node key.
+func signPayloadDigestVersionedFromPKI(digest []byte, version string) (string, error) {
 	key, err := loadHANodeKey()
 	if err != nil {
 		return "", err
 	}
-	return signPayloadDigest(key, digest)
+	return signPayloadDigestVersioned(key, digest, version)
 }
 
-// verifyPayloadSignatureFromPKI verifies against the peer's enrolled HA node
-// certificate (or the local HA node certificate if peer-node.crt is absent).
-// Any error (no PKI, unparsable signature) is a failed verification.
+// verifySignedMaterialAgainstPeerCerts verifies an ECDSA signature over
+// material against the peer's enrolled HA node certificate (or the local
+// HA node certificate if peer-node.crt is absent).
+func verifySignedMaterialAgainstPeerCerts(material, sig []byte) bool {
+	for _, p := range []string{HAPKIPeerCertPath, "/etc/axonwall/pki/peer-node.crt"} {
+		if data, err := os.ReadFile(p); err == nil {
+			if block, _ := pem.Decode(data); block != nil {
+				if peerCert, err := x509.ParseCertificate(block.Bytes); err == nil {
+					if verifyPayloadSignatureMaterialWithCert(peerCert, material, sig) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	cert, err := loadHANodeCert()
+	if err != nil {
+		return false
+	}
+	return verifyPayloadSignatureMaterialWithCert(cert, material, sig)
+}
+
+// verifyPayloadSignatureMaterialWithCert verifies an ECDSA signature
+// produced over material against the public key in cert.
+func verifyPayloadSignatureMaterialWithCert(cert *x509.Certificate, material, sig []byte) bool {
+	if cert == nil {
+		return false
+	}
+	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return false
+	}
+	return ecdsa.VerifyASN1(pub, material, sig)
+}
+
+// verifyPayloadSignatureVersionedFromPKI verifies a v1 (freshness-bound)
+// or legacy bare-base64 signature. version must be the version the
+// receiver independently expects for this payload (e.g. the peer
+// stateVersion from X-Axonwall-State-Version); it is never taken from
+// the signature itself.
+func verifyPayloadSignatureVersionedFromPKI(digest []byte, sigB64 string, version string) bool {
+	if strings.HasPrefix(sigB64, "v1.") {
+		parts := strings.SplitN(sigB64, ".", 3)
+		if len(parts) != 3 {
+			return false
+		}
+		ts, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return false
+		}
+		now := time.Now().Unix()
+		maxAge := int64(payloadSignatureMaxAge().Seconds())
+		if ts < now-maxAge || ts > now+300 {
+			log.Printf("[HA] SECURITY: rejecting HA sync payload signature: timestamp %d outside freshness window (max age %ds, now %d) — possible replay", ts, maxAge, now)
+			return false
+		}
+		sig, err := base64.StdEncoding.DecodeString(parts[2])
+		if err != nil {
+			return false
+		}
+		return verifySignedMaterialAgainstPeerCerts(signedPayloadMaterial(digest, ts, version), sig)
+	}
+	// Legacy bare-base64 signature from a pre-M-01 peer: no timestamp,
+	// no version binding — replayable. Accepted only during the
+	// rollout, and loudly, so the peer upgrade is visible. Verified
+	// through the haVerifyPayloadSignature seam (the legacy verifier
+	// above) so the existing test seams keep working.
+	log.Printf("[HA] SECURITY: peer sent a legacy pre-M-01 HA sync payload signature with no timestamp/version binding; accepting for backward compatibility — upgrade the peer so signatures are freshness-checked")
+	return haVerifyPayloadSignature(digest, sigB64)
+}
+
+// verifyPayloadSignatureFromPKI verifies a legacy bare-base64 signature
+// against the peer's enrolled HA node certificate (or the local HA node
+// certificate if peer-node.crt is absent). Any error (no PKI, unparsable
+// signature) is a failed verification. This is the legacy verifier kept
+// as the haVerifyPayloadSignature test seam; v1 signatures are handled
+// by verifyPayloadSignatureVersionedFromPKI.
 func verifyPayloadSignatureFromPKI(digest []byte, sigB64 string) bool {
 	for _, p := range []string{HAPKIPeerCertPath, "/etc/axonwall/pki/peer-node.crt"} {
 		if data, err := os.ReadFile(p); err == nil {
@@ -1116,9 +1254,11 @@ func payloadSigningAvailable() bool {
 // Test seams: the sync handlers and poller call these variables so tests
 // can substitute PKI material from a temporary directory.
 var (
-	haSignPayloadDigest       = signPayloadDigestFromPKI
-	haVerifyPayloadSignature  = verifyPayloadSignatureFromPKI
-	haPayloadSigningAvailable = payloadSigningAvailable
+	haSignPayloadDigest               = signPayloadDigestFromPKI
+	haVerifyPayloadSignature          = verifyPayloadSignatureFromPKI
+	haSignPayloadDigestVersioned      = signPayloadDigestVersionedFromPKI
+	haVerifyPayloadSignatureVersioned = verifyPayloadSignatureVersionedFromPKI
+	haPayloadSigningAvailable         = payloadSigningAvailable
 )
 
 // certFingerprintSHA256 renders a certificate's SHA-256 fingerprint in

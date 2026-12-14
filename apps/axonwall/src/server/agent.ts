@@ -6195,13 +6195,28 @@ export async function createMcpApiKeyAction(input: {
   const secretHex = crypto.randomBytes(32).toString('hex');
   const keyPrefix = `axw_mcp_${shortId}`;
   const rawToken = `${keyPrefix}_${secretHex}`;
-  const secretHashSha256 = crypto.createHash('sha256').update(rawToken).digest('hex');
+  // Audit 2026-12-14 L-03: salted scrypt, same `scrypt$<salt>$<hash>`
+  // format as service tokens (service-tokens.ts). Legacy unsalted
+  // SHA-256 digests are accepted at verify time by the controller
+  // and migrated to scrypt on successful authentication.
+  const scryptSalt = crypto.randomBytes(16).toString('hex');
+  const secretHashSha256 = `scrypt$${scryptSalt}$${crypto
+    .scryptSync(rawToken, scryptSalt, 64)
+    .toString('hex')}`;
 
   const now = new Date();
-  const expiresAt =
-    input.expiresInDays && input.expiresInDays > 0
-      ? new Date(now.getTime() + input.expiresInDays * 86400 * 1000).toISOString()
-      : undefined;
+  // Audit 2026-12-14 M-06: MCP keys expire like service tokens —
+  // 30 days by default, never more than 90. Out-of-range requests
+  // are refused rather than silently clamped.
+  const expiresInDays = input.expiresInDays;
+  let expiresAt: string;
+  if (expiresInDays === undefined || expiresInDays === null) {
+    expiresAt = new Date(now.getTime() + 30 * 86400 * 1000).toISOString();
+  } else if (!Number.isFinite(expiresInDays) || expiresInDays < 1 || expiresInDays > 90) {
+    return { success: false, error: 'Key expiry must be between 1 and 90 days (default 30 days)' };
+  } else {
+    expiresAt = new Date(now.getTime() + expiresInDays * 86400 * 1000).toISOString();
+  }
 
   // C-L8: a Zod throw here used to surface as an unhandled rejection in
   // the page (modal stuck open, no key, no message). Return it as a

@@ -103,10 +103,13 @@ type LsmGuardPolicyConfig struct {
 
 func DefaultLsmGuardPolicyConfig() LsmGuardPolicyConfig {
 	return LsmGuardPolicyConfig{
-		EnforceBpfLoad:       true,
-		EnforceUringSqpoll:   true,
-		EnforceCopyfailAead:  true,
-		AllowDelegatedTokens: true,
+		EnforceBpfLoad:      true,
+		EnforceUringSqpoll:  true,
+		EnforceCopyfailAead: true,
+		// Audit 2026-12-14 (L-37): delegated BPF token creation is
+		// opt-in only; enable explicitly where user-namespace BPF
+		// delegation is required.
+		AllowDelegatedTokens: false,
 		AuditDelegatedTokens: true,
 		SafeTokenProgMask:    DefaultSafeTokenProgMask,
 		TrustedBpfLoaderPaths: []string{

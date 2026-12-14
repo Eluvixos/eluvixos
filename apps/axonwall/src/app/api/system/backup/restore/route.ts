@@ -50,14 +50,18 @@ export async function POST(request: NextRequest) {
     // it directly. Instead the v2 archive is returned in the response (only
     // when wasV1 is true) so the operator/client can replace the stored v1
     // copy with it. The deprecation warning is still logged by
-    // restoreEncryptedBackup in @/server/backup.
+    // restoreEncryptedBackup in @/server/backup. Audit 2026-12-14 L-29:
+    // a v1 restore with a <8-char passphrase is now refused by
+    // restoreEncryptedBackup, and every v1 restore carries
+    // legacyV1Warning so the client keeps warning until the operator
+    // replaces the v1 copy.
     const {
       metadata,
       state,
       wasV1,
       reencryptedBuffer,
       reencryptedBackupId,
-      reencryptionSkippedReason,
+      legacyV1Warning,
     } = await restoreEncryptedBackup(buffer, passphrase);
     const parsedState = DesiredStateSchema.parse(state);
     await applyDesiredState(parsedState, 120);
@@ -68,17 +72,16 @@ export async function POST(request: NextRequest) {
         success: true,
         message:
           wasV1 === true
-            ? reencryptedBuffer
-              ? `Successfully decrypted, validated, and applied backup ${metadata.id}. ` +
-                'This was a deprecated v1 (100k PBKDF2) archive; a re-encrypted v2 (600k) replacement is ready to download. ' +
-                'Save the v2 backup and delete the legacy v1 copy.'
-              : `Successfully decrypted, validated, and applied backup ${metadata.id}. ` +
-                (reencryptionSkippedReason ||
-                  'This was a deprecated v1 archive; export a new v2 backup with at least an 8-character passphrase.')
+            ? `Successfully decrypted, validated, and applied backup ${metadata.id}. ` +
+              'This was a deprecated v1 (100k PBKDF2) archive; a re-encrypted v2 (600k) replacement is ready to download. ' +
+              'Save the v2 backup and delete the legacy v1 copy.'
             : `Successfully decrypted, validated, and applied backup ${metadata.id}.`,
         metadata,
         wasV1: wasV1 === true,
-        ...(reencryptionSkippedReason ? { reencryptionSkippedReason } : {}),
+        // Audit 2026-12-14 L-29: persistent legacy-v1 warning flag —
+        // the stored v1 copy is still in use until the operator saves
+        // the v2 archive and deletes it.
+        ...(legacyV1Warning ? { legacyV1Warning: true } : {}),
         // Only present for v1 restores, when a re-encrypted v2 archive exists.
         ...(wasV1 === true && reencryptedBuffer
           ? {
@@ -95,7 +98,19 @@ export async function POST(request: NextRequest) {
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err: any) {
+    // Audit 2026-12-14 L-27: internal errors (daemon/apply failures,
+    // unexpected exceptions) are logged server-side and answered with
+    // a generic message — err.message used to be returned verbatim,
+    // leaking paths and internal state to API clients. Only the
+    // client-safe validation failures from restoreEncryptedBackup
+    // (bad archive, wrong passphrase, refused legacy v1) keep their
+    // specific message, so the operator still knows what to fix.
     const msg = err?.message || 'Restore failed';
+    const isClientSafe =
+      /^(Invalid backup|Backup file exceeds|Decryption failed|Corrupted backup archive|Legacy v1 backup)/.test(msg);
+    if (!isClientSafe) {
+      console.error(`[backup-restore] Restore failed: ${msg}`);
+    }
     const status = /too many requests|rate limit/i.test(msg)
       ? 429
       : /timed out/i.test(msg)
@@ -104,7 +119,7 @@ export async function POST(request: NextRequest) {
           ? 503
           : 400;
     return NextResponse.json(
-      { success: false, error: msg },
+      { success: false, error: isClientSafe ? msg : 'Backup restore failed' },
       { status, headers: { 'Cache-Control': 'no-store' } }
     );
   }

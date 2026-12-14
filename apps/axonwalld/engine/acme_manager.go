@@ -134,11 +134,21 @@ type AcmeManager struct {
 
 func NewAcmeManager(reloadFn func(service string) error) *AcmeManager {
 	ctx, cancel := context.WithCancel(context.Background())
+	// Audit 2026-12-14 (L-13): ACME directory/account/order fetches
+	// use the SSRF-hardened client (no loopback/link-local/IMDS
+	// targets, no redirect following) instead of a plain client. The
+	// configured directory host itself is operator-chosen; the
+	// directory's newNonce/newAccount/newOrder URLs are only fetched
+	// on this client, so a malicious directory cannot redirect the
+	// daemon at internal services. Loopback stays allowed: a local
+	// ACME CA on the appliance is a legitimate operator choice, and
+	// the safe client's link-local/IMDS prefix block still applies.
+	acmeHTTPClient, _ := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 30 * time.Second, AllowLoopback: true})
 	m := &AcmeManager{
 		certsDir:     defaultAcmeCertsDir,
 		stateDir:     defaultAcmeStateDir,
 		bindHost:     "127.0.0.1",
-		httpClient:   &http.Client{Timeout: 30 * time.Second},
+		httpClient:   acmeHTTPClient,
 		reloadFn:     reloadFn,
 		tokens:       make(map[string]string),
 		statusByName: make(map[string]AcmeCertStatus),

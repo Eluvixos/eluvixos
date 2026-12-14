@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { extractClientIpFromHeaders, performAuthentication } from '../../../../server/auth-internal';
+import {
+  extractClientIpFromHeaders,
+  performAuthentication,
+  resolveSessionCookieSecurity,
+} from '../../../../server/auth-internal';
 import { getJwtSecret, SESSION_COOKIE } from '../../../../server/auth-constants';
 import { isVpnPortalOnlyUser } from '../../../../server/auth-guard';
 import { mintSupabaseToken } from '@axonwall/lib/ldap';
@@ -51,10 +55,19 @@ export async function POST(req: Request) {
     }
 
     const token = await mintSupabaseToken(authRes.session, getJwtSecret());
+    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
+    // fail closed (no session cookie) over plain HTTP in production.
+    const cookieSecurity = resolveSessionCookieSecurity(req.headers);
+    if (cookieSecurity.refuse) {
+      return NextResponse.json(
+        { success: false, error: 'Sign-in is only available over HTTPS in production' },
+        { status: 403 }
+      );
+    }
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
+      secure: cookieSecurity.secure,
       sameSite: 'lax',
       path: '/',
       maxAge: 8 * 3600,

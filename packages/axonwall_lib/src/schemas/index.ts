@@ -767,7 +767,10 @@ export const CaptivePortalZoneSchema = z.object({
   listenPort: z.number().int().default(8999),
   authServers: z.array(z.string()).default(['ldap_internal']),
   radiusSecret: z.string().optional(),
-  sessionTimeoutMinutes: z.number().int().min(1).default(720),
+  // Audit 2026-12-14 L-34: captive sessions default to 2 hours, not
+  // 12 — a 12-hour window lets a later DHCP reassignment inherit a
+  // stranger's authenticated session.
+  sessionTimeoutMinutes: z.number().int().min(1).default(120),
   idleTimeoutMinutes: z.number().int().min(1).default(60),
   passThroughMacs: z.array(z.string()).default([]),
   passThroughIps: z.array(z.string()).default([]),
@@ -2035,7 +2038,11 @@ export const HeadscaleConfigSchema = z.object({
   magicDnsDomain: z.string().default('tailnet.axonwall.local'),
   serverUrl: z.string().optional(),
   portalUrl: z.string().optional(),
-  allowSelfRegistration: z.boolean().optional(),
+  // Audit 2026-12-14 M-14: Headscale mesh self-registration defaults
+  // OFF (opt-in per tenant). Previously `z.boolean().optional()` with
+  // a `!== false` resolver defaulted an absent value to ON, letting
+  // any authenticated console user enrol devices.
+  allowSelfRegistration: z.boolean().default(false),
   defaultKeyExpiryHours: z.number().int().min(1).max(720).optional(),
   wanInvite: HeadscaleWanInviteSchema.optional(),
 });
@@ -2507,7 +2514,12 @@ export const VowLdapAuthSchema = z.object({
   allowLocalBreakGlass: z.boolean().default(true),
   autoProvisionPrincipals: z.boolean().default(true),
   syncKeycloakUserFederation: z.boolean().default(true),
-  url: z.string().default('ldap://127.0.0.1:389'),
+  // Audit 2026-12-14 M-15: LDAP defaults are LDAPS (slapd serves
+  // ldaps:/// on the loopback interface with a local CA). The same
+  // default applies to the Eluvix, NetBox and LibreNMS LDAP schemas
+  // below; plaintext ldap:// to a non-loopback host without StartTLS
+  // is refused by @axonwall/lib/ldap.
+  url: z.string().default('ldaps://127.0.0.1:636'),
   baseDn: z.string().optional(),
   bindDn: z.string().optional(),
   userSearchBase: z.string().optional(),
@@ -2537,7 +2549,7 @@ export const VowConfigSchema = z.object({
     allowLocalBreakGlass: true,
     autoProvisionPrincipals: true,
     syncKeycloakUserFederation: true,
-    url: 'ldap://127.0.0.1:389',
+    url: 'ldaps://127.0.0.1:636',
     ownerGroups: ['axonwall-admin'],
     adminGroups: ['vow-admin'],
     operatorGroups: ['axonwall-operator', 'vow-operator'],
@@ -3379,7 +3391,7 @@ export const EluvixLdapAuthSchema = z.object({
   enabled: z.boolean().default(true),
   autoBindLocalLdap: z.boolean().default(true),
   allowLocalBreakGlass: z.boolean().default(true),
-  url: z.string().default('ldap://127.0.0.1:389'),
+  url: z.string().default('ldaps://127.0.0.1:636'),
   baseDn: z.string().optional(),
   bindDn: z.string().optional(),
   userSearchBase: z.string().optional(),
@@ -3406,7 +3418,7 @@ export const EluvixConfigSchema = z.object({
     enabled: true,
     autoBindLocalLdap: true,
     allowLocalBreakGlass: true,
-    url: 'ldap://127.0.0.1:389',
+    url: 'ldaps://127.0.0.1:636',
     adminGroups: ['axonwall-admin', 'eluvix-admin'],
     operatorGroups: ['axonwall-operator', 'eluvix-operator'],
     readonlyGroups: ['axonwall-readonly', 'eluvix-readonly'],
@@ -3463,7 +3475,7 @@ export type EluvixConfig = z.infer<typeof EluvixConfigSchema>;
 export const NetBoxLdapAuthSchema = z.object({
   enabled: z.boolean().default(true),
   autoBindLocalLdap: z.boolean().default(true),
-  url: z.string().default('ldap://127.0.0.1:389'),
+  url: z.string().default('ldaps://127.0.0.1:636'),
   baseDn: z.string().optional(),
   bindDn: z.string().optional(),
   adminGroups: z.array(z.string()).default(['axonwall-admin', 'netbox-admin']),
@@ -3532,7 +3544,7 @@ export type NetBoxConfig = z.infer<typeof NetBoxConfigSchema>;
 export const LibreNmsLdapAuthSchema = z.object({
   enabled: z.boolean().default(true),
   autoBindLocalLdap: z.boolean().default(true),
-  url: z.string().default('ldap://127.0.0.1:389'),
+  url: z.string().default('ldaps://127.0.0.1:636'),
   baseDn: z.string().optional(),
   bindDn: z.string().optional(),
   adminGroup: z.string().min(1).default('librenms-admin'),

@@ -280,7 +280,9 @@ func (m *NetFlowManager) GenerateAndSaveReport(req NetFlowReportRequest) (NetFlo
 
 	if strings.HasPrefix(webhook, "http://") || strings.HasPrefix(webhook, "https://") {
 		go func(u string, r NetFlowReportResponse) {
-			client, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 5 * time.Second})
+			// Audit 2026-12-14 (M-02): see postAlertWebhook —
+			// reporting webhooks must not SSRF private services.
+			client, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 5 * time.Second, BlockPrivate: true, AllowLoopback: false})
 			defer tr.CloseIdleConnections()
 			postNetflowReportWebhookWithClient(u, r, client)
 		}(webhook, rep)
@@ -300,7 +302,8 @@ func postNetflowReportWebhookWithClient(u string, r NetFlowReportResponse, clien
 	reqHTTP.Header.Set("Content-Type", "application/json")
 	if client == nil {
 		var tr *http.Transport
-		client, tr = newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 5 * time.Second})
+		// Audit 2026-12-14 (M-02): see postAlertWebhook.
+		client, tr = newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 5 * time.Second, BlockPrivate: true, AllowLoopback: false})
 		defer tr.CloseIdleConnections()
 	}
 	resp, err := client.Do(reqHTTP)

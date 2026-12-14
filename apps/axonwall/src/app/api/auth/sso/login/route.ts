@@ -10,6 +10,7 @@ import {
   resolvePublicOrigin,
   validateOidcAuthorizationEndpoint,
 } from '../../../../../server/oidc';
+import { resolveSessionCookieSecurity } from '../../../../../server/auth-internal';
 
 function relativeRedirect(location: string): NextResponse {
   return new NextResponse(null, {
@@ -71,9 +72,16 @@ export async function GET(request: NextRequest) {
     // Bind the flow to this browser: the callback requires the returned
     // state to match this cookie, the ID token's nonce to match the
     // nonce segment, and the token exchange to prove possession of the PKCE verifier.
+    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
+    // fail closed (no state cookie, no redirect to the IdP) over plain
+    // HTTP in production.
+    const cookieSecurity = resolveSessionCookieSecurity(request.headers);
+    if (cookieSecurity.refuse) {
+      return relativeRedirect('/login?error=sso_insecure_http');
+    }
     response.cookies.set(OIDC_STATE_COOKIE, `${state}.${nonce}.${codeVerifier}`, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
+      secure: cookieSecurity.secure,
       sameSite: 'lax',
       path: '/api/auth',
       maxAge: 600,

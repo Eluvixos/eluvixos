@@ -107,12 +107,20 @@ type VirtManager struct {
 	// finishes, covering provisioning, socket cleanup, and launch.
 	startMu     sync.Mutex
 	startingVMs map[int]bool
-	// migMu guards migPorts: the set of migration ports reserved by
-	// in-flight LiveMigrateVM tasks. The old port formula
+	// migMu guards migPorts/migListeners: the set of migration ports
+	// reserved by in-flight LiveMigrateVM tasks. The old port formula
 	// (49152 + vmid%1000) collided for VMIDs differing by 1000 and
-	// nothing checked the port was free (round-3 A-M4).
-	migMu    sync.Mutex
-	migPorts map[int]bool
+	// nothing checked the port was free (round-3 A-M4). migListeners
+	// holds the probe listeners themselves (audit 2026-12-14 M-03):
+	// the reservation is only real while the listener is held — the
+	// old code closed it immediately after probing, so any other
+	// process could bind the port before the migration started.
+	// migReservations records the (vmid, target, port, transport)
+	// tuple for each in-flight migration before its stream starts.
+	migMu           sync.Mutex
+	migPorts        map[int]bool
+	migListeners    map[int]net.Listener
+	migReservations map[int]migrationReservation
 	// virtiofsMu / virtiofsPids are main's (fc576368) virtiofs
 	// daemon tracking; kept alongside the A-M4 migration fields.
 	virtiofsMu   sync.Mutex
@@ -283,6 +291,8 @@ func NewVirtManager(taskMgr *TaskManager, nasMgr *NasManager) *VirtManager {
 		defaultPool:     "tank",
 		startingVMs:     make(map[int]bool),
 		migPorts:        make(map[int]bool),
+		migListeners:    make(map[int]net.Listener),
+		migReservations: make(map[int]migrationReservation),
 		virtiofsPids:    make(map[int][]int),
 		swtpmPids:       make(map[int]int),
 		manualStopped:   make(map[int]bool),
@@ -3739,17 +3749,83 @@ func (m *VirtManager) PruneBackupsGFS(pool string, keepLast int) ([]string, erro
 	return deleted, nil
 }
 
+// migrationReservation records a live-migration reservation before
+// its stream starts (audit 2026-12-14 M-03): which VM, target, port and
+// transport were agreed, and when. It is the source-side record of the
+// reservation; see LiveMigrateVM for the target-side limitation.
+type migrationReservation struct {
+	VMID       int
+	TargetIP   string
+	Port       int
+	URI        string
+	TLS        bool
+	ReservedAt time.Time
+}
+
+// migrationTLSAvailable reports whether HA PKI node material exists so a
+// TLS migration endpoint can be used.
+func migrationTLSAvailable() bool {
+	if _, err := loadHANodeKey(); err != nil {
+		return false
+	}
+	if _, err := loadHANodeCert(); err != nil {
+		return false
+	}
+	return true
+}
+
+// plaintextMigrationAllowed is the explicit operator opt-in for cleartext
+// live VM migration. Off by default; enabling it sends VM RAM (including
+// in-guest secrets) across the LAN in cleartext.
+func plaintextMigrationAllowed() bool {
+	return strings.TrimSpace(os.Getenv("AXONWALL_ALLOW_PLAINTEXT_VM_MIGRATION")) == "1"
+}
+
+// migrationURIForTarget builds the QEMU migration URI for the target
+// peer. Audit 2026-12-14 (M-03): live migration uses the `tls:` URI
+// with the HA PKI when enrolled, and refuses plaintext unless the
+// operator explicitly opted in. Note the target QEMU must itself be
+// started with an `-incoming tls:` listener backed by the HA PKI (and
+// the source QEMU with the matching tls-creds object) for the TLS
+// stream to complete; without that the migrate fails closed.
+func migrationURIForTarget(cleanIP string, port int) (string, bool, error) {
+	if migrationTLSAvailable() {
+		return fmt.Sprintf("tls:%s", net.JoinHostPort(cleanIP, strconv.Itoa(port))), true, nil
+	}
+	if plaintextMigrationAllowed() {
+		log.Printf("[Virt] WARNING: live migration to %s is using PLAINTEXT tcp migration (AXONWALL_ALLOW_PLAINTEXT_VM_MIGRATION=1 set); VM RAM crosses the LAN in cleartext", cleanIP)
+		return fmt.Sprintf("tcp:%s", net.JoinHostPort(cleanIP, strconv.Itoa(port))), false, nil
+	}
+	return "", false, fmt.Errorf("refusing plaintext live VM migration to %s: HA PKI node material is not enrolled, so no TLS migration endpoint can be used — enroll HA PKI first, or set AXONWALL_ALLOW_PLAINTEXT_VM_MIGRATION=1 explicitly for a lab migration", cleanIP)
+}
+
 // allocateMigrationPort reserves a free TCP port in the QEMU
 // migration range (49152-65535), starting from the VMID-derived
-// hint and scanning upward. The reservation is held until
-// releaseMigrationPort, so two concurrent migrations can never share
-// a port; the listen probe also refuses a port something else on
-// this host already holds.
+// hint and scanning upward. The probe listener is HELD (not closed)
+// until releaseMigrationListener/releaseMigrationPort, so the
+// reservation is real for the whole window between allocation and
+// stream start instead of only an in-process map entry; the listen
+// probe also refuses a port something else on this host already holds.
+//
+// NOTE (M-03): the port is probed on the *source* host, but the
+// incoming socket lives on the *target* host, so holding this listener
+// cannot reserve the target port. No in-repo target-side reservation
+// endpoint exists (the audit could not verify any `-incoming`
+// listener), and a TCP probe of the target would consume QEMU's
+// single-accept incoming socket and break the migration — so the
+// target side cannot be probed from here. LiveMigrateVM records the
+// reservation before the stream starts, but the target incoming
+// listener's readiness cannot be confirmed from the source; a
+// target-side reservation/confirm endpoint is still needed for a fully
+// confirmed reservation.
 func (m *VirtManager) allocateMigrationPort(vmid int) (int, error) {
 	m.migMu.Lock()
 	defer m.migMu.Unlock()
 	if m.migPorts == nil {
 		m.migPorts = make(map[int]bool)
+	}
+	if m.migListeners == nil {
+		m.migListeners = make(map[int]net.Listener)
 	}
 	hint := 49152 + (vmid % 16384)
 	for i := 0; i < 16384; i++ {
@@ -3761,8 +3837,8 @@ func (m *VirtManager) allocateMigrationPort(vmid int) (int, error) {
 		if err != nil {
 			continue
 		}
-		_ = ln.Close()
 		m.migPorts[port] = true
+		m.migListeners[port] = ln
 		return port, nil
 	}
 	return 0, fmt.Errorf("no free migration port available in range 49152-65535")
@@ -3771,7 +3847,49 @@ func (m *VirtManager) allocateMigrationPort(vmid int) (int, error) {
 func (m *VirtManager) releaseMigrationPort(port int) {
 	m.migMu.Lock()
 	defer m.migMu.Unlock()
+	m.releaseMigrationListenerLocked(port)
 	delete(m.migPorts, port)
+	delete(m.migReservations, port)
+}
+
+// releaseMigrationListenerLocked closes the held probe listener for
+// port once the migration stream has started. Callers hold m.migMu.
+// The in-process port reservation is kept until releaseMigrationPort
+// at task end, so a second migration still cannot reuse the port.
+func (m *VirtManager) releaseMigrationListenerLocked(port int) {
+	if ln, ok := m.migListeners[port]; ok && ln != nil {
+		_ = ln.Close()
+		delete(m.migListeners, port)
+	}
+}
+
+// releaseMigrationListener closes the held probe listener for port once
+// the migration stream has started (see releaseMigrationListenerLocked).
+func (m *VirtManager) releaseMigrationListener(port int) {
+	m.migMu.Lock()
+	defer m.migMu.Unlock()
+	m.releaseMigrationListenerLocked(port)
+}
+
+// recordMigrationReservation stores the (vmid, target, port, transport)
+// reservation before the migration stream starts (M-03). It is the
+// source-side record that the target, port and transport were agreed;
+// the target-side listener itself cannot be confirmed from here (see
+// allocateMigrationPort).
+func (m *VirtManager) recordMigrationReservation(vmid int, targetIP string, port int, uri string, tls bool) {
+	m.migMu.Lock()
+	defer m.migMu.Unlock()
+	if m.migReservations == nil {
+		m.migReservations = make(map[int]migrationReservation)
+	}
+	m.migReservations[port] = migrationReservation{
+		VMID:       vmid,
+		TargetIP:   targetIP,
+		Port:       port,
+		URI:        uri,
+		TLS:        tls,
+		ReservedAt: time.Now().UTC(),
+	}
 }
 
 // pollMigrationCompletion watches QMP query-migrate until the
@@ -3975,7 +4093,18 @@ func (m *VirtManager) LiveMigrateVM(vmid int, targetPeerIP string, user string) 
 	if err != nil {
 		return "", err
 	}
-	migURI := fmt.Sprintf("tcp:%s", net.JoinHostPort(cleanIP, strconv.Itoa(migPort)))
+	// Audit 2026-12-14 (M-03): TLS migration URI when HA PKI is
+	// enrolled; plaintext is refused unless the operator explicitly
+	// opted in. The port reservation is recorded before the stream
+	// starts; the held probe listener is released once QEMU has
+	// accepted the stream (the target's own incoming listener cannot
+	// be confirmed from here — see allocateMigrationPort).
+	migURI, migTLS, err := migrationURIForTarget(cleanIP, migPort)
+	if err != nil {
+		m.releaseMigrationPort(migPort)
+		return "", err
+	}
+	m.recordMigrationReservation(vmid, cleanIP, migPort, migURI, migTLS)
 
 	upid := m.taskMgr.StartTask("qmigrate", strconv.Itoa(vmid), user, func(logger func(format string, args ...any)) error {
 		defer m.releaseMigrationPort(migPort)
@@ -3988,6 +4117,10 @@ func (m *VirtManager) LiveMigrateVM(vmid int, targetPeerIP string, user string) 
 		if qmpErr, hasErr := resp["error"]; hasErr {
 			return fmt.Errorf("QMP migrate rejected: %v", qmpErr)
 		}
+		// The stream has started: the held probe listener is no
+		// longer needed (the target owns the port now). The port
+		// reservation itself is kept until this task ends.
+		m.releaseMigrationListener(migPort)
 		logger("QMP live migration stream started toward %s; waiting for completion...", migURI)
 		// A-M4 (round 3): returning nil here used to report the
 		// migration complete as soon as the stream started, while

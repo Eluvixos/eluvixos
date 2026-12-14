@@ -1795,8 +1795,24 @@ func (d *DirectoryManager) Authenticate(req AuthUserRequest) AuthUserResponse {
 	defer os.Remove(tmpPath)
 
 	userDN := fmt.Sprintf("uid=%s,ou=users,%s", username, baseDN)
-	cmd := exec.Command("ldapwhoami", "-x", "-H", "ldap://127.0.0.1:389", "-D", userDN, "-y", tmpPath)
-	out, bindErr := cmd.CombinedOutput()
+	// Audit 2026-12-14 (L-05): the user password must never cross
+	// even loopback in cleartext. Bind over LDAPS (slapd listens on
+	// ldaps:/// with the local CA cert from EnsureStandaloneSlapdTLS);
+	// if the LDAPS listener is unavailable, retry once with StartTLS
+	// (-ZZ, required — a failed TLS upgrade aborts the bind). There
+	// is no plaintext fallback.
+	var out []byte
+	var bindErr error
+	for _, args := range [][]string{
+		{"-x", "-H", "ldaps://127.0.0.1:636", "-D", userDN, "-y", tmpPath},
+		{"-x", "-ZZ", "-H", "ldap://127.0.0.1:389", "-D", userDN, "-y", tmpPath},
+	} {
+		cmd := exec.Command("ldapwhoami", args...)
+		out, bindErr = cmd.CombinedOutput()
+		if bindErr == nil {
+			break
+		}
+	}
 	if bindErr != nil {
 		msg := "Invalid credentials"
 		if strings.Contains(string(out), "Account locked") {

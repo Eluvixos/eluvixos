@@ -5,6 +5,23 @@ set -euo pipefail
 # (axonwall-plugins-<os>-<version>.tar.gz + .sha256 + manifest.json)
 # dynamically resolving package lists from @axonwall/lib.
 # Extract on target hosts under /var/lib/axonwall/plugin-cache/.
+#
+# Audit M-11 (2026-12-14): `apt-get update` failures are fatal (no
+# `|| true`), and every package name is resolved to its exact candidate
+# version before download; the resolved `pkg=version` list is recorded in
+# manifest.json as `pinnedPackages`.
+#
+# Audit L-20 (2026-12-14): when a release signing key is available
+# (AXONWALL_RELEASE_SIGNING_KEY_FILE pointing at a PEM private key, or
+# AXONWALL_RELEASE_SIGNING_KEY holding the PEM contents), the tarball and
+# the standalone manifest are also signed (.sig alongside .sha256).
+# Verify with the shipped release-signing public key:
+#   openssl dgst -sha256 -verify release-signing.pub \
+#     -signature axonwall-plugins-<os>-<version>.tar.gz.sig \
+#     axonwall-plugins-<os>-<version>.tar.gz
+# When no key is available the bundle is built unsigned and that is
+# logged loudly; installers must not treat an unsigned bundle as
+# release-trusted.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -205,28 +222,63 @@ if [[ "${OS_FAMILY}" == "debian" ]]; then
   APT_STATE="${WORK}/apt-state"
   mkdir -p "${APT_STATE}/lists/partial" "${STAGE_DIR}/partial"
   : > "${APT_STATE}/status"
-  apt-get update -qq || true
+  # Audit M-11: fail closed on update failure — a stale/failed index must
+  # never silently produce a bundle from whatever lists happen to exist.
+  apt-get update -qq
+  # Audit M-11: resolve every package name to its exact candidate version
+  # before download, so the bundle is reproducible and the resolved
+  # versions are recorded in manifest.json (pinnedPackages).
+  PINNED_PKGS_ARRAY=()
+  for pkg in "${PKGS_ARRAY[@]}"; do
+    _ver="$(apt-cache policy "$pkg" | awk '/Candidate:/ {print $2; exit}')"
+    if [[ -z "${_ver}" || "${_ver}" == "(none)" ]]; then
+      echo "ERROR: no installable candidate for package '${pkg}' (apt-cache policy)." >&2
+      exit 1
+    fi
+    PINNED_PKGS_ARRAY+=("${pkg}=${_ver}")
+  done
+  printf '%s\n' "${PINNED_PKGS_ARRAY[@]}" > "${WORK}/pinned-packages.txt"
   apt-get install -y --download-only --no-install-recommends \
     -o Dir::State::status="${APT_STATE}/status" \
     -o Dir::Cache::Archives="${STAGE_DIR}" \
-    "${PKGS_ARRAY[@]}"
+    "${PINNED_PKGS_ARRAY[@]}"
   rm -rf "${STAGE_DIR}/partial" "${STAGE_DIR}/lock"
 else
   if ! command -v apk >/dev/null 2>&1; then
     echo "ERROR: apk is required to build an Alpine offline plugin bundle." >&2
     exit 1
   fi
-  apk fetch --recursive --output "${STAGE_DIR}" "${PKGS_ARRAY[@]}"
+  # Audit M-11: resolve every package name to its exact version from the
+  # APK index before fetching, and fail closed when a package has no
+  # resolvable version.
+  PINNED_PKGS_ARRAY=()
+  for pkg in "${PKGS_ARRAY[@]}"; do
+    _ver="$(apk search -v --exact "$pkg" 2>/dev/null | head -n1 | sed "s/^${pkg}-//")"
+    if [[ -z "${_ver}" ]]; then
+      echo "ERROR: no resolvable version for package '${pkg}' (apk search --exact)." >&2
+      exit 1
+    fi
+    PINNED_PKGS_ARRAY+=("${pkg}=${_ver}")
+  done
+  printf '%s\n' "${PINNED_PKGS_ARRAY[@]}" > "${WORK}/pinned-packages.txt"
+  apk fetch --recursive --output "${STAGE_DIR}" "${PINNED_PKGS_ARRAY[@]}"
 fi
 
-node --input-type=module - "${STAGE_DIR}" "${OS_FAMILY}" "${VERSION}" "${RESOLVED_JSON}" <<'NODE'
+node --input-type=module - "${STAGE_DIR}" "${OS_FAMILY}" "${VERSION}" "${RESOLVED_JSON}" "${WORK}/pinned-packages.txt" <<'NODE'
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-const [stageDir, osFamily, version, resolvedRaw] = process.argv.slice(2);
+const [stageDir, osFamily, version, resolvedRaw, pinnedFile] = process.argv.slice(2);
 const resolved = JSON.parse(resolvedRaw);
+// Audit M-11: the exact pkg=version list resolved before download.
+let pinnedPackages = [];
+try {
+  if (pinnedFile && fs.existsSync(pinnedFile)) {
+    pinnedPackages = fs.readFileSync(pinnedFile, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
+  }
+} catch { /* no pinned list recorded */ }
 const ext = osFamily === 'alpine' ? '.apk' : '.deb';
 const entries = fs.readdirSync(stageDir).filter((f) => f.endsWith(ext)).sort();
 
@@ -315,11 +367,17 @@ const manifest = {
   generatedAt: new Date().toISOString(),
   plugins: resolved.plugins,
   packages: resolved.packages,
+  ...(pinnedPackages.length > 0 ? { pinnedPackages } : {}),
   files,
 };
 
 fs.writeFileSync(path.join(stageDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 NODE
+
+# Keep a standalone copy of the manifest next to the tarball (also the
+# file L-20 signs) — the tarball itself carries the same manifest.json.
+mkdir -p "$(dirname "${MANIFEST_PLAN}")"
+cp -f "${STAGE_DIR}/manifest.json" "${MANIFEST_PLAN}"
 
 tar -C "${WORK}" -czf "${ARCHIVE_PATH}" "${OS_FAMILY}"
 cp -f "${ARCHIVE_PATH}" "${OUT_DIR}/${LATEST_NAME}"
@@ -328,5 +386,36 @@ cp -f "${ARCHIVE_PATH}" "${OUT_DIR}/${LATEST_NAME}"
   sha256sum "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256"
   sha256sum "${LATEST_NAME}" > "${LATEST_NAME}.sha256"
 )
+
+# Audit L-20: sign the tarball and the standalone manifest with the
+# release signing key when one is available, so installers can verify the
+# bundle (not just its self-generated .sha256) before trusting
+# manifest.json. Key via AXONWALL_RELEASE_SIGNING_KEY_FILE (PEM file) or
+# AXONWALL_RELEASE_SIGNING_KEY (PEM contents); never logged, handled with
+# umask 077 + trap cleanup like the release workflow.
+_sign_key_file=""
+_sign_key_tmp=""
+if [[ -n "${AXONWALL_RELEASE_SIGNING_KEY_FILE:-}" ]]; then
+  if [[ ! -f "${AXONWALL_RELEASE_SIGNING_KEY_FILE}" ]]; then
+    echo "ERROR: AXONWALL_RELEASE_SIGNING_KEY_FILE='${AXONWALL_RELEASE_SIGNING_KEY_FILE}' does not exist." >&2
+    exit 1
+  fi
+  _sign_key_file="${AXONWALL_RELEASE_SIGNING_KEY_FILE}"
+elif [[ -n "${AXONWALL_RELEASE_SIGNING_KEY:-}" ]]; then
+  umask 077
+  _sign_key_tmp="$(mktemp)"
+  trap 'rm -rf "${WORK}" "${_sign_key_tmp}"' EXIT
+  printf '%s' "${AXONWALL_RELEASE_SIGNING_KEY}" > "${_sign_key_tmp}"
+  _sign_key_file="${_sign_key_tmp}"
+fi
+if [[ -n "${_sign_key_file}" ]]; then
+  openssl dgst -sha256 -sign "${_sign_key_file}" -out "${ARCHIVE_PATH}.sig" "${ARCHIVE_PATH}"
+  openssl dgst -sha256 -sign "${_sign_key_file}" -out "${MANIFEST_PLAN}.sig" "${MANIFEST_PLAN}"
+  [[ -n "${_sign_key_tmp}" ]] && rm -f "${_sign_key_tmp}"
+  echo "[plugins-bundle] Signed ${ARCHIVE_NAME}.sig and manifest.json.sig with the release signing key."
+  echo "[plugins-bundle] Verify with: openssl dgst -sha256 -verify <release-signing.pub> -signature <file>.sig <file>"
+else
+  echo "[plugins-bundle] WARNING: no release signing key available (set AXONWALL_RELEASE_SIGNING_KEY_FILE); bundle is UNSIGNED — do not treat it as release-trusted." >&2
+fi
 
 echo "[plugins-bundle] Built ${ARCHIVE_PATH} (SHA-256: $(cut -d' ' -f1 "${SHA_PATH}"))"

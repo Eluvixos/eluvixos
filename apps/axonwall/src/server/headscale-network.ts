@@ -80,7 +80,9 @@ export async function resolveHeadscaleNetworkInfo(
     serverUrl,
     portalUrl,
     magicDnsDomain,
-    allowSelfRegistration: state?.headscale?.allowSelfRegistration !== false,
+    // Audit 2026-12-14 M-14: self-registration is opt-in. An absent
+    // value must NOT enrol devices for any authenticated console user.
+    allowSelfRegistration: state?.headscale?.allowSelfRegistration === true,
     defaultKeyExpiryHours: state?.headscale?.defaultKeyExpiryHours ?? 24,
     wanInvite: {
       enabled: wanEnabled,

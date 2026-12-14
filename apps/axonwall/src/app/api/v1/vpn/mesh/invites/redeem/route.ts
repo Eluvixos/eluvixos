@@ -20,6 +20,7 @@ import { checkPluginApiGuard } from '@/server/plugin-guard';
 import {
   checkPasswordHistory,
   recordPasswordHistoryPassword,
+  resolveSessionCookieSecurity,
   validateStrongPassword,
 } from '@/server/auth-internal';
 import { bumpUserSessionEpoch, stampSessionEpoch } from '@/server/session-revocation';
@@ -218,10 +219,19 @@ export async function POST(req: NextRequest) {
     stampSessionEpoch(session);
     const jwt = await mintSupabaseToken(session, getJwtSecret());
 
+    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
+    // fail closed (no session cookie) over plain HTTP in production.
+    const cookieSecurity = resolveSessionCookieSecurity(req.headers);
+    if (cookieSecurity.refuse) {
+      return NextResponse.json(
+        { status: 'error', error: 'Invite redemption is only available over HTTPS in production' },
+        { status: 403 }
+      );
+    }
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE, jwt, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
+      secure: cookieSecurity.secure,
       sameSite: 'lax',
       path: '/',
       maxAge: 8 * 3600,

@@ -1,20 +1,29 @@
 # Multi-stage build for DeckNexus Headscale & OpenLDAP Self-Service Portal
-FROM node:22-bookworm-slim AS builder
+# Audit M-12 (2026-12-14): base images are digest-pinned, pnpm is pinned
+# to an exact version, and only the application source is copied into the
+# builder (never the whole build context). The DeckNexus source lives
+# outside this repo; if its layout changes, update the scoped COPY list
+# below. This image is not built in CI, so a wrong list fails only at
+# DeckNexus build time.
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS builder
 
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     NEXT_TELEMETRY_DISABLED=1
-RUN corepack enable && corepack prepare pnpm@10 --activate
+# Exact pnpm version (resolved 2026-12-14; latest in the 10.x line).
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
-COPY . .
+# Scoped copy: only the Next.js application source the build needs.
+COPY next.config.* tsconfig*.json ./
+COPY src ./src
 RUN mkdir -p public && pnpm build
 
 
-FROM node:22-bookworm-slim AS runner
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runner
 
 WORKDIR /app
 

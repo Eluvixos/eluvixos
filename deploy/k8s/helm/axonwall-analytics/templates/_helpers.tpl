@@ -37,3 +37,24 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s-secrets" (include "axonwall-analytics.fullname" .) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Audit M-07 (2026-12-14): fail rendering when an Axonwall image digest is
+empty, unless the deployment explicitly opts out with
+allowUnpinnedImages=true (CI smoke tests and local dev only — never for a
+production deployment). Third-party images are already digest-pinned in
+values.yaml and are not covered here.
+*/}}
+{{- define "axonwall-analytics.requireImageDigests" -}}
+{{- if not .Values.allowUnpinnedImages -}}
+{{- if empty .Values.collector.axonwalld.image.digest -}}
+{{- fail "axonwall-analytics: .Values.collector.axonwalld.image.digest is empty — pin the immutable sha256 digest for ghcr.io/axonwall/axonwalld before deploying to production" -}}
+{{- end -}}
+{{- if empty .Values.collector.ui.image.digest -}}
+{{- fail "axonwall-analytics: .Values.collector.ui.image.digest is empty — pin the immutable sha256 digest for ghcr.io/axonwall/axonwall-ui before deploying to production" -}}
+{{- end -}}
+{{- if empty .Values.controller.image.digest -}}
+{{- fail "axonwall-analytics: .Values.controller.image.digest is empty — pin the immutable sha256 digest for ghcr.io/axonwall/axonwall-controller before deploying to production" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

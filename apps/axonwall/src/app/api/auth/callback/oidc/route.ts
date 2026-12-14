@@ -4,6 +4,7 @@ import { mintSupabaseToken } from '@axonwall/lib/ldap';
 import { DEFAULT_ROLES } from '@axonwall/lib/rbac';
 import type { UserSession } from '@axonwall/lib/rbac';
 import { SESSION_COOKIE, getJwtSecret } from '../../../../../server/auth-constants';
+import { resolveSessionCookieSecurity } from '../../../../../server/auth-internal';
 import { isVpnPortalOnlyUser } from '../../../../../server/auth-guard';
 import { stampSessionEpoch } from '../../../../../server/session-revocation';
 import {
@@ -134,9 +135,15 @@ export async function GET(request: NextRequest) {
 
     const targetPath = isVpnPortalOnlyUser(session) ? '/vpn' : '/lobby';
     const response = relativeRedirect(targetPath);
+    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
+    // fail closed (no session cookie) over plain HTTP in production.
+    const cookieSecurity = resolveSessionCookieSecurity(request.headers);
+    if (cookieSecurity.refuse) {
+      return fail('sso_insecure_http');
+    }
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
+      secure: cookieSecurity.secure,
       sameSite: 'lax',
       path: '/',
       maxAge: 8 * 3600,

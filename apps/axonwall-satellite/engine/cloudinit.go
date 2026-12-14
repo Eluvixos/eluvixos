@@ -937,8 +937,11 @@ func DiscoverLocalCloudInit() (CloudInitPayload, bool) {
 	return CloudInitPayload{}, false
 }
 
-// FetchIMDSCloudInit probes cloud hypervisor HTTP metadata services (OpenStack, AWS IMDSv2/v1,
-// GCP, and Azure) at baseURL (default "http://169.254.169.254").
+// FetchIMDSCloudInit probes cloud hypervisor HTTP metadata services (AWS
+// IMDSv2 only, GCP, and Azure) at baseURL (default "http://169.254.169.254").
+// OpenStack user-data is deliberately NOT fetched over HTTP (audit L-15):
+// the OpenStack metadata service has no token auth, so only a locally
+// mounted ConfigDrive (probed by DiscoverLocalCloudInit) supplies it.
 func FetchIMDSCloudInit(ctx context.Context, baseURL string) (CloudInitPayload, bool) {
 	if baseURL == "" {
 		baseURL = "http://169.254.169.254"
@@ -952,17 +955,15 @@ func FetchIMDSCloudInit(ctx context.Context, baseURL string) (CloudInitPayload, 
 		},
 	}
 
-	// 1. OpenStack / ConfigDrive HTTP / Hetzner / DigitalOcean (/openstack/latest/...)
-	if userData, ok := httpGetString(ctx, client, baseURL+"/openstack/latest/user_data", nil); ok && strings.TrimSpace(userData) != "" {
-		metaData, _ := httpGetString(ctx, client, baseURL+"/openstack/latest/meta_data.json", nil)
-		netData, _ := httpGetString(ctx, client, baseURL+"/openstack/latest/network_data.json", nil)
-		return CloudInitPayload{
-			Datasource:    "imds-openstack",
-			UserData:      userData,
-			MetaData:      metaData,
-			NetworkConfig: netData,
-		}, true
-	}
+	// 1. OpenStack user-data over HTTP is NOT fetched here (audit L-15).
+	// The OpenStack metadata service has no IMDSv2-style token auth, so
+	// an unauthenticated link-local responder could supply user-data
+	// that writes /etc/axonwall/ files and network config. OpenStack
+	// user-data is accepted only from a locally mounted ConfigDrive
+	// (config-2), which DiscoverLocalCloudInit probes before this
+	// function is consulted. Log once so an operator can find why HTTP
+	// OpenStack metadata is ignored.
+	slog.Info("skipping unauthenticated OpenStack IMDS user-data fetch; OpenStack user-data is accepted only from a locally mounted ConfigDrive (audit L-15)")
 
 	// 2. AWS EC2 / Generic IMDSv2 only. Audit C1: there is no IMDSv1
 	// fallback — user-data is fetched only with a valid IMDSv2 session

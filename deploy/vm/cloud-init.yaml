@@ -36,17 +36,26 @@ runcmd:
 # ==============================================================================
 # Axonwall Engine Namespace
 # ==============================================================================
+# SECURITY (audit H-05, 2026-12-14): the credential fields below MUST be
+# replaced with freshly generated per-deployment values before this file is
+# applied — they are NOT usable passwords/tokens as shipped. The placeholders
+# `__GENERATE_RANDOM_PASSWORD__`, `__GENERATE_RANDOM_TOKEN__` and
+# `__GENERATE_RANDOM_PASSPHRASE__` are rejected fail-closed by the cloud-init
+# parser (`parseCloudInitYaml` in @axonwall/lib) and by axonwall-install,
+# which treats them as unset and generates a random value instead. Never
+# commit a real credential into this template, and never ship an appliance
+# with a placeholder still in place.
 axonwall:
   # ----------------------------------------------------------------------------
   # 1. Authentication & Central Controller ZTP
   # ----------------------------------------------------------------------------
   auth:
     admin_username: admin
-    admin_password: "CHANGE_ME_ON_DEPLOY"
+    admin_password: "__GENERATE_RANDOM_PASSWORD__"
     ztp:
       enabled: true
       controller_url: "https://controller.axonwall.corp:8443"
-      enrollment_token: "CHANGE_ME_ON_DEPLOY"
+      enrollment_token: "__GENERATE_RANDOM_TOKEN__"
 
   # ----------------------------------------------------------------------------
   # 2. Storage & Partition Layout (Bare-metal ISO & Cloud Provisioning)
@@ -68,7 +77,7 @@ axonwall:
       enabled: true
       tpm2_auto_unlock: true
       # Optional recovery passphrase if TPM2 chip is unavailable or cleared
-      passphrase: "CHANGE_ME_ON_DEPLOY"
+      passphrase: "__GENERATE_RANDOM_PASSPHRASE__"
       cipher: aes-xts-plain64
       key_size: 512
 

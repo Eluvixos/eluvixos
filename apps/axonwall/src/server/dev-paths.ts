@@ -37,6 +37,13 @@ export function isApplianceRuntime(): boolean {
 }
 
 export function isDevRuntime(): boolean {
+  // Audit 2026-12-14 L-35: default to production paths. Dev mode is
+  // only entered by explicit opt-in (AXONWALL_DEV=1 /
+  // AXONWALL_DEV_MODE=1 / AXONWALL_DEV_DIR); an unset NODE_ENV must
+  // NOT imply dev — a container without the appliance marker and
+  // without NODE_ENV=production used to silently take dev paths.
+  // The appliance-marker exemption is kept: a real appliance is
+  // never a dev runtime.
   if (isApplianceRuntime()) {
     return false;
   }
@@ -47,10 +54,7 @@ export function isDevRuntime(): boolean {
   ) {
     return true;
   }
-  if (process.env.NODE_ENV === 'test') {
-    return false;
-  }
-  return process.env.NODE_ENV !== 'production';
+  return false;
 }
 
 export function resolveDevRootDir(): string {

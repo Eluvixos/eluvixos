@@ -36,6 +36,10 @@ export async function POST(request: NextRequest) {
         'Content-Type': 'application/octet-stream',
         'Content-Disposition': `attachment; filename="${id}.axb"`,
         'Content-Length': buffer.length.toString(),
+        // Audit 2026-12-14 L-30: an encrypted backup must never sit
+        // in a cache. (The restore route already sets no-store.)
+        'Cache-Control': 'no-store',
+        Pragma: 'no-cache',
       },
     });
   } catch (err: any) {

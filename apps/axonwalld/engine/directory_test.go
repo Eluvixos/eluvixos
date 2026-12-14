@@ -4,8 +4,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"math/big"
 	"net"
@@ -45,14 +47,29 @@ func TestHashAndVerifySSHA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashSSHA failed: %v", err)
 	}
-	if !strings.HasPrefix(hash, "{SSHA}") {
-		t.Fatalf("expected {SSHA} prefix, got %q", hash)
+	// Audit 2026-12-14 (H-04): new hashes are {SSHA512}, not
+	// single-iteration SHA-1 {SSHA}.
+	if !strings.HasPrefix(hash, "{SSHA512}") {
+		t.Fatalf("expected {SSHA512} prefix, got %q", hash)
 	}
 	if !VerifySSHA(pw, hash) {
 		t.Errorf("VerifySSHA returned false for valid password")
 	}
 	if VerifySSHA("wrong-password", hash) {
 		t.Errorf("VerifySSHA returned true for wrong password")
+	}
+	// Legacy {SSHA} hashes still verify (migration path) but are
+	// never minted any more.
+	salt := []byte("12345678")
+	h := sha1.New()
+	h.Write([]byte(pw))
+	h.Write(salt)
+	legacy := "{SSHA}" + base64.StdEncoding.EncodeToString(append(h.Sum(nil), salt...))
+	if !VerifySSHA(pw, legacy) {
+		t.Errorf("VerifySSHA returned false for legacy {SSHA} hash")
+	}
+	if VerifySSHA("wrong-password", legacy) {
+		t.Errorf("VerifySSHA returned true for wrong password against legacy {SSHA} hash")
 	}
 }
 

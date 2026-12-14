@@ -10,6 +10,7 @@ import {
   checkPasswordHistory,
   extractClientIpFromHeaders,
   recordPasswordHistoryPassword,
+  resolveSessionCookieSecurity,
   validateStrongPassword,
 } from '@/server/auth-internal';
 import { bumpUserSessionEpoch, stampSessionEpoch } from '@/server/session-revocation';
@@ -135,14 +136,21 @@ export async function POST(req: NextRequest) {
     const freshSession = { ...session };
     stampSessionEpoch(freshSession);
     const freshToken = await mintSupabaseToken(freshSession, getJwtSecret());
-    const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE, freshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production' && process.env.AXONWALL_INSECURE_HTTP !== '1',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 8 * 3600,
-    });
+    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
+    // over plain HTTP in production no fresh cookie is minted (the
+    // password change already succeeded and bumped the session epoch,
+    // so the caller simply signs in again over HTTPS).
+    const cookieSecurity = resolveSessionCookieSecurity(req.headers);
+    if (!cookieSecurity.refuse) {
+      const cookieStore = await cookies();
+      cookieStore.set(SESSION_COOKIE, freshToken, {
+        httpOnly: true,
+        secure: cookieSecurity.secure,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 8 * 3600,
+      });
+    }
 
     return NextResponse.json({
       status: 'ok',

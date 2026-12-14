@@ -213,6 +213,21 @@ func RunBridgeClientForwardingProbe(ctx context.Context, opts ForwardingProbeOpt
 	}
 	report.DNSServer = dnsServer
 
+	// Audit 2026-12-14 (L-10): Gateway and DNSServer are interpolated
+	// into `sh -c` strings below (setupScript, dns probe). Validate
+	// them as literal IP addresses here and fail the probe before any
+	// shell interpolation, so a crafted value can never break out of
+	// the command. (In-repo callers pass only Bridge and rely on the
+	// validated defaults, so this is defence in depth.)
+	if _, err := netip.ParseAddr(gateway); err != nil {
+		report.Error = fmt.Sprintf("invalid gateway IP %q: %v", gateway, err)
+		return report, fmt.Errorf("%s", report.Error)
+	}
+	if _, err := netip.ParseAddr(dnsServer); err != nil {
+		report.Error = fmt.Sprintf("invalid DNS server IP %q: %v", dnsServer, err)
+		return report, fmt.Errorf("%s", report.Error)
+	}
+
 	usedIPs := map[string]bool{}
 	neighOut, _ := exec.CommandContext(ctx, "ip", "-4", "neigh", "show", "dev", bridge).CombinedOutput()
 	for _, line := range strings.Split(string(neighOut), "\n") {

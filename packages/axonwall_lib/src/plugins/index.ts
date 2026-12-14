@@ -543,7 +543,11 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     // on 2026-11-28 — same bytes, same size, same sha256 (R5-A-S1:
     // the pin is anchored to a second fetch; the v0.12.6 asset list
     // still contains no checksum file as of 2026-11-28). Do NOT claim
-    // it is an official published checksum. TREE extraction: the
+    // it is an official published checksum. Audit 2026-12-14 L-21:
+    // trust-on-first-use pin, last re-verified out-of-band
+    // 2026-12-14 (same bytes/size/sha256); re-verify periodically
+    // and switch to an upstream-published checksum if neovim ever
+    // publishes one for this tarball. TREE extraction: the
     // tarball wraps everything under 'nvim-linux-x86_64/', so
     // stripComponents 1 lands bin/nvim, lib/... and share/... at the
     // plugin root (nvim needs its runtime + parsers from the same
@@ -864,7 +868,11 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     // size, same sha256 (R5-A-S1: the pin is anchored to a second
     // fetch; the v0.2.3 asset list still contains no checksum file as
     // of 2026-11-28). Do NOT claim it is an official published
-    // checksum. No second entry for `rp`: the tarball also contains
+    // checksum. Audit 2026-12-14 L-21: trust-on-first-use pin, last
+    // re-verified out-of-band 2026-12-14 (same bytes/size/sha256);
+    // re-verify periodically and switch to an upstream-published
+    // checksum if rosenpass ever publishes one for this tarball.
+    // No second entry for `rp`: the tarball also contains
     // bin/rp, but `rp` is used nowhere in the codebase, so it is not
     // bundled.
     binaries: [

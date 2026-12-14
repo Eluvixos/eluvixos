@@ -542,10 +542,71 @@ export function formatInstallerChoicesEnv(choices: InstallerChoices): string {
 
 /**
  * Parses raw YAML text into a validated FullCloudInit configuration.
+ *
+ * Audit H-05 (2026-12-14): fail-closed on placeholder credentials. By
+ * default any credential field that still holds the shipped placeholder
+ * (`CHANGE_ME_ON_DEPLOY`, the redaction placeholder, or a
+ * `__GENERATE_RANDOM_*__` placeholder from deploy/vm/cloud-init.yaml)
+ * throws instead of returning a config that would deploy with a known
+ * credential. Pass `{ rejectPlaceholderCredentials: false }` ONLY to
+ * round-trip a redacted export for display (e.g. the exporter test) —
+ * never on a deploy/apply path.
  */
-export function parseCloudInitYaml(yamlText: string): FullCloudInit {
+export interface ParseCloudInitOptions {
+  rejectPlaceholderCredentials?: boolean;
+}
+
+/** Placeholder values that must never be deployed as real credentials. */
+function isPlaceholderCredential(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  // NOTE: compared lazily (not a module-level array) because
+  // REDACTED_SECRET_PLACEHOLDER / REDACTED_KEY32_PLACEHOLDER are declared
+  // further down this file — a top-level array would read them before
+  // initialization.
+  return (
+    value === REDACTED_SECRET_PLACEHOLDER ||
+    value === REDACTED_KEY32_PLACEHOLDER ||
+    value === '__GENERATE_RANDOM_PASSWORD__' ||
+    value === '__GENERATE_RANDOM_TOKEN__' ||
+    value === '__GENERATE_RANDOM_PASSPHRASE__'
+  );
+}
+
+/**
+ * Throws if any credential in a parsed config still holds a placeholder
+ * value. Checked fields: axonwall auth admin_password, ZTP enrollment
+ * token, LUKS passphrase, top-level `password`, and per-user
+ * plain_text_passwd/passwd. Callers on a deploy path must run this (or
+ * parse with the default strict mode) before applying the config.
+ */
+export function assertNoPlaceholderCredentials(config: FullCloudInit): void {
+  const offenders: string[] = [];
+  const check = (label: string, value: string | undefined) => {
+    if (isPlaceholderCredential(value)) offenders.push(`${label} (${value})`);
+  };
+  check('axonwall.auth.admin_password', config.axonwall?.auth?.admin_password);
+  check('axonwall.auth.ztp.enrollment_token', config.axonwall?.auth?.ztp?.enrollment_token);
+  check('axonwall.storage.encryption.passphrase', config.axonwall?.storage?.encryption?.passphrase);
+  check('password', config.password);
+  for (const user of config.users ?? []) {
+    check(`users[${user.name}].plain_text_passwd`, user.plain_text_passwd);
+    check(`users[${user.name}].passwd`, user.passwd);
+  }
+  if (offenders.length > 0) {
+    throw new Error(
+      `Refusing cloud-init config with placeholder credential(s): ${offenders.join(', ')}. ` +
+        'Replace each placeholder with a freshly generated per-deployment value before applying.',
+    );
+  }
+}
+
+export function parseCloudInitYaml(yamlText: string, options?: ParseCloudInitOptions): FullCloudInit {
   const raw = parseYaml(yamlText);
-  return FullCloudInitSchema.parse(raw);
+  const config = FullCloudInitSchema.parse(raw);
+  if (options?.rejectPlaceholderCredentials !== false) {
+    assertNoPlaceholderCredentials(config);
+  }
+  return config;
 }
 
 export interface ParsedCloudInitNetworkConfig {
