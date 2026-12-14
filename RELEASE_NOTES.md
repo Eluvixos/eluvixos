@@ -6,6 +6,13 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.5` (2026-12-14) — Patch Release: Node 22 Compatible Per-File Test Execution
+
+### Highlights
+- **Node 22 compatible `vigilante_lib` test execution (`packages/vigilante_lib/package.json`)**: Execute each `test/*.test.js` file directly (`node test/<file>`) sequentially without `--test-isolation=none` (unsupported on Node `v22.23.5`) or `node --test` IPC process serialization.
+
+---
+
 ## `v0.22.4` (2026-12-14) — Patch Release: CI `node:test` Runner Stability
 
 ### Highlights
