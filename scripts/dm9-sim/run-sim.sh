@@ -70,6 +70,14 @@ mkdir -p "${OUTDIR}/etc-vault-file" "${OUTDIR}/etc-vault-file-only" "${OUTDIR}/e
 for d in etc-vault etc-k3s etc-ngfw etc-both etc-vault-file etc-vault-file-only etc-file-wins etc-contradict etc-garbage etc-nosignal etc-empty-file; do
   printf '0.11.67\n' > "${OUTDIR}/${d}/version"
   cp "${OUTDIR}/signing.pub" "${OUTDIR}/${d}/release-signing.pub"
+  # Fail-closed release channels (#168): since that change the updater
+  # refuses to run without /etc/axonwall/release-channel (or --channel).
+  # A real appliance always has the file (firstboot/installer writes
+  # it), so every fake root carries one; without it every download case
+  # aborts with "cannot determine release channel" and the sims go
+  # 37/61. 'stable' is the default channel; the value is only validated,
+  # never used to build the download URL.
+  printf 'stable\n' > "${OUTDIR}/${d}/release-channel"
 done
 touch "${OUTDIR}/etc-vault/.vault-edition"
 touch "${OUTDIR}/etc-k3s/.k3s-edition"
