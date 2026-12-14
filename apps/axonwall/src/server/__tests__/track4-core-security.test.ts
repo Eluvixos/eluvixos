@@ -226,7 +226,7 @@ describe('Track 4 Core Security & Reliability Fixes', () => {
       const stillLocked = await performAuthentication(targetUser, 'wrong-password');
       expect(stillLocked.success).toBe(false);
       expect(stillLocked.error).toContain('Too many failed sign-in attempts');
-    });
+    }, 60000);
 
     it('persists revoked jti:exp pairs past 500 entries and prunes only expired entries', () => {
       const nowSec = Math.floor(Date.now() / 1000);

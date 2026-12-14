@@ -1056,7 +1056,7 @@ describe('Wave 2 Web Backend Security Remediations', () => {
       });
       expect(resolveClientIp(req, '198.51.100.9')).toBe('198.51.100.9');
       expect(resolveClientIp(req, '127.0.0.1')).toBe('203.0.113.77');
-    });
+    }, 60000);
 
     it('rejects GET ?token= on invite preview with 405 and supports POST { token } with Cache-Control: no-store', async () => {
       seedState((s) =>

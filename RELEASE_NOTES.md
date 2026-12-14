@@ -6,6 +6,17 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.8` (2026-12-14) — Patch Release: Executable Permissions & CI Test Timeout Fix
+
+With the Hybrid Debian 13 ISO build (`v0.22.7` / `main`) now green through `lb installer` and `lb binary`, this patch restores lost executable modes needed by the Cloud Appliance QCOW2 builder and hardens 2000-iteration lockout flood tests against CI CPU contention.
+
+### Changes
+
+- **Packaging & Scripts**: Restore missing `0755` (`+x`) file modes on `packaging/iso/config/includes.chroot/usr/local/bin/{axonwall-firstboot,axonwall-install,axonwall-update}`, `packaging/alpine/overlay/usr/local/bin/axonwall-firstboot-alpine`, `packaging/debian/postinst`, `scripts/build-plugins-bundle.sh`, and `scripts/test-axonwall-update.sh` (fixing the `build-qcow2.sh` `-x` verification failure).
+- **UI Security Tests (`apps/axonwall`)**: Give the 2000-iteration `performAuthentication` lockout cap tests in `track4-core-security.test.ts` and `wave2-backend-security.test.ts` explicit `60000ms` Vitest timeouts so parallel CI runs do not time out at `20000ms`.
+
+---
+
 ## `v0.22.7` (2026-12-14) — Patch Release: ISO `chroot_apt` Snapshot Configuration Fix
 
 Fixes the remaining `lb installer_debian-installer` `Valid-Until` failure in the Hybrid Debian 13 ISO build when building against pinned historical `snapshot.debian.org` archives.
