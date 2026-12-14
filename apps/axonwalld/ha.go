@@ -221,6 +221,9 @@ type ConntrackSyncConfig struct {
 
 type HAConfig struct {
 	Enabled bool `json:"enabled"`
+	// Fencing is quorum write fencing (F1-F10, default off).
+	// Validated fail-closed in Apply; enforcement is slice 3.
+	Fencing engine.HaFencingConfig `json:"fencing"`
 	// NodeId/Nodes declare the N-node topology (slice 4.13). When
 	// Nodes is non-empty it is the topology source of truth: role,
 	// primary peer, and serverID derive from it. Legacy pair
@@ -598,6 +601,25 @@ func (e *HAEngine) SyncTrustStatus() engine.SyncTrustStatus {
 func (e *HAEngine) Apply(cfg HAConfig) error {
 	e.applyMu.Lock()
 	defer e.applyMu.Unlock()
+
+	// Quorum write fencing config (F1-F10) is validated
+	// fail-closed before anything else, including the disabled-HA
+	// path: fencing enabled on a disabled HA / legacy pair /
+	// VIP-less topology is a silent no-op the TS schema fences,
+	// and out-of-bounds timeouts are rejected either way.
+	hasVip := false
+	for _, inst := range cfg.VRRPInstances {
+		for _, vip := range inst.VirtualIps {
+			if strings.TrimSpace(vip) != "" {
+				hasVip = true
+			}
+		}
+	}
+	fencing, err := engine.ValidateHaFencingConfig(cfg.Enabled, len(cfg.Nodes), hasVip, cfg.Fencing)
+	if err != nil {
+		return err
+	}
+	cfg.Fencing = fencing
 
 	if !cfg.Enabled {
 		e.mu.Lock()
