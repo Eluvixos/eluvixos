@@ -80,6 +80,7 @@ export default function DhcpPage() {
   const [ddnsHostname, setDdnsHostname] = useState('edge.example.com');
   const [ddnsZone, setDdnsZone] = useState('example.com');
   const [ddnsToken, setDdnsToken] = useState('');
+  const [ddnsSecret, setDdnsSecret] = useState('');
   const [ddnsIpVer, setDdnsIpVer] = useState<DdnsEntry['ipVersion']>('dual');
 
   const getDraft = (idx: number): ReservationDraft =>
@@ -322,6 +323,7 @@ export default function DhcpPage() {
             interface: 'wan',
             ipVersion: ddnsIpVer,
             ...(ddnsToken.trim() ? { apiToken: ddnsToken.trim() } : {}),
+            ...(ddnsSecret.trim() ? { apiSecret: ddnsSecret.trim() } : {}),
             checkIntervalSeconds: 300,
             proxied: false,
             enabled: true,
@@ -330,6 +332,7 @@ export default function DhcpPage() {
       };
     });
     setDdnsToken('');
+    setDdnsSecret('');
   };
 
   const handleRemoveDdnsEntry = async (hostname: string) => {
@@ -916,9 +919,18 @@ export default function DhcpPage() {
             type="password"
             value={ddnsToken}
             onChange={(e) => setDdnsToken(e.target.value)}
-            placeholder="API Token / Secret"
+            placeholder={ddnsProvider === 'route53' ? 'AWS Access Key ID (apiToken)' : 'API Token / Secret'}
             className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white font-mono"
           />
+          {ddnsProvider === 'route53' && (
+            <input
+              type="password"
+              value={ddnsSecret}
+              onChange={(e) => setDdnsSecret(e.target.value)}
+              placeholder="AWS Secret Access Key (apiSecret)"
+              className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white font-mono"
+            />
+          )}
           <button
             type="button"
             disabled={saving}
