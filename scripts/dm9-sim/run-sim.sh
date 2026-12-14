@@ -69,6 +69,7 @@ mkdir -p "${STUBBIN}" "${OUTDIR}/etc-vault" "${OUTDIR}/etc-k3s" "${OUTDIR}/etc-n
 mkdir -p "${OUTDIR}/etc-vault-file" "${OUTDIR}/etc-vault-file-only" "${OUTDIR}/etc-file-wins" "${OUTDIR}/etc-contradict" "${OUTDIR}/etc-garbage" "${OUTDIR}/etc-nosignal" "${OUTDIR}/etc-empty-file"
 for d in etc-vault etc-k3s etc-ngfw etc-both etc-vault-file etc-vault-file-only etc-file-wins etc-contradict etc-garbage etc-nosignal etc-empty-file; do
   printf '0.11.67\n' > "${OUTDIR}/${d}/version"
+  printf 'stable\n' > "${OUTDIR}/${d}/release-channel"
   cp "${OUTDIR}/signing.pub" "${OUTDIR}/${d}/release-signing.pub"
 done
 touch "${OUTDIR}/etc-vault/.vault-edition"

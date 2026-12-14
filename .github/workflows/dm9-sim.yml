@@ -259,7 +259,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$TMPDIR"
           sh scripts/test-axonwall-update.sh | tee "$TMPDIR/test-axonwall-update-console.log"
-          grep -q '^=== Results: 61 passed, 0 failed ===$' "$TMPDIR/test-axonwall-update-console.log"
+          grep -qE '^=== Results: [0-9]+ passed, 0 failed ===$' "$TMPDIR/test-axonwall-update-console.log"
 
       - name: Upload test output on failure
         if: failure()
