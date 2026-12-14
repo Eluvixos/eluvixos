@@ -1111,6 +1111,67 @@ export async function getHubCertStatus(): Promise<HubCertStatus> {
   }
 }
 
+// Quorum write fencing live state (slice 4), additive on the
+// sync-trust status: absent entirely when ha.fencing.enabled is
+// off (F10), so the console renders cleanly flag-off. Break-glass
+// is local-only (F9): this surface reports it, never offers it.
+export interface HAFencingPartitionWindow {
+  startedAt: string;
+  endedAt?: string;
+  liveNodeIds: string[];
+  unreachableNodeIds: string[];
+  fencedDuring: boolean;
+  promotedDuring: boolean;
+}
+
+export interface HAFencingConflictEntry {
+  dn: string;
+  entryUuid?: string;
+  localModifiedAt: string;
+  peerModifiedAt: string;
+  localDeleted?: boolean;
+  peerDeleted?: boolean;
+  winner: string; // 'local' | 'peer' (CSN last-writer-wins, F3)
+}
+
+export interface HAFencingConflictReport {
+  window: HAFencingPartitionWindow;
+  generatedAt: string;
+  entries: HAFencingConflictEntry[];
+  bothModifiedCount: number;
+  deletionCount: number;
+}
+
+export interface HAFencingStatus {
+  fencingEnabled: boolean;
+  fenced: boolean;
+  reason: string;
+  writesAllowed: boolean;
+  localWritesAllowed: boolean;
+  liveNodeCount: number;
+  declaredNodeCount: number;
+  quorumSize: number;
+  quorumMet: boolean;
+  promoted: boolean;
+  effectiveAuthorityNodeId?: string;
+  declaredAuthorityNodeId?: string;
+  epoch: number;
+  failbackPending?: boolean;
+  breakGlassActive?: boolean;
+  breakGlassExpiresAt?: string;
+  partitionOpen?: boolean;
+  partition?: HAFencingPartitionWindow;
+  lastConflict?: {
+    windowStartedAt: string;
+    windowEndedAt?: string;
+    bothModifiedCount: number;
+    deletionCount: number;
+    generatedAt: string;
+  };
+  lastConflictReport?: HAFencingConflictReport;
+  directoryNote?: string;
+}
+
 export interface HASyncTrustStatus {
   nodeRole: string;
   transportConfigured: string;
@@ -1126,6 +1187,7 @@ export interface HASyncTrustStatus {
   replicaAt?: string;
   pluginSyncAt?: string;
   pluginSyncResult?: string[];
+  fencing?: HAFencingStatus;
 }
 
 // HA sync trust state (audit D-04 Phase 3): PKI enrollment, the transport

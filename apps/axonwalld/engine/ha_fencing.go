@@ -743,24 +743,30 @@ type HaConflictSummary struct {
 // HaFencingStatus is the additive agent-API status (slice 3
 // attaches it to the sync-trust status).
 type HaFencingStatus struct {
-	FencingEnabled           bool               `json:"fencingEnabled"`
-	Fenced                   bool               `json:"fenced"`
-	Reason                   HaFenceReason      `json:"reason"`
-	WritesAllowed            bool               `json:"writesAllowed"`
-	LocalWritesAllowed       bool               `json:"localWritesAllowed"`
-	LiveNodeCount            int                `json:"liveNodeCount"`
-	DeclaredNodeCount        int                `json:"declaredNodeCount"`
-	QuorumSize               int                `json:"quorumSize"`
-	QuorumMet                bool               `json:"quorumMet"`
-	Promoted                 bool               `json:"promoted"`
-	EffectiveAuthorityNodeID string             `json:"effectiveAuthorityNodeId,omitempty"`
-	DeclaredAuthorityNodeID  string             `json:"declaredAuthorityNodeId,omitempty"`
-	Epoch                    uint64             `json:"epoch"`
-	FailbackPending          bool               `json:"failbackPending,omitempty"`
-	BreakGlassActive         bool               `json:"breakGlassActive,omitempty"`
-	BreakGlassExpiresAt      *time.Time         `json:"breakGlassExpiresAt,omitempty"`
-	PartitionOpen            bool               `json:"partitionOpen,omitempty"`
-	LastConflict             *HaConflictSummary `json:"lastConflict,omitempty"`
+	FencingEnabled           bool          `json:"fencingEnabled"`
+	Fenced                   bool          `json:"fenced"`
+	Reason                   HaFenceReason `json:"reason"`
+	WritesAllowed            bool          `json:"writesAllowed"`
+	LocalWritesAllowed       bool          `json:"localWritesAllowed"`
+	LiveNodeCount            int           `json:"liveNodeCount"`
+	DeclaredNodeCount        int           `json:"declaredNodeCount"`
+	QuorumSize               int           `json:"quorumSize"`
+	QuorumMet                bool          `json:"quorumMet"`
+	Promoted                 bool          `json:"promoted"`
+	EffectiveAuthorityNodeID string        `json:"effectiveAuthorityNodeId,omitempty"`
+	DeclaredAuthorityNodeID  string        `json:"declaredAuthorityNodeId,omitempty"`
+	Epoch                    uint64        `json:"epoch"`
+	FailbackPending          bool          `json:"failbackPending,omitempty"`
+	BreakGlassActive         bool          `json:"breakGlassActive,omitempty"`
+	BreakGlassExpiresAt      *time.Time    `json:"breakGlassExpiresAt,omitempty"`
+	PartitionOpen            bool          `json:"partitionOpen,omitempty"`
+	// Partition is the open partition window, else the most
+	// recently closed one (slice 4 console surface).
+	Partition    *HaPartitionWindow `json:"partition,omitempty"`
+	LastConflict *HaConflictSummary `json:"lastConflict,omitempty"`
+	// LastConflictReport is the full heal report behind
+	// LastConflict, entries included (slice 4 console surface).
+	LastConflictReport *HaConflictReport `json:"lastConflictReport,omitempty"`
 	// DirectoryNote flags a backend without a directory-layer
 	// read-only toggle (FreeIPA/389 spike-gated, F6); set by the
 	// daemon, empty for OpenLDAP.
@@ -793,7 +799,17 @@ func (m *HaFencingMachine) Status() HaFencingStatus {
 			PartitionOpen:            d.PartitionOpen,
 		}
 	}
+	if m.openPartition != nil {
+		cp := *m.openPartition
+		st.Partition = &cp
+	} else if m.lastPartition != nil {
+		cp := *m.lastPartition
+		st.Partition = &cp
+	}
 	if m.lastConflict != nil {
+		report := *m.lastConflict
+		report.Entries = append([]HaConflictEntry(nil), m.lastConflict.Entries...)
+		st.LastConflictReport = &report
 		st.LastConflict = &HaConflictSummary{
 			WindowStartedAt:   m.lastConflict.Window.StartedAt,
 			WindowEndedAt:     m.lastConflict.Window.EndedAt,

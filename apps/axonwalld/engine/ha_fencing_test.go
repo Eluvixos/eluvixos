@@ -462,3 +462,39 @@ func TestHaFencingStatusShape(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 }
+
+// Slice 4 console surface: status carries the partition window
+// and the full last conflict report (entries, deletions flagged),
+// additively; before any partition both are absent.
+func TestHaFencingStatusPartitionAndConflictReport(t *testing.T) {
+	topo := fenceTopo(t, "node-b", haNodes3)
+	m := NewHaFencingMachine(0)
+	eval(t, m, topo, []string{"node-a", "node-b", "node-c"}, 0, fenceT0)
+	if st := m.Status(); st.Partition != nil || st.LastConflictReport != nil || st.LastConflict != nil {
+		t.Fatalf("pre-partition status carries partition/conflict: %+v", st)
+	}
+	// Partition: only node-b live, fenced, window opens.
+	eval(t, m, topo, []string{"node-b"}, 0, fenceT0.Add(time.Minute))
+	st := m.Status()
+	if st.Partition == nil || !st.PartitionOpen || !st.Partition.FencedDuring ||
+		!st.Partition.StartedAt.Equal(fenceT0.Add(time.Minute)) || !st.Partition.EndedAt.IsZero() {
+		t.Fatalf("open partition status %+v", st.Partition)
+	}
+	// Heal: window closes and stays visible as the last partition.
+	eval(t, m, topo, []string{"node-a", "node-b", "node-c"}, 0, fenceT0.Add(10*time.Minute))
+	st = m.Status()
+	if st.Partition == nil || st.PartitionOpen || st.Partition.EndedAt.IsZero() {
+		t.Fatalf("closed partition status %+v open=%v", st.Partition, st.PartitionOpen)
+	}
+	report := DetectHaConflicts(*st.Partition,
+		[]HaDirectoryEntrySnapshot{{DN: "uid=alice,ou=users,dc=example,dc=org", ModifyTimestamp: fenceT0.Add(2 * time.Minute), Deleted: true}},
+		[]HaDirectoryEntrySnapshot{{DN: "uid=alice,ou=users,dc=example,dc=org", ModifyTimestamp: fenceT0.Add(3 * time.Minute)}},
+		fenceT0.Add(10*time.Minute))
+	m.SetLastConflictReport(&report)
+	st = m.Status()
+	if st.LastConflictReport == nil || len(st.LastConflictReport.Entries) != 1 ||
+		!st.LastConflictReport.Entries[0].LocalDeleted || st.LastConflictReport.DeletionCount != 1 ||
+		st.LastConflict == nil || st.LastConflict.BothModifiedCount != 1 {
+		t.Fatalf("conflict status report=%+v summary=%+v", st.LastConflictReport, st.LastConflict)
+	}
+}
