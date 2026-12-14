@@ -116,6 +116,7 @@ type WatchdogEngine struct {
 
 	// Injectable for tests; production values are set by the constructor.
 	updaterPaths        []string
+	releaseChannelPath  string
 	checkInterfaces     func() HealthCheckResult
 	checkNftables       func() HealthCheckResult
 	checkControlPlane   func() HealthCheckResult
@@ -145,7 +146,8 @@ func NewWatchdogEngineCustom(grubenvPath string, cmdlinePath string) *WatchdogEn
 		cmdlinePath:      cmdlinePath,
 		slotVersionsPath: slotVersionsPath,
 		stopChan:         make(chan struct{}),
-		updaterPaths:     []string{"/usr/local/bin/axonwall-update", "/usr/sbin/axonwall-update"},
+		updaterPaths:       []string{"/usr/local/bin/axonwall-update", "/usr/sbin/axonwall-update"},
+		releaseChannelPath: "/etc/axonwall/release-channel",
 		snapshotsDir:     "/.snapshots",
 	}
 	we.checkInterfaces = we.verifyInterfaces
@@ -2004,6 +2006,43 @@ func (we *WatchdogEngine) ActivateSlot(targetSlot string) error {
 	return nil
 }
 
+// GetReleaseChannel reads and validates /etc/axonwall/release-channel (fail-closed: never falls back).
+func (we *WatchdogEngine) GetReleaseChannel() (string, error) {
+	p := we.releaseChannelPath
+	if p == "" {
+		p = "/etc/axonwall/release-channel"
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return "", fmt.Errorf("cannot determine release channel (%s unreadable: %w); refusing to fall back", p, err)
+	}
+	ch := strings.TrimSpace(string(raw))
+	switch ch {
+	case "stable", "beta", "nightly":
+		return ch, nil
+	default:
+		return "", fmt.Errorf("invalid release channel %q in %s (must be stable, beta, or nightly); refusing to fall back", ch, p)
+	}
+}
+
+// SetReleaseChannel validates and persists the release channel to /etc/axonwall/release-channel.
+func (we *WatchdogEngine) SetReleaseChannel(channel string) error {
+	ch := strings.TrimSpace(strings.ToLower(channel))
+	switch ch {
+	case "stable", "beta", "nightly":
+	default:
+		return fmt.Errorf("invalid release channel %q (must be stable, beta, or nightly)", channel)
+	}
+	p := we.releaseChannelPath
+	if p == "" {
+		p = "/etc/axonwall/release-channel"
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+		return fmt.Errorf("failed to create release-channel directory: %w", err)
+	}
+	return os.WriteFile(p, []byte(ch+"\n"), 0644)
+}
+
 // ApplyFirmwareUpdate executes the privileged firmware updater for a target slot and version,
 // updates bootloader variables, and records the new version on the target slot or Boot Environment.
 func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) (string, error) {
@@ -2036,6 +2075,11 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		}
 	}
 
+	releaseChannel, err := we.GetReleaseChannel()
+	if err != nil {
+		return "", err
+	}
+
 	updaterFound := false
 	for _, up := range we.updaterPaths {
 		if _, err := os.Stat(up); err != nil {
@@ -2044,13 +2088,13 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		updaterFound = true
 		var cmd *exec.Cmd
 		if isZbm {
-			cmd = exec.Command(up, "--zbm", "--version", targetVersion)
+			cmd = exec.Command(up, "--zbm", "--channel", releaseChannel, "--version", targetVersion)
 		} else if isBtrfs {
-			cmd = exec.Command(up, "--btrfs", "--version", targetVersion)
+			cmd = exec.Command(up, "--btrfs", "--channel", releaseChannel, "--version", targetVersion)
 		} else if isRolling {
-			cmd = exec.Command(up, "--rolling", "--version", targetVersion)
+			cmd = exec.Command(up, "--rolling", "--channel", releaseChannel, "--version", targetVersion)
 		} else {
-			cmd = exec.Command(up, "--slot", targetSlot, "--version", targetVersion)
+			cmd = exec.Command(up, "--slot", targetSlot, "--channel", releaseChannel, "--version", targetVersion)
 		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {

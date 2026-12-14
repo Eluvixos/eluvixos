@@ -2889,6 +2889,47 @@ function compareSemver(v1: string, v2: string): number {
   return 0;
 }
 
+export type ReleaseChannel = 'stable' | 'beta' | 'nightly';
+
+export interface ReleaseChannelInfo {
+  channel: ReleaseChannel | null;
+  error?: string;
+}
+
+export async function getReleaseChannel(): Promise<ReleaseChannelInfo> {
+  const res = await callAgentApiDetailed<{ success?: boolean; channel?: string | null; error?: string }>(
+    '/v1/system/release-channel',
+    'GET',
+  );
+  if (res.kind === 'ok' && res.data?.success && (res.data.channel === 'stable' || res.data.channel === 'beta' || res.data.channel === 'nightly')) {
+    return { channel: res.data.channel };
+  }
+  if (res.kind === 'http_error') {
+    return { channel: null, error: res.message || res.data?.error || 'Release channel not configured' };
+  }
+  return { channel: null, error: 'Cannot determine release channel (daemon unreachable or unconfigured)' };
+}
+
+export async function setReleaseChannel(channel: string): Promise<{ success: boolean; channel?: ReleaseChannel; message: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin', 'system:update');
+  if (isPasswordChangeEnforced(session)) throw new Error('Forbidden: Password change required');
+
+  const res = await callAgentApiDetailed<{ success?: boolean; channel?: ReleaseChannel; message?: string }>(
+    '/v1/system/release-channel',
+    'POST',
+    { channel },
+  );
+  if (res.kind === 'ok' && res.data?.success) {
+    cachedReleaseInfo = null;
+    return { success: true, channel: res.data.channel, message: `Release channel set to ${res.data.channel}` };
+  }
+  return {
+    success: false,
+    message: res.kind === 'http_error' ? res.message : 'Failed to update release channel',
+  };
+}
+
 export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo> {
   const session = await getSession();
   assertActionPermitted(session);
@@ -2926,7 +2967,9 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000);
 
-    const res = await fetch('https://api.github.com/repos/axonwall/axonwall/releases/latest', {
+    const chInfo = await getReleaseChannel().catch(() => ({ channel: null as ReleaseChannel | null, error: 'Release channel unavailable' }));
+    const activeChannel = chInfo.channel;
+    const res = await fetch('https://api.github.com/repos/axonwall/axonwall/releases?per_page=20', {
       headers: {
         'User-Agent': `Axonwall-Appliance-Updater/${currentVersion}`,
         Accept: 'application/vnd.github.v3+json',
@@ -2937,8 +2980,18 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
     clearTimeout(timeoutId);
 
     if (res.ok) {
-      const data = await res.json();
-      if (applyReleasePayload(data)) {
+      const releases = await res.json();
+      const list = Array.isArray(releases) ? releases : [];
+      const matching = activeChannel
+        ? list.find((r: any) => {
+            if (!r || r.draft) return false;
+            const tag = String(r.tag_name || '');
+            if (activeChannel === 'stable') return !r.prerelease && !/-(rc|beta|nightly)/i.test(tag);
+            if (activeChannel === 'beta') return Boolean(r.prerelease) || /-(rc|beta)/i.test(tag);
+            return /nightly/i.test(tag);
+          })
+        : null;
+      if (matching && applyReleasePayload(matching)) {
         remoteResolved = true;
       }
     } else {

@@ -120,6 +120,8 @@ func TestWatchdogSlotVersionUpdate(t *testing.T) {
 	initialSlotB := status.SlotBVersion
 
 	// Apply firmware update to standby Slot B with version "0.6.0"
+	engine.releaseChannelPath = filepath.Join(t.TempDir(), "release-channel")
+	_ = engine.SetReleaseChannel("stable")
 	msg, err := engine.ApplyFirmwareUpdate("B", "0.6.0")
 	if err != nil {
 		t.Fatalf("ApplyFirmwareUpdate failed: %v", err)
@@ -230,6 +232,8 @@ func TestWatchdogAccurateSlotVersionsPreserved(t *testing.T) {
 	}
 
 	// Update slot B to 0.8.13
+	engine.releaseChannelPath = filepath.Join(t.TempDir(), "release-channel")
+	_ = engine.SetReleaseChannel("stable")
 	if _, err := engine.ApplyFirmwareUpdate("B", "0.8.13"); err != nil {
 		t.Fatalf("ApplyFirmwareUpdate failed: %v", err)
 	}
@@ -501,6 +505,8 @@ func TestWatchdogZbmDetectionAndOperations(t *testing.T) {
 		t.Fatalf("write mock updater: %v", err)
 	}
 	engine.updaterPaths = []string{mockUpdater}
+	engine.releaseChannelPath = filepath.Join(tempDir, "release-channel")
+	_ = engine.SetReleaseChannel("stable")
 
 	msg, err := engine.ApplyFirmwareUpdate("B", "0.12.0")
 	if err != nil {

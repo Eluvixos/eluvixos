@@ -505,7 +505,7 @@ cp "${TEST_TMP}/saved_0164.sha256.sig" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.s
 # 5c. Upgrade 0.16.3 -> 0.16.4 with self-overwrite & rotation cleanup
 : > "${TEST_TMP}/curl_calls.log"
 PRE_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
-if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --version 0.16.4 >"${TEST_TMP}/sbox_5c.log" 2>&1; then
+if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.4 >"${TEST_TMP}/sbox_5c.log" 2>&1; then
   POST_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
   VER_NOW="$(cat "${SBOX}/etc/axonwall/version")"
   LEFTOVER_RUN="$(find "${SBOX}/run" -mindepth 1 -maxdepth 1 2>/dev/null || true)"
@@ -525,12 +525,24 @@ else
 fi
 
 # 5d. Downgrade 0.16.4 -> 0.16.2 succeeds with --allow-downgrade
-if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d.log" 2>&1; then
+if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d.log" 2>&1; then
   VER_NOW="$(cat "${SBOX}/etc/axonwall/version")"
   assert_eq "$VER_NOW" "0.16.2" "sandboxed main() downgrade succeeds with --allow-downgrade"
 else
   cat "${TEST_TMP}/sbox_5d.log" >&2 || true
   fail "sandboxed main() downgrade with --allow-downgrade failed"
+fi
+
+# 5e. Fail-closed release channel checks
+if PATH="${SBOX}/mock_bin" AXONWALL_RELEASE_CHANNEL_FILE="${SBOX}/etc/axonwall/release-channel-missing" sh "$SBOX_UPDATER" --rolling --version 0.16.4 >/dev/null 2>&1; then
+  fail "sandboxed main() accepted missing release-channel file"
+else
+  pass "sandboxed main() refuses update when release-channel file is missing"
+fi
+if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel bogus --version 0.16.4 >/dev/null 2>&1; then
+  fail "sandboxed main() accepted invalid --channel bogus"
+else
+  pass "sandboxed main() refuses update when --channel is invalid"
 fi
 
 echo "=== Results: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ==="

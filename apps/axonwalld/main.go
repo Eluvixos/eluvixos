@@ -5104,6 +5104,45 @@ func main() {
 				"newVersion": strings.TrimSpace(strings.TrimPrefix(req.Version, "v")),
 			})
 		})
+		mux.HandleFunc("/v1/system/release-channel", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet {
+				ch, err := watchdog.GetReleaseChannel()
+				if err != nil {
+					w.WriteHeader(http.StatusPreconditionFailed)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"success": false,
+						"channel": nil,
+						"error":   err.Error(),
+					})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": true,
+					"channel": ch,
+				})
+				return
+			}
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Channel string `json:"channel"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": "invalid json payload"})
+				return
+			}
+			if err := watchdog.SetReleaseChannel(req.Channel); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()})
+				return
+			}
+			ch, _ := watchdog.GetReleaseChannel()
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "channel": ch})
+		})
 		mux.HandleFunc("/v1/system/kexec/status", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
 				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

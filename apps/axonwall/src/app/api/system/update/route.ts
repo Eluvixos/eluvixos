@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getReleaseInfo,
+  getReleaseChannel,
+  setReleaseChannel,
   getSystemPartitionsTelemetry,
   applySystemFirmwareUpdate,
   activatePartitionSlot,
@@ -22,14 +24,16 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const forceRefresh = req.nextUrl.searchParams.get('refresh') === '1';
-    const [releaseInfo, telemetry] = await Promise.all([
+    const [releaseInfo, telemetry, releaseChannel] = await Promise.all([
       getReleaseInfo(forceRefresh),
       getSystemPartitionsTelemetry(),
+      getReleaseChannel(),
     ]);
     return NextResponse.json({
       success: true,
       releaseInfo,
       telemetry,
+      releaseChannel,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
@@ -56,6 +60,7 @@ export async function POST(req: NextRequest) {
       'update',
       'activate',
       'verify',
+      'set-channel',
       'zbm-snapshot',
       'zbm-delete-snapshot',
       'zbm-rollback-snapshot',
@@ -82,6 +87,11 @@ export async function POST(req: NextRequest) {
       }
     }
     const slot: 'A' | 'B' = body?.slot;
+
+    if (action === 'set-channel') {
+      const result = await setReleaseChannel(typeof body?.channel === 'string' ? body.channel : '');
+      return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    }
 
     if (action === 'update') {
       const result = await applySystemFirmwareUpdate(slot);

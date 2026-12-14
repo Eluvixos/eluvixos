@@ -6,9 +6,10 @@ set -eu
 
 usage() {
   cat << 'USAGE_EOF'
-Usage: axonwall-update [--slot A|B] [--version <ver>] [--rolling] [--zbm|--zfsbootmenu] [--btrfs|--snapper] [--apt|--apt-upgrade] [--allow-unsigned] [--allow-downgrade]
+Usage: axonwall-update [--slot A|B] [--version <ver>] [--channel stable|beta|nightly] [--rolling] [--zbm|--zfsbootmenu] [--btrfs|--snapper] [--apt|--apt-upgrade] [--allow-unsigned] [--allow-downgrade]
   --slot A|B          Target dual-root slot (default B)
   --version <ver>     Release version to stage (required)
+  --channel <ch>      Release channel (stable, beta, nightly; defaults to /etc/axonwall/release-channel)
   --rolling           In-place rolling update (single-root)
   --zbm               ZFSBootMenu Boot Environment update
   --btrfs             Btrfs + Snapper pre/post snapshot update
@@ -246,6 +247,40 @@ atomic_install_bin() {
 # fails closed with an error telling the operator to create the
 # edition file. The updater NEVER silently defaults to the NGFW
 # package: that silent default is the D-M9 hazard.
+detect_channel() {
+  _ch_override="${1:-}"
+  _ch_file="${AXONWALL_RELEASE_CHANNEL_FILE:-/etc/axonwall/release-channel}"
+  if [ -n "$_ch_override" ]; then
+    case "$_ch_override" in
+      stable|beta|nightly)
+        echo "$_ch_override"
+        return 0
+        ;;
+      *)
+        echo "[-] ERROR: invalid --channel '${_ch_override}' (must be stable, beta, or nightly)." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  if [ -f "$_ch_file" ]; then
+    _file_ch="$(tr -d ' \t\r\n' < "$_ch_file" 2>/dev/null || true)"
+    if [ -n "$_file_ch" ]; then
+      case "$_file_ch" in
+        stable|beta|nightly)
+          echo "$_file_ch"
+          return 0
+          ;;
+        *)
+          echo "[-] ERROR: ${_ch_file} contains '${_file_ch}' (expected stable, beta, or nightly); fix the file and re-run the updater." >&2
+          exit 1
+          ;;
+      esac
+    fi
+  fi
+  echo "[-] ERROR: cannot determine release channel (missing or empty ${_ch_file}; must be stable, beta, or nightly). Refusing to guess." >&2
+  exit 1
+}
+
 detect_edition() {
   # 1. Canonical edition file (D-M9 marker): /etc/axonwall/edition
   # holds the edition name on one line. It is written by every
@@ -895,17 +930,6 @@ main() {
         VERSION_GIVEN=1
         shift 2
         ;;
-      --channel)
-        # R5-E-M2: --channel used to be accepted, stored, and echoed in
-        # the run banner, but never read again — every update fetched the
-        # stable release whatever channel was named. There is no channel
-        # URL layout anywhere in the repo to implement against (no caller
-        # passes --channel; the daemon invokes only --zbm/--btrfs/
-        # --rolling/--slot with --version), so reject the flag outright
-        # instead of silently fetching stable.
-        echo "[-] Error: --channel is not supported: no release channel layout exists; the updater always fetches the stable release for the requested --version. Remove --channel and retry." >&2
-        exit 1
-        ;;
       --rolling)
         FORCE_ROLLING=1
         shift
@@ -929,6 +953,14 @@ main() {
       --allow-downgrade)
         ALLOW_DOWNGRADE=1
         shift
+        ;;
+      --channel)
+        if [ -z "${2:-}" ]; then
+          echo "[-] Error: --channel requires an argument (stable, beta, or nightly)." >&2
+          exit 1
+        fi
+        CHANNEL_OVERRIDE="$2"
+        shift 2
         ;;
       --help|-h)
         usage
@@ -974,6 +1006,7 @@ main() {
   # swallow detect_edition's exit 1 — the `|| exit 1` makes the failure
   # propagate to this script.
   EDITION="$(detect_edition)" || exit 1
+  RELEASE_CHANNEL="$(detect_channel "${CHANNEL_OVERRIDE:-}")" || exit 1
 
   # D-L3: "unknown" when the version file is absent -- the running
   # version is genuinely unknown then; a stale literal (0.8.13) fed
