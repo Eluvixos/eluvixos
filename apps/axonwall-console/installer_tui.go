@@ -4106,7 +4106,10 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			}
 			fmt.Println("────────────────────────────────────────────────────────────────────────────────")
 			fmt.Printf(" %sRole Keys:%s [Space] Cycle Role  [S] System OS  [D] ZFS Data  [G] ZFS SLOG  [C] ZFS L2ARC  [H] Hot Spare  [U] Unused\n", colorDim, colorReset)
-			fmt.Printf(" %sNavigation:%s [↑/↓] Move  [A] Auto-Tier  [X] Keep Existing Partitions (%v)  [R] Rescan  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset, cfg.KeepPartitions)
+			fmt.Printf(" %sNavigation:%s [↑/↓] Move  [A] Auto-Tier  [X] Keep Existing Partitions (%v)  [Y] Selective Dual-Boot (%v)  [R] Rescan  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset, cfg.KeepPartitions, cfg.SelectivePartitions)
+			if cfg.SelectivePartitions {
+				fmt.Printf(" %sSelective dual-boot:%s erase only %v; ESP %s reused; all other partitions preserved.\n", colorYellow+colorBold, colorReset, SelectiveErasePaths(SelectivePlan{Targets: cfg.SelectiveTargets}), cfg.SelectiveESPPartition)
+			}
 
 			key := readRawKey()
 			switch key {
@@ -4114,6 +4117,36 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				runInstallerLogsScreen(cfg, eval, nil, reader)
 			case "X":
 				cfg.KeepPartitions = !cfg.KeepPartitions
+			case "Y":
+				if cfg.SelectivePartitions {
+					cfg.SelectivePartitions = false
+					cfg.SelectiveTargets = nil
+					cfg.SelectiveESPPartition = ""
+				} else if len(disks) > 0 && diskCursor < len(disks) {
+					plan, problems := DiscoverSelectivePlan(disks[diskCursor].Path, cfg.InstallMode)
+					if len(problems) > 0 {
+						fmt.Printf("\n %sSelective dual-boot not available on %s:%s\n", colorRed+colorBold, disks[diskCursor].Path, colorReset)
+						for _, problem := range problems {
+							fmt.Printf("   - %s\n", problem)
+						}
+						fmt.Printf(" Pre-create and label axon_root_a/axon_root_b/axon_data (and optionally axon_zfs_1) partitions, keep an ESP on the disk, then press [Y] again. Press any key.\n")
+						_ = readRawKey()
+					} else {
+						cfg.SelectivePartitions = true
+						cfg.KeepPartitions = true
+						cfg.SelectiveESPMode = string(SelectiveESPReuse)
+						cfg.SelectiveESPPartition = plan.ESPPartition
+						cfg.SelectiveTargets = plan.Targets
+						for i := range disks {
+							if disks[i].Path == plan.Disk {
+								setDiskRole(&disks[i], "system")
+							} else {
+								setDiskRole(&disks[i], "none")
+							}
+						}
+						cfg.customDiskRoles = true
+					}
+				}
 			case "UP", "K":
 				if diskCursor > 0 {
 					diskCursor--

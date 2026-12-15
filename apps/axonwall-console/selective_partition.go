@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
@@ -329,4 +330,62 @@ func SelectivePlanFromLabels(disk, installMode string, espMode SelectiveESPMode,
 		}
 	}
 	return plan
+}
+
+// EnumerateExistingPartitions lists a disk's partitions from sysfs + blkid +
+// /proc/mounts for selective-plan discovery. Read-only.
+func EnumerateExistingPartitions(disk string) []ExistingPartition {
+	base := disk[strings.LastIndex(disk, "/")+1:]
+	entries, err := os.ReadDir("/sys/block/" + base)
+	if err != nil {
+		return nil
+	}
+	blkid := collectBlkidMap()
+	mounts := map[string][]string{}
+	if data, err := os.ReadFile("/proc/mounts"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 {
+				mounts[f[0]] = append(mounts[f[0]], f[1])
+			}
+		}
+	}
+	var out []ExistingPartition
+	for _, e := range entries {
+		name := e.Name()
+		if !isPartitionOfDisk("/dev/"+name, disk) {
+			continue
+		}
+		p := ExistingPartition{Path: "/dev/" + name, Mountpoints: mounts["/dev/"+name]}
+		if raw, err := os.ReadFile("/sys/block/" + base + "/" + name + "/size"); err == nil {
+			var sectors int64
+			fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &sectors)
+			p.SizeMB = int(sectors * 512 / 1048576)
+		}
+		if kv := blkid[p.Path]; kv != nil {
+			p.FSType = strings.ToLower(kv["TYPE"])
+			p.Label = kv["LABEL"]
+			p.PartLabel = kv["PARTLABEL"]
+			p.PartType = strings.ToLower(kv["PARTTYPE"])
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// DiscoverSelectivePlan builds a reuse-ESP plan from pre-labeled axon_*
+// partitions on disk: the first ESP-type partition is reused (never
+// formatted). Returns the plan and validation problems (empty = usable).
+func DiscoverSelectivePlan(disk, installMode string) (SelectivePlan, []string) {
+	existing := EnumerateExistingPartitions(disk)
+	esp := ""
+	for _, p := range existing {
+		if p.PartType == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || p.PartType == "0xef" {
+			esp = p.Path
+			break
+		}
+	}
+	plan := SelectivePlanFromLabels(disk, installMode, SelectiveESPReuse, esp, existing)
+	return plan, ValidateSelectivePlan(plan)
 }
