@@ -111,8 +111,9 @@ type LocalUser struct {
 	HasSSHKeys     bool     `json:"hasSSHKeys"`
 	SSHKeysCount   int      `json:"sshKeysCount"`
 	SSHKeys        []string `json:"sshKeys,omitempty"`
-	HasPassword    bool     `json:"hasPassword"`
-	PasswordLocked bool     `json:"passwordLocked"`
+	HasPassword        bool     `json:"hasPassword"`
+	PasswordLocked     bool     `json:"passwordLocked"`
+	MustChangePassword bool     `json:"mustChangePassword,omitempty"`
 }
 
 type LocalGroup struct {
@@ -131,7 +132,8 @@ type CreateUserRequest struct {
 	Shell         string   `json:"shell,omitempty"`
 	ApplianceRole string   `json:"applianceRole,omitempty"` // admin, operator, readonly, os_only
 	Groups        []string `json:"groups,omitempty"`
-	SSHKeys       []string `json:"sshKeys,omitempty"`
+	SSHKeys        []string `json:"sshKeys,omitempty"`
+	SkipForceReset bool     `json:"skipForceReset,omitempty"`
 }
 
 type UpdateUserRequest struct {
@@ -143,6 +145,7 @@ type UpdateUserRequest struct {
 	Groups         *[]string `json:"groups,omitempty"`
 	SSHKeys        *[]string `json:"sshKeys,omitempty"`
 	PasswordLocked *bool     `json:"passwordLocked,omitempty"`
+	SkipForceReset *bool     `json:"skipForceReset,omitempty"`
 }
 
 type AuthUserRequest struct {
@@ -151,11 +154,12 @@ type AuthUserRequest struct {
 }
 
 type AuthUserResponse struct {
-	Success       bool     `json:"success"`
-	Username      string   `json:"username"`
-	ApplianceRole string   `json:"applianceRole"`
-	Groups        []string `json:"groups"`
-	Message       string   `json:"message,omitempty"`
+	Success            bool     `json:"success"`
+	Username           string   `json:"username"`
+	ApplianceRole      string   `json:"applianceRole"`
+	Groups             []string `json:"groups"`
+	MustChangePassword bool     `json:"mustChangePassword,omitempty"`
+	Message            string   `json:"message,omitempty"`
 }
 
 type UserManager struct {

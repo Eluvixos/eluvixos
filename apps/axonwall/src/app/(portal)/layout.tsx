@@ -6,6 +6,7 @@ import { getSession, isPasswordChangeRequired, logoutAction } from '@/server/aut
 import { isConsoleUser } from '@/server/auth-guard';
 import { Logo } from '@/components/Logo';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
+import { ForcePasswordChangeModal } from '@/components/ForcePasswordChangeModal';
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
@@ -14,7 +15,8 @@ export default async function PortalLayout({ children }: { children: React.React
   }
 
   const consoleUser = isConsoleUser(session);
-  if (consoleUser && (session.passwordChangeRequired || (await isPasswordChangeRequired()))) {
+  const mustChange = Boolean(session.passwordChangeRequired || (await isPasswordChangeRequired()));
+  if (consoleUser && mustChange) {
     redirect('/lobby');
   }
 
@@ -29,6 +31,7 @@ export default async function PortalLayout({ children }: { children: React.React
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {mustChange && <ForcePasswordChangeModal />}
       <header className="bg-slate-900 border-b border-slate-800 px-4 sm:px-6 py-3 sticky top-0 z-40">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4">

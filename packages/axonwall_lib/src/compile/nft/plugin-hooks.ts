@@ -127,6 +127,7 @@ import { compileReverseProxyWaf } from '../reverse-proxy-waf/index.js';
 // symlink; ../decknexus-integration.ts rewrites the env LDAP lines
 // from the active directory provider shape (slice 2.4).
 import { decknexusHook as rawDecknexusHook } from '../decknexus-integration.js';
+export { compileDecknexusPortKnockNft } from '../decknexus-integration.js';
 import {
   compileHostedEdge,
   compileVirtBundle,

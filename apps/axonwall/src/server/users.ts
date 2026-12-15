@@ -141,6 +141,17 @@ export interface PasswordPolicyConfig {
   lockoutDurationSeconds: number;
   historyCount: number;
   maxAgeDays: number;
+  minAgeHours?: number;
+  requireUppercase?: boolean;
+  requireLowercase?: boolean;
+  requireDigit?: boolean;
+  requireSymbol?: boolean;
+  forceResetOnAdminChange?: boolean;
+  resetLinkTtlMinutes?: number;
+  decknexusResetLinksEnabled?: boolean;
+  syncKeycloakPolicy?: boolean;
+  syncAutheliaPolicy?: boolean;
+  syncPamPwquality?: boolean;
   disableRootSshWhenAdminExists: boolean;
 }
 

@@ -1082,6 +1082,7 @@ async function performAuthenticationInner(
       username: string;
       applianceRole: 'admin' | 'operator' | 'readonly' | 'vpn_user' | 'os_only';
       groups: string[];
+      mustChangePassword?: boolean;
       message?: string;
     }>('/v1/system/users/auth', 'POST', { username, password }, 2500);
 
@@ -1114,6 +1115,7 @@ async function performAuthenticationInner(
         source: 'local',
         roles: [role],
         privileges,
+        passwordChangeRequired: Boolean(localUserAuth.mustChangePassword),
         exp: Math.floor(Date.now() / 1000) + 8 * 3600,
       };
       stampSessionEpoch(session);

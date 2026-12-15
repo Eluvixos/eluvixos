@@ -107,6 +107,10 @@
       "types": "./dist/compile/topology/index.d.ts",
       "default": "./dist/compile/topology/index.js"
     },
+    "./compile/password-policy": {
+      "types": "./dist/compile/password-policy/index.d.ts",
+      "default": "./dist/compile/password-policy/index.js"
+    },
     "./plugins": {
       "types": "./dist/plugins/index.d.ts",
       "default": "./dist/plugins/index.js"

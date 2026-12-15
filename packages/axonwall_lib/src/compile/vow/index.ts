@@ -3,6 +3,7 @@ import {
   inferInterfaceRole,
   VowConfigSchema,
   type DesiredState,
+  type PasswordPolicy,
   type VowConfig,
   type VowAppOverride,
 } from '../../schemas/index.js';
@@ -12,6 +13,10 @@ import {
   directoryShapeFromState,
   type DirectoryProviderShape,
 } from '../../ldap/shape.js';
+import {
+  buildKeycloakPasswordPolicyExpression,
+  resolvePasswordPolicy,
+} from '../password-policy/index.js';
 
 export type VowAppCategory =
   | 'DevOps & GitOps'
@@ -1200,7 +1205,8 @@ export function compileVowArgoApplicationYaml(
   config: VowConfig,
   override?: VowAppOverride,
   baseDn = 'dc=axonwall,dc=local',
-  shape: DirectoryProviderShape = directoryShapeForBackend('openldap', baseDn)
+  shape: DirectoryProviderShape = directoryShapeForBackend('openldap', baseDn),
+  passwordPolicyInput?: Partial<PasswordPolicy>
 ): string {
   const targetNs = override?.namespace || app.namespace || app.id;
   const storageClass = override?.storageClass || 'axonwall-zfs-local';
@@ -1242,9 +1248,23 @@ export function compileVowArgoApplicationYaml(
   const ldapUrl =
     ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : resolvedShape.uri;
 
+  const keycloakPasswordPolicy = resolvePasswordPolicy(passwordPolicyInput);
   const keycloakLdapFederationValues =
     app.id === 'keycloak' && ldap.enabled && ldap.syncKeycloakUserFederation
       ? {
+          ...(keycloakPasswordPolicy.syncKeycloakPolicy
+            ? {
+                realmPasswordPolicy: {
+                  passwordPolicy: buildKeycloakPasswordPolicyExpression(keycloakPasswordPolicy),
+                  bruteForceProtected: keycloakPasswordPolicy.maxFailures > 0,
+                  failureFactor: keycloakPasswordPolicy.maxFailures || 30,
+                  waitIncrementSeconds: keycloakPasswordPolicy.lockoutDurationSeconds,
+                  adminResetRequiredAction: keycloakPasswordPolicy.forceResetOnAdminChange
+                    ? 'UPDATE_PASSWORD'
+                    : 'OPTIONAL',
+                },
+              }
+            : {}),
           ldapFederation: {
             enabled: true,
             providerId: `axonwall-${resolvedShape.backend}`,
@@ -1259,6 +1279,8 @@ export function compileVowArgoApplicationYaml(
             userObjectClasses: resolvedShape.userObjectClasses.join(','),
             groupObjectClasses: resolvedShape.groupObjectClass,
             membershipAttribute: resolvedShape.groupMemberAttr,
+            editMode: 'WRITABLE',
+            usePasswordModifyExtendedOp: true,
             userRolesRetrieveStrategy:
               resolvedShape.groupMemberAttr === 'member'
                 ? 'GET_GROUPS_FROM_USER_MEMBEROF_ATTRIBUTE'
@@ -1637,7 +1659,14 @@ export function compileVowBundle(state: DesiredState): CompiledVowBundle {
     estimatedMemoryMb += app.estimatedMemoryMb;
 
     const override = vowConfig.appOverrides?.find((o) => o.appId === appId);
-    const argoYaml = compileVowArgoApplicationYaml(app, vowConfig, override, baseDn, shape);
+    const argoYaml = compileVowArgoApplicationYaml(
+      app,
+      vowConfig,
+      override,
+      baseDn,
+      shape,
+      state.identity?.passwordPolicy
+    );
     argoDocs.push(argoYaml);
 
     const fluxYaml = synthesizeFluxFromArgo(argoYaml, app.id, 'flux-system', {

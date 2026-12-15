@@ -28,6 +28,17 @@ type PasswordPolicyConfig struct {
 	LockoutDurationSeconds        int  `json:"lockoutDurationSeconds"`
 	HistoryCount                  int  `json:"historyCount"`
 	MaxAgeDays                    int  `json:"maxAgeDays"`
+	MinAgeHours                   int  `json:"minAgeHours"`
+	RequireUppercase              bool `json:"requireUppercase"`
+	RequireLowercase              bool `json:"requireLowercase"`
+	RequireDigit                  bool `json:"requireDigit"`
+	RequireSymbol                 bool `json:"requireSymbol"`
+	ForceResetOnAdminChange       bool `json:"forceResetOnAdminChange"`
+	ResetLinkTtlMinutes           int  `json:"resetLinkTtlMinutes"`
+	DecknexusResetLinksEnabled    bool `json:"decknexusResetLinksEnabled"`
+	SyncKeycloakPolicy            bool `json:"syncKeycloakPolicy"`
+	SyncAutheliaPolicy            bool `json:"syncAutheliaPolicy"`
+	SyncPamPwquality              bool `json:"syncPamPwquality"`
 	DisableRootSshWhenAdminExists bool `json:"disableRootSshWhenAdminExists"`
 }
 
@@ -38,8 +49,63 @@ func DefaultPasswordPolicyConfig() PasswordPolicyConfig {
 		LockoutDurationSeconds:        900,
 		HistoryCount:                  5,
 		MaxAgeDays:                    0,
+		MinAgeHours:                   0,
+		RequireUppercase:              true,
+		RequireLowercase:              true,
+		RequireDigit:                  true,
+		RequireSymbol:                 false,
+		ForceResetOnAdminChange:       true,
+		ResetLinkTtlMinutes:           30,
+		DecknexusResetLinksEnabled:    true,
+		SyncKeycloakPolicy:            true,
+		SyncAutheliaPolicy:            true,
+		SyncPamPwquality:              true,
 		DisableRootSshWhenAdminExists: true,
 	}
+}
+
+// GetPolicy returns a copy of the active directory password policy.
+func (d *DirectoryManager) GetPolicy() PasswordPolicyConfig {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.policy
+}
+
+// ValidatePassword checks a candidate password against the active appliance policy.
+func ValidatePasswordWithPolicy(password string, policy PasswordPolicyConfig) error {
+	minLen := policy.MinLength
+	if minLen < 8 {
+		minLen = 8
+	}
+	if len(password) < minLen {
+		return fmt.Errorf("password must be at least %d characters long (per appliance password policy)", minLen)
+	}
+	var hasUpper, hasLower, hasDigit, hasSymbol bool
+	for _, r := range password {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			hasUpper = true
+		case r >= 'a' && r <= 'z':
+			hasLower = true
+		case r >= '0' && r <= '9':
+			hasDigit = true
+		default:
+			hasSymbol = true
+		}
+	}
+	if policy.RequireUppercase && !hasUpper {
+		return fmt.Errorf("password must include at least one uppercase letter")
+	}
+	if policy.RequireLowercase && !hasLower {
+		return fmt.Errorf("password must include at least one lowercase letter")
+	}
+	if policy.RequireDigit && !hasDigit {
+		return fmt.Errorf("password must include at least one digit")
+	}
+	if policy.RequireSymbol && !hasSymbol {
+		return fmt.Errorf("password must include at least one special character")
+	}
+	return nil
 }
 
 type DirectoryStatus struct {
@@ -998,25 +1064,27 @@ func (d *DirectoryManager) listLDAPUsersInternal() ([]LocalUser, error) {
 
 		hasPassword := userPass != "" && userPass != "!" && userPass != "*"
 		locked := pwdLock != "" || strings.HasPrefix(userPass, "!") || strings.HasPrefix(userPass, "{CRYPT}!")
+		pwdReset := strings.EqualFold(firstAttr(e, "pwdReset"), "TRUE")
 
 		users = append(users, LocalUser{
-			Username:       username,
-			UID:            uid,
-			GID:            gid,
-			Comment:        comment,
-			Email:          email,
-			HomeDir:        homeDir,
-			Shell:          shell,
-			Groups:         groups,
-			PrimaryGroup:   primaryGroup,
-			IsSystem:       false,
-			Protected:      false,
-			ApplianceRole:  role,
-			HasSSHKeys:     len(sshKeys) > 0,
-			SSHKeysCount:   len(sshKeys),
-			SSHKeys:        sshKeys,
-			HasPassword:    hasPassword,
-			PasswordLocked: locked,
+			Username:           username,
+			UID:                uid,
+			GID:                gid,
+			Comment:            comment,
+			Email:              email,
+			HomeDir:            homeDir,
+			Shell:              shell,
+			Groups:             groups,
+			PrimaryGroup:       primaryGroup,
+			IsSystem:           false,
+			Protected:          false,
+			ApplianceRole:      role,
+			HasSSHKeys:         len(sshKeys) > 0,
+			SSHKeysCount:       len(sshKeys),
+			SSHKeys:            sshKeys,
+			HasPassword:        hasPassword,
+			PasswordLocked:     locked,
+			MustChangePassword: pwdReset,
 		})
 	}
 	return users, nil
@@ -1298,6 +1366,14 @@ loginShell: %s
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to create LDAP user %s: %s (%w)", username, string(out), err)
 	}
+	if req.Password != "" && !req.SkipForceReset {
+		d.mu.RLock()
+		forceReset := d.policy.ForceResetOnAdminChange
+		d.mu.RUnlock()
+		if forceReset {
+			_ = d.runLDAPModify(username, baseDN, "replace: pwdReset\npwdReset: TRUE")
+		}
+	}
 
 	// Attach POSIX groups
 	groupSet := make(map[string]bool)
@@ -1405,12 +1481,14 @@ func (d *DirectoryManager) UpdateUser(username string, req UpdateUserRequest) er
 	}
 
 	d.mu.RLock()
-	minLen := d.policy.MinLength
+	policy := d.policy
 	baseDN := d.baseDN
 	d.mu.RUnlock()
 
-	if req.Password != nil && *req.Password != "" && len(*req.Password) < minLen {
-		return fmt.Errorf("password must be at least %d characters long (per appliance password policy)", minLen)
+	if req.Password != nil && *req.Password != "" {
+		if err := ValidatePasswordWithPolicy(*req.Password, policy); err != nil {
+			return err
+		}
 	}
 
 	var mods []string
@@ -1449,6 +1527,12 @@ func (d *DirectoryManager) UpdateUser(username string, req UpdateUserRequest) er
 			return err
 		}
 		mods = append(mods, fmt.Sprintf("replace: userPassword\nuserPassword: %s", hash))
+		skipForce := req.SkipForceReset != nil && *req.SkipForceReset
+		if policy.ForceResetOnAdminChange && !skipForce {
+			mods = append(mods, "replace: pwdReset\npwdReset: TRUE")
+		} else if skipForce {
+			mods = append(mods, "delete: pwdReset")
+		}
 	}
 
 	if req.PasswordLocked != nil {
@@ -1611,14 +1695,14 @@ func replaceToAddForAbsentAttrs(mod string) (string, bool) {
 	for _, ln := range strings.Split(mod, "\n") {
 		if strings.HasPrefix(ln, "replace: ") {
 			attr := strings.TrimSpace(strings.TrimPrefix(ln, "replace: "))
-			if attr == "pwdAccountLockedTime" || attr == "sshPublicKey" || attr == "mail" {
+			if attr == "pwdAccountLockedTime" || attr == "sshPublicKey" || attr == "mail" || attr == "pwdReset" {
 				hasAbsentAttr = true
 				lines = append(lines, "add: "+attr)
 				continue
 			}
 			return "", false
 		}
-		if strings.HasPrefix(ln, "sshPublicKey: ") || strings.HasPrefix(ln, "pwdAccountLockedTime: ") || strings.HasPrefix(ln, "mail: ") {
+		if strings.HasPrefix(ln, "sshPublicKey: ") || strings.HasPrefix(ln, "pwdAccountLockedTime: ") || strings.HasPrefix(ln, "mail: ") || strings.HasPrefix(ln, "pwdReset: ") {
 			hasValue = true
 		}
 		lines = append(lines, ln)
@@ -1822,10 +1906,11 @@ func (d *DirectoryManager) Authenticate(req AuthUserRequest) AuthUserResponse {
 	}
 
 	return AuthUserResponse{
-		Success:       true,
-		Username:      target.Username,
-		ApplianceRole: target.ApplianceRole,
-		Groups:        target.Groups,
+		Success:            true,
+		Username:           target.Username,
+		ApplianceRole:      target.ApplianceRole,
+		Groups:             target.Groups,
+		MustChangePassword: target.MustChangePassword,
 	}
 }
 
@@ -1854,14 +1939,11 @@ func (d *DirectoryManager) ChangeOwnPassword(username, currentPassword, newPassw
 	}
 
 	d.mu.RLock()
-	minLen := d.policy.MinLength
+	policy := d.policy
 	baseDN := d.baseDN
 	d.mu.RUnlock()
-	if minLen < 8 {
-		minLen = 8
-	}
-	if len(newPassword) < minLen {
-		return fmt.Errorf("password must be at least %d characters long (per appliance password policy)", minLen)
+	if err := ValidatePasswordWithPolicy(newPassword, policy); err != nil {
+		return err
 	}
 
 	authRes := d.Authenticate(AuthUserRequest{
@@ -1895,6 +1977,7 @@ func (d *DirectoryManager) ChangeOwnPassword(username, currentPassword, newPassw
 		if err := d.runLDAPModify(username, baseDN, mod); err != nil {
 			return err
 		}
+		_ = d.runLDAPModify(username, baseDN, "delete: pwdReset")
 	} else {
 		if d.localUsers == nil {
 			return fmt.Errorf("local user manager is unavailable")
@@ -1933,6 +2016,11 @@ func (d *DirectoryManager) UpdatePasswordPolicy(policy PasswordPolicyConfig) err
 	d.savePersistedPolicy(policy)
 
 	maxAgeSeconds := policy.MaxAgeDays * 86400
+	minAgeSeconds := policy.MinAgeHours * 3600
+	mustChangeStr := "FALSE"
+	if policy.ForceResetOnAdminChange {
+		mustChangeStr = "TRUE"
+	}
 	ldif := fmt.Sprintf(`dn: cn=default,ou=policies,%s
 changetype: modify
 replace: pwdMinLength
@@ -1949,7 +2037,19 @@ pwdLockoutDuration: %d
 -
 replace: pwdMaxAge
 pwdMaxAge: %d
-`, baseDN, policy.MinLength, policy.HistoryCount, policy.MaxFailures, policy.LockoutDurationSeconds, maxAgeSeconds)
+-
+replace: pwdMinAge
+pwdMinAge: %d
+-
+replace: pwdMustChange
+pwdMustChange: %s
+-
+replace: pwdSafeModify
+pwdSafeModify: TRUE
+-
+replace: pwdCheckQuality
+pwdCheckQuality: 2
+`, baseDN, policy.MinLength, policy.HistoryCount, policy.MaxFailures, policy.LockoutDurationSeconds, maxAgeSeconds, minAgeSeconds, mustChangeStr)
 
 	cmd, cmdErr := d.ldapCommand("ldapmodify")
 	if cmdErr != nil {

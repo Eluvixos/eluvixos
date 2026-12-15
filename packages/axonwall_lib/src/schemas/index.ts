@@ -3261,6 +3261,17 @@ export const PasswordPolicySchema = z.object({
   lockoutDurationSeconds: z.number().int().min(60).max(86400).default(900),
   historyCount: z.number().int().min(0).max(24).default(5),
   maxAgeDays: z.number().int().min(0).max(3650).default(0), // 0 = no expiry
+  minAgeHours: z.number().int().min(0).max(720).default(0),
+  requireUppercase: z.boolean().default(true),
+  requireLowercase: z.boolean().default(true),
+  requireDigit: z.boolean().default(true),
+  requireSymbol: z.boolean().default(false),
+  forceResetOnAdminChange: z.boolean().default(true),
+  resetLinkTtlMinutes: z.number().int().min(5).max(1440).default(30),
+  decknexusResetLinksEnabled: z.boolean().default(true),
+  syncKeycloakPolicy: z.boolean().default(true),
+  syncAutheliaPolicy: z.boolean().default(true),
+  syncPamPwquality: z.boolean().default(true),
 });
 export type PasswordPolicy = z.infer<typeof PasswordPolicySchema>;
 
@@ -3364,6 +3375,17 @@ export const IdentityConfigSchema = z.object({
     lockoutDurationSeconds: 900,
     historyCount: 5,
     maxAgeDays: 0,
+    minAgeHours: 0,
+    requireUppercase: true,
+    requireLowercase: true,
+    requireDigit: true,
+    requireSymbol: false,
+    forceResetOnAdminChange: true,
+    resetLinkTtlMinutes: 30,
+    decknexusResetLinksEnabled: true,
+    syncKeycloakPolicy: true,
+    syncAutheliaPolicy: true,
+    syncPamPwquality: true,
   }),
 });
 export type IdentityConfig = z.infer<typeof IdentityConfigSchema>;
@@ -4670,6 +4692,29 @@ export const LookingGlassConfigSchema = z.object({
 });
 export type LookingGlassConfig = z.infer<typeof LookingGlassConfigSchema>;
 
+export const DeckNexusPortKnockStepSchema = z.object({
+  port: z.number().int().min(1024).max(65535),
+  proto: z.enum(['tcp', 'udp']).default('tcp'),
+});
+export type DeckNexusPortKnockStep = z.infer<typeof DeckNexusPortKnockStepSchema>;
+
+export const DeckNexusPortKnockSchema = z.object({
+  enabled: z.boolean().default(false),
+  sequence: z
+    .array(DeckNexusPortKnockStepSchema)
+    .min(2)
+    .max(5)
+    .default([
+      { port: 17411, proto: 'tcp' },
+      { port: 28933, proto: 'udp' },
+      { port: 41209, proto: 'tcp' },
+    ]),
+  stageTimeoutSeconds: z.number().int().min(3).max(60).default(15),
+  openDurationSeconds: z.number().int().min(60).max(86400).default(3600),
+  allowCidrsBypass: z.array(z.string().regex(/^[0-9a-fA-F:./]+$/)).default([]),
+});
+export type DeckNexusPortKnock = z.infer<typeof DeckNexusPortKnockSchema>;
+
 export const DeckNexusConfigSchema = z.object({
   enabled: z.boolean().default(false),
   domain: z.string().default('portal.axonwall.local'),
@@ -4687,6 +4732,7 @@ export const DeckNexusConfigSchema = z.object({
   groupCreationPolicy: z.enum(['admins', 'delegated', 'disabled']).default('disabled'),
   maxDevicesPerUser: z.number().int().min(1).max(500).default(10),
   exposeWanHttps: z.boolean().default(false),
+  portKnock: DeckNexusPortKnockSchema.optional(),
 });
 export type DeckNexusConfig = z.infer<typeof DeckNexusConfigSchema>;
 

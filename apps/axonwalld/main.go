@@ -7867,6 +7867,131 @@ func main() {
 			})
 		})
 
+		resetTokenMgr := engine.NewPasswordResetTokenManager(engine.DefaultPasswordResetTokensPath)
+
+		mux.HandleFunc("/v1/system/directory/reset-links/validate", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				writeDirError(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Token string `json:"token"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+				writeDirError(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+				return
+			}
+			username, expiresAt, err := resetTokenMgr.ValidateToken(req.Token)
+			if err != nil {
+				writeDirError(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"valid":     true,
+				"username":  username,
+				"expiresAt": expiresAt,
+			})
+		})
+
+		mux.HandleFunc("/v1/system/directory/reset-links/redeem", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				writeDirError(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Token       string `json:"token"`
+				NewPassword string `json:"newPassword"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+				writeDirError(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+				return
+			}
+			policy := directoryManager.GetPolicy()
+			username, err := resetTokenMgr.RedeemToken(
+				req.Token,
+				req.NewPassword,
+				func(p string) error { return engine.ValidatePasswordWithPolicy(p, policy) },
+				func(user, newPass string) error {
+					skip := true
+					if pluginManager != nil && pluginManager.IsPluginEnabled("directory-ldap") {
+						return directoryManager.UpdateUser(user, engine.UpdateUserRequest{
+							Password:       &newPass,
+							SkipForceReset: &skip,
+						})
+					}
+					return userManager.SetPassword(user, newPass)
+				},
+			)
+			if err != nil {
+				writeDirError(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success":  true,
+				"username": username,
+				"message":  fmt.Sprintf("Password updated for %s", username),
+			})
+		})
+
+		mux.HandleFunc("/v1/system/directory/reset-links/", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodDelete {
+				writeDirError(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			id := strings.TrimPrefix(r.URL.Path, "/v1/system/directory/reset-links/")
+			removed, err := resetTokenMgr.RevokeToken(id)
+			if err != nil {
+				writeDirError(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if !removed {
+				writeDirError(w, "Reset token not found", http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		})
+
+		mux.HandleFunc("/v1/system/directory/reset-links", func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				tokens, err := resetTokenMgr.ListActiveTokens()
+				if err != nil {
+					writeDirError(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"tokens": tokens})
+			case http.MethodPost:
+				var req struct {
+					Username   string `json:"username"`
+					CreatedBy  string `json:"createdBy"`
+					TtlMinutes int    `json:"ttlMinutes"`
+				}
+				if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+					writeDirError(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
+					return
+				}
+				if req.TtlMinutes <= 0 {
+					req.TtlMinutes = directoryManager.GetPolicy().ResetLinkTtlMinutes
+				}
+				created, err := resetTokenMgr.CreateToken(req.Username, req.CreatedBy, req.TtlMinutes)
+				if err != nil {
+					writeDirError(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": true,
+					"token":   created,
+				})
+			default:
+				writeDirError(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
+		})
+
 		// Extension Plugins Lifecycle & Management APIs
 		mux.HandleFunc("/v1/system/plugins", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
