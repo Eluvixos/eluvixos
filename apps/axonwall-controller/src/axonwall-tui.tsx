@@ -797,6 +797,10 @@ export function AxonwallTuiApp({
     // also carry .error. Offline/malformed likewise keep the
     // disk-only save (no restore); only an explicit daemon
     // rejection restores.
+    // Lab 2026-12-15: pending job is the daemon-issued JobID (L-17).
+    if (resp?.jobId || resp?.job_id) {
+      setLastJobId(String(resp.jobId || resp.job_id));
+    }
     const verdict = classifyTuiApplyResponse(resp);
     if (verdict === 'timeout') {
       setStatusMessage('✖ Apply status unknown — the daemon did not answer in time; the bundle may still be pending on the daemon. Check the daemon\'s pending job before retrying.');

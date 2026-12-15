@@ -22,9 +22,8 @@ metadata:
     app.kubernetes.io/managed-by: axonwall
     axonwall.io/freeipa: "true"
 spec:
-  repo: oci://ghcr.io/axonwall/charts
-  chart: freeipa
-  version: "0.1.0"
+  chart: oci://ghcr.io/axonwall/charts/freeipa
+  version: "0.1.2"
   targetNamespace: freeipa
   createNamespace: true
   valuesContent: |-
@@ -67,11 +66,13 @@ func TestFreeIpaHelmChartAllowlistPin(t *testing.T) {
 		t.Fatalf("pinned freeipa HelmChart must validate: %v", err)
 	}
 	negatives := map[string]string{
-		"unpinned":       strings.Replace(freeIpaTestHelmChartYaml, "  version: \"0.1.0\"\n", "", 1),
-		"wrong version":  strings.Replace(freeIpaTestHelmChartYaml, "\"0.1.0\"", "\"0.2.0\"", 1),
-		"floating":       strings.Replace(freeIpaTestHelmChartYaml, "\"0.1.0\"", "\"latest\"", 1),
+		"unpinned":       strings.Replace(freeIpaTestHelmChartYaml, "  version: \"0.1.2\"\n", "", 1),
+		"wrong version":  strings.Replace(freeIpaTestHelmChartYaml, "\"0.1.2\"", "\"0.2.0\"", 1),
+		"floating":       strings.Replace(freeIpaTestHelmChartYaml, "\"0.1.2\"", "\"latest\"", 1),
 		"wrong repo":     strings.Replace(freeIpaTestHelmChartYaml, "oci://ghcr.io/axonwall/charts", "oci://ghcr.io/evil/charts", 1),
-		"wrong chart":    strings.Replace(freeIpaTestHelmChartYaml, "chart: freeipa", "chart: freeipa-evil", 1),
+		"wrong chart":    strings.Replace(freeIpaTestHelmChartYaml, "charts/freeipa", "charts/freeipa-evil", 1),
+		"oci repo form":  strings.Replace(freeIpaTestHelmChartYaml, "chart: oci://ghcr.io/axonwall/charts/freeipa", "repo: oci://ghcr.io/axonwall/charts\n  chart: freeipa", 1),
+		"oci plus repo":  strings.Replace(freeIpaTestHelmChartYaml, "chart: oci://", "repo: https://charts.example.com\n  chart: oci://", 1),
 		"image override": strings.Replace(freeIpaTestHelmChartYaml, "    mode: master\n", "    mode: master\n    image:\n      repository: evil/freeipa\n", 1),
 	}
 	for name, doc := range negatives {

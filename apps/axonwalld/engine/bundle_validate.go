@@ -1278,7 +1278,7 @@ var allowedHelmCharts = map[string]map[string]bool{
 // refused, so a bundle can never float the FreeIPA chart (identity
 // data + Dogtag) to an unreviewed release. Key: repo + "/" + chart.
 var pinnedHelmChartVersions = map[string]string{
-	"oci://ghcr.io/axonwall/charts/freeipa": "0.1.0",
+	"oci://ghcr.io/axonwall/charts/freeipa": "0.1.2", // latest published; 0.1.3 (mirror flip) publishes on axonwall/charts PR #4 merge — bump with FREEIPA_CHART_VERSION
 }
 
 var helmForbiddenValueSegments = map[string]bool{
@@ -1411,20 +1411,43 @@ func validateAllowedHelmChartSpec(specMap map[string]any) error {
 			return fmt.Errorf("k3s manifest: HelmChart spec.%s is not permitted in a bundle", k)
 		}
 	}
-	repo, repoIsStr := specMap["repo"].(string)
+	repoRaw, hasRepo := specMap["repo"]
+	repo, repoIsStr := repoRaw.(string)
 	chart, chartIsStr := specMap["chart"].(string)
-	if !repoIsStr || !chartIsStr {
+	if !chartIsStr || (hasRepo && repoRaw != nil && !repoIsStr) {
 		return fmt.Errorf("k3s manifest: HelmChart spec.repo and spec.chart must be strings")
 	}
 	repo = strings.TrimSpace(repo)
 	chart = strings.TrimSpace(chart)
 
-	allowedCharts, repoOK := allowedHelmCharts[repo]
-	if !repoOK || !allowedCharts[chart] {
-		return fmt.Errorf("k3s manifest: untrusted HelmChart (%s / %s) is not permitted in a bundle", repo, chart)
-	}
-	if (repo == "https://charts.vigilante.local" || repo == "oci://ghcr.io/axonwall/charts") && !vigilanteChartNameRe.MatchString(chart) {
-		return fmt.Errorf("k3s manifest: invalid Vigilante HelmChart name %q", chart)
+	// Lab 2026-12-15: k3s's helm job runs `helm repo add` for
+	// spec.repo, which rejects OCI registries ("not a valid chart
+	// repository") — an OCI chart must be rendered as
+	// chart: oci://ghcr.io/axonwall/charts/<name> with no spec.repo.
+	// Accept exactly that form for the allowlisted OCI charts and
+	// refuse the broken repo: oci:// form so it cannot land again.
+	if strings.HasPrefix(chart, "oci://") {
+		const ociPrefix = "oci://ghcr.io/axonwall/charts/"
+		if repo != "" {
+			return fmt.Errorf("k3s manifest: HelmChart with OCI spec.chart %q must not set spec.repo", chart)
+		}
+		name, ok := strings.CutPrefix(chart, ociPrefix)
+		if !ok || !vigilanteChartNameRe.MatchString(name) || !allowedHelmCharts["oci://ghcr.io/axonwall/charts"][name] {
+			return fmt.Errorf("k3s manifest: untrusted HelmChart (%s) is not permitted in a bundle", chart)
+		}
+		repo = "oci://ghcr.io/axonwall/charts"
+		chart = name
+	} else {
+		if strings.HasPrefix(repo, "oci://") {
+			return fmt.Errorf("k3s manifest: HelmChart spec.repo %q is an OCI registry; k3s cannot helm repo add it — use spec.chart: %s/%s with no spec.repo", repo, repo, chart)
+		}
+		allowedCharts, repoOK := allowedHelmCharts[repo]
+		if !repoOK || !allowedCharts[chart] {
+			return fmt.Errorf("k3s manifest: untrusted HelmChart (%s / %s) is not permitted in a bundle", repo, chart)
+		}
+		if repo == "https://charts.vigilante.local" && !vigilanteChartNameRe.MatchString(chart) {
+			return fmt.Errorf("k3s manifest: invalid Vigilante HelmChart name %q", chart)
+		}
 	}
 
 	if pinned, ok := pinnedHelmChartVersions[repo+"/"+chart]; ok {

@@ -141,8 +141,8 @@ describe('Vigilante Subsystem Compilers', () => {
     });
     const manifests = compileVigilanteK3sManifests(withVigilSoc);
     expect(manifests).not.toContain('vigil-soc-data-pvc');
-    expect(manifests).toContain('repo: oci://ghcr.io/axonwall/charts');
-    expect(manifests).toContain('chart: vigil');
+    expect(manifests).toContain('chart: oci://ghcr.io/axonwall/charts/vigil');
+    expect(manifests).not.toContain('repo: oci://');
   });
 
   it('compiles Vigilante runtime config.yaml', () => {

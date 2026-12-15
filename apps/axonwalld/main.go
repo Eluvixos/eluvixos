@@ -802,6 +802,12 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 		"/etc/target/",
 		"/etc/minio/",
 		"/etc/systemd/network/",
+		// Lab 2026-12-15: the dns-authority and fail2ban compilers
+		// emit /etc/bind/named.conf and /etc/fail2ban/{jail,filter}.d/
+		// files; without these prefixes enabling either plugin
+		// poisoned every subsequent apply.
+		"/etc/bind/",
+		"/etc/fail2ban/",
 	}
 	allowedPrefixes = append(allowedPrefixes, testBundleAllowedPrefixes...)
 	allowedExactFiles := map[string]bool{
@@ -814,6 +820,16 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 	for _, f := range files {
 		cleanPath := filepath.Clean(f.Path)
 		allowed := allowedExactFiles[cleanPath]
+		// Lab 2026-12-15: monitoring plugins (gatus-ntfy,
+		// alert-stack, glitchtip) compile k3s manifests into the
+		// k3s server manifests dir. Allow only direct-child
+		// axonwall-*.yaml files there — the exact shape the
+		// compiler emits — so a bundle cannot drop arbitrary
+		// manifests (or overwrite k3s's own) into the dir.
+		if !allowed && filepath.Dir(cleanPath) == "/var/lib/rancher/k3s/server/manifests" {
+			base := filepath.Base(cleanPath)
+			allowed = strings.HasPrefix(base, "axonwall-") && strings.HasSuffix(base, ".yaml")
+		}
 		if !allowed {
 			for _, prefix := range allowedPrefixes {
 				if strings.HasPrefix(cleanPath, prefix) {
@@ -934,6 +950,23 @@ func reloadBundleServices(services []string) []error {
 		}
 		if svc == "unbound" {
 			ensureUnboundDropInInclude()
+		}
+		// Lab 2026-12-15: 'caddy' reloads must never start the
+		// stock caddy.service — the daemon IAP caddy is a child
+		// process reloaded by its subsystem apply. Mask the stock
+		// unit instead. For nginx, drop the distro default site
+		// (:80) before reloading reverse-proxy-waf's conf.d.
+		if svc == "caddy" || svc == "caddy.service" {
+			if err := engine.MaskStockCaddyUnit(); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if svc == "nginx" || svc == "nginx.service" {
+			if _, err := engine.RemoveStockNginxDefaultSite(); err != nil {
+				errs = append(errs, err)
+				continue
+			}
 		}
 		log.Printf("[Agent] Reloading system service: %s", svc)
 		if _, err := reloadOrRestartService(svc); err != nil {
@@ -4075,6 +4108,36 @@ func httpErrorInternal(w http.ResponseWriter, r *http.Request, err error) {
 	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 
+// httpErrorDaemonStatus surfaces operator-actionable daemon status
+// errors (lab 2026-12-15): a bundle rejected for a disallowed
+// destination path or a pending-confirmation conflict used to reach
+// the CLI as an opaque "internal server error", so the poisoned
+// path/job was only visible in the daemon journal. PermissionDenied,
+// InvalidArgument, and FailedPrecondition messages are written for
+// the operator (they name the path/job and the remedy) and are
+// returned verbatim; every other error keeps the generic 500.
+func httpErrorDaemonStatus(w http.ResponseWriter, r *http.Request, err error) {
+	var httpCode int
+	switch status.Code(err) {
+	case codes.PermissionDenied:
+		httpCode = http.StatusForbidden
+	case codes.InvalidArgument:
+		httpCode = http.StatusBadRequest
+	case codes.FailedPrecondition:
+		httpCode = http.StatusConflict
+	default:
+		httpErrorInternal(w, r, err)
+		return
+	}
+	log.Printf("[Agent] HTTP %s %s: %v", r.Method, r.URL.Path, err)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(httpCode)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": false,
+		"message": status.Convert(err).Message(),
+	})
+}
+
 func unmarshalApplyBundleHTTP(bodyBytes []byte, req *pb.ApplyBundleRequest) error {
 	unmarshaler := protojson.UnmarshalOptions{DiscardUnknown: true}
 	if err := unmarshaler.Unmarshal(bodyBytes, req); err == nil {
@@ -4802,7 +4865,7 @@ func main() {
 			}
 			resp, err := agentServer.ApplyBundle(r.Context(), &req)
 			if err != nil {
-				httpErrorInternal(w, r, err)
+				httpErrorDaemonStatus(w, r, err)
 				return
 			}
 			// L-17: the Apply response carries the server-issued

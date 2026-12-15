@@ -2435,24 +2435,24 @@ func verifyPassword(inputPass, expectedPassOrHash string) bool {
 	return subtle.ConstantTimeCompare([]byte(inputPass), []byte(expectedPassOrHash)) == 1
 }
 
-// Audit H-04 (2026-12-14): LDAP passwords are hashed with {SSHA512} —
-// SHA-512 with a 32-byte random salt, "{SSHA512}" +
-// base64(sha512(password||salt) || salt). This is the same scheme the
-// daemon uses (apps/axonwalld/engine/slapd_bootstrap.go), so hashes are
-// interchangeable between console and daemon. verifySSHA still accepts
-// legacy {SSHA} (SHA-1, 8-byte salt) entries so existing directory
-// passwords keep working until their next change; every newly hashed
-// password is {SSHA512}. All comparisons are constant-time.
+// Lab 2026-12-15 (SSHA512 trap): audit H-04 minted {SSHA512}, but
+// slapd cannot verify it without the contrib pw-sha2 module, which
+// bootstrap never loaded and the directory-ldap package set does
+// not install — binds failed Invalid credentials (49) live. Mint
+// only {SSHA} (SHA-1, 16-byte salt), the same scheme the daemon
+// uses (apps/axonwalld/engine/slapd_bootstrap.go), until pw-sha2 is
+// packaged + loaded + reconciled. verifySSHA still accepts
+// {SSHA512} entries for recognition/re-hash. Constant-time compare.
 func hashSSHA(password string) (string, error) {
-	salt := make([]byte, 32)
+	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("failed to generate salt: %w", err)
 	}
-	h := sha512.New()
+	h := sha1.New()
 	h.Write([]byte(password))
 	h.Write(salt)
 	digest := append(h.Sum(nil), salt...)
-	return "{SSHA512}" + base64.StdEncoding.EncodeToString(digest), nil
+	return "{SSHA}" + base64.StdEncoding.EncodeToString(digest), nil
 }
 
 func verifySSHA(password, sshaHash string) bool {
@@ -2469,8 +2469,7 @@ func verifySSHA(password, sshaHash string) bool {
 		h.Write(salt)
 		return subtle.ConstantTimeCompare(h.Sum(nil), digest) == 1
 	case strings.HasPrefix(sshaHash, "{SSHA}"):
-		// Legacy SHA-1 entries, accepted for verification only — never
-		// generated anymore.
+		// Current scheme: the only one stock slapd verifies.
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sshaHash, "{SSHA}"))
 		if err != nil || len(raw) <= sha1.Size {
 			return false
@@ -3631,7 +3630,7 @@ func updateAxonwallEnvPassword(path, hashedPass string) {
 func updateOpenLDAPAdminPassword(newPass string) (bool, error) {
 	sshaHash, err := hashSSHA(newPass)
 	if err != nil {
-		return false, fmt.Errorf("failed to generate SSHA512 hash: %w", err)
+		return false, fmt.Errorf("failed to generate SSHA hash: %w", err)
 	}
 
 	ldapmodifyBin := "ldapmodify"
@@ -3876,7 +3875,7 @@ func actionResetAdminPassword(reader *bufio.Reader) {
 	// 3. Update OpenLDAP directory administrator & root passwords
 	ldapUpdated, ldapErr := updateOpenLDAPAdminPassword(newPass)
 	if ldapUpdated {
-		fmt.Printf("%s[✓] OpenLDAP directory administrator password updated (SSHA512).%s\n", colorGreen, colorReset)
+		fmt.Printf("%s[✓] OpenLDAP directory administrator password updated (SSHA).%s\n", colorGreen, colorReset)
 	} else if ldapErr != nil {
 		if _, err := exec.LookPath("ldapmodify"); err == nil {
 			fmt.Printf("%s[!] Warning: OpenLDAP password update encountered: %v%s\n", colorYellow, ldapErr, colorReset)

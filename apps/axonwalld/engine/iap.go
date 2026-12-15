@@ -127,6 +127,12 @@ func (m *IAPManager) ApplyConfig(configJSON []byte) error {
 		}
 	}
 
+	// Lab 2026-12-15: clear stock caddy/nginx :80/:443 conflicts
+	// before the daemon caddy binds.
+	if err := reconcileStockProxyUnits(); err != nil {
+		return err
+	}
+
 	caddyfileContent := m.generateCaddyfile(config)
 
 	caddyfilePath := iapCaddyfilePath

@@ -148,6 +148,268 @@ part_dev() {
   esac
 }
 
+# BEGIN selective-partition (dual-boot) helpers
+# SELECTIVE_PARTITIONS=1: erase only explicitly named TARGET_*_PARTITIONs,
+# preserve the partition table and every other partition (Windows, data).
+# Mirrors apps/axonwall-console/selective_partition.go; keep rules in sync.
+selective_part_num() {
+  # $1=disk $2=partition -> partition number, empty if not a partition of disk
+  case "$1" in
+    *[0-9]) _spn="${2#"$1"p}" ;;
+    *) _spn="${2#"$1"}" ;;
+  esac
+  case "$_spn" in
+    ''|*[!0-9]*) echo "" ;;
+    *) echo "$_spn" ;;
+  esac
+}
+
+selective_dev_field() {
+  # $1=device $2=blkid field -> lowercase value or empty
+  if command -v blkid >/dev/null 2>&1; then
+    blkid -s "$2" -o value "$1" 2>/dev/null | tr '[:upper:]' '[:lower:]' | head -n1
+  fi
+}
+
+selective_size_mb() {
+  _ssz="$(cat "/sys/class/block/$(basename "$1")/size" 2>/dev/null || echo 0)"
+  case "$_ssz" in ''|*[!0-9]*) echo 0 ;; *) echo $(( _ssz * 512 / 1048576 )) ;; esac
+}
+
+selective_label_ok() {
+  # $1=role $2=device
+  _sl_lbl="$(selective_dev_field "$2" LABEL)"
+  _sl_plbl="$(selective_dev_field "$2" PARTLABEL)"
+  case "$1" in
+    root_a) _sl_want="axon_root_a axon_root" ;;
+    root_b) _sl_want="axon_root_b" ;;
+    data) _sl_want="axon_data" ;;
+    logs) _sl_want="axon_logs" ;;
+    zfs) _sl_want="axon_zfs axon_zfs_1 axon_btrfs axon_btrfs_1" ;;
+    esp) _sl_want="axon_efi axonwall_esp axon_esp" ;;
+    *) _sl_want="" ;;
+  esac
+  for _sl_w in $_sl_want; do
+    if [ "$_sl_lbl" = "$_sl_w" ] || [ "$_sl_plbl" = "$_sl_w" ]; then
+      return 0
+    fi
+  done
+  if [ "$1" = "zfs" ]; then
+    case "$_sl_lbl $_sl_plbl" in *axon_zfs*) return 0 ;; esac
+  fi
+  return 1
+}
+
+selective_problem() {
+  SELECTIVE_PROBLEMS="${SELECTIVE_PROBLEMS}
+  - $1"
+}
+
+selective_check_target() {
+  # $1=role $2=device $3=min MiB
+  _sct_role="$1"; _sct_dev="$2"; _sct_min="$3"
+  if [ -z "$_sct_dev" ]; then
+    selective_problem "mode ${INSTALL_MODE} requires TARGET_$(echo "$_sct_role" | tr '[:lower:]' '[:upper:]')_PARTITION"
+    return 0
+  fi
+  SELECTIVE_ERASE_LIST="${SELECTIVE_ERASE_LIST} ${_sct_dev}"
+  if [ "$_sct_dev" = "$PRIMARY_DISK" ]; then
+    selective_problem "target ${_sct_dev} is the whole disk; selective install only erases partitions"
+    return 0
+  fi
+  if [ -z "$(selective_part_num "$PRIMARY_DISK" "$_sct_dev")" ]; then
+    selective_problem "target ${_sct_dev} is not a partition of ${PRIMARY_DISK}"
+    return 0
+  fi
+  if [ "$_sct_dev" = "${ESP_PARTITION:-}" ] && [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+    selective_problem "target ${_sct_dev} is the reused ESP; it must never be erased"
+  fi
+  if grep -q "^${_sct_dev} " /proc/mounts 2>/dev/null || grep -q "^${_sct_dev}[[:space:]]" /proc/swaps 2>/dev/null; then
+    selective_problem "target ${_sct_dev} is mounted or swap; refusing"
+  fi
+  _sct_ptype="$(selective_dev_field "$_sct_dev" PARTTYPE)"
+  case "$_sct_ptype" in
+    c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef)
+      [ "$_sct_role" = "esp" ] || selective_problem "target ${_sct_dev} is an EFI System Partition; refusing to erase it" ;;
+    e3c9e316-0b5c-4db8-817d-f92df00215ae)
+      selective_problem "target ${_sct_dev} is a Microsoft Reserved Partition; refusing to erase it" ;;
+    de94bba4-06d1-4d40-a16a-bfd50179d6ac)
+      selective_problem "target ${_sct_dev} is a Windows Recovery partition; refusing to erase it" ;;
+  esac
+  _sct_fs="$(selective_dev_field "$_sct_dev" TYPE)"
+  _sct_labeled=0
+  selective_label_ok "$_sct_role" "$_sct_dev" && _sct_labeled=1
+  case "$_sct_fs" in
+    ntfs|bitlocker|crypto_luks|lvm2_member|linux_raid_member|apfs|hfsplus|vmfs_volume_member)
+      [ "$_sct_labeled" = "1" ] || selective_problem "target ${_sct_dev} holds ${_sct_fs}; refusing to erase a protected filesystem without an axon_* label" ;;
+    zfs_member)
+      if [ "$_sct_role" != "zfs" ] || [ "$_sct_labeled" != "1" ]; then
+        selective_problem "target ${_sct_dev} is a ZFS pool member; refusing (label it axon_zfs_1 and assign the zfs role to reuse it)"
+      fi ;;
+  esac
+  if [ "$_sct_labeled" != "1" ] && [ "${SELECTIVE_ALLOW_UNLABELED:-0}" != "1" ]; then
+    selective_problem "target ${_sct_dev} (${_sct_role}) has no axon_* label for its role; pre-label it or set SELECTIVE_ALLOW_UNLABELED=1"
+  fi
+  _sct_mb="$(selective_size_mb "$_sct_dev")"
+  if [ "$_sct_mb" -gt 0 ] && [ "$_sct_mb" -lt "$_sct_min" ]; then
+    selective_problem "target ${_sct_dev} (${_sct_role}) is ${_sct_mb} MiB; minimum is ${_sct_min} MiB"
+  fi
+}
+
+# Validates the selective plan; sets SELECTIVE_ERASE_LIST (sorted) and
+# SELECTIVE_CONFIRM_EXPECTED. Returns 1 and prints every problem on failure.
+selective_validate_plan() {
+  SELECTIVE_PROBLEMS=""
+  SELECTIVE_ERASE_LIST=""
+  if [ "${SYS_DISK_COUNT:-1}" != "1" ]; then
+    selective_problem "selective install supports exactly one system disk (got ${SYS_DISK_COUNT:-?}); RAID mirror selective is not supported"
+  fi
+  if [ -n "${ZFS_EXTRA_DISKS:-}${ZFS_SLOG_DISKS:-}${ZFS_L2ARC_DISKS:-}${ZFS_SPARE_DISKS:-}" ]; then
+    selective_problem "selective install does not erase whole ZFS extra/slog/l2arc/spare disks; use TARGET_ZFS_PARTITION"
+  fi
+  case "${INSTALL_MODE:-ab}" in
+    ab)
+      selective_check_target root_a "${TARGET_ROOT_A_PARTITION:-}" 2048
+      selective_check_target root_b "${TARGET_ROOT_B_PARTITION:-}" 2048
+      selective_check_target data "${TARGET_DATA_PARTITION:-}" 2048
+      ;;
+    rolling)
+      selective_check_target root_a "${TARGET_ROOT_A_PARTITION:-}" 2048
+      selective_check_target data "${TARGET_DATA_PARTITION:-}" 2048
+      ;;
+    zbm|btrfs)
+      selective_check_target zfs "${TARGET_ZFS_PARTITION:-}" 4096
+      if [ -n "${TARGET_DATA_PARTITION:-}" ]; then
+        selective_check_target data "${TARGET_DATA_PARTITION:-}" 2048
+      fi
+      ;;
+    *)
+      selective_problem "install mode ${INSTALL_MODE} does not support selective partitions (ab, rolling, zbm, btrfs)"
+      ;;
+  esac
+  if [ -n "${TARGET_LOGS_PARTITION:-}" ]; then
+    selective_check_target logs "${TARGET_LOGS_PARTITION:-}" 512
+  fi
+  case "${INSTALL_MODE:-ab}" in
+    ab|rolling)
+      if [ -n "${TARGET_ZFS_PARTITION:-}" ]; then
+        selective_check_target zfs "${TARGET_ZFS_PARTITION:-}" 4096
+      fi
+      ;;
+  esac
+  case "${ESP_MODE:-reuse}" in
+    reuse)
+      if [ -z "${ESP_PARTITION:-}" ]; then
+        selective_problem "ESP_MODE=reuse requires ESP_PARTITION (the existing ESP to share)"
+      elif [ -z "$(selective_part_num "$PRIMARY_DISK" "$ESP_PARTITION")" ]; then
+        selective_problem "ESP_PARTITION ${ESP_PARTITION} is not a partition of ${PRIMARY_DISK}"
+      else
+        _sv_ptype="$(selective_dev_field "$ESP_PARTITION" PARTTYPE)"
+        _sv_fs="$(selective_dev_field "$ESP_PARTITION" TYPE)"
+        case "$_sv_ptype $_sv_fs" in
+          *c12a7328-f81f-11d2-ba4b-00a0c93ec93b*|*"0xef"*|*vfat*) ;;
+          *) selective_problem "reuse ESP ${ESP_PARTITION} is not an EFI System Partition (type=${_sv_ptype} fs=${_sv_fs})" ;;
+        esac
+      fi
+      ;;
+    create)
+      selective_check_target esp "${ESP_PARTITION:-}" 256
+      ;;
+    *)
+      selective_problem "ESP_MODE '${ESP_MODE}' is not reuse or create"
+      ;;
+  esac
+  # Duplicate targets
+  _sv_dup="$(printf '%s\n' $SELECTIVE_ERASE_LIST | sort | uniq -d)"
+  if [ -n "$_sv_dup" ]; then
+    selective_problem "duplicate target partition(s): $(echo $_sv_dup)"
+  fi
+  SELECTIVE_ERASE_LIST="$(printf '%s\n' $SELECTIVE_ERASE_LIST | sort | tr '\n' ' ' | sed 's/^ *//;s/ *$//')"
+  SELECTIVE_CONFIRM_EXPECTED="ERASE ${SELECTIVE_ERASE_LIST}"
+  if [ -n "$SELECTIVE_PROBLEMS" ]; then
+    ui_echo "[!] Selective-partition plan is invalid; refusing to install:${SELECTIVE_PROBLEMS}"
+    return 1
+  fi
+  return 0
+}
+
+esp_fstab_src() {
+  # $1=ESP device (default ESP_PARTITION) -> fstab source for /boot/efi.
+  # A reused ESP keeps its foreign label (e.g. Windows "SYSTEM") and is
+  # never renamed, so LABEL=AXON_EFI would not resolve at boot and the
+  # /boot/efi mount failure drops the installed system to emergency
+  # mode. Address a reused ESP by filesystem UUID, then PARTUUID
+  # (case preserved: vfat UUIDs are canonical uppercase, and
+  # selective_dev_field lowercases). Only an ESP this installer formats
+  # itself (whole-disk, selective-create) carries the AXON_EFI label.
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ] && [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+    _efs_dev="${1:-${ESP_PARTITION:-}}"
+    if [ -n "$_efs_dev" ] && command -v blkid >/dev/null 2>&1; then
+      _efs_uuid="$(blkid -s UUID -o value "$_efs_dev" 2>/dev/null | head -n1)"
+      if [ -n "$_efs_uuid" ]; then
+        echo "UUID=${_efs_uuid}"
+        return 0
+      fi
+      _efs_partuuid="$(blkid -s PARTUUID -o value "$_efs_dev" 2>/dev/null | head -n1)"
+      if [ -n "$_efs_partuuid" ]; then
+        echo "PARTUUID=${_efs_partuuid}"
+        return 0
+      fi
+    fi
+    echo "[!] WARNING: no UUID/PARTUUID for reused ESP ${_efs_dev}; fstab will use the device path." >&2
+    echo "$_efs_dev"
+    return 0
+  fi
+  echo "LABEL=AXON_EFI"
+}
+
+copy_boot_without_efi() {
+  # $1=source boot dir $2=target boot dir. The non-squashfs fallback
+  # copies the installer system's /boot, where /boot/efi is the mounted
+  # installer ESP; copying it would overwrite the target ESP's
+  # EFI/Boot/bootx64.efi and add foreign EFI/<distro> trees, breaking
+  # the selective promise that a reused ESP only gains EFI/axonwall/.
+  # The target ESP is mounted at $2/efi and populated by the bootloader
+  # phase alone, so always skip the efi/ entry here.
+  for _cb_entry in "$1"/*; do
+    [ -e "$_cb_entry" ] || [ -L "$_cb_entry" ] || continue
+    case "$(basename "$_cb_entry")" in
+      efi|EFI) continue ;;
+    esac
+    cp -a "$_cb_entry" "$2/" 2>/dev/null || true
+  done
+}
+
+selective_print_plan() {
+  ui_echo "Selective-partition install plan for ${PRIMARY_DISK} (mode ${INSTALL_MODE})"
+  ui_echo "Partition table: PRESERVED (no mklabel, no wipefs, no MBR boot code)"
+  ui_echo "ERASE (format) only:"
+  for _spp in $SELECTIVE_ERASE_LIST; do
+    ui_echo "  ${_spp} size=$(selective_size_mb "$_spp")MiB fs=$(selective_dev_field "$_spp" TYPE) label=$(selective_dev_field "$_spp" LABEL)"
+  done
+  ui_echo "PRESERVE untouched:"
+  _spp_base="$(basename "$PRIMARY_DISK")"
+  for _spp_dir in "/sys/block/${_spp_base}/${_spp_base}"*; do
+    [ -e "$_spp_dir" ] || continue
+    _spp_dev="/dev/$(basename "$_spp_dir")"
+    case " ${SELECTIVE_ERASE_LIST} " in
+      *" ${_spp_dev} "*) continue ;;
+    esac
+    _spp_note=""
+    if [ "$_spp_dev" = "${ESP_PARTITION:-}" ] && [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+      _spp_note=" (ESP reused: adds EFI/axonwall/ only, BOOTX64.EFI and other OS entries untouched)"
+    fi
+    ui_echo "  ${_spp_dev} size=$(selective_size_mb "$_spp_dev")MiB fs=$(selective_dev_field "$_spp_dev" TYPE) label=$(selective_dev_field "$_spp_dev" LABEL)${_spp_note}"
+  done
+  if [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+    ui_echo "Bootloader: GRUB/ZBM into EFI/axonwall/ (or EFI/ZBM/) on ${ESP_PARTITION}, new UEFI entry \"Axonwall\"; existing entries (Windows etc.) preserved."
+  else
+    ui_echo "Bootloader: dedicated ESP ${ESP_PARTITION} formatted AXON_EFI; new UEFI entry \"Axonwall\"; other entries preserved."
+  fi
+  ui_echo "Confirmation required, exactly: ${SELECTIVE_CONFIRM_EXPECTED}"
+}
+# END selective-partition helpers
+
 is_mounted() {
   grep -qE "[[:space:]]${1%/}[[:space:]]" /proc/mounts 2>/dev/null
 }
@@ -571,6 +833,17 @@ fi
 SYSTEM_DISKS=""
 INSTALL_MODE="ab"
 KEEP_PARTITIONS=0
+SELECTIVE_PARTITIONS=0
+ESP_MODE="reuse"
+ESP_PARTITION=""
+TARGET_ROOT_A_PARTITION=""
+TARGET_ROOT_B_PARTITION=""
+TARGET_DATA_PARTITION=""
+TARGET_LOGS_PARTITION=""
+TARGET_ZFS_PARTITION=""
+SELECTIVE_CONFIRM=""
+SELECTIVE_ALLOW_UNLABELED=0
+DRY_RUN="${DRY_RUN:-0}"
 SLOT_MB=4096
 ROOT_FSTYPE="ext4"
 DATA_FSTYPE="ext4"
@@ -1415,7 +1688,29 @@ fi
 # file, or --force-wipe). A bare seed that merely names a disk never
 # authorises a wipe. The post-hoc logging loop below only logs; this
 # check is the gate.
-if [ "$MODE" = "unattended" ] || [ "$MODE" = "apply-config" ]; then
+if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ]; then
+  # Dual-boot selective install: the exact-erase confirmation below replaces
+  # the whole-disk ALLOW_WIPE_EXISTING guard (which would be both too weak --
+  # it names no partitions -- and wrong: the disk is non-empty by design).
+  KEEP_PARTITIONS=1
+  selective_validate_plan || exit 1
+  selective_print_plan
+  if [ "${DRY_RUN:-0}" = "1" ]; then
+    ui_echo "[dry-run] Selective plan validated; no changes made."
+    exit 0
+  fi
+  if [ "${SELECTIVE_CONFIRM:-}" != "$SELECTIVE_CONFIRM_EXPECTED" ]; then
+    ui_echo "[!] Aborting: SELECTIVE_CONFIRM must exactly match: ${SELECTIVE_CONFIRM_EXPECTED}"
+    exit 1
+  fi
+  if [ "${ESP_MODE:-reuse}" = "reuse" ] && grep -q "^${ESP_PARTITION} " /proc/mounts 2>/dev/null; then
+    ui_echo "[!] Aborting: reused ESP ${ESP_PARTITION} is mounted (booted installed system?); run from install media."
+    exit 1
+  fi
+  ui_echo "[+] Selective install confirmed; only ${SELECTIVE_ERASE_LIST} will be erased."
+fi
+
+if { [ "$MODE" = "unattended" ] || [ "$MODE" = "apply-config" ]; } && [ "${SELECTIVE_PARTITIONS:-0}" != "1" ]; then
   if [ "${AXONWALL_REINSTALL_CONFIRMED:-0}" != "1" ] && is_booted_installed_system; then
     if [ "${ALLOW_WIPE_EXISTING:-0}" != "1" ]; then
       ui_echo "[!] Aborting: this system is booted into an installed Axonwall system."
@@ -1986,7 +2281,25 @@ find_part_num_on_disk() {
   return 1
 }
 
-if [ "${KEEP_PARTITIONS:-0}" = "1" ]; then
+if [ "${KEEP_PARTITIONS:-0}" = "1" ] && [ "${SELECTIVE_PARTITIONS:-0}" = "1" ]; then
+  ui_echo "[+] Selective-partition install on ${PRIMARY_DISK}: erasing only ${SELECTIVE_ERASE_LIST}; all other partitions preserved."
+  partprobe "$PRIMARY_DISK" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  EFI_PART_NUM="$(selective_part_num "$PRIMARY_DISK" "$ESP_PARTITION")"
+  ROOT_A_PART_NUM="$(selective_part_num "$PRIMARY_DISK" "${TARGET_ROOT_A_PARTITION:-}")"
+  ROOT_B_PART_NUM="$(selective_part_num "$PRIMARY_DISK" "${TARGET_ROOT_B_PARTITION:-}")"
+  LOGS_PART_NUM="$(selective_part_num "$PRIMARY_DISK" "${TARGET_LOGS_PARTITION:-}")"
+  DATA_PART_NUM="$(selective_part_num "$PRIMARY_DISK" "${TARGET_DATA_PARTITION:-}")"
+  if [ -n "${TARGET_ZFS_PARTITION:-}" ]; then
+    ZFS_PART_NUM="$(selective_part_num "$PRIMARY_DISK" "$TARGET_ZFS_PARTITION")"
+    if [ "$INSTALL_MODE" = "btrfs" ]; then
+      BTRFS_PART_NUM="$ZFS_PART_NUM"
+      BTRFS_DEVS="${BTRFS_DEVS} ${TARGET_ZFS_PARTITION}"
+    else
+      ZFS_VDEVS="${ZFS_VDEVS} ${TARGET_ZFS_PARTITION}"
+    fi
+  fi
+elif [ "${KEEP_PARTITIONS:-0}" = "1" ]; then
   ui_echo "[+] Preserving pre-partitioned disk layout on ${SYSTEM_DISKS} (KEEP_PARTITIONS=1)..."
   partprobe "$PRIMARY_DISK" 2>/dev/null || true
   udevadm settle 2>/dev/null || true
@@ -2217,7 +2530,11 @@ format_esp() {
 
 for sys_disk in $SYSTEM_DISKS; do
   EFI_P=$(part_dev "$sys_disk" "$EFI_PART_NUM")
-  format_esp "$EFI_P"
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ] && [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+    ui_echo "[+] Reusing existing ESP ${EFI_P} without formatting (Windows/other boot entries preserved)."
+  else
+    format_esp "$EFI_P"
+  fi
 done
 
 format_fs() {
@@ -2699,7 +3016,7 @@ else
   fi
   for boot_src in /media/cdrom/boot /media/usb/boot /media/*/boot /run/live/medium/live /boot; do
     if [ -d "$boot_src" ] && ls "$boot_src"/vmlinuz* >/dev/null 2>&1; then
-      cp -a "$boot_src"/* /mnt/slot_a/boot/ 2>/dev/null || true
+      copy_boot_without_efi "$boot_src" /mnt/slot_a/boot
       break
     fi
   done
@@ -3289,6 +3606,7 @@ DMCRYPT_EOF
 fi
 
 # Generate /etc/fstab on Slot A
+ESP_FSTAB_SRC="$(esp_fstab_src "${ESP_PARTITION:-$PRIMARY_EFI}")"
 if [ "$INSTALL_MODE" = "zbm" ]; then
   printf '\x0c\xb1\xba\x00' > /mnt/slot_a/etc/hostid
   mkdir -p /mnt/slot_a/etc/zfs
@@ -3302,7 +3620,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
 
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 # /etc/fstab: ZFSBootMenu Root-on-ZFS (/ is mounted automatically from ${INIT_BE})
-LABEL=AXON_EFI      /boot/efi           vfat    umask=0077              0 2
+${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077              0 2
 ${ZBM_DATA_FSTAB_LINE}
 /var/lib/axonwall/home /home            none    bind,nofail             0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev            0 0
@@ -3324,7 +3642,7 @@ LABEL=axon_btrfs    /.snapshots         btrfs   subvol=@snapshots,${BTRFS_FSTAB_
 LABEL=axon_btrfs    /var/log            btrfs   subvol=@var_log,${BTRFS_FSTAB_OPTS}   0 0
 LABEL=axon_btrfs    /var/lib/rancher    btrfs   subvol=@var_lib_rancher,${BTRFS_FSTAB_OPTS} 0 0
 ${BTRFS_DATA_FSTAB_LINE}
-LABEL=AXON_EFI      /boot/efi           vfat    umask=0077                            0 2
+${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077                            0 2
 /var/lib/axonwall/home /home            none    bind,nofail                           0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev                          0 0
 FSTAB_EOF
@@ -3431,7 +3749,7 @@ SNAPPER_CFG_EOF
 else
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 LABEL=${ROOT_A_LABEL}   /                   ${ROOT_FSTYPE}    defaults,noatime        0 1
-LABEL=AXON_EFI      /boot/efi           vfat    umask=0077              0 2
+${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077              0 2
 ${DATA_FSTAB_SRC}   /var/lib/axonwall   ${DATA_FSTYPE}    defaults,noatime        0 2
 /var/lib/axonwall/home /home            none    bind,nofail             0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev            0 0
@@ -3731,7 +4049,11 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   emit_phase 6 8 "Installing ZFSBootMenu (UEFI UKI & Legacy BIOS Syslinux) onto system disk(s)..."
 
   # Completely eliminate GRUB on ZFSBootMenu installations
-  rm -rf /mnt/slot_a/boot/grub /mnt/slot_a/boot/efi/EFI/debian /mnt/slot_a/boot/efi/EFI/grub /mnt/slot_a/etc/grub.d/40_axonwall_ab 2>/dev/null || true
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ] && [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+    rm -rf /mnt/slot_a/boot/grub /mnt/slot_a/etc/grub.d/40_axonwall_ab 2>/dev/null || true
+  else
+    rm -rf /mnt/slot_a/boot/grub /mnt/slot_a/boot/efi/EFI/debian /mnt/slot_a/boot/efi/EFI/grub /mnt/slot_a/etc/grub.d/40_axonwall_ab 2>/dev/null || true
+  fi
 
   # Locate bundled ZFSBootMenu v3.1.0 Unified Kernel Image (vmlinuz.efi)
   ZBM_UKI=""
@@ -3831,7 +4153,9 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
     cp -f "$ZBM_UKI" /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ.EFI
   fi
   cp -f /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ.EFI /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ-BACKUP.EFI
-  cp -f /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ.EFI /mnt/slot_a/boot/efi/EFI/BOOT/BOOTX64.EFI
+  if [ "${SELECTIVE_PARTITIONS:-0}" != "1" ] || [ "${ESP_MODE:-reuse}" != "reuse" ]; then
+    cp -f /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ.EFI /mnt/slot_a/boot/efi/EFI/BOOT/BOOTX64.EFI
+  fi
 
   # Install axonwall-zbm-theme, generate-zbm, and zbm-kcl utilities onto target system
   mkdir -p /mnt/slot_a/usr/local/bin /mnt/slot_a/usr/lib/axonwall
@@ -3890,7 +4214,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
     /mnt/slot_a/boot/efi/EFI/ZBM/vmlinuz-bootmenu \
     /mnt/slot_a/boot/efi/EFI/ZBM/initramfs-bootmenu.img
 
-  cat << 'ZBM_SYSLINUX_EOF' > /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg
+  cat << ZBM_SYSLINUX_EOF > /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg
 SERIAL 0 9600
 DEFAULT zbm
 PROMPT 0
@@ -3899,12 +4223,12 @@ TIMEOUT 5
 LABEL zbm
   LINUX /EFI/ZBM/vmlinuz-bootmenu
   INITRD /EFI/ZBM/initramfs-bootmenu.img
-  APPEND zfsbootmenu quiet loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=LABEL=AXON_EFI//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
+  APPEND zfsbootmenu quiet loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
 
 LABEL zbm_backup
   LINUX /EFI/ZBM/vmlinuz-bootmenu
   INITRD /EFI/ZBM/initramfs-bootmenu.img
-  APPEND zfsbootmenu zbm.force_import=1 loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=LABEL=AXON_EFI//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
+  APPEND zfsbootmenu zbm.force_import=1 loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
 ZBM_SYSLINUX_EOF
   cp -f /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg /mnt/slot_a/boot/efi/syslinux.cfg 2>/dev/null || true
 
@@ -3917,11 +4241,13 @@ ZBM_SYSLINUX_EOF
   # exception: the EFI installs use --removable, so an NVRAM failure
   # alone is recoverable and only warns.
   sync
-  if command -v extlinux >/dev/null 2>&1; then
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ]; then
+    ui_echo "[+] Selective mode: skipping legacy BIOS syslinux/MBR boot code (partition table and MBR preserved)."
+  elif command -v extlinux >/dev/null 2>&1; then
     extlinux --install /mnt/slot_a/boot/efi/EFI/ZBM || extlinux --install /mnt/slot_a/boot/efi || { echo "[!] ERROR: extlinux install failed for both EFI locations; legacy BIOS boot is unavailable." >&2; exit 1; }
   fi
   umount /mnt/slot_a/boot/efi 2>/dev/null || true
-  if command -v syslinux >/dev/null 2>&1; then
+  if [ "${SELECTIVE_PARTITIONS:-0}" != "1" ] && command -v syslinux >/dev/null 2>&1; then
     syslinux --install -d /EFI/ZBM "$PRIMARY_EFI" || syslinux --install "$PRIMARY_EFI" || { echo "[!] ERROR: syslinux install failed for ${PRIMARY_EFI}; legacy BIOS boot is unavailable." >&2; exit 1; }
   fi
   if command -v fsck.vfat >/dev/null 2>&1; then
@@ -3942,12 +4268,14 @@ ZBM_SYSLINUX_EOF
     fi
   done
 
-  for sys_disk in $SYSTEM_DISKS; do
-    if [ -n "$GPTMBR_BIN" ]; then
-      dd if="$GPTMBR_BIN" of="$sys_disk" bs=440 count=1 conv=notrunc
-    fi
-    sgdisk --attributes=1:set:2 "$sys_disk" >/dev/null 2>&1 || true
-  done
+  if [ "${SELECTIVE_PARTITIONS:-0}" != "1" ]; then
+    for sys_disk in $SYSTEM_DISKS; do
+      if [ -n "$GPTMBR_BIN" ]; then
+        dd if="$GPTMBR_BIN" of="$sys_disk" bs=440 count=1 conv=notrunc
+      fi
+      sgdisk --attributes=1:set:2 "$sys_disk" >/dev/null 2>&1 || true
+    done
+  fi
 
   # Clone unmounted, clean EFI System Partition to secondary RAID-1 / ZFS mirror disks
   sync
@@ -3990,10 +4318,23 @@ else
   emit_phase 6 8 "Installing BIOS & UEFI GRUB2 bootloaders onto system disk(s)..."
 
   mkdir -p /mnt/slot_a/boot/grub
-  for sys_disk in $SYSTEM_DISKS; do
-    grub-install --target=i386-pc --boot-directory=/mnt/slot_a/boot "$sys_disk"
-  done
-  grub-install --target=x86_64-efi --efi-directory=/mnt/slot_a/boot/efi --boot-directory=/mnt/slot_a/boot --removable --no-nvram
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ]; then
+    # Dual-boot: never write MBR boot code or EFI/BOOT/BOOTX64.EFI; install
+    # beside Windows/other loaders and register a distinct UEFI entry.
+    grub-install --target=x86_64-efi --efi-directory=/mnt/slot_a/boot/efi --boot-directory=/mnt/slot_a/boot --bootloader-id=axonwall --no-nvram
+    if [ -d /sys/firmware/efi/efivars ] && command -v efibootmgr >/dev/null 2>&1; then
+      efibootmgr -c -d "$PRIMARY_DISK" -p "$EFI_PART_NUM" -L "Axonwall" -l '\EFI\axonwall\grubx64.efi' 2>/dev/null || echo "[!] WARNING: efibootmgr NVRAM registration failed; select EFI/axonwall/grubx64.efi from the firmware boot menu." >&2
+    fi
+    if command -v sgdisk >/dev/null 2>&1; then
+      mkdir -p /mnt/slot_a/boot/efi/EFI/axonwall
+      sgdisk --backup=/mnt/slot_a/boot/efi/EFI/axonwall/gpt-backup.bin "$PRIMARY_DISK" 2>/dev/null || true
+    fi
+  else
+    for sys_disk in $SYSTEM_DISKS; do
+      grub-install --target=i386-pc --boot-directory=/mnt/slot_a/boot "$sys_disk"
+    done
+    grub-install --target=x86_64-efi --efi-directory=/mnt/slot_a/boot/efi --boot-directory=/mnt/slot_a/boot --removable --no-nvram
+  fi
 
   # Copy branded Axonwall splash image, fonts, and theme into installed /boot/grub/
   mkdir -p /mnt/slot_a/boot/grub/themes/axonwall /mnt/slot_a/etc/axonwall/branding
@@ -4285,6 +4626,19 @@ menuentry "${EDITION_LABEL} (${INSTALL_MODE})" {
   initrd /boot/initrd.img
 }
 GRUB_ENTRIES_EOF
+  fi
+
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ] && [ -f /mnt/slot_a/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi ]; then
+    cat << 'GRUB_WIN_EOF' >> /mnt/slot_a/boot/grub/grub.cfg
+
+menuentry "Windows Boot Manager" {
+  insmod part_gpt
+  insmod fat
+  search --no-floppy --file --set=root /EFI/Microsoft/Boot/bootmgfw.efi
+  chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}
+GRUB_WIN_EOF
+    ui_echo "[+] Added Windows Boot Manager chainload entry to GRUB menu."
   fi
 
   # On Debian, ensure axonwall Plymouth splash theme + mdadm/LUKS2/btrfs hooks are embedded in initramfs; on Alpine, refresh mkinitfs when RAID/LUKS2/Btrfs is enabled

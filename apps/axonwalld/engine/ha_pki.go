@@ -705,7 +705,7 @@ func InstallHAPKICSRResponse(resp *HAPKICSRResponse) error {
 		if err := os.MkdirAll(LDAPSecretsDir, 0700); err != nil {
 			return fmt.Errorf("failed to create LDAP secrets dir: %w", err)
 		}
-		if err := writeSecretFile(LDAPReplPassFile, []byte(resp.LDAPReplSecret+"\n"), 0600); err != nil {
+		if err := writeSecretFile(LDAPReplPassFile, []byte(strings.TrimSpace(resp.LDAPReplSecret)), 0600); err != nil {
 			return fmt.Errorf("failed to write LDAP replication secret: %w", err)
 		}
 	}
@@ -761,7 +761,7 @@ func ImportHAPKIBundle(bundle HAPKIBundle) error {
 		if err := os.MkdirAll(LDAPSecretsDir, 0700); err != nil {
 			return fmt.Errorf("failed to create LDAP secrets dir: %w", err)
 		}
-		if err := writeSecretFile(LDAPReplPassFile, []byte(bundle.LDAPReplSecret+"\n"), 0600); err != nil {
+		if err := writeSecretFile(LDAPReplPassFile, []byte(strings.TrimSpace(bundle.LDAPReplSecret)), 0600); err != nil {
 			return fmt.Errorf("failed to write LDAP replication secret: %w", err)
 		}
 	}
@@ -793,7 +793,7 @@ func installAgreedDirectorySecrets(daemonSecret, sssdSecret string) error {
 		if err := os.MkdirAll(LDAPSecretsDir, 0700); err != nil {
 			return fmt.Errorf("failed to create LDAP secrets dir: %w", err)
 		}
-		if err := os.WriteFile(item.path, []byte(strings.TrimSpace(item.value)+"\n"), 0600); err != nil {
+		if err := os.WriteFile(item.path, []byte(strings.TrimSpace(item.value)), 0600); err != nil {
 			return fmt.Errorf("failed to write %s: %w", item.what, err)
 		}
 		_ = os.Chmod(item.path, 0600)

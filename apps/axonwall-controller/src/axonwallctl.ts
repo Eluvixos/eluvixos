@@ -992,8 +992,13 @@ async function cmdApply(autoConfirm = true) {
   // confirmed apply, and a confirm failure is a pending-rollback
   // warning that exits non-zero, never an "offline" message.
   let confirmed = false;
+  // Lab 2026-12-15: the daemon issues its own JobID (L-17) and
+  // ignores the client-supplied one; auto-confirm must use the
+  // server-issued ID from the apply response, or Confirm fails
+  // with a mismatch and the bundle auto-rolls back.
+  let serverJobId = jobId;
   try {
-    const resp = await sendAgentSocketRequest<{ success: boolean; message: string }>(
+    const resp = await sendAgentSocketRequest<{ success: boolean; message: string; jobId?: string; job_id?: string }>(
       '/v1/apply',
       'POST',
       {
@@ -1019,6 +1024,9 @@ async function cmdApply(autoConfirm = true) {
         console.error(`${cYellow}[!] Could NOT restore the previous on-disk configuration — the DesiredState lock is held by another save or MCP propose. The rejected bundle is still on disk; check /etc/axonwall/*.yaml before retrying.${cReset}`);
       }
       process.exit(1);
+    }
+    if (resp.jobId || resp.job_id) {
+      serverJobId = String(resp.jobId || resp.job_id);
     }
   } catch (err: any) {
     // B2-M6: the old catch printed "daemon socket offline" for ANY
@@ -1051,11 +1059,11 @@ async function cmdApply(autoConfirm = true) {
   if (autoConfirm) {
     try {
       const confirmResp = await sendAgentSocketRequest<{ success?: boolean; message?: string }>('/v1/confirm', 'POST', {
-        jobId,
-        job_id: jobId,
+        jobId: serverJobId,
+        job_id: serverJobId,
       });
       if (confirmResp && confirmResp.success === false) {
-        throw new Error(confirmResp.message || `Daemon refused to confirm job ${jobId}`);
+        throw new Error(confirmResp.message || `Daemon refused to confirm job ${serverJobId}`);
       }
       confirmed = true;
     } catch (err: any) {

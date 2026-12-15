@@ -134,7 +134,7 @@ describe('Interface Commit-Confirm & Lockout Prevention', () => {
       if (endpoint === '/v1/apply') {
         diskYamlDuringApply = fs.readFileSync(path.join(etcDir, 'interfaces.yaml'), 'utf8');
         diskConfDuringApply = fs.readFileSync(path.join(etcDir, 'interfaces.conf'), 'utf8');
-        return { kind: 'ok', data: { success: true, message: 'Applied pending confirm' } };
+        return { kind: 'ok', data: { success: true, message: 'Applied pending confirm', jobId: 'srv-job-123' } };
       }
       throw new Error(`Unexpected call to ${endpoint}`);
     });
@@ -151,7 +151,7 @@ describe('Interface Commit-Confirm & Lockout Prevention', () => {
 
     expect(res.success).toBe(true);
     expect(res.pendingConfirm).toBe(true);
-    expect(res.jobId).toMatch(/^iface-/);
+    expect(res.jobId).toBe('srv-job-123'); // daemon-issued JobID (L-17), not the client one
     expect(hoisted.mockCallAgentApiDetailed).toHaveBeenCalledTimes(1);
     expect(hoisted.mockCallAgentApiDetailed.mock.calls[0]?.[0]).toBe('/v1/apply');
     expect(hoisted.mockCallAgentApiDetailed.mock.calls[0]?.[2]?.confirm_timeout_seconds).toBe(120);

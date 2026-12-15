@@ -112,23 +112,32 @@ type InstallerConfig struct {
 	AdminUser      string   // default "admin"
 	AdminPassword  string   // plaintext or scrypt hash for installed appliance
 	KeepPartitions bool     // preserve pre-partitioned disk layout created in root shell
-	K3sRole           string   // "server" (default) or "agent"
-	K3sServerURL      string   // control plane URL (e.g. https://10.0.0.1:6443) when K3sRole == "agent" or HA join
-	K3sJoinToken      string   // cluster join token
-	K3sPairServer     string   // Axonwall control-plane host:port used for LAN pairing
-	K3sPairBundlePath string   // path to mode-0600 /run/axonwall/k3s-pair-*.json bundle
-	K3sPairSummary    string   // human-readable pairing summary for TUI display
-	ZfsArcMaxMB       int      // 0 = auto-tuned from host RAM
-	StarterPacks      []string // optional starter pack IDs seeded on first boot (axonwall edition only)
-	UkiSku            string   // hardware UKI SKU: sku-vm-virtio, sku-x86-intel-n100-i226, etc.
-	UkiSourceMode     string   // "network" or "local" (attached USB/block device or filesystem path)
-	UkiSourcePath     string   // local path or /dev/part:/rel/path.efi
-	UkiDownloadURL    string   // optional explicit https:// URL for network download
-	UkiExpectedSHA256 string   // optional/paired 64-char hex digest for .efi verification
-	UkiPairServer     string   // Axonwall Hub host:port used for Edge UKI pairing
-	UkiPairBundlePath string   // path to mode-0600 /run/axonwall/uki-pair-*.json
-	UkiPairSummary    string   // human-readable pairing summary
-	customDiskRoles   bool     // true once operator manually changes disk roles in Step 2
+	// Selective-partition (dual-boot) install: erase only SelectiveTargets,
+	// preserve the partition table and every other partition (see
+	// selective_partition.go). Implies KeepPartitions in the emitted config.
+	SelectivePartitions     bool
+	SelectiveESPMode        string // "reuse" (default) or "create"
+	SelectiveESPPartition   string // existing ESP to reuse, or AXON_EFI partition to format
+	SelectiveTargets        []SelectiveTarget
+	SelectiveConfirm        string // exact "ERASE <paths...>" phrase typed by operator
+	SelectiveAllowUnlabeled bool
+	K3sRole                 string   // "server" (default) or "agent"
+	K3sServerURL            string   // control plane URL (e.g. https://10.0.0.1:6443) when K3sRole == "agent" or HA join
+	K3sJoinToken            string   // cluster join token
+	K3sPairServer           string   // Axonwall control-plane host:port used for LAN pairing
+	K3sPairBundlePath       string   // path to mode-0600 /run/axonwall/k3s-pair-*.json bundle
+	K3sPairSummary          string   // human-readable pairing summary for TUI display
+	ZfsArcMaxMB             int      // 0 = auto-tuned from host RAM
+	StarterPacks            []string // optional starter pack IDs seeded on first boot (axonwall edition only)
+	UkiSku                  string   // hardware UKI SKU: sku-vm-virtio, sku-x86-intel-n100-i226, etc.
+	UkiSourceMode           string   // "network" or "local" (attached USB/block device or filesystem path)
+	UkiSourcePath           string   // local path or /dev/part:/rel/path.efi
+	UkiDownloadURL          string   // optional explicit https:// URL for network download
+	UkiExpectedSHA256       string   // optional/paired 64-char hex digest for .efi verification
+	UkiPairServer           string   // Axonwall Hub host:port used for Edge UKI pairing
+	UkiPairBundlePath       string   // path to mode-0600 /run/axonwall/uki-pair-*.json
+	UkiPairSummary          string   // human-readable pairing summary
+	customDiskRoles         bool     // true once operator manually changes disk roles in Step 2
 }
 
 type installerStarterPack struct {
@@ -2339,7 +2348,7 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 		luksTPM2 = 1
 	}
 	keepParts := 0
-	if cfg.KeepPartitions {
+	if cfg.KeepPartitions || cfg.SelectivePartitions {
 		keepParts = 1
 	}
 
@@ -2403,6 +2412,33 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 			fmt.Sprintf("UKI_EXPECTED_SHA256=%s", shellQuote(cfg.UkiExpectedSHA256)),
 			fmt.Sprintf("UKI_PAIR_BUNDLE_PATH=%s", shellQuote(cfg.UkiPairBundlePath)),
 		)
+	}
+	if cfg.SelectivePartitions {
+		espMode := cfg.SelectiveESPMode
+		if espMode == "" {
+			espMode = string(SelectiveESPReuse)
+		}
+		lines = append(lines,
+			"SELECTIVE_PARTITIONS=1",
+			fmt.Sprintf("ESP_MODE=%s", shellQuote(espMode)),
+			fmt.Sprintf("ESP_PARTITION=%s", shellQuote(cfg.SelectiveESPPartition)),
+			fmt.Sprintf("SELECTIVE_CONFIRM=%s", shellQuote(cfg.SelectiveConfirm)),
+		)
+		if cfg.SelectiveAllowUnlabeled {
+			lines = append(lines, "SELECTIVE_ALLOW_UNLABELED=1")
+		}
+		roleVar := map[SelectiveRole]string{
+			SelectiveRoleRootA: "TARGET_ROOT_A_PARTITION",
+			SelectiveRoleRootB: "TARGET_ROOT_B_PARTITION",
+			SelectiveRoleData:  "TARGET_DATA_PARTITION",
+			SelectiveRoleLogs:  "TARGET_LOGS_PARTITION",
+			SelectiveRoleZFS:   "TARGET_ZFS_PARTITION",
+		}
+		for _, t := range cfg.SelectiveTargets {
+			if v, ok := roleVar[t.Role]; ok {
+				lines = append(lines, fmt.Sprintf("%s=%s", v, shellQuote(t.Path)))
+			}
+		}
 	}
 	if edition == "axonwall" {
 		if normalized := normalizeStarterPacks(cfg.StarterPacks); len(normalized) > 0 {
@@ -3298,6 +3334,29 @@ func confirmReinstallFromInstalledSystem(reader *bufio.Reader, out io.Writer) bo
 }
 
 func confirmTargetDiskOverwrite(disks []DiskDevice, cfg InstallerConfig, reader *bufio.Reader, out io.Writer) bool {
+	if cfg.SelectivePartitions {
+		// Dual-boot: 'yes' is not enough. The operator must type the exact
+		// erase list; every other partition is preserved untouched.
+		if out == nil {
+			out = os.Stdout
+		}
+		plan := SelectivePlan{Targets: cfg.SelectiveTargets}
+		fmt.Fprintf(out, "\n  %sSelective-partition install:%s only these partitions will be ERASED; the partition table and all other partitions (Windows, data) are preserved:\n", colorYellow+colorBold, colorReset)
+		for _, t := range cfg.SelectiveTargets {
+			fmt.Fprintf(out, "    - %s (%s)\n", t.Path, t.Role)
+		}
+		fmt.Fprintf(out, "  ESP: %s (%s mode; %s)\n", cfg.SelectiveESPPartition, cfg.SelectiveESPMode,
+			map[bool]string{true: "never formatted", false: "formatted as AXON_EFI"}[cfg.SelectiveESPMode != string(SelectiveESPCreate)])
+		fmt.Fprintf(out, "\n  %sType exactly '%s' to confirm (or press [Enter] to go back): %s", colorYellow+colorBold, SelectiveConfirmPhrase(plan), colorReset)
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return false
+		}
+		if !SelectiveConfirmMatches(plan, line) {
+			return false
+		}
+		return true
+	}
 	hasNonEmpty, hasAxonwall, hasOtherOS, _ := SummarizeTargetDiskWarnings(disks, cfg)
 	if !hasNonEmpty {
 		return true
@@ -4047,7 +4106,10 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			}
 			fmt.Println("────────────────────────────────────────────────────────────────────────────────")
 			fmt.Printf(" %sRole Keys:%s [Space] Cycle Role  [S] System OS  [D] ZFS Data  [G] ZFS SLOG  [C] ZFS L2ARC  [H] Hot Spare  [U] Unused\n", colorDim, colorReset)
-			fmt.Printf(" %sNavigation:%s [↑/↓] Move  [A] Auto-Tier  [X] Keep Existing Partitions (%v)  [R] Rescan  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset, cfg.KeepPartitions)
+			fmt.Printf(" %sNavigation:%s [↑/↓] Move  [A] Auto-Tier  [X] Keep Existing Partitions (%v)  [Y] Selective Dual-Boot (%v)  [R] Rescan  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset, cfg.KeepPartitions, cfg.SelectivePartitions)
+			if cfg.SelectivePartitions {
+				fmt.Printf(" %sSelective dual-boot:%s erase only %v; ESP %s reused; all other partitions preserved.\n", colorYellow+colorBold, colorReset, SelectiveErasePaths(SelectivePlan{Targets: cfg.SelectiveTargets}), cfg.SelectiveESPPartition)
+			}
 
 			key := readRawKey()
 			switch key {
@@ -4055,6 +4117,36 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				runInstallerLogsScreen(cfg, eval, nil, reader)
 			case "X":
 				cfg.KeepPartitions = !cfg.KeepPartitions
+			case "Y":
+				if cfg.SelectivePartitions {
+					cfg.SelectivePartitions = false
+					cfg.SelectiveTargets = nil
+					cfg.SelectiveESPPartition = ""
+				} else if len(disks) > 0 && diskCursor < len(disks) {
+					plan, problems := DiscoverSelectivePlan(disks[diskCursor].Path, cfg.InstallMode)
+					if len(problems) > 0 {
+						fmt.Printf("\n %sSelective dual-boot not available on %s:%s\n", colorRed+colorBold, disks[diskCursor].Path, colorReset)
+						for _, problem := range problems {
+							fmt.Printf("   - %s\n", problem)
+						}
+						fmt.Printf(" Pre-create and label axon_root_a/axon_root_b/axon_data (and optionally axon_zfs_1) partitions, keep an ESP on the disk, then press [Y] again. Press any key.\n")
+						_ = readRawKey()
+					} else {
+						cfg.SelectivePartitions = true
+						cfg.KeepPartitions = true
+						cfg.SelectiveESPMode = string(SelectiveESPReuse)
+						cfg.SelectiveESPPartition = plan.ESPPartition
+						cfg.SelectiveTargets = plan.Targets
+						for i := range disks {
+							if disks[i].Path == plan.Disk {
+								setDiskRole(&disks[i], "system")
+							} else {
+								setDiskRole(&disks[i], "none")
+							}
+						}
+						cfg.customDiskRoles = true
+					}
+				}
 			case "UP", "K":
 				if diskCursor > 0 {
 					diskCursor--
@@ -4780,6 +4872,11 @@ func buildLiveInstallCommand(installerPath, cfgPath string, reinstallConfirmed, 
 
 // executeLiveInstallation writes the config file, runs axonwall-install, and renders the live progress dashboard.
 func executeLiveInstallation(cfg InstallerConfig, eval HardwareEvaluation, installerPath string, reader *bufio.Reader, reinstallConfirmed, overwriteConfirmed bool) {
+	if cfg.SelectivePartitions && overwriteConfirmed && cfg.SelectiveConfirm == "" {
+		// confirmTargetDiskOverwrite already verified the operator typed
+		// this exact phrase; forward it so the engine re-verifies it.
+		cfg.SelectiveConfirm = SelectiveConfirmPhrase(SelectivePlan{Targets: cfg.SelectiveTargets})
+	}
 	suppressConsoleNoise()
 	runDir := "/run/axonwall"
 	if err := os.MkdirAll(runDir, 0700); err != nil {
