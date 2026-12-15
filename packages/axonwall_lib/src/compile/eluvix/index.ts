@@ -660,14 +660,22 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
     `Type=simple`,
     `User=axonwall`,
     `Group=axonwall`,
-    `WorkingDirectory=/opt/eluvix`,
+    `WorkingDirectory=/opt/eluvix/apps/nextjs`,
+    // ELUVIX_CONFIG is the Axonwall bundle (auth.ldap) read by
+    // router-core ldap.ts; ELUVIX_CONFIG_PATH is the RouterConfig
+    // (upstreams[]) read by apps/nextjs lib/router.ts. They are
+    // different documents — do not point both at one file.
     `Environment="ELUVIX_CONFIG=/etc/axonwall/eluvix/eluvix.json"`,
+    `Environment="ELUVIX_CONFIG_PATH=/etc/axonwall/eluvix/config.json"`,
     `Environment="ELUVIX_LDAP_BINDING_FILE=/etc/axonwall/ldap-plugins/eluvix.json"`,
     `EnvironmentFile=-/etc/axonwall/ldap-plugins/eluvix.env`,
-    `Environment="ELUVIX_PORT=${config.listenPort}"`,
+    `Environment="NODE_ENV=production"`,
+    `Environment="PORT=${config.listenPort}"`,
     `Environment="ELUVIX_SWITCHYARD_PORT=${config.switchyardPort}"`,
     `Environment="ELUVIX_TEE_POLICY=${config.teePolicy}"`,
-    `ExecStart=/usr/bin/env node /opt/eluvix/apps/server/dist/index.js`,
+    // Eluvix has no apps/server; the gateway is the Next.js app's
+    // same-port TLS demux server (apps/nextjs/server.mjs, `pnpm start`).
+    `ExecStart=/usr/bin/env node /opt/eluvix/apps/nextjs/server.mjs`,
     `Restart=on-failure`,
     `RestartSec=5s`,
     `NoNewPrivileges=true`,

@@ -80,7 +80,9 @@ describe('Eluvix Sovereign AI Router, Tokenomics & Prompt/PII Guard compiler', (
     expect(bundle.enabled).toBe(true);
     expect(bundle.eluvixJson).toContain('"listenPort": 3588');
     expect(bundle.helmValuesYaml).toContain('strategy: cost-complexity');
-    expect(bundle.systemdUnit).toContain('ExecStart=/usr/bin/env node /opt/eluvix/apps/server/dist/index.js');
+    expect(bundle.systemdUnit).toContain('ExecStart=/usr/bin/env node /opt/eluvix/apps/nextjs/server.mjs');
+    expect(bundle.systemdUnit).toContain('Environment="PORT=3588"');
+    expect(bundle.systemdUnit).toContain('ELUVIX_CONFIG_PATH=/etc/axonwall/eluvix/config.json');
     expect(bundle.unboundOverrides.length).toBe(3);
   });
 
