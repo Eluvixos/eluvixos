@@ -2354,6 +2354,9 @@ export const OpenEbsConfigSchema = z.object({
   mayastorReady: z.boolean().default(false).optional(),
   defaultReplicaCount: z.number().int().min(1).max(5).default(2),
   replicatedBackingPool: z.string().default('tank/openebs-replicated'),
+  rwxNfsEnabled: z.boolean().optional(),
+  rwxStorageClassName: z.string().optional(),
+  rwxBackingSize: z.string().optional(),
 });
 export type OpenEbsConfig = z.infer<typeof OpenEbsConfigSchema>;
 

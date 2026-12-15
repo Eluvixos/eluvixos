@@ -18,6 +18,9 @@ export default function OpenEbsStoragePage() {
   const [zfsPool, setZfsPool] = useState('tank');
   const [replicatedPool, setReplicatedPool] = useState('tank/openebs-replicated');
   const [replicas, setReplicas] = useState(2);
+  const [rwxNfsEnabled, setRwxNfsEnabled] = useState(false);
+  const [rwxStorageClassName, setRwxStorageClassName] = useState('axonwall-zfs-rwx');
+  const [rwxBackingSize, setRwxBackingSize] = useState('50Gi');
   // C-L5: typed banner — errors render red, not emerald.
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -39,6 +42,9 @@ export default function OpenEbsStoragePage() {
         setZfsPool(st.k3s.openEbs.zfsLocalPvPool || 'tank');
         setReplicatedPool(st.k3s.openEbs.replicatedBackingPool || 'tank/openebs-replicated');
         setReplicas(st.k3s.openEbs.defaultReplicaCount || 2);
+        setRwxNfsEnabled(Boolean(st.k3s.openEbs.rwxNfsEnabled));
+        setRwxStorageClassName(st.k3s.openEbs.rwxStorageClassName || 'axonwall-zfs-rwx');
+        setRwxBackingSize(st.k3s.openEbs.rwxBackingSize || '50Gi');
       }
     }).catch(() => {});
     loadLive();
@@ -71,6 +77,9 @@ export default function OpenEbsStoragePage() {
       replicatedStorageEnabled: true,
       defaultReplicaCount: replicas,
       replicatedBackingPool: replicatedPool,
+      rwxNfsEnabled,
+      rwxStorageClassName: rwxStorageClassName.trim() || 'axonwall-zfs-rwx',
+      rwxBackingSize: rwxBackingSize.trim() || '50Gi',
     };
     // C2: a fingerprint mismatch (or any apply failure) must be visible,
     // not an unhandled rejection — the save did not happen.
@@ -127,7 +136,7 @@ export default function OpenEbsStoragePage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-mono text-sm font-bold text-white">axonwall-zfs-local (Default)</span>
@@ -178,6 +187,47 @@ export default function OpenEbsStoragePage() {
                 value={replicas}
                 onChange={(e) => setReplicas(Number(e.target.value))}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="p-6 rounded-2xl bg-slate-900 border border-indigo-500/30 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-sm font-bold text-white">{rwxStorageClassName || 'axonwall-zfs-rwx'} (RWX)</span>
+            <label className="inline-flex items-center gap-2 text-xs text-indigo-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rwxNfsEnabled}
+                onChange={(e) => setRwxNfsEnabled(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-950 text-indigo-500"
+              />
+              Enable RWX
+            </label>
+          </div>
+          <p className="text-xs text-slate-400">
+            Shared <code className="text-indigo-300">ReadWriteMany</code> NFS Ganesha provisioner backed by <code className="text-emerald-400">axonwall-zfs-local</code> so multi-pod workloads (e.g. NetBox web + worker) can mount the same PVC concurrently.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">RWX StorageClass</label>
+              <input
+                type="text"
+                value={rwxStorageClassName}
+                onChange={(e) => setRwxStorageClassName(e.target.value)}
+                disabled={!rwxNfsEnabled}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Backing ZFS Size</label>
+              <input
+                type="text"
+                value={rwxBackingSize}
+                onChange={(e) => setRwxBackingSize(e.target.value)}
+                disabled={!rwxNfsEnabled}
+                placeholder="50Gi"
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono disabled:opacity-50"
               />
             </div>
           </div>

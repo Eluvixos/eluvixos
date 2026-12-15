@@ -252,8 +252,24 @@ jobs:
           rm -f /tmp/live-build.deb
 
       - name: Build Super-Slim Edge NGFW UKI (sku-vm-virtio)
+        env:
+          AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
+          AXONWALL_UKI_SIGNING_KEY: ${{ secrets.AXONWALL_UKI_SIGNING_KEY }}
         run: |
-          ./packaging/edge-uki/build-edge-uki.sh --sku sku-vm-virtio --mode full-uki
+          kexec_args=()
+          if [ -n "${AXONWALL_UKI_SIGNING_CERT:-}" ] && [ -n "${AXONWALL_UKI_SIGNING_KEY:-}" ]; then
+            if ! command -v sbsign >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq sbsigntool
+            fi
+            uki_cert="$(mktemp /tmp/uki-sign-cert.XXXXXX.pem)"
+            uki_key="$(mktemp /tmp/uki-sign-key.XXXXXX.pem)"
+            chmod 600 "$uki_key"
+            printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
+            printf '%s\n' "$AXONWALL_UKI_SIGNING_KEY" > "$uki_key"
+            trap 'rm -f "$uki_cert" "$uki_key"' EXIT
+            kexec_args=(--kexec-sign-cert "$uki_cert" --kexec-sign-key "$uki_key")
+          fi
+          ./packaging/edge-uki/build-edge-uki.sh --sku sku-vm-virtio --mode full-uki "${kexec_args[@]}"
 
       - name: Build Debian (.deb) Packages
         run: |
