@@ -6,6 +6,16 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.9` (2026-12-14) — Patch Release: Required Interactive Installer Admin Password
+
+Requires operators to set a non-empty, confirmed administrator password during interactive appliance installation (except for `edge-uki` and `vault` deployments).
+
+### Changes
+
+- **Installer (`axonwall-install`)**: Removed the empty-input fallback to a random password during interactive `axonwall`, `minimal`, and `k3s-storage` installs; pressing Enter on an empty password now re-prompts and aborts after 3 failed attempts (`edge-uki` and `vault` remain exempt).
+
+---
+
 ## `v0.22.8` (2026-12-14) — Patch Release: Executable Permissions & CI Test Timeout Fix
 
 With the Hybrid Debian 13 ISO build (`v0.22.7` / `main`) now green through `lb installer` and `lb binary`, this patch restores lost executable modes needed by the Cloud Appliance QCOW2 builder and hardens 2000-iteration lockout flood tests against CI CPU contention.
