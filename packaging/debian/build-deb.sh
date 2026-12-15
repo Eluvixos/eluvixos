@@ -10,7 +10,7 @@ WORK_DIR="${SCRIPT_DIR}/build"
 OUTPUT_DIR="${SCRIPT_DIR}/output"
 
 # Extract version from package.json
-VERSION=$(node -p "require('${ROOT_DIR}/package.json').version" 2>/dev/null || echo "0.22.11")
+VERSION=$(node -p "require('${ROOT_DIR}/package.json').version" 2>/dev/null || echo "0.22.12")
 ARCH="amd64"
 
 # D-M9 (round-3): flavor-specific packages. The updater used to fetch the
