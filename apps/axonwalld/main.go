@@ -951,6 +951,23 @@ func reloadBundleServices(services []string) []error {
 		if svc == "unbound" {
 			ensureUnboundDropInInclude()
 		}
+		// Lab 2026-12-15: 'caddy' reloads must never start the
+		// stock caddy.service — the daemon IAP caddy is a child
+		// process reloaded by its subsystem apply. Mask the stock
+		// unit instead. For nginx, drop the distro default site
+		// (:80) before reloading reverse-proxy-waf's conf.d.
+		if svc == "caddy" || svc == "caddy.service" {
+			if err := engine.MaskStockCaddyUnit(); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if svc == "nginx" || svc == "nginx.service" {
+			if _, err := engine.RemoveStockNginxDefaultSite(); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
 		log.Printf("[Agent] Reloading system service: %s", svc)
 		if _, err := reloadOrRestartService(svc); err != nil {
 			log.Printf("[Agent] ERROR: Failed to reload system service %s: %v", svc, err)
