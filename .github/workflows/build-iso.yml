@@ -615,6 +615,10 @@ jobs:
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
             signed_count=$((signed_count + 1))
           done
+          for efi in release-assets/*.efi; do
+            [ -f "$efi" ] || continue
+            openssl dgst -sha256 -sign "$key_file" -out "${efi}.sig" "$efi"
+          done
           if [ "$signed_count" -eq 0 ]; then
             echo "::error::No .sha256 files were signed in release-assets/."
             exit 1
@@ -852,6 +856,10 @@ jobs:
           for sha in release-assets/*.sha256; do
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
             signed_count=$((signed_count + 1))
+          done
+          for efi in release-assets/*.efi; do
+            [ -f "$efi" ] || continue
+            openssl dgst -sha256 -sign "$key_file" -out "${efi}.sig" "$efi"
           done
           if [ "$signed_count" -eq 0 ]; then
             echo "::error::No .sha256 files were signed in release-assets/."

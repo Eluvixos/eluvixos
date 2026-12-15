@@ -2781,6 +2781,31 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       return;
     }
 
+    if (pathname === '/api/v1/fleet/kexec/image' && req.method === 'GET') {
+      const mTLSAuthorized = Boolean((req.socket as any)?.authorized);
+      if (!mTLSAuthorized && !verifyFleetAuth(req, res)) return;
+      const reqUrl = new URL(req.url || '/', 'https://localhost');
+      const sha256 = (reqUrl.searchParams.get('sha256') || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(sha256)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Valid 64-char hex sha256 query parameter is required' }));
+        return;
+      }
+      const cachePath = path.join('/var/lib/axonwall/kexec-cache', `${sha256}.efi`);
+      if (!fs.existsSync(cachePath)) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Cached kexec image not found' }));
+        return;
+      }
+      const stat = fs.statSync(cachePath);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': stat.size,
+      });
+      fs.createReadStream(cachePath).pipe(res);
+      return;
+    }
+
     if (pathname === '/api/v1/fleet/kexec' && req.method === 'POST') {
       if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
       let body = '';
