@@ -282,7 +282,7 @@ func TestWorkstreamsUpstreamRemediationHelpers(t *testing.T) {
 	vigilanteLocalChartsDirs = []string{tmpCharts}
 	t.Cleanup(func() { vigilanteLocalChartsDirs = origDirs })
 
-	manifestIn := "apiVersion: helm.cattle.io/v1\nkind: HelmChart\nmetadata:\n  name: vigilante-vigil-soc\n  namespace: kube-system\nspec:\n  chart: vigil\n  repo: oci://ghcr.io/axonwall/charts\n  targetNamespace: vigilante-soc\n"
+	manifestIn := "apiVersion: helm.cattle.io/v1\nkind: HelmChart\nmetadata:\n  name: vigilante-vigil-soc\n  namespace: kube-system\nspec:\n  chart: oci://ghcr.io/axonwall/charts/vigil\n  targetNamespace: vigilante-soc\n"
 	embedded := embedLocalVigilanteHelmCharts(manifestIn)
 	if !strings.Contains(embedded, "chartContent:") || strings.Contains(embedded, "repo:") {
 		t.Fatalf("expected local chartContent embedded and repo cleared, got:\n%s", embedded)

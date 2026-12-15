@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FREEIPA_CHART_REPO,
+  FREEIPA_CHART_REF,
   FREEIPA_CHART_VERSION,
   compileFreeIpa,
   freeIpaManagedConfig,
@@ -39,8 +39,8 @@ describe('compileFreeIpa (4.5)', () => {
     ]);
     const yaml = compiled.helmChartYaml;
     expect(yaml).toContain('apiVersion: helm.cattle.io/v1');
-    expect(yaml).toContain(`repo: ${FREEIPA_CHART_REPO}`);
-    expect(yaml).toContain('chart: freeipa');
+    expect(yaml).toContain(`chart: ${FREEIPA_CHART_REF}`);
+    expect(yaml).not.toContain('repo:');
     expect(yaml).toContain(`version: "${FREEIPA_CHART_VERSION}"`);
     expect(yaml).toContain('targetNamespace: freeipa');
     expect(yaml).toContain('mode: master');

@@ -38,6 +38,10 @@ import { indentMultiline, yamlStr } from '../k3s/helpers.js';
 
 export const FREEIPA_CHART_REPO = 'oci://ghcr.io/axonwall/charts';
 export const FREEIPA_CHART_NAME = 'freeipa';
+// k3s HelmChart OCI form: the full OCI reference goes in spec.chart
+// with NO spec.repo (k3s's helm job `helm repo add`s spec.repo,
+// which rejects OCI registries — lab 2026-12-15).
+export const FREEIPA_CHART_REF = `${FREEIPA_CHART_REPO}/${FREEIPA_CHART_NAME}`;
 export const FREEIPA_CHART_VERSION = '0.1.0';
 export const FREEIPA_APP_VERSION = '4.13.4';
 export const FREEIPA_IMAGE_REPOSITORY = 'quay.io/freeipa/freeipa-server';
@@ -279,8 +283,7 @@ export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFr
             '    app.kubernetes.io/managed-by: axonwall',
             '    axonwall.io/freeipa: "true"',
             'spec:',
-            `  repo: ${FREEIPA_CHART_REPO}`,
-            `  chart: ${FREEIPA_CHART_NAME}`,
+            `  chart: ${FREEIPA_CHART_REF}`,
             `  version: ${yamlStr(FREEIPA_CHART_VERSION)}`,
             `  targetNamespace: ${config.namespace}`,
             '  createNamespace: true',

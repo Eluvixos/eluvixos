@@ -829,6 +829,8 @@ func embedLocalVigilanteHelmCharts(manifestsYaml string) string {
 		specMap, _ := doc["spec"].(map[string]any)
 		chartName, _ := specMap["chart"].(string)
 		chartName = strings.TrimSpace(chartName)
+		// OCI form (lab 2026-12-15): chart: oci://ghcr.io/axonwall/charts/<name>
+		chartName = strings.TrimPrefix(chartName, "oci://ghcr.io/axonwall/charts/")
 		if chartName == "" || strings.Contains(chartName, "/") || strings.Contains(chartName, "..") {
 			outDocs = append(outDocs, trimmed)
 			continue
@@ -860,6 +862,7 @@ func embedLocalVigilanteHelmCharts(manifestsYaml string) string {
 			continue
 		}
 		delete(specMap, "repo")
+		specMap["chart"] = chartName
 		specMap["chartContent"] = b64
 		doc["spec"] = specMap
 		encoded, err := yaml.Marshal(doc)

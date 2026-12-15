@@ -248,6 +248,10 @@ export function compileVigilanteK3sManifests(state: DesiredState): string {
       repo: 'oci://ghcr.io/axonwall/charts',
       chart: mod.id,
     };
+    // k3s HelmChart OCI form (lab 2026-12-15): an OCI chart is the
+    // full reference in spec.chart with no spec.repo — k3s's helm
+    // job `helm repo add`s spec.repo, which rejects OCI registries.
+    const isOci = resolvedChart.repo.startsWith('oci://');
     docs.push(
       stringifyYaml({
         apiVersion: 'helm.cattle.io/v1',
@@ -257,8 +261,8 @@ export function compileVigilanteK3sManifests(state: DesiredState): string {
           namespace: 'kube-system',
         },
         spec: {
-          chart: resolvedChart.chart,
-          repo: resolvedChart.repo,
+          chart: isOci ? `${resolvedChart.repo}/${resolvedChart.chart}` : resolvedChart.chart,
+          ...(isOci ? {} : { repo: resolvedChart.repo }),
           targetNamespace: ns,
           valuesContent: mod.customValuesYaml || '',
         },
