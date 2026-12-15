@@ -76,10 +76,9 @@ apply path.
 ## FreeIPA plugin
 
 - Strictly a Helm chart in k3s — no host-package shape, no
-  privileged/hostNetwork workaround. Chart `freeipa` **0.1.2**
-  (appVersion 4.13.4; 0.1.3 with the ghcr image-mirror flip
-  publishes on axonwall/charts PR #4 merge, bump the pin then)
-  from `oci://ghcr.io/axonwall/charts`,
+  privileged/hostNetwork workaround. Chart `freeipa` **0.1.3**
+  (appVersion 4.13.4, ghcr image-mirror default) from
+  `oci://ghcr.io/axonwall/charts`,
   version-pinned in the HelmChart CR and allowlisted in the
   daemon bundle validator; one Helm release per FreeIPA server
   (`freeipa`, `freeipa-2`, …), never `replicas: N` of identical

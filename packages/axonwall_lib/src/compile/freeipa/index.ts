@@ -17,7 +17,7 @@ import { indentMultiline, yamlStr } from '../k3s/helpers.js';
  * never replicas:N) against the axonwall/charts `freeipa` chart.
  *
  * Chart contract (axonwall/charts charts/freeipa/values.yaml, chart
- * 0.1.2 / appVersion 4.13.4): values keys rendered here match that
+ * 0.1.3 / appVersion 4.13.4): values keys rendered here match that
  * file exactly. The image pin constants below record the mirrored
  * image (ghcr.io/axonwall/freeipa-server almalinux-10-4.13.4 @
  * sha256:7d0e5cb6..., anonymous pull verified 2026-12-15) and are
@@ -25,15 +25,13 @@ import { indentMultiline, yamlStr } from '../k3s/helpers.js';
  * forbids `image` overrides in Helm values, so the chart default is
  * the only bytes that can run.
  *
- * PENDING BUMP: chart 0.1.3 (axonwall/charts PR #4) flips the chart
- * default to that mirror pin and re-pins the digest; it publishes
- * only when that PR merges. FREEIPA_CHART_VERSION therefore stays at
- * the latest *published* chart, 0.1.2 — whose default still points
- * at upstream quay.io with the dead sha256:b2428a76... digest
- * (upstream re-pushed the tag, old digest 404). Bump the version
- * here AND pinnedHelmChartVersions in the daemon bundle validator
- * to 0.1.3 as soon as it publishes; until then the FreeIPA image
- * pull is broken end-to-end despite the mirror being public.
+ * Chart 0.1.3 (axonwall/charts PR #4, published 2026-12-15) flips
+ * the chart default to that mirror pin and re-pins the digest,
+ * replacing 0.1.2 whose default still pointed at upstream quay.io
+ * with the dead sha256:b2428a76... digest (upstream re-pushed the
+ * tag, old digest 404). FREEIPA_CHART_VERSION and
+ * pinnedHelmChartVersions in the daemon bundle validator move in
+ * lockstep on every chart bump.
  *
  * Secrets never pass through values or DesiredState: values carry
  * Secret REFERENCES (freeipa-dm / freeipa-admin, key `password`);
@@ -53,10 +51,10 @@ export const FREEIPA_CHART_NAME = 'freeipa';
 // with NO spec.repo (k3s's helm job `helm repo add`s spec.repo,
 // which rejects OCI registries — lab 2026-12-15).
 export const FREEIPA_CHART_REF = `${FREEIPA_CHART_REPO}/${FREEIPA_CHART_NAME}`;
-// Latest published chart (tags 0.1.0-0.1.2 public on ghcr.io,
-// verified 2026-12-15). 0.1.3 carries the mirror flip and publishes
-// on axonwall/charts PR #4 merge — bump then (see header note).
-export const FREEIPA_CHART_VERSION = '0.1.2';
+// Latest published chart (tags 0.1.0-0.1.3 public on ghcr.io;
+// 0.1.3 anonymous pull verified 2026-12-15, manifest digest
+// sha256:269a8daf4dafd037bf7b97fe2503acaba9be10db3b7718865ae96c4fa8fad76a).
+export const FREEIPA_CHART_VERSION = '0.1.3';
 export const FREEIPA_APP_VERSION = '4.13.4';
 // Public mirror of upstream quay.io/freeipa/freeipa-server; this is
 // the chart 0.1.3 default. Anonymous pull of the digest verified

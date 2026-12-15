@@ -100,15 +100,29 @@ func TestIAPCaddyAdminSocketPermissions(t *testing.T) {
 	origSock := caddyAdminSocket
 	origConf := iapCaddyfilePath
 	origRun := iapRunDir
+	origNginxSitesEnabledDir := nginxSitesEnabledDir
+	origStockUnitRunner := stockUnitRunner
 	caddyPidFile = filepath.Join(runDir, "caddy.pid")
 	caddyAdminSocket = filepath.Join(runDir, "caddy-admin.sock")
 	iapCaddyfilePath = filepath.Join(tmp, "Caddyfile")
 	iapRunDir = runDir
+	// ApplyConfig reconciles stock proxy units before starting caddy;
+	// keep that off the host's real /etc/nginx and systemctl (CI runners
+	// ship a stock nginx default site the test user cannot remove, and
+	// production fail-loud there is intended).
+	nginxSitesEnabledDir = t.TempDir()
+	var stockUnitCalls []string
+	stockUnitRunner = func(args ...string) error {
+		stockUnitCalls = append(stockUnitCalls, strings.Join(args, " "))
+		return nil
+	}
 	t.Cleanup(func() {
 		caddyPidFile = origPid
 		caddyAdminSocket = origSock
 		iapCaddyfilePath = origConf
 		iapRunDir = origRun
+		nginxSitesEnabledDir = origNginxSitesEnabledDir
+		stockUnitRunner = origStockUnitRunner
 	})
 
 	// Fake caddy creates the admin socket with overly broad 0777 permissions and stays alive.
@@ -141,6 +155,9 @@ func TestIAPCaddyAdminSocketPermissions(t *testing.T) {
 	})
 	if err := m.ApplyConfig(raw); err != nil {
 		t.Fatalf("ApplyConfig with fake caddy failed: %v", err)
+	}
+	if systemctlAvailable() && (len(stockUnitCalls) != 1 || !strings.Contains(stockUnitCalls[0], "mask --now caddy.service")) {
+		t.Fatalf("expected stock caddy mask via stubbed runner, got %v", stockUnitCalls)
 	}
 	info, err := os.Stat(caddyAdminSocket)
 	if err != nil {
