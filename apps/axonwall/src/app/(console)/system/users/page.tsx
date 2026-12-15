@@ -47,6 +47,8 @@ export default function LocalUsersPage() {
   const [dirStatus, setDirStatus] = useState<DirectoryStatus | null>(null);
   const [ldapEnabled, setLdapEnabled] = useState(false);
   const [zshInstalled, setZshInstalled] = useState(false);
+  const [haReadOnly, setHaReadOnly] = useState(false);
+  const [haMasterHint, setHaMasterHint] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -98,6 +100,8 @@ export default function LocalUsersPage() {
       const isLdap = Boolean(data.ldapEnabled ?? data.directoryStatus);
       setLdapEnabled(isLdap);
       setZshInstalled(Boolean(data.zshInstalled));
+      setHaReadOnly(Boolean(data.haReadOnly));
+      setHaMasterHint(typeof data.haMasterHint === 'string' && data.haMasterHint ? data.haMasterHint : null);
       if (!isLdap && activeTab === 'policy') {
         setActiveTab('human');
       }
@@ -407,22 +411,50 @@ export default function LocalUsersPage() {
           </button>
           <button
             type="button"
-            onClick={() => setIsGroupModalOpen(true)}
-            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3 py-2 rounded-lg border border-slate-700 transition cursor-pointer"
+            onClick={() => {
+              if (!haReadOnly) setIsGroupModalOpen(true);
+            }}
+            disabled={haReadOnly}
+            title={haReadOnly ? 'Disabled on HA Standby node — manage on HA Config Master' : 'Add Group'}
+            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-200 text-sm font-medium px-3 py-2 rounded-lg border border-slate-700 transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Add Group</span>
           </button>
           <button
             type="button"
-            onClick={openCreateUserModal}
-            className="inline-flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition cursor-pointer"
+            onClick={() => {
+              if (!haReadOnly) openCreateUserModal();
+            }}
+            disabled={haReadOnly}
+            title={haReadOnly ? 'Disabled on HA Standby node — manage on HA Config Master' : 'Add Directory User'}
+            className="inline-flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Add Directory User</span>
           </button>
         </div>
       </div>
+
+      {haReadOnly && (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-amber-950/40 border border-amber-700/60 rounded-xl text-amber-200 text-sm">
+          <div className="flex items-center gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
+            <p>
+              <strong>HA Standby Host (Read-Only):</strong> This node is not the current HA Config Master.
+              Adding, editing, or deleting users, groups, and directory policies must be done on the Config Master
+              {haMasterHint ? ` (${haMasterHint})` : ''}.
+            </p>
+          </div>
+          <Link
+            href="/ha"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-medium transition"
+          >
+            <span>Open HA Settings</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
 
       {/* Alerts */}
       {error && (
@@ -526,8 +558,9 @@ export default function LocalUsersPage() {
               <button
                 type="button"
                 onClick={handleMigrateLocalUsers}
-                disabled={isMigrating}
-                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                disabled={isMigrating || haReadOnly}
+                title={haReadOnly ? 'Disabled on HA Standby node — manage on HA Config Master' : 'Migrate Local Users to LDAP'}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 font-semibold transition cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isMigrating ? 'Migrating...' : 'Migrate Local Users to LDAP'}
               </button>
@@ -787,25 +820,36 @@ export default function LocalUsersPage() {
                           <div className="inline-flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => openEditUserModal(u)}
-                              className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-300 hover:text-white transition cursor-pointer"
-                              title="Edit User"
+                              onClick={() => {
+                                if (!haReadOnly) openEditUserModal(u);
+                              }}
+                              disabled={haReadOnly}
+                              className={`p-1.5 rounded-lg transition ${
+                                haReadOnly
+                                  ? 'text-slate-600 cursor-not-allowed'
+                                  : 'hover:bg-slate-800 text-slate-300 hover:text-white cursor-pointer'
+                              }`}
+                              title={haReadOnly ? 'Disabled on HA Standby node' : 'Edit User'}
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteUser(u.username)}
-                              disabled={u.protected || isRoot}
+                              onClick={() => {
+                                if (!haReadOnly) handleDeleteUser(u.username);
+                              }}
+                              disabled={haReadOnly || u.protected || isRoot}
                               className={`p-1.5 rounded-lg transition ${
-                                u.protected || isRoot
+                                haReadOnly || u.protected || isRoot
                                   ? 'text-slate-600 cursor-not-allowed'
                                   : 'hover:bg-red-500/10 text-red-400 hover:text-red-300 cursor-pointer'
                               }`}
                               title={
-                                u.protected || isRoot
-                                  ? 'Protected account cannot be deleted'
-                                  : 'Delete User'
+                                haReadOnly
+                                  ? 'Disabled on HA Standby node'
+                                  : u.protected || isRoot
+                                    ? 'Protected account cannot be deleted'
+                                    : 'Delete User'
                               }
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1057,8 +1101,9 @@ export default function LocalUsersPage() {
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold rounded-lg shadow-sm transition cursor-pointer disabled:opacity-50"
+              disabled={isSubmitting || haReadOnly}
+              title={haReadOnly ? 'Disabled on HA Standby node — manage on HA Config Master' : 'Save Password & SSH Policy'}
+              className="px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold rounded-lg shadow-sm transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? 'Applying Policy...' : 'Save Password & SSH Policy'}
             </button>

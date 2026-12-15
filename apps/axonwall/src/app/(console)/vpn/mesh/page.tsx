@@ -906,6 +906,10 @@ export default function MeshVpnPage() {
   const isLoopbackServerUrl =
     !trimmedServerUrl ||
     /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(trimmedServerUrl);
+  const isHaStandby = Boolean(
+    fullState?.ha?.enabled &&
+      (fullState.ha.nodeRole === 'backup' || fullState.ha.role === 'backup')
+  );
   const hasHaHeadscaleSync = Boolean(
     fullState?.ha?.enabled &&
       fullState.ha.sqliteSync?.databases?.some((d) => d.includes('headscale/db.sqlite'))
@@ -943,8 +947,12 @@ export default function MeshVpnPage() {
           </Link>
           <button
             type="button"
-            onClick={() => openAddPersonModal({ flow: 'invite', mode: 'onboard' })}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+            onClick={() => {
+              if (!isHaStandby) openAddPersonModal({ flow: 'invite', mode: 'onboard' });
+            }}
+            disabled={isHaStandby}
+            title={isHaStandby ? 'Disabled on HA Standby node — manage on HA Config Master' : 'Add / Invite Person'}
+            className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shadow-sm"
           >
             <UserPlus className="w-3.5 h-3.5" />
             <span>Add / Invite Person</span>
@@ -952,14 +960,29 @@ export default function MeshVpnPage() {
           <button
             type="button"
             onClick={handleSaveHeadscaleConfig}
-            disabled={savingConfig}
-            className="bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white border border-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+            disabled={savingConfig || isHaStandby}
+            title={isHaStandby ? 'Disabled on HA Standby node — manage on HA Config Master' : 'Save Settings'}
+            className="bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white border border-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
           >
             <Save className="w-3.5 h-3.5 text-emerald-400" />
             <span>{savingConfig ? 'Saving...' : 'Save Settings'}</span>
           </button>
         </div>
       </div>
+
+      {isHaStandby && (
+        <div className="p-3.5 rounded-lg text-xs flex items-center justify-between gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              <strong>HA Standby Host (Read-Only):</strong> Headscale users, invites, keys, and VPN settings replicate from the HA Config Master and cannot be modified on a backup node.
+            </span>
+          </div>
+          <Link href="/ha" className="text-amber-300 hover:text-amber-100 underline shrink-0">
+            HA Settings
+          </Link>
+        </div>
+      )}
 
       {statusMsg && (
         <div

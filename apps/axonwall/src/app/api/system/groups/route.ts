@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/server/auth';
 import { assertActionPermitted, assertInteractiveSession } from '@/server/auth-guard';
+import { isHaStandbyError } from '@/server/ha-guard';
 import { createLocalGroup, getLocalGroups } from '@/server/users';
 
 export async function GET() {
@@ -36,7 +37,14 @@ export async function POST(req: Request) {
     return NextResponse.json(res);
   } catch (err: any) {
     const message = err?.message || 'Internal server error';
-    const status = message === 'Unauthorized' ? 401 : message.startsWith('Forbidden') ? 403 : 500;
+    const status =
+      message === 'Unauthorized'
+        ? 401
+        : message.startsWith('Forbidden')
+          ? 403
+          : isHaStandbyError(err)
+            ? 409
+            : 500;
     return NextResponse.json({ success: false, error: message }, { status });
   }
 }

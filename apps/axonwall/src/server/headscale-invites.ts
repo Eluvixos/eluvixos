@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { callAgentApiDetailed } from './agent-client';
 import { getStateDir } from './dev-paths';
+import { assertHaMasterForWrite } from './ha-guard';
 
 export type HeadscaleInviteMode = 'onboard' | 'reset';
 export type HeadscaleInviteStatus = 'pending' | 'redeemed' | 'revoked';
@@ -321,6 +322,7 @@ export async function createHeadscaleInvite(params: {
   expiryHours?: number;
   createdBy: string;
 }): Promise<{ invite: PublicInviteRecord; rawToken: string; invitePin?: string }> {
+  await assertHaMasterForWrite('headscale invites');
   const username = validateInviteUsername(params.username);
   const mode: HeadscaleInviteMode = params.mode === 'reset' ? 'reset' : 'onboard';
   const rawDisplay = (params.displayName || '').trim();
@@ -457,6 +459,7 @@ export async function consumeHeadscaleInvite<T>(
   provisionFn: (invite: PublicInviteRecord) => Promise<T>,
   options?: { pin?: string }
 ): Promise<{ invite: PublicInviteRecord; result: T }> {
+  await assertHaMasterForWrite('headscale invites');
   const token = String(rawToken || '').trim();
   if (!token || token.length < 16 || token.length > 256) {
     const err = new Error('Invalid invite link');

@@ -18,18 +18,26 @@ if [ -x /usr/sbin/conntrackd ] && [ -f /etc/conntrackd/conntrackd.conf ]; then
   esac
 fi
 
-# Notify running axonwalld daemon
-if command -v axonwalld >/dev/null 2>&1; then
-  axonwalld -notify "${STATE}" || true
-elif [ -x /usr/sbin/axonwalld ]; then
-  /usr/sbin/axonwalld -notify "${STATE}" || true
-fi
-
-# Fallback: direct service orchestration if daemon is not running
 HAS_HA_PEER=0
 if [ -f /etc/axonwall/managed/ha_config.json ] && grep -Eq '"peer(Address|Ip)"[[:space:]]*:[[:space:]]*"[^"]+"' /etc/axonwall/managed/ha_config.json 2>/dev/null; then
   HAS_HA_PEER=1
 fi
+
+NOTIFY_STATE="${STATE}"
+if [ "${HAS_HA_PEER}" -eq 0 ] && [ "${STATE}" = "BACKUP" ]; then
+  # Single-node Hosted Edge UKI failover VRRP transitions must not demote a
+  # standalone HA host's identity/config authority to BACKUP in axonwalld.
+  NOTIFY_STATE="MASTER"
+fi
+
+# Notify running axonwalld daemon
+if command -v axonwalld >/dev/null 2>&1; then
+  axonwalld -notify "${NOTIFY_STATE}" || true
+elif [ -x /usr/sbin/axonwalld ]; then
+  /usr/sbin/axonwalld -notify "${NOTIFY_STATE}" || true
+fi
+
+# Fallback: direct service orchestration if daemon is not running
 if [ "${STATE}" = "MASTER" ]; then
   # Ensure Headscale is running on Active node
   systemctl is-active --quiet headscale || systemctl start headscale || true

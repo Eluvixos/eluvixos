@@ -4,6 +4,7 @@ import { getSession } from './auth';
 import { assertActionPermitted, assertInteractiveSession } from './auth-guard';
 import { callAgentApi, callAgentApiResponse } from './agent-client';
 import { clearPasswordHistory } from './auth-internal';
+import { assertHaMasterForWrite } from './ha-guard';
 import { assertPluginEnabled } from './plugin-guard';
 import { bumpUserSessionEpoch } from './session-revocation';
 import type {
@@ -47,6 +48,7 @@ export async function createLocalUser(req: CreateLocalUserRequest): Promise<{ su
   const session = await getSession();
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
+  await assertHaMasterForWrite('users');
   if (!req?.username || !USERNAME_REGEX.test(req.username)) {
     throw new Error('Invalid username format');
   }
@@ -69,6 +71,7 @@ export async function updateLocalUser(
   const session = await getSession();
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
+  await assertHaMasterForWrite('users');
   if (!USERNAME_REGEX.test(username)) {
     throw new Error('Invalid username format');
   }
@@ -93,6 +96,7 @@ export async function deleteLocalUser(
   const session = await getSession();
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
+  await assertHaMasterForWrite('users');
   if (!USERNAME_REGEX.test(username)) {
     throw new Error('Invalid username format');
   }
@@ -115,6 +119,7 @@ export async function createLocalGroup(name: string): Promise<{ success: boolean
   const session = await getSession();
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
+  await assertHaMasterForWrite('groups');
   if (!name || !USERNAME_REGEX.test(name)) {
     throw new Error('Invalid group name format');
   }
@@ -174,6 +179,7 @@ export async function updateDirectoryPasswordPolicy(
   const session = await getSession();
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
+  await assertHaMasterForWrite('directory password policy');
   await assertPluginEnabled('directory-ldap');
 
   const res = await callAgentApiResponse<{ success?: boolean; message?: string; policy?: PasswordPolicyConfig }>(
@@ -199,6 +205,7 @@ export async function migrateLocalUsersToLdap(): Promise<{
   const session = await getSession();
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
+  await assertHaMasterForWrite('directory migration');
   await assertPluginEnabled('directory-ldap');
 
   const res = await callAgentApiResponse<{ success?: boolean; migrated?: string[]; message?: string }>(

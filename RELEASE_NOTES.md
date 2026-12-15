@@ -6,6 +6,17 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.11` (2026-12-15) — Patch Release: HA Standby Read-Only Guard & Single-Node Edge VRRP Fix
+
+Prevents accidental cluster-synced mutations on HA standby/backup hosts across the Web UI and server actions, and ensures single-node Hosted Edge UKI VRRP failover does not demote `axonwalld` to `BACKUP`.
+
+### Changes
+
+- **HA Standby Write Guard (`apps/axonwall`)**: Added centralized `ha-guard.ts` enforcing read-only behavior on HA `backup` hosts for user/group/directory mutations, Headscale/invite mutations, and cluster-synced desired-state sections (`firewall`, `nat`, `aliases`, `dhcp`, `dns`, `vpn`, `services`, `routing`, `security`), while keeping `/ha` and host-local sections editable. Surfaced an `HA Standby` indicator in `ConsoleHeader` and disabled write controls on `/system/users` and `/vpn/mesh`.
+- **Single-Node Edge VRRP (`axonwall-ha-notify`)**: Updated `/usr/local/bin/axonwall-ha-notify` so single-node Hosted Edge VRRP `BACKUP` transitions (`HAS_HA_PEER=0`) notify `axonwalld -notify MASTER` instead of demoting identity/config authority to `BACKUP`.
+
+---
+
 ## `v0.22.10` (2026-12-14) — Patch Release: Interactive First Admin Username Prompt
 
 Adds an interactive prompt to configure the initial administrator username (defaulting to `admin`) alongside the required password during non-UKI, non-vault appliance installations.

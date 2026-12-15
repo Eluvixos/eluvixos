@@ -8,11 +8,25 @@ import type { DesiredState } from '@axonwall/lib/schemas';
 import { callAgentApi, callAgentApiDetailed } from './agent-client';
 import { getEtcConfigDir, getPersistConfigDir, isApplianceRuntime, isDevRuntime, readHostOSRelease } from './dev-paths';
 import {
+  getDesiredStateInternal,
   invalidateDesiredStateCacheInternal,
   persistDesiredStateToDisk,
   prepareDesiredStateBundle,
   readAllYamlConfigFiles,
 } from './desired-state-internal';
+import { assertHaMasterForWrite, getHaWriteStatusFromState } from './ha-guard';
+
+const HA_SYNCED_SECTIONS = [
+  'firewall',
+  'nat',
+  'aliases',
+  'dhcp',
+  'dns',
+  'vpn',
+  'services',
+  'routing',
+  'security',
+] as const;
 
 function readFirstNonEmptyFile(candidates: string[]): string | undefined {
   for (const candidate of Array.from(new Set(candidates))) {
@@ -169,6 +183,23 @@ export async function runDesiredStateApplyPipeline(
       throw new Error(
         'Configuration changed since it was loaded; reload the latest configuration and retry instead of overwriting it.'
       );
+    }
+  }
+
+  const currentState = await getDesiredStateInternal().catch(() => null);
+  const currentHa = getHaWriteStatusFromState(currentState);
+  const nextHa = (normalizedState as any)?.ha;
+  const promotesOrDisablesHa =
+    nextHa?.enabled === false ||
+    (nextHa?.nodeRole === 'master' && nextHa?.role !== 'backup');
+  if (currentState && currentHa.isStandby && !promotesOrDisablesHa) {
+    for (const section of HA_SYNCED_SECTIONS) {
+      if (
+        JSON.stringify((currentState as any)?.[section] ?? null) !==
+        JSON.stringify((normalizedState as any)?.[section] ?? null)
+      ) {
+        await assertHaMasterForWrite(section);
+      }
     }
   }
 

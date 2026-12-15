@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/server/auth';
 import { assertActionPermitted, assertInteractiveSession } from '@/server/auth-guard';
 import { checkPluginApiGuard } from '@/server/plugin-guard';
+import { isHaStandbyError } from '@/server/ha-guard';
 import {
   getDirectoryStatus,
   updateDirectoryPasswordPolicy,
@@ -36,7 +37,14 @@ export async function PUT(req: NextRequest) {
     const result = await updateDirectoryPasswordPolicy(body);
     return NextResponse.json(result);
   } catch (err: any) {
-    const status = err.message === 'Unauthorized' ? 401 : err.message?.startsWith('Forbidden') ? 403 : 400;
+    const status =
+      err.message === 'Unauthorized'
+        ? 401
+        : err.message?.startsWith('Forbidden')
+          ? 403
+          : isHaStandbyError(err)
+            ? 409
+            : 400;
     return NextResponse.json({ error: err.message }, { status });
   }
 }
@@ -52,7 +60,14 @@ export async function POST() {
     const result = await migrateLocalUsersToLdap();
     return NextResponse.json(result);
   } catch (err: any) {
-    const status = err.message === 'Unauthorized' ? 401 : err.message?.startsWith('Forbidden') ? 403 : 400;
+    const status =
+      err.message === 'Unauthorized'
+        ? 401
+        : err.message?.startsWith('Forbidden')
+          ? 403
+          : isHaStandbyError(err)
+            ? 409
+            : 400;
     return NextResponse.json({ error: err.message }, { status });
   }
 }

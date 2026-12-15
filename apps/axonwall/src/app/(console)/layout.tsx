@@ -6,6 +6,7 @@ import { ConsoleHeader } from '../../components/ConsoleHeader';
 import { ForcePasswordChangeModal } from '../../components/ForcePasswordChangeModal';
 import { SessionExpiryGuard } from '../../components/SessionExpiryGuard';
 import { getAgentStatus } from '../../server/agent';
+import { getHaWriteStatus } from '../../server/ha-guard';
 
 export default async function ConsoleLayout({
   children,
@@ -21,7 +22,10 @@ export default async function ConsoleLayout({
   }
 
   const passwordChangeRequired = await isPasswordChangeRequired();
-  const status = await getAgentStatus();
+  const [status, haStatus] = await Promise.all([
+    getAgentStatus(),
+    getHaWriteStatus(),
+  ]);
 
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
@@ -37,6 +41,8 @@ export default async function ConsoleLayout({
           pendingConfirm={status.pendingConfirm}
           confirmDeadlineUnix={status.confirmDeadlineUnix}
           daemonDown={status.daemonDown}
+          haStandby={haStatus.isStandby}
+          haMasterHint={haStatus.masterHint}
         />
         <main className="flex-1 p-6 overflow-y-auto">{children}</main>
       </div>

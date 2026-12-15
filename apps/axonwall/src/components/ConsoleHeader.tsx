@@ -1,9 +1,10 @@
 'use client';
 
-import { Shield, Clock, RotateCcw, CheckCircle2, LogOut, UserCheck, Loader2 } from 'lucide-react';
+import { Shield, Clock, RotateCcw, CheckCircle2, LogOut, UserCheck, Loader2, ShieldAlert } from 'lucide-react';
 import { logoutAction } from '../server/auth';
 import { confirmActiveRuleset, rollbackActiveRuleset, getAgentStatus } from '../server/agent';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -19,6 +20,8 @@ interface ConsoleHeaderProps {
   // R4-C-H1: true when axonwalld did not answer — the header shows a
   // daemon-unavailable chip instead of implying a healthy daemon.
   daemonDown?: boolean;
+  haStandby?: boolean;
+  haMasterHint?: string;
   onConfirm?: () => Promise<void>;
   onRollback?: () => Promise<void>;
 }
@@ -28,6 +31,8 @@ export function ConsoleHeader({
   pendingConfirm: initialPending = false,
   confirmDeadlineUnix: initialDeadline = 0,
   daemonDown: initialDaemonDown = false,
+  haStandby = false,
+  haMasterHint,
   onConfirm,
   onRollback,
 }: ConsoleHeaderProps) {
@@ -208,6 +213,20 @@ export function ConsoleHeader({
               >
                 Daemon unavailable
               </span>
+            )}
+            {haStandby && (
+              <Link
+                href="/ha"
+                className="flex items-center gap-1.5 text-xs bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 px-2.5 py-0.5 rounded-full transition"
+                title={
+                  haMasterHint
+                    ? `HA Standby node: cluster-synced settings (Users, Firewall, DHCP, DNS, VPN, Services) are read-only here. Manage on ${haMasterHint} or promote on /ha.`
+                    : 'HA Standby node: cluster-synced settings (Users, Firewall, DHCP, DNS, VPN, Services) are read-only here. Manage on the HA Config Master or promote on /ha.'
+                }
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>HA Standby (Read-Only Synced Sections)</span>
+              </Link>
             )}
           </div>
 

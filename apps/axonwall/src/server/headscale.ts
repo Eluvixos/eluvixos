@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import { isValidCIDR } from '@axonwall/lib';
+import { assertHaMasterForWrite } from './ha-guard';
 
 function assertSafeIdentifier(val: string | number, paramName: string): string {
   const str = String(val).trim();
@@ -214,6 +215,7 @@ export async function listUsers(): Promise<HeadscaleUserRecord[]> {
 }
 
 export async function createUser(name: string): Promise<HeadscaleUserRecord> {
+  await assertHaMasterForWrite('headscale');
   const safeName = assertSafeIdentifier(name, 'User name');
   const data = await runHeadscale(['users', 'create', safeName, '-o', 'json']);
   return {
@@ -242,6 +244,7 @@ export async function ensureUser(name: string): Promise<HeadscaleUserRecord> {
 }
 
 export async function deleteUser(nameOrId: string | number) {
+  await assertHaMasterForWrite('headscale');
   const raw = String(nameOrId).trim();
   if (!raw) throw new Error('User name or ID is required');
   let targetId: string | number | undefined = /^\d+$/.test(raw) ? raw : undefined;
@@ -272,6 +275,7 @@ export async function deleteUser(nameOrId: string | number) {
 // -----------------------------------------------------------------------------
 
 export async function createPreAuthKey(user: string | number, reusable: boolean, ephemeral: boolean, expiration?: string) {
+  await assertHaMasterForWrite('headscale');
   let userId: string | number = user;
   let resolvedName = String(user);
   if (typeof user === 'string' && !/^\d+$/.test(user.trim())) {
@@ -337,6 +341,7 @@ export async function listPreAuthKeys(user?: string): Promise<HeadscalePreAuthKe
 }
 
 export async function expirePreAuthKey(user: string, keyOrId: string | number, keyId?: string | number) {
+  await assertHaMasterForWrite('headscale');
   const numericId =
     keyId !== undefined && keyId !== '' && /^\d+$/.test(String(keyId).trim())
       ? String(keyId).trim()
@@ -444,6 +449,7 @@ export function extractRegistrationToken(
 }
 
 export async function registerMachine(user: string | number, rawKeyOrCommand: string) {
+  await assertHaMasterForWrite('headscale');
   let targetUser = String(user).trim();
   if (!targetUser) {
     throw new Error('User is required to register a machine');
@@ -524,17 +530,20 @@ export async function assertPreAuthKeyOwnedByUser(
 }
 
 export async function deleteMachine(machineId: string | number) {
+  await assertHaMasterForWrite('headscale');
   const safeId = assertSafeIdentifier(machineId, 'Machine ID');
   return runHeadscale(['nodes', 'delete', '-i', safeId, '--force']);
 }
 
 export async function renameMachine(machineId: string | number, newName: string) {
+  await assertHaMasterForWrite('headscale');
   const safeId = assertSafeIdentifier(machineId, 'Machine ID');
   const safeName = assertSafeIdentifier(newName, 'New machine name');
   return runHeadscale(['nodes', 'rename', safeName, '-i', safeId]);
 }
 
 export async function expireMachine(machineId: string | number) {
+  await assertHaMasterForWrite('headscale');
   const safeId = assertSafeIdentifier(machineId, 'Machine ID');
   return runHeadscale(['nodes', 'expire', '-i', safeId]);
 }
@@ -550,6 +559,7 @@ export async function getMachineRoutes(machineId: string | number) {
 }
 
 export async function enableMachineRoutes(machineId: string | number, routes: string[]) {
+  await assertHaMasterForWrite('headscale');
   const safeId = assertSafeIdentifier(machineId, 'Machine ID');
   if (!Array.isArray(routes)) {
     throw new Error('Routes must be an array of CIDR strings');
