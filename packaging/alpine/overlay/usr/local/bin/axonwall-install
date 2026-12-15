@@ -1227,11 +1227,24 @@ else
 
   if [ "${INSTALL_EDITION:-axonwall}" != "vault" ] && [ "${INSTALL_EDITION:-axonwall}" != "edge-uki" ] && [ "${INSTALL_MODE:-ab}" != "uki-compact" ] && [ "${INSTALL_MODE:-ab}" != "uki-dual-esp" ]; then
     echo ""
+    printf "Enter the first admin username [admin]: "
+    read -r ADMIN_USER_IN || ADMIN_USER_IN=""
+    ADMIN_USER_IN="$(printf '%s' "$ADMIN_USER_IN" | tr -d '[:space:]')"
+    if [ -n "$ADMIN_USER_IN" ]; then
+      if printf '%s' "$ADMIN_USER_IN" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$'; then
+        ADMIN_USER="$ADMIN_USER_IN"
+      else
+        echo "[!] Invalid username '${ADMIN_USER_IN}' (must match ^[a-z_][a-z0-9_-]{0,31}$); defaulting to 'admin'."
+        ADMIN_USER="admin"
+      fi
+    else
+      ADMIN_USER="admin"
+    fi
     PW_ATTEMPT=0
     PW_MATCHED=0
     while [ $PW_ATTEMPT -lt 3 ]; do
       PW_ATTEMPT=$((PW_ATTEMPT + 1))
-      printf "Set a new admin password for the installed system (required): "
+      printf "Set a new password for admin user '%s' (required): " "${ADMIN_USER}"
       stty -echo 2>/dev/null || true
       read -r PW_FIRST || PW_FIRST=""
       stty echo 2>/dev/null || true
