@@ -246,7 +246,10 @@ export async function runDesiredStateApplyPipeline(
       if (lastPendingJobId === jobId) lastPendingJobId = '';
       throw new Error(daemonResp.message || 'Ruleset validation failed on daemon');
     }
-    lastPendingJobId = jobId;
+    // Lab 2026-12-15: the daemon issues its own JobID (L-17);
+    // track/return that, not the client-generated one.
+    const serverJobId = String(daemonResp.jobId || daemonResp.job_id || jobId);
+    lastPendingJobId = serverJobId;
     invalidateDesiredStateCacheInternal();
     try {
       const { recordGitOpsChangeInternal } = await import('./gitops-internal');
@@ -258,7 +261,7 @@ export async function runDesiredStateApplyPipeline(
     } catch {}
     return {
       success: true,
-      jobId,
+      jobId: serverJobId,
       message: daemonResp.message,
       nftScript,
       warnings,

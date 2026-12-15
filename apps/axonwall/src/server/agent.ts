@@ -2169,8 +2169,11 @@ async function submitInterfaceMutationBundle(params: {
     if (applyRes.kind === 'ok' && applyRes.data?.success) {
       // Do NOT auto-confirm over localhost: operator must verify reachability
       // and confirm via header/API within 120s or axonwalld reverts.
+      // Lab 2026-12-15: pending job is the daemon-issued JobID (L-17).
+      const serverJobId = String(applyRes.data.jobId || applyRes.data.job_id || jobId);
+      setLastPendingJobId(serverJobId);
       invalidateDesiredStateCacheInternal();
-      return { status: 'applied', preparedState, jobId };
+      return { status: 'applied', preparedState, jobId: serverJobId };
     }
     if (applyRes.kind === 'timeout') {
       try {

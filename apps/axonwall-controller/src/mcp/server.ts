@@ -3458,6 +3458,11 @@ async function handleMcpCallToolInner(
           reloadServices: compiled.reloadServices,
           commitConfirmTimeoutSec: req.confirmTimeoutSeconds,
         }, Number(process.env.AXONWALL_APPLY_TIMEOUT_MS) || 120_000);
+        // Lab 2026-12-15: the daemon issues its own JobID (L-17);
+        // the caller must confirm with that ID, not the client one.
+        if (applyRes.ok && (applyRes.data?.jobId || applyRes.data?.job_id)) {
+          applyJobId = String(applyRes.data.jobId || applyRes.data.job_id);
+        }
         if (!applyRes.ok || applyRes.data?.success === false) {
           if (applyRes.status === 504) {
             return deny(
