@@ -6,6 +6,16 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.10` (2026-12-14) — Patch Release: Interactive First Admin Username Prompt
+
+Adds an interactive prompt to configure the initial administrator username (defaulting to `admin`) alongside the required password during non-UKI, non-vault appliance installations.
+
+### Changes
+
+- **Installer (`axonwall-install`)**: Prompts `Enter the first admin username [admin]: ` before password setup, validating POSIX username format (`^[a-z_][a-z0-9_-]{0,31}$`) and persisting `LOCAL_ADMIN_USER` into `/etc/axonwall/admin.env`.
+
+---
+
 ## `v0.22.9` (2026-12-14) — Patch Release: Required Interactive Installer Admin Password
 
 Requires operators to set a non-empty, confirmed administrator password during interactive appliance installation (except for `edge-uki` and `vault` deployments).
