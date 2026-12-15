@@ -1225,22 +1225,20 @@ else
     fi
   fi
 
-  if [ "${INSTALL_EDITION:-axonwall}" != "vault" ]; then
+  if [ "${INSTALL_EDITION:-axonwall}" != "vault" ] && [ "${INSTALL_EDITION:-axonwall}" != "edge-uki" ] && [ "${INSTALL_MODE:-ab}" != "uki-compact" ] && [ "${INSTALL_MODE:-ab}" != "uki-dual-esp" ]; then
     echo ""
     PW_ATTEMPT=0
     PW_MATCHED=0
-    PW_EMPTY=0
     while [ $PW_ATTEMPT -lt 3 ]; do
       PW_ATTEMPT=$((PW_ATTEMPT + 1))
-      printf "Set a new admin password for the installed system (leave empty to keep the randomly generated password (see /etc/axonwall/initial-admin-password)): "
+      printf "Set a new admin password for the installed system (required): "
       stty -echo 2>/dev/null || true
       read -r PW_FIRST || PW_FIRST=""
       stty echo 2>/dev/null || true
       echo ""
       if [ -z "$PW_FIRST" ]; then
-        # Explicit empty input: the operator chose to keep the randomly generated password.
-        PW_EMPTY=1
-        break
+        echo "[!] Error: an admin password is required — please enter a non-empty password."
+        continue
       fi
       printf "Confirm the new admin password: "
       stty -echo 2>/dev/null || true
@@ -1256,20 +1254,11 @@ else
       PW_FIRST=""; PW_SECOND=""
       echo "[!] Passwords do not match -- please try again."
     done
-    # R4-D-M1: three mismatches must never silently fall back to a
-    # fixed password. Abort the install; the operator can
-    # re-run it and either type the same password twice or leave the
-    # prompt empty to keep the randomly generated password explicitly.
-    if [ "$PW_MATCHED" -eq 0 ] && [ "$PW_EMPTY" -eq 0 ]; then
+    if [ "$PW_MATCHED" -eq 0 ]; then
       echo ""
-      echo "[!] Error: admin password confirmation failed 3 times. Aborting the install"
-      echo "    rather than proceeding with a fixed admin password."
-      echo "    Re-run the installer and enter the same password twice, or leave the"
-      echo "    prompt empty to keep the randomly generated password explicitly."
+      echo "[!] Error: admin password was not set after 3 attempts. Aborting the install."
+      echo "    Re-run the installer and enter the same non-empty password twice."
       exit 1
-    fi
-    if [ "$PW_EMPTY" -eq 1 ]; then
-      echo "[+] Keeping the randomly generated admin password (empty input; see /etc/axonwall/initial-admin-password); change it at first login."
     fi
   fi
 
