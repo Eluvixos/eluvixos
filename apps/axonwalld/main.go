@@ -4426,6 +4426,9 @@ func main() {
 	consoleProxy := engine.NewConsoleProxy()
 	watchdog := engine.NewWatchdogEngine()
 	kexecMgr := engine.NewKexecManager(watchdog)
+	if err := engine.EnsureLdapsK3sNftRule(context.Background()); err != nil {
+		log.Printf("[Agent] Startup LDAPS/k3s nftables check warning: %v", err)
+	}
 	if runtimeMode == engine.ModeAppliance {
 		watchdog.Start()
 	} else {
