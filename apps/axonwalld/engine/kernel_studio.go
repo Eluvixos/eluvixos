@@ -1116,7 +1116,7 @@ func (m *KernelStudioManager) InstallArtifactSafely(taskMgr *TaskManager, watchd
 			defer os.Remove(tmpDeb)
 
 			if strings.HasSuffix(cleanName, ".deb") {
-				if out, err := exec.Command("chroot", cleanMntDir, "dpkg", "-i", "/tmp/"+cleanName).CombinedOutput(); err != nil {
+				if out, err := exec.Command("chroot", cleanMntDir, "dpkg", "--force-confold", "--force-confdef", "-i", "/tmp/"+cleanName).CombinedOutput(); err != nil {
 					return fmt.Errorf("installing %s inside ZFS BE %s: %v (%s)", cleanName, newBeName, err, strings.TrimSpace(string(out)))
 				}
 			} else {
@@ -1156,7 +1156,7 @@ func (m *KernelStudioManager) InstallArtifactSafely(taskMgr *TaskManager, watchd
 		}
 
 		if strings.HasSuffix(cleanName, ".deb") {
-			if out, err := exec.Command("dpkg", "-i", debPath).CombinedOutput(); err != nil {
+			if out, err := exec.Command("dpkg", "--force-confold", "--force-confdef", "-i", debPath).CombinedOutput(); err != nil {
 				return fmt.Errorf("dpkg -i %s failed: %v (%s)", cleanName, err, strings.TrimSpace(string(out)))
 			}
 			logfn("Installed %s alongside running kernel.", cleanName)

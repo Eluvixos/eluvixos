@@ -4939,9 +4939,45 @@ func aptListsNeedUpdate(aptListsDir string) bool {
 	return true
 }
 
+// aptNoninteractiveEnv is the environment for every daemon apt-get
+// invocation (lab 2026-12-15): without DEBIAN_FRONTEND=noninteractive
+// a conffile prompt (e.g. /etc/zsh/zlogin) hung apt holding the dpkg
+// lock, the CLI reported exit 100, and every later install failed.
+func aptNoninteractiveEnv() []string {
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "DEBIAN_FRONTEND=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "DEBIAN_FRONTEND=noninteractive")
+}
+
+// aptGetArgs builds apt-get arguments that can never block on a
+// prompt or a lock (lab 2026-12-15): --force-confold keeps existing
+// conffiles, --force-confdef takes defaults for new ones, and
+// DPkg::Lock::Timeout waits for a concurrent package operation
+// instead of failing instantly with exit 100. Installs are already
+// serialized on PluginManager.actionMu; the lock timeout covers
+// external apt/dpkg holders.
+func aptGetArgs(verb string, pkgs ...string) []string {
+	args := []string{verb, "-y"}
+	if verb == "install" {
+		args = append(args, "--no-install-recommends")
+	}
+	args = append(args,
+		"-o", "Dpkg::Options::=--force-unsafe-io",
+		"-o", "Dpkg::Options::=--force-confold",
+		"-o", "Dpkg::Options::=--force-confdef",
+		"-o", "DPkg::Lock::Timeout=300",
+	)
+	return append(args, pkgs...)
+}
+
 func runAptGetUpdate(output *strings.Builder) error {
-	cmd := exec.Command("apt-get", "update")
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	cmd := exec.Command("apt-get", "update", "-o", "DPkg::Lock::Timeout=300")
+	cmd.Env = aptNoninteractiveEnv()
 	out, err := cmd.CombinedOutput()
 	if output != nil {
 		output.WriteString(string(out))
@@ -5373,9 +5409,9 @@ func (pm *PluginManager) installOSPackages(pkgs []string, output *strings.Builde
 				args := append([]string{"add", "--no-network"}, cachedPaths...)
 				cmd = exec.Command("apk", args...)
 			} else {
-				args := append([]string{"install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-unsafe-io"}, cachedPaths...)
+				args := aptGetArgs("install", cachedPaths...)
 				cmd = exec.Command("apt-get", args...)
-				cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+				cmd.Env = aptNoninteractiveEnv()
 			}
 			out, err := cmd.CombinedOutput()
 			if output != nil {
@@ -5420,9 +5456,9 @@ func (pm *PluginManager) installOSPackages(pkgs []string, output *strings.Builde
 			args := append([]string{"-Sy", "--needed", "--noconfirm"}, pkgList...)
 			cmd = exec.Command("pacman", args...)
 		default:
-			args := append([]string{"install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-unsafe-io"}, pkgList...)
+			args := aptGetArgs("install", pkgList...)
 			cmd = exec.Command("apt-get", args...)
-			cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+			cmd.Env = aptNoninteractiveEnv()
 		}
 		return cmd.CombinedOutput()
 	}
@@ -6094,8 +6130,8 @@ func prepareTailscaleAptRepoWithOptions(opts tailscaleRepoOptions) error {
 	}
 
 	if !opts.skipAptUpdate {
-		updCmd := exec.Command("apt-get", "update")
-		updCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+		updCmd := exec.Command("apt-get", "update", "-o", "DPkg::Lock::Timeout=300")
+		updCmd.Env = aptNoninteractiveEnv()
 		if out, err := updCmd.CombinedOutput(); err != nil {
 			_ = os.Remove(opts.listPath)
 			return fmt.Errorf("apt-get update for Tailscale repo failed: %w (%s)", err, strings.TrimSpace(string(out)))
@@ -6178,8 +6214,8 @@ func prepareNtopAptRepoWithOptions(opts ntopRepoOptions) error {
 		return err
 	}
 	if !opts.skipPrereqs {
-		prereqCmd := exec.Command("apt-get", "install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-unsafe-io", "gnupg", "ca-certificates")
-		prereqCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+		prereqCmd := exec.Command("apt-get", aptGetArgs("install", "gnupg", "ca-certificates")...)
+		prereqCmd.Env = aptNoninteractiveEnv()
 		if out, err := prereqCmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("install gnupg/ca-certificates failed: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
@@ -6239,8 +6275,8 @@ func prepareNtopAptRepoWithOptions(opts ntopRepoOptions) error {
 		return fmt.Errorf("write ntop apt source list: %w", err)
 	}
 	if !opts.skipAptUpdate {
-		updCmd := exec.Command("apt-get", "update")
-		updCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+		updCmd := exec.Command("apt-get", "update", "-o", "DPkg::Lock::Timeout=300")
+		updCmd.Env = aptNoninteractiveEnv()
 		if out, err := updCmd.CombinedOutput(); err != nil {
 			_ = os.Remove(opts.listPath)
 			return fmt.Errorf("apt-get update for ntop repo failed: %w (%s)", err, strings.TrimSpace(string(out)))
@@ -6823,9 +6859,9 @@ func (pm *PluginManager) UninstallPlugin(pluginID string) PluginActionResponse {
 			args := append([]string{"-Rs", "--noconfirm"}, pkgs...)
 			cmd = exec.Command("pacman", args...)
 		default:
-			args := append([]string{"remove", "-y", "-o", "Dpkg::Options::=--force-unsafe-io"}, pkgs...)
+			args := aptGetArgs("remove", pkgs...)
 			cmd = exec.Command("apt-get", args...)
-			cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+			cmd.Env = aptNoninteractiveEnv()
 		}
 
 		out, err := cmd.CombinedOutput()
