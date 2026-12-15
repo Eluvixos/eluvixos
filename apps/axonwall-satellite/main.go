@@ -271,7 +271,7 @@ func main() {
 		finalizePID1Nft(*coreURL, baselineScript, baselineApplied, pid1Deps)
 	}
 
-	slog.Info("Starting Axonwall Satellite / Edge NGFW Agent", "version", "0.23.2", "id", *satID, "pid1", engine.IsPID1() || *pid1Mode)
+	slog.Info("Starting Axonwall Satellite / Edge NGFW Agent", "version", "0.23.3", "id", *satID, "pid1", engine.IsPID1() || *pid1Mode)
 
 	if *satID == "" || *token == "" {
 		slog.Error("Missing required ZTP parameters. Must provide -id and -token (or axonwall.id / axonwall.token on kernel cmdline).")

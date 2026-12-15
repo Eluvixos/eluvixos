@@ -81,7 +81,7 @@ collector:
   axonwalld:
     image:
       repository: ghcr.io/axonwall/axonwalld
-      tag: "v0.23.2"
+      tag: "v0.23.3"
       # Pin immutable sha256:... digest in production deployments
       digest: ""
     resources:
@@ -95,7 +95,7 @@ collector:
     enabled: true
     image:
       repository: ghcr.io/axonwall/axonwall-ui
-      tag: "v0.23.2"
+      tag: "v0.23.3"
       # Pin immutable sha256:... digest in production deployments
       digest: ""
     resources:
@@ -119,7 +119,7 @@ controller:
   enabled: false
   image:
     repository: ghcr.io/axonwall/axonwall-controller
-    tag: "v0.23.2"
+    tag: "v0.23.3"
     # Pin immutable sha256:... digest in production deployments
     digest: ""
   port: 2966

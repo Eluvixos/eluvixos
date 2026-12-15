@@ -1,6 +1,6 @@
 {
   "name": "axonwall",
-  "version": "0.23.2",
+  "version": "0.23.3",
   "private": true,
   "license": "GPL-2.0-or-later",
   "packageManager": "pnpm@12.9.1",

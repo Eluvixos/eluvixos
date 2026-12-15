@@ -18,7 +18,7 @@ export async function GET() {
     openapi: '3.1.0',
     info: {
       title: 'Axonwall Firewall REST API',
-      version: '0.23.2',
+      version: '0.23.3',
       description:
         'Declarative REST API for managing Axonwall Linux nftables firewalls, routing, services, and commit-confirm apply pipeline. Optional extension endpoints fail closed (HTTP 403) when their backing plugin is disabled in DesiredState, while core POSIX user administration (/api/system/users) remains available without directory-ldap.',
     },
