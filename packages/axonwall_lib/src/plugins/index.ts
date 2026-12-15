@@ -1783,7 +1783,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   // freeipa (capability program Phase 4, slice 4.4, plugin id per
   // D7): enterprise identity tier, strictly a Helm chart in k3s
-  // (axonwall/charts freeipa 0.1.0, one release per server). Provides
+  // (axonwall/charts freeipa 0.1.2, one release per server). Provides
   // the directory/kerberos/dns-authority/ca rows; conflicts with
   // directory-ldap (shadowed at cutover, never co-resident on host
   // 389/636 -- the fence is the identity.backend flip, so migration

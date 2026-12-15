@@ -48,7 +48,8 @@ VRRP/VIP movement is real.
 - Time: all VMs and the driver synchronized. Kerberos and CSN evidence are
   meaningless with drifting clocks.
 - Internet egress or a preloaded image cache for the pinned k3s binary and
-  `quay.io/freeipa/freeipa-server` digest.
+  `ghcr.io/axonwall/freeipa-server` digest (public mirror of upstream
+  `quay.io/freeipa/freeipa-server`).
 
 Snapshot points:
 

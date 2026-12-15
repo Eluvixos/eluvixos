@@ -1278,7 +1278,7 @@ var allowedHelmCharts = map[string]map[string]bool{
 // refused, so a bundle can never float the FreeIPA chart (identity
 // data + Dogtag) to an unreviewed release. Key: repo + "/" + chart.
 var pinnedHelmChartVersions = map[string]string{
-	"oci://ghcr.io/axonwall/charts/freeipa": "0.1.0",
+	"oci://ghcr.io/axonwall/charts/freeipa": "0.1.2", // latest published; 0.1.3 (mirror flip) publishes on axonwall/charts PR #4 merge — bump with FREEIPA_CHART_VERSION
 }
 
 var helmForbiddenValueSegments = map[string]bool{

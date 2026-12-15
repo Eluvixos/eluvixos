@@ -2069,7 +2069,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 		},
 		// freeipa (capability program Phase 4, slice 4.4, plugin id
 		// per D7): enterprise identity tier, strictly a Helm chart in
-		// k3s (axonwall/charts freeipa 0.1.0). Mirrors the TS manifest
+		// k3s (axonwall/charts freeipa 0.1.2). Mirrors the TS manifest
 		// literal; lean-core parity checks the two. SPIKE-GATED (D18)
 		// runtime until the hardware spike reads out.
 		{

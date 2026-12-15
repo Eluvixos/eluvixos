@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   FREEIPA_CHART_REF,
   FREEIPA_CHART_VERSION,
+  FREEIPA_IMAGE_DIGEST,
+  FREEIPA_IMAGE_REPOSITORY,
   compileFreeIpa,
   freeIpaManagedConfig,
   freeIpaServerFqdns,
@@ -56,6 +58,14 @@ describe('compileFreeIpa (4.5)', () => {
     // (bundle validator forbids `image` in Helm values).
     expect(yaml).not.toContain('image:');
     expect(yaml).not.toContain('quay.io');
+    // Pin truth 2026-12-15: latest published chart is 0.1.2 (0.1.3
+    // mirror flip publishes on axonwall/charts PR #4 merge); the
+    // image constants record the public ghcr mirror pin.
+    expect(FREEIPA_CHART_VERSION).toBe('0.1.2');
+    expect(FREEIPA_IMAGE_REPOSITORY).toBe('ghcr.io/axonwall/freeipa-server');
+    expect(FREEIPA_IMAGE_DIGEST).toBe(
+      'sha256:7d0e5cb6a892bae474f3918084d0fc1da1d7097041e9747a3421608c9bc20db1',
+    );
     expect(compiled.spikeGated).toBe(true);
     expect(compiled.warnings.join(' ')).toContain('spike-gated');
   });
