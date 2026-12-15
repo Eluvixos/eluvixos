@@ -18,11 +18,106 @@ import {
 
 export { DECKNEXUS_CADDY_PATH, DECKNEXUS_ENV_PATH } from './decknexus/index.js';
 
+interface PortKnockStep {
+  port: number;
+  proto?: 'tcp' | 'udp';
+}
+
+interface PortKnockConfig {
+  enabled?: boolean;
+  sequence?: PortKnockStep[];
+  stageTimeoutSeconds?: number;
+  openDurationSeconds?: number;
+  allowCidrsBypass?: string[];
+}
+
 type DecknexusState = Record<string, unknown> &
   FencingEndpointState & {
     identity?: { backend?: string; baseDn?: string; domain?: string };
     system?: { domain?: string };
+    decknexus?: {
+      enabled?: boolean;
+      domain?: string;
+      exposeWanHttps?: boolean;
+      portKnock?: PortKnockConfig;
+    };
   };
+
+const DEFAULT_KNOCK_SEQUENCE: Array<{ port: number; proto: 'tcp' | 'udp' }> = [
+  { port: 17411, proto: 'tcp' },
+  { port: 28933, proto: 'udp' },
+  { port: 41209, proto: 'tcp' },
+];
+
+const CIDR_V4_RE = /^[0-9.]+(?:\/[0-9]{1,2})?$/;
+
+export function compileDecknexusPortKnockNft(cfg: DecknexusState['decknexus']): {
+  sets: string[];
+  rules: string[];
+} {
+  if (!cfg?.enabled || cfg.exposeWanHttps !== true) return { sets: [], rules: [] };
+  const knock = cfg.portKnock;
+  if (!knock?.enabled) {
+    return {
+      sets: [],
+      rules: ['tcp dport 443 accept comment "decknexus-portal-https"'],
+    };
+  }
+
+  const rawSeq = Array.isArray(knock.sequence) && knock.sequence.length >= 2
+    ? knock.sequence
+    : DEFAULT_KNOCK_SEQUENCE;
+  const sequence = rawSeq
+    .slice(0, 5)
+    .map((s) => ({
+      port: Math.min(65535, Math.max(1024, Math.trunc(Number(s.port) || 17411))),
+      proto: s.proto === 'udp' ? ('udp' as const) : ('tcp' as const),
+    }));
+
+  const stageTimeout = Math.min(60, Math.max(3, Math.trunc(Number(knock.stageTimeoutSeconds) || 15)));
+  const openDuration = Math.min(86400, Math.max(60, Math.trunc(Number(knock.openDurationSeconds) || 3600)));
+
+  const sets: string[] = [];
+  for (let i = 1; i < sequence.length; i++) {
+    sets.push(
+      `set decknexus_knock_s${i} { type ipv4_addr; flags dynamic,timeout; timeout ${stageTimeout}s; }`,
+    );
+  }
+  sets.push(
+    `set decknexus_knock_allowed { type ipv4_addr; flags dynamic,timeout; timeout ${openDuration}s; }`,
+  );
+
+  const rules: string[] = [];
+  for (let i = 0; i < sequence.length; i++) {
+    const step = sequence[i];
+    const stageNum = i + 1;
+    if (i === 0) {
+      rules.push(
+        `${step.proto} dport ${step.port} add @decknexus_knock_s1 { ip saddr } drop comment "decknexus-knock-stage-1"`,
+      );
+    } else if (i === sequence.length - 1) {
+      rules.push(
+        `${step.proto} dport ${step.port} ip saddr @decknexus_knock_s${i} add @decknexus_knock_allowed { ip saddr } drop comment "decknexus-knock-unlock"`,
+      );
+    } else {
+      rules.push(
+        `${step.proto} dport ${step.port} ip saddr @decknexus_knock_s${i} add @decknexus_knock_s${stageNum} { ip saddr } drop comment "decknexus-knock-stage-${stageNum}"`,
+      );
+    }
+  }
+
+  const bypassCidrs = (knock.allowCidrsBypass ?? []).filter((c) => CIDR_V4_RE.test(String(c).trim()));
+  if (bypassCidrs.length > 0) {
+    rules.push(
+      `ip saddr { ${bypassCidrs.join(', ')} } tcp dport 443 accept comment "decknexus-portal-https-bypass"`,
+    );
+  }
+  rules.push(
+    'ip saddr @decknexus_knock_allowed tcp dport 443 accept comment "decknexus-portal-https-knocked"',
+  );
+
+  return { sets, rules };
+}
 
 function ldapEnvLines(state: DecknexusState): string[] {
   const identityDomain = state.identity?.domain || state.system?.domain || 'axonwall.local';
@@ -43,6 +138,7 @@ function ldapEnvLines(state: DecknexusState): string[] {
     baseDn,
     fencedUri ? { uri: fencedUri } : {},
   );
+  const knockEnabled = Boolean(state.decknexus?.portKnock?.enabled);
   return [
     `DECKNEXUS_LDAP_URL=${shape.uri}`,
     `DECKNEXUS_LDAP_BACKEND=${shape.backend}`,
@@ -51,14 +147,17 @@ function ldapEnvLines(state: DecknexusState): string[] {
     `DECKNEXUS_LDAP_GROUP_SEARCH_BASE=${shape.groupSearchBase}`,
     `DECKNEXUS_LDAP_GROUP_SEARCH_FILTER=${shape.groupSearchFilter}`,
     `DECKNEXUS_LDAP_GROUP_MEMBER_ATTR=${shape.groupMemberAttr}`,
+    `DECKNEXUS_PORT_KNOCK_ENABLED=${knockEnabled ? 'true' : 'false'}`,
+    `AXONWALL_RESET_REDEEM_URL=http://127.0.0.1:8080/v1/system/directory/reset-links/redeem`,
   ];
 }
 
 export const decknexusHook: typeof rawDecknexusHook = {
   pluginId: rawDecknexusHook.pluginId,
   source: rawDecknexusHook.source,
-  compileNftRules(state, ctx) {
-    return rawDecknexusHook.compileNftRules?.(state, ctx) ?? { sets: [], rules: [] };
+  compileNftRules(state) {
+    const typed = state as DecknexusState;
+    return compileDecknexusPortKnockNft(typed.decknexus);
   },
   compileFiles(state, ctx) {
     const out = rawDecknexusHook.compileFiles?.(state, ctx) ?? { files: [] };

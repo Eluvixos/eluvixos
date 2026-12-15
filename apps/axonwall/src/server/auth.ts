@@ -18,7 +18,13 @@ import {
 } from './dev-paths';
 
 import { SESSION_COOKIE, getJwtSecret } from './auth-constants';
-import { assertActionPermitted, isVpnPortalOnlyUser, passwordChangeRequiredNow } from './auth-guard';
+import {
+  assertActionPermitted,
+  isPasswordChangeEnforced,
+  isVpnPortalOnlyUser,
+  passwordChangeRequiredNow,
+} from './auth-guard';
+import { callAgentApiResponse } from './agent-client';
 import {
   checkPasswordChangeThrottle,
   checkPasswordHistory,
@@ -276,21 +282,59 @@ export async function verifyMfaSetup(secret: string, token: string) {
  */
 export async function isPasswordChangeRequired(): Promise<boolean> {
   const session = await getSession();
-  if (!session || session.source !== 'local_admin') {
-    return false;
-  }
-  return passwordChangeRequiredNow();
+  return isPasswordChangeEnforced(session);
 }
 
 export async function changeAdminPasswordAction(formData: FormData) {
   const session = await getSession();
-  if (!session || session.source !== 'local_admin') {
-    return { error: 'Unauthorized: only local administrator can perform this action' };
+  if (!session) {
+    return { error: 'Unauthorized: active session required to change password' };
   }
 
   const currentPassword = formData.get('currentPassword') as string;
   const newPassword = formData.get('newPassword') as string;
   const confirmPassword = formData.get('confirmPassword') as string;
+
+  if (session.source !== 'local_admin') {
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      return { error: 'All fields are required' };
+    }
+    if (newPassword !== confirmPassword) {
+      return { error: 'New password and confirmation do not match' };
+    }
+    const res = await callAgentApiResponse<{ success?: boolean; error?: string; message?: string }>(
+      '/v1/system/users/change-password',
+      'POST',
+      {
+        username: session.username,
+        currentPassword,
+        newPassword,
+      }
+    );
+    if (!res || !res.success) {
+      return { error: res?.error || res?.message || 'Failed to update password' };
+    }
+    try {
+      const freshSession = { ...session, passwordChangeRequired: false };
+      stampSessionEpoch(freshSession);
+      const freshToken = await mintSupabaseToken(freshSession, getJwtSecret());
+      let cookieSecurity = { secure: false, refuse: false };
+      try {
+        cookieSecurity = resolveSessionCookieSecurity(await headers());
+      } catch {}
+      if (!cookieSecurity.refuse) {
+        const cookieStore = await cookies();
+        cookieStore.set(SESSION_COOKIE, freshToken, {
+          httpOnly: true,
+          secure: cookieSecurity.secure,
+          sameSite: 'lax',
+          maxAge: 8 * 3600,
+          path: '/',
+        });
+      }
+    } catch {}
+    return { success: true };
+  }
 
   let clientIp = '127.0.0.1';
   try {

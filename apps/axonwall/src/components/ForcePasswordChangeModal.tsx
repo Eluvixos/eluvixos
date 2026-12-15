@@ -72,7 +72,7 @@ export function ForcePasswordChangeModal() {
                 Password Change Required
               </h2>
               <p className="text-xs text-amber-300/80 font-mono mt-0.5">
-                First-time appliance administrator login
+                Mandatory security credential update
               </p>
             </div>
           </div>
@@ -92,8 +92,8 @@ export function ForcePasswordChangeModal() {
               <div className="mb-5 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-start space-x-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
                 <p className="text-xs text-amber-200 leading-relaxed">
-                  For appliance security, you must replace the default administrator password
-                  before accessing the Axonwall management console.
+                  Your password must be changed before accessing the Axonwall portal
+                  (default credential or administrator-forced reset policy).
                 </p>
               </div>
 
@@ -114,7 +114,7 @@ export function ForcePasswordChangeModal() {
                       type="password"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="Enter current password (e.g. axonwall)"
+                      placeholder="Enter current password"
                       required
                       className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 transition-colors"
                     />

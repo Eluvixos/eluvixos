@@ -682,12 +682,24 @@ func (p *freeIPAProvider) UpdatePasswordPolicy(policy PasswordPolicyConfig) erro
 	if policy.MaxAgeDays > 0 {
 		maxLife = policy.MaxAgeDays * 86400
 	}
+	minLife := 0
+	if policy.MinAgeHours > 0 {
+		minLife = policy.MinAgeHours * 3600
+	}
+	minClasses := 0
+	for _, b := range []bool{policy.RequireUppercase, policy.RequireLowercase, policy.RequireDigit, policy.RequireSymbol} {
+		if b {
+			minClasses++
+		}
+	}
 	mods := []struct{ attr, value string }{
 		{"krbPwdMinLength", strconv.Itoa(policy.MinLength)},
 		{"krbPwdHistoryLength", strconv.Itoa(policy.HistoryCount)},
 		{"krbPwdMaxFailure", strconv.Itoa(policy.MaxFailures)},
 		{"krbPwdLockoutDuration", strconv.Itoa(policy.LockoutDurationSeconds)},
 		{"krbMaxPwdLife", strconv.Itoa(maxLife)},
+		{"krbMinPwdLife", strconv.Itoa(minLife)},
+		{"krbPwdMinDiffChars", strconv.Itoa(minClasses)},
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "dn: cn=global_policy,cn=pwpolicy,cn=etc,%s\nchangetype: modify\n", p.cfg.BaseDN)

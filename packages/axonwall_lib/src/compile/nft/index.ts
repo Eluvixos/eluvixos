@@ -1655,6 +1655,16 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     lines.push('');
   }
 
+  const decknexusNft = getNftPluginHook('decknexus')?.compileNftRules?.(state) ?? {
+    sets: [],
+    rules: [],
+  };
+  if (decknexusNft.sets.length > 0) {
+    lines.push('  # DeckNexus Port-Knock Stealth Sets');
+    lines.push(decknexusNft.sets.map((l) => '  ' + l).join('\n'));
+    lines.push('');
+  }
+
   const emittedSets = new Map<string, { setType: string; isV6: boolean; hasDualV6?: boolean }>();
   const emittedServiceSetElements = new Map<string, string[]>();
 
@@ -2268,8 +2278,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   for (const lgRule of bgpLookingGlassRules) {
     lines.push(`    ${lgRule}`);
   }
-  const decknexusRules = getNftPluginHook('decknexus')?.compileNftRules?.(state)?.rules ?? [];
-  for (const dnRule of decknexusRules) {
+  for (const dnRule of decknexusNft.rules) {
     lines.push(`    ${dnRule}`);
   }
 

@@ -138,6 +138,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'DNS Sinkhole (RPZ)', href: '/security/dns-blocklist', icon: Ban },
       { name: 'TLS Decryption', href: '/security/tls-decryption', icon: Eye, pluginId: 'tls-decryption' },
       { name: 'Identity-Aware Proxy', href: '/security/iap', icon: Lock, pluginId: 'identity-aware-proxy' },
+      { name: 'Password Policy & Reset', href: '/security/password-policy', icon: KeyRound },
       { name: 'Rootkit & Kernel Hunter', href: '/security/rootkit-hunter', icon: ShieldAlert, badge: 'Ring-0', pluginId: 'host-malware-rootkit' },
       { name: 'Blackbox Threat Harvester', href: '/security/threat-harvester', icon: Binary, badge: 'eBPF+LLM', pluginId: 'ebpf-threat-harvester' },
     ],
