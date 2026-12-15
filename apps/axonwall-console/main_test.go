@@ -144,8 +144,10 @@ func TestHashAndVerifySSHA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hashSSHA failed: %v", err)
 	}
-	if !strings.HasPrefix(hashed, "{SSHA512}") {
-		t.Fatalf("expected hash prefix '{SSHA512}', got: %s", hashed)
+	// Lab 2026-12-15: {SSHA} only; slapd cannot verify {SSHA512}
+	// without pw-sha2 (binds fail 49 live).
+	if !strings.HasPrefix(hashed, "{SSHA}") || strings.HasPrefix(hashed, "{SSHA512}") {
+		t.Fatalf("expected hash prefix '{SSHA}' (not '{SSHA512}'), got: %s", hashed)
 	}
 	if !verifySSHA(pass, hashed) {
 		t.Errorf("verifySSHA failed for valid password")

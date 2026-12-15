@@ -74,25 +74,34 @@ func DeriveBaseDN(domain string) (string, string) {
 	return strings.Join(dcs, ","), labels[0]
 }
 
-// HashSSHA generates an OpenLDAP-compatible {SSHA512} password digest in
+// HashSSHA generates an OpenLDAP-compatible {SSHA} password digest in
 // pure Go without spawning external processes or exposing secrets via
 // argv.
 //
-// Security audit 2026-12-14 (H-04): new passwords are hashed with
-// SHA-512 and a 32-byte random salt ({SSHA512}), not single-iteration
-// SHA-1 ({SSHA}). VerifySSHA still accepts legacy {SSHA} entries so
-// existing credentials keep working until their next password change,
-// when the call sites below re-hash them with this function.
+// Lab 2026-12-15 (SSHA512 trap, proven live): audit H-04 switched new
+// hashes to {SSHA512}, but slapd cannot verify that scheme without
+// the contrib pw-sha2 module, which is in neither the Debian package
+// set (slapd; pw-sha2 ships in slapd-contrib) nor the Alpine set
+// installed for directory-ldap, and bootstrap never loaded it in
+// cn=module{0}. Every bind against an {SSHA512} entry failed with
+// Invalid credentials (49) even though pure-Go VerifySSHA accepted
+// it. Until pw-sha2 is packaged + loaded + reconciled on existing
+// installs (H-04 follow-up), mint only the scheme stock slapd
+// verifies: {SSHA} (SHA-1, 16-byte random salt). VerifySSHA still
+// accepts {SSHA512} so provisioning can recognize and re-hash those
+// entries (see IsSSHA512Hash); user entries minted {SSHA512} between
+// 2026-12-14 and this fix need a password reset, service accounts
+// self-heal because provisioning always replaces their hash.
 func HashSSHA(password string) (string, error) {
-	salt := make([]byte, 32)
+	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("failed to generate salt: %w", err)
 	}
-	h := sha512.New()
+	h := sha1.New()
 	h.Write([]byte(password))
 	h.Write(salt)
 	digest := append(h.Sum(nil), salt...)
-	return "{SSHA512}" + base64.StdEncoding.EncodeToString(digest), nil
+	return "{SSHA}" + base64.StdEncoding.EncodeToString(digest), nil
 }
 
 // VerifySSHA verifies a plaintext password against an OpenLDAP {SSHA512}
@@ -125,12 +134,26 @@ func VerifySSHA(password, sshaHash string) bool {
 	return subtle.ConstantTimeCompare(h.Sum(nil), digest) == 1
 }
 
-// IsLegacySSHAHash reports whether hash is a pre-H-04 single-iteration
-// SHA-1 {SSHA} digest. Callers that hold the plaintext (password
-// changes, credential reconciliation) re-hash legacy entries with
-// HashSSHA ({SSHA512}) instead of leaving them at SHA-1.
-func IsLegacySSHAHash(hash string) bool {
-	return strings.HasPrefix(hash, "{SSHA}") && !strings.HasPrefix(hash, "{SSHA512}")
+// IsSSHA512Hash reports whether hash uses the {SSHA512} scheme stock
+// slapd cannot verify (no pw-sha2 module loaded; lab 2026-12-15).
+// Callers that hold the plaintext must re-hash such entries with
+// HashSSHA even when VerifySSHA accepts them, or binds keep failing
+// with Invalid credentials (49).
+func IsSSHA512Hash(hash string) bool {
+	return strings.HasPrefix(hash, "{SSHA512}")
+}
+
+// ldapBindSmokeCheck performs a real simple bind as dn with the
+// credential in passFile (-y, never argv). Provisioning paths call
+// it after writing a hash so a scheme slapd cannot verify fails
+// loudly at bootstrap instead of surfacing as opaque bind failures
+// in every consumer. Variable so tests can substitute a fake.
+var ldapBindSmokeCheck = func(dn, passFile string) error {
+	out, err := exec.Command("ldapwhoami", "-x", "-H", "ldap://127.0.0.1:389", "-D", dn, "-y", passFile).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("bind smoke test as %s failed: %s (%w)", dn, strings.TrimSpace(string(out)), err)
+	}
+	return nil
 }
 
 // ensureRandomSecretFile persists a generated LDAP credential
@@ -235,12 +258,13 @@ func EnsureSSSDBindAccount(baseDN string) error {
 		if len(entries) > 0 {
 			storedHash := firstAttr(entries[0], "userPassword")
 			if VerifySSHA(sssdPass, storedHash) {
-				if IsLegacySSHAHash(storedHash) {
-					// H-04 migration: the credential verifies
-					// but is still SHA-1 {SSHA}; fall
-					// through and re-hash it as {SSHA512}
-					// below instead of returning early.
-					log.Printf("[Directory] Migrating svc-sssd password hash from legacy {SSHA} to {SSHA512}")
+				if IsSSHA512Hash(storedHash) {
+					// SSHA512 trap (lab 2026-12-15): Go
+					// verifies this hash but slapd cannot
+					// (no pw-sha2); fall through and
+					// re-hash as {SSHA} below instead of
+					// returning early.
+					log.Printf("[Directory] Migrating svc-sssd password hash from unverifiable {SSHA512} to {SSHA}")
 				} else {
 					return nil
 				}
@@ -829,6 +853,44 @@ func EnsureOpenLDAPBootstrapped(domain string, serverID int, policy PasswordPoli
 
 	if err := EnsureSSSDBindAccount(baseDN); err != nil {
 		return "", fmt.Errorf("failed to provision SSSD bind account: %w", err)
+	}
+
+	// SSHA512 trap self-heal (lab 2026-12-15): installs bootstrapped
+	// while HashSSHA minted {SSHA512} carry an olcRootPW and a
+	// replicator userPassword slapd cannot verify. Both plaintexts
+	// are persisted, so converge both hashes on every bootstrap
+	// (same always-replace pattern as the daemon/plugin service
+	// accounts), then prove every provisioned identity can actually
+	// bind before reporting the directory ready.
+	if adminHash, herr := HashSSHA(adminPass); herr == nil {
+		ldif := fmt.Sprintf("dn: olcDatabase={1}mdb,cn=config\nchangetype: modify\nreplace: olcRootPW\nolcRootPW: %s\n", adminHash)
+		modCmd := configLDAPCommand("ldapmodify")
+		modCmd.Stdin = strings.NewReader(ldif)
+		if out, err := modCmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("failed to converge LDAP admin password hash: %s (%w)", strings.TrimSpace(string(out)), err)
+		}
+	} else {
+		return "", herr
+	}
+	if replHash, herr := HashSSHA(replPass); herr == nil {
+		ldif := fmt.Sprintf("dn: cn=replicator,%s\nchangetype: modify\nreplace: userPassword\nuserPassword: %s\n", baseDN, replHash)
+		modCmd := configLDAPCommand("ldapmodify")
+		modCmd.Stdin = strings.NewReader(ldif)
+		if out, err := modCmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("failed to converge LDAP replicator password hash: %s (%w)", strings.TrimSpace(string(out)), err)
+		}
+	} else {
+		return "", herr
+	}
+	for _, smoke := range []struct{ dn, passFile string }{
+		{"cn=admin," + baseDN, LDAPAdminPassFile},
+		{"cn=replicator," + baseDN, LDAPReplPassFile},
+		{daemonBindDN(baseDN), daemonPassFile},
+		{"cn=svc-sssd,ou=services," + baseDN, sssdBindPassFile},
+	} {
+		if err := ldapBindSmokeCheck(smoke.dn, smoke.passFile); err != nil {
+			return "", err
+		}
 	}
 
 	if _, tlsErr := EnsureStandaloneSlapdTLS("", nil); tlsErr != nil {

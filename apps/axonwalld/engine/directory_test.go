@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -47,10 +48,14 @@ func TestHashAndVerifySSHA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashSSHA failed: %v", err)
 	}
-	// Audit 2026-12-14 (H-04): new hashes are {SSHA512}, not
-	// single-iteration SHA-1 {SSHA}.
-	if !strings.HasPrefix(hash, "{SSHA512}") {
-		t.Fatalf("expected {SSHA512} prefix, got %q", hash)
+	// Lab 2026-12-15 (SSHA512 trap): new hashes must be {SSHA}, the
+	// only scheme stock slapd verifies without pw-sha2. {SSHA512}
+	// binds fail Invalid credentials (49) live.
+	if !strings.HasPrefix(hash, "{SSHA}") || strings.HasPrefix(hash, "{SSHA512}") {
+		t.Fatalf("expected {SSHA} (not {SSHA512}) prefix, got %q", hash)
+	}
+	if IsSSHA512Hash(hash) {
+		t.Errorf("fresh hash must not be flagged SSHA512")
 	}
 	if !VerifySSHA(pw, hash) {
 		t.Errorf("VerifySSHA returned false for valid password")
@@ -58,8 +63,7 @@ func TestHashAndVerifySSHA(t *testing.T) {
 	if VerifySSHA("wrong-password", hash) {
 		t.Errorf("VerifySSHA returned true for wrong password")
 	}
-	// Legacy {SSHA} hashes still verify (migration path) but are
-	// never minted any more.
+	// {SSHA} hashes with other salt lengths still verify.
 	salt := []byte("12345678")
 	h := sha1.New()
 	h.Write([]byte(pw))
@@ -67,6 +71,20 @@ func TestHashAndVerifySSHA(t *testing.T) {
 	legacy := "{SSHA}" + base64.StdEncoding.EncodeToString(append(h.Sum(nil), salt...))
 	if !VerifySSHA(pw, legacy) {
 		t.Errorf("VerifySSHA returned false for legacy {SSHA} hash")
+	}
+	// {SSHA512} entries minted 2026-12-14..15 still verify in Go so
+	// provisioning can recognize them, but IsSSHA512Hash must flag
+	// them for re-hash: slapd cannot bind against them.
+	salt512 := []byte("0123456789abcdef0123456789abcdef")
+	h512 := sha512.New()
+	h512.Write([]byte(pw))
+	h512.Write(salt512)
+	trapped := "{SSHA512}" + base64.StdEncoding.EncodeToString(append(h512.Sum(nil), salt512...))
+	if !VerifySSHA(pw, trapped) {
+		t.Errorf("VerifySSHA returned false for {SSHA512} hash")
+	}
+	if !IsSSHA512Hash(trapped) {
+		t.Errorf("IsSSHA512Hash must flag {SSHA512} for re-hash")
 	}
 	if VerifySSHA("wrong-password", legacy) {
 		t.Errorf("VerifySSHA returned true for wrong password against legacy {SSHA} hash")
