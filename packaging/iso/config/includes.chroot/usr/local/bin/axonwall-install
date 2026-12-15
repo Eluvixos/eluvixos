@@ -333,6 +333,53 @@ selective_validate_plan() {
   return 0
 }
 
+esp_fstab_src() {
+  # $1=ESP device (default ESP_PARTITION) -> fstab source for /boot/efi.
+  # A reused ESP keeps its foreign label (e.g. Windows "SYSTEM") and is
+  # never renamed, so LABEL=AXON_EFI would not resolve at boot and the
+  # /boot/efi mount failure drops the installed system to emergency
+  # mode. Address a reused ESP by filesystem UUID, then PARTUUID
+  # (case preserved: vfat UUIDs are canonical uppercase, and
+  # selective_dev_field lowercases). Only an ESP this installer formats
+  # itself (whole-disk, selective-create) carries the AXON_EFI label.
+  if [ "${SELECTIVE_PARTITIONS:-0}" = "1" ] && [ "${ESP_MODE:-reuse}" = "reuse" ]; then
+    _efs_dev="${1:-${ESP_PARTITION:-}}"
+    if [ -n "$_efs_dev" ] && command -v blkid >/dev/null 2>&1; then
+      _efs_uuid="$(blkid -s UUID -o value "$_efs_dev" 2>/dev/null | head -n1)"
+      if [ -n "$_efs_uuid" ]; then
+        echo "UUID=${_efs_uuid}"
+        return 0
+      fi
+      _efs_partuuid="$(blkid -s PARTUUID -o value "$_efs_dev" 2>/dev/null | head -n1)"
+      if [ -n "$_efs_partuuid" ]; then
+        echo "PARTUUID=${_efs_partuuid}"
+        return 0
+      fi
+    fi
+    echo "[!] WARNING: no UUID/PARTUUID for reused ESP ${_efs_dev}; fstab will use the device path." >&2
+    echo "$_efs_dev"
+    return 0
+  fi
+  echo "LABEL=AXON_EFI"
+}
+
+copy_boot_without_efi() {
+  # $1=source boot dir $2=target boot dir. The non-squashfs fallback
+  # copies the installer system's /boot, where /boot/efi is the mounted
+  # installer ESP; copying it would overwrite the target ESP's
+  # EFI/Boot/bootx64.efi and add foreign EFI/<distro> trees, breaking
+  # the selective promise that a reused ESP only gains EFI/axonwall/.
+  # The target ESP is mounted at $2/efi and populated by the bootloader
+  # phase alone, so always skip the efi/ entry here.
+  for _cb_entry in "$1"/*; do
+    [ -e "$_cb_entry" ] || [ -L "$_cb_entry" ] || continue
+    case "$(basename "$_cb_entry")" in
+      efi|EFI) continue ;;
+    esac
+    cp -a "$_cb_entry" "$2/" 2>/dev/null || true
+  done
+}
+
 selective_print_plan() {
   ui_echo "Selective-partition install plan for ${PRIMARY_DISK} (mode ${INSTALL_MODE})"
   ui_echo "Partition table: PRESERVED (no mklabel, no wipefs, no MBR boot code)"
@@ -2969,7 +3016,7 @@ else
   fi
   for boot_src in /media/cdrom/boot /media/usb/boot /media/*/boot /run/live/medium/live /boot; do
     if [ -d "$boot_src" ] && ls "$boot_src"/vmlinuz* >/dev/null 2>&1; then
-      cp -a "$boot_src"/* /mnt/slot_a/boot/ 2>/dev/null || true
+      copy_boot_without_efi "$boot_src" /mnt/slot_a/boot
       break
     fi
   done
@@ -3559,6 +3606,7 @@ DMCRYPT_EOF
 fi
 
 # Generate /etc/fstab on Slot A
+ESP_FSTAB_SRC="$(esp_fstab_src "${ESP_PARTITION:-$PRIMARY_EFI}")"
 if [ "$INSTALL_MODE" = "zbm" ]; then
   printf '\x0c\xb1\xba\x00' > /mnt/slot_a/etc/hostid
   mkdir -p /mnt/slot_a/etc/zfs
@@ -3572,7 +3620,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
 
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 # /etc/fstab: ZFSBootMenu Root-on-ZFS (/ is mounted automatically from ${INIT_BE})
-LABEL=AXON_EFI      /boot/efi           vfat    umask=0077              0 2
+${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077              0 2
 ${ZBM_DATA_FSTAB_LINE}
 /var/lib/axonwall/home /home            none    bind,nofail             0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev            0 0
@@ -3594,7 +3642,7 @@ LABEL=axon_btrfs    /.snapshots         btrfs   subvol=@snapshots,${BTRFS_FSTAB_
 LABEL=axon_btrfs    /var/log            btrfs   subvol=@var_log,${BTRFS_FSTAB_OPTS}   0 0
 LABEL=axon_btrfs    /var/lib/rancher    btrfs   subvol=@var_lib_rancher,${BTRFS_FSTAB_OPTS} 0 0
 ${BTRFS_DATA_FSTAB_LINE}
-LABEL=AXON_EFI      /boot/efi           vfat    umask=0077                            0 2
+${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077                            0 2
 /var/lib/axonwall/home /home            none    bind,nofail                           0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev                          0 0
 FSTAB_EOF
@@ -3701,7 +3749,7 @@ SNAPPER_CFG_EOF
 else
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 LABEL=${ROOT_A_LABEL}   /                   ${ROOT_FSTYPE}    defaults,noatime        0 1
-LABEL=AXON_EFI      /boot/efi           vfat    umask=0077              0 2
+${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077              0 2
 ${DATA_FSTAB_SRC}   /var/lib/axonwall   ${DATA_FSTYPE}    defaults,noatime        0 2
 /var/lib/axonwall/home /home            none    bind,nofail             0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev            0 0
@@ -4166,7 +4214,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
     /mnt/slot_a/boot/efi/EFI/ZBM/vmlinuz-bootmenu \
     /mnt/slot_a/boot/efi/EFI/ZBM/initramfs-bootmenu.img
 
-  cat << 'ZBM_SYSLINUX_EOF' > /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg
+  cat << ZBM_SYSLINUX_EOF > /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg
 SERIAL 0 9600
 DEFAULT zbm
 PROMPT 0
@@ -4175,12 +4223,12 @@ TIMEOUT 5
 LABEL zbm
   LINUX /EFI/ZBM/vmlinuz-bootmenu
   INITRD /EFI/ZBM/initramfs-bootmenu.img
-  APPEND zfsbootmenu quiet loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=LABEL=AXON_EFI//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
+  APPEND zfsbootmenu quiet loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
 
 LABEL zbm_backup
   LINUX /EFI/ZBM/vmlinuz-bootmenu
   INITRD /EFI/ZBM/initramfs-bootmenu.img
-  APPEND zfsbootmenu zbm.force_import=1 loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=LABEL=AXON_EFI//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
+  APPEND zfsbootmenu zbm.force_import=1 loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
 ZBM_SYSLINUX_EOF
   cp -f /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg /mnt/slot_a/boot/efi/syslinux.cfg 2>/dev/null || true
 
