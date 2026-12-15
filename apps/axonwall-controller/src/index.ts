@@ -1918,6 +1918,7 @@ export async function startControllerServer(opts?: {
     nextCommandSeq?: number;
     latestNftCommandId?: string;
     lastDiagnostics?: Record<string, unknown>;
+    lastNftSyncError?: string;
     // B2-M1: the last hub-command failure this satellite reported,
     // via COMMAND_ACK or the telemetry lastApplyError fallback.
     // Surfaced in /fleet/satellites (the endpoint returns the rest
@@ -2951,6 +2952,11 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         { wanDevice: target.wanInterface || 'eth0', lanDevice: target.lanInterface || 'eth1' },
         8000,
       ).then((ack) => {
+        const rawDiag = ack.data ?? target.lastDiagnostics ?? null;
+        const diagnostics =
+          rawDiag && typeof rawDiag === 'object' && target.lastNftSyncError
+            ? { ...rawDiag, healthy: false }
+            : rawDiag;
         res.writeHead(ack.success ? 200 : 502, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -2958,7 +2964,8 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
             connected: true,
             satelliteId: target.id,
             mtlsVerified: Boolean(target.mtlsVerified),
-            diagnostics: ack.data ?? target.lastDiagnostics ?? null,
+            lastNftSyncError: target.lastNftSyncError || null,
+            diagnostics,
             ...(ack.error ? { error: ack.error } : {}),
           }),
         );
@@ -4296,7 +4303,11 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
                   console.error(`[Fleet Manager] Satellite ${satId} failed ${command}${commandId ? ` (${commandId})` : ''}: ${error || 'failed'}`);
                 }
               }
+              if (command === 'SYNC_NFTABLES' && !success) {
+                state.lastNftSyncError = error || 'SYNC_NFTABLES failed';
+              }
               if (command === 'SYNC_NFTABLES' && success) {
+                delete state.lastNftSyncError;
                 // Audit #218: only latch and persist the sync revision once the
                 // satellite confirms apply success via COMMAND_ACK, so failed
                 // applies remain retryable at the same revision. Also ensure

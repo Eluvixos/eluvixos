@@ -368,6 +368,8 @@ describe('Axonwall nftables Compiler', () => {
     expect(edgeHa.nftScript).toContain('iifname "eth2" accept comment "allow-ha-heartbeat-plane"');
     expect(edgeHa.nftScript).toContain('iifname "eth1" ip protocol 112 accept comment "allow-edge-vrrp"');
     expect(edgeHa.nftScript).toContain('meta nfproto ipv4 oifname "eth0" ip daddr 10.80.0.200 tcp dport 443 ct status dnat masquerade comment "edge-dnat-return-snat-443"');
+    expect(edgeHa.nftScript).toContain('meta l4proto icmp accept comment "allow-icmpv4-diag"');
+    expect(edgeHa.nftScript).not.toContain('icmp type {');
   });
 
   it('detects shadowed rules and unused aliases via linter', () => {

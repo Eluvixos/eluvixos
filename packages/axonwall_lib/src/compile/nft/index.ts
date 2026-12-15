@@ -3346,9 +3346,7 @@ export function compileSatelliteNftables(node: any): CompileResult {
     lines.push('    tcp dport 22 accept comment "allow-ssh"');
   } else {
     lines.push('    # Zero-Shell Edge NGFW UKI: no SSH daemon; permit RFC 4890 ICMPv6, DHCPv6 client & LAN control-plane');
-    lines.push(
-      '    icmp type { echo-reply, destination-unreachable, echo-request, time-exceeded } accept comment "allow-icmpv4-diag"',
-    );
+    lines.push('    meta l4proto icmp accept comment "allow-icmpv4-diag"');
     lines.push(
       '    icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, echo-reply } accept comment "rfc4890-icmpv6"',
       '    ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept comment "rfc4890-ndp-hoplimit-255"',

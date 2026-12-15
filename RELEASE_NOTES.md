@@ -6,6 +6,18 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.22.12` (2026-12-15) — Patch Release: Hosted Edge UKI `SYNC_NFTABLES` & Diagnostics Fix
+
+Fixes `SYNC_NFTABLES` rejection on Zero-Shell Hosted Edge UKIs (`allow-icmpv4-diag` rule compatibility), surfaces `lastNftSyncError` in `/api/v1/fleet/subordinate/diagnose`, and documents Hosted Edge UKI port forwarding (`hostedEdge.portForwards` in `/etc/axonwall/virt.yaml`).
+
+### Changes
+
+- **Compiler (`packages/axonwall_lib`)**: Emit `meta l4proto icmp accept comment "allow-icmpv4-diag"` instead of `icmp type { ... }` in `compileSatelliteNftables` so netlink-based Zero-Shell Edge UKIs apply the ruleset without token errors.
+- **Controller (`apps/axonwall-controller`)**: Track `lastNftSyncError` on `SatelliteState` across `SYNC_NFTABLES` `COMMAND_ACK` responses and surface it (with `healthy: false`) in `GET /api/v1/fleet/subordinate/diagnose`.
+- **Documentation (`edge-uki-ngfw.mdx`, `AGENTS.md`)**: Documented the Hosted Edge UKI vs. Axonwall Host split and `hostedEdge.portForwards` configuration in `/etc/axonwall/virt.yaml`.
+
+---
+
 ## `v0.22.11` (2026-12-15) — Patch Release: HA Standby Read-Only Guard & Single-Node Edge VRRP Fix
 
 Prevents accidental cluster-synced mutations on HA standby/backup hosts across the Web UI and server actions, and ensures single-node Hosted Edge UKI VRRP failover does not demote `axonwalld` to `BACKUP`.
