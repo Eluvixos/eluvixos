@@ -1240,18 +1240,48 @@ else
     else
       ADMIN_USER="admin"
     fi
+    ADMIN_SSH_KEYS=""
+    printf "Download SSH public keys from a GitHub profile for '%s'? (GitHub username, or leave empty to skip): " "${ADMIN_USER}"
+    read -r GITHUB_SSH_USER || GITHUB_SSH_USER=""
+    GITHUB_SSH_USER="$(printf '%s' "$GITHUB_SSH_USER" | tr -d '[:space:]')"
+    if [ -n "$GITHUB_SSH_USER" ]; then
+      if printf '%s' "$GITHUB_SSH_USER" | grep -qE '^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$'; then
+        _gh_keys=""
+        if command -v curl >/dev/null 2>&1; then
+          _gh_keys="$(curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 20 "https://github.com/${GITHUB_SSH_USER}.keys" 2>/dev/null || true)"
+        elif command -v wget >/dev/null 2>&1; then
+          _gh_keys="$(wget -qO- --timeout=20 "https://github.com/${GITHUB_SSH_USER}.keys" 2>/dev/null || true)"
+        fi
+        ADMIN_SSH_KEYS="$(printf '%s\n' "$_gh_keys" | grep -E '^(ssh-|ecdsa-sha2-|sk-)' || true)"
+        if [ -n "$ADMIN_SSH_KEYS" ]; then
+          _key_count="$(printf '%s\n' "$ADMIN_SSH_KEYS" | wc -l | tr -d ' ')"
+          echo "[+] Fetched ${_key_count} SSH public key(s) from https://github.com/${GITHUB_SSH_USER}.keys"
+        else
+          echo "[!] Warning: no valid SSH public keys found at https://github.com/${GITHUB_SSH_USER}.keys (continuing without SSH keys)."
+        fi
+      else
+        echo "[!] Warning: invalid GitHub username '${GITHUB_SSH_USER}' (skipping SSH key import)."
+      fi
+    fi
     PW_ATTEMPT=0
     PW_MATCHED=0
+    PW_GENERATED=0
     while [ $PW_ATTEMPT -lt 3 ]; do
       PW_ATTEMPT=$((PW_ATTEMPT + 1))
-      printf "Set a new password for admin user '%s' (required): " "${ADMIN_USER}"
+      printf "Set a new password for admin user '%s' (leave empty to generate a long random password): " "${ADMIN_USER}"
       stty -echo 2>/dev/null || true
       read -r PW_FIRST || PW_FIRST=""
       stty echo 2>/dev/null || true
       echo ""
       if [ -z "$PW_FIRST" ]; then
-        echo "[!] Error: an admin password is required — please enter a non-empty password."
-        continue
+        ADMIN_PASSWORD="$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+        if [ "${#ADMIN_PASSWORD}" -lt 64 ]; then
+          echo "[!] Error: CSPRNG failed to generate a 64-character random admin password." >&2
+          exit 1
+        fi
+        PW_GENERATED=1
+        echo "[+] Generated a 64-character random admin password (saved to /etc/axonwall/initial-admin-password)."
+        break
       fi
       printf "Confirm the new admin password: "
       stty -echo 2>/dev/null || true
@@ -1267,10 +1297,10 @@ else
       PW_FIRST=""; PW_SECOND=""
       echo "[!] Passwords do not match -- please try again."
     done
-    if [ "$PW_MATCHED" -eq 0 ]; then
+    if [ "$PW_MATCHED" -eq 0 ] && [ "$PW_GENERATED" -eq 0 ]; then
       echo ""
-      echo "[!] Error: admin password was not set after 3 attempts. Aborting the install."
-      echo "    Re-run the installer and enter the same non-empty password twice."
+      echo "[!] Error: admin password confirmation failed 3 times. Aborting the install."
+      echo "    Re-run the installer and enter the same password twice, or leave empty to generate a random password."
       exit 1
     fi
   fi
@@ -3549,6 +3579,22 @@ except Exception:
       chmod 0600 /mnt/data/etc-axonwall/initial-admin-password 2>/dev/null || true
     )
     ui_echo "[+] Provisioned random initial administrator credentials for '${ADMIN_USER:-admin}' (see /etc/axonwall/initial-admin-password — password change required on first login)."
+  fi
+
+  if [ -n "${ADMIN_SSH_KEYS:-}" ]; then
+    mkdir -p /mnt/slot_a/root/.ssh 2>/dev/null || true
+    chmod 0700 /mnt/slot_a/root/.ssh 2>/dev/null || true
+    printf '%s\n' "$ADMIN_SSH_KEYS" >> /mnt/slot_a/root/.ssh/authorized_keys
+    chown root:root /mnt/slot_a/root/.ssh/authorized_keys 2>/dev/null || true
+    chmod 0600 /mnt/slot_a/root/.ssh/authorized_keys 2>/dev/null || true
+    if [ -d "/mnt/slot_a/home/${ADMIN_USER:-admin}" ]; then
+      mkdir -p "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh" 2>/dev/null || true
+      chmod 0700 "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh" 2>/dev/null || true
+      printf '%s\n' "$ADMIN_SSH_KEYS" >> "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh/authorized_keys"
+      chroot /mnt/slot_a chown -R "${ADMIN_USER:-admin}:${ADMIN_USER:-admin}" "/home/${ADMIN_USER:-admin}/.ssh" 2>/dev/null || true
+      chmod 0600 "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh/authorized_keys" 2>/dev/null || true
+    fi
+    ui_echo "[+] Installed GitHub SSH public keys into authorized_keys for root/${ADMIN_USER:-admin}."
   fi
 
   case "$ADMIN_PASSWORD" in
