@@ -133,10 +133,22 @@ func IsLegacySSHAHash(hash string) bool {
 	return strings.HasPrefix(hash, "{SSHA}") && !strings.HasPrefix(hash, "{SSHA512}")
 }
 
+// ensureRandomSecretFile persists a generated LDAP credential
+// WITHOUT a trailing newline (lab 2026-12-15): these files are
+// consumed verbatim by OpenLDAP's `-y` password-file flag, which
+// does not strip a trailing newline, so secret+"\n" presented a
+// different password than the hashed secret and every daemon bind
+// failed with Invalid credentials (49). Existing files written by
+// older builds are normalized in place on read.
 func ensureRandomSecretFile(path string) (string, error) {
 	if data, err := os.ReadFile(path); err == nil {
 		s := strings.TrimSpace(string(data))
 		if len(s) >= 16 {
+			if string(data) != s {
+				if err := writeSecretFile(path, []byte(s), 0600); err != nil {
+					return "", err
+				}
+			}
 			return s, nil
 		}
 	}
@@ -148,7 +160,7 @@ func ensureRandomSecretFile(path string) (string, error) {
 		return "", err
 	}
 	secret := hex.EncodeToString(buf)
-	if err := writeSecretFile(path, []byte(secret+"\n"), 0600); err != nil {
+	if err := writeSecretFile(path, []byte(secret), 0600); err != nil {
 		return "", err
 	}
 	return secret, nil

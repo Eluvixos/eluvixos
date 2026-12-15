@@ -275,7 +275,7 @@ func (d *DirectoryManager) RotateDaemonBindCredential() error {
 		return err
 	}
 	staged := daemonPassFile + ".pending"
-	if err := writeSecretFile(staged, []byte(newCred+"\n"), 0600); err != nil {
+	if err := writeSecretFile(staged, []byte(newCred), 0600); err != nil {
 		return fmt.Errorf("stage daemon bind credential: %w", err)
 	}
 	push := func(bindPassFile, cred string) error {
