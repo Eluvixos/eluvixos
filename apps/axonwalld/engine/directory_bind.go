@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -305,4 +307,74 @@ func (d *DirectoryManager) RotateDaemonBindCredential() error {
 	}
 	_ = os.Chmod(daemonPassFile, 0600)
 	return nil
+}
+
+// normalizeSecretFileNoNewline strips trailing CR/LF bytes from a secret file
+// while preserving 0600 permissions so OpenLDAP (-y / -T) never reads a
+// trailing newline into password binds or hashes.
+func normalizeSecretFileNoNewline(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	trimmed := bytes.TrimRight(data, "\r\n")
+	if len(trimmed) == len(data) {
+		return nil
+	}
+	return writeSecretFile(path, trimmed, 0600)
+}
+
+// EnsureDaemonLDAPBind normalizes the persisted daemon bind secret and, if
+// ldapwhoami as cn=svc-axonwalld returns Invalid credentials (49), re-syncs
+// its userPassword in slapd via ldapi:///.
+func EnsureDaemonLDAPBind(baseDN string) error {
+	if baseDN == "" {
+		return nil
+	}
+	if err := normalizeSecretFileNoNewline(daemonPassFile); err != nil {
+		return err
+	}
+	cred, err := daemonBindCredential()
+	if err != nil {
+		// Credential file doesn't exist yet (e.g. LDAP disabled or pre-bootstrap).
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return nil
+	}
+	cmd, err := daemonLDAPCommand(baseDN, "ldapwhoami")
+	if err != nil {
+		return err
+	}
+	out, whoErr := cmd.CombinedOutput()
+	if whoErr == nil {
+		return nil
+	}
+	if !strings.Contains(string(out), "Invalid credentials") && !strings.Contains(whoErr.Error(), "exit status 49") {
+		return nil
+	}
+	hash, herr := HashSSHA(cred)
+	if herr != nil {
+		return herr
+	}
+	ldif := fmt.Sprintf("dn: %s\nchangetype: modify\nreplace: userPassword\nuserPassword: %s\n", daemonBindDN(baseDN), hash)
+	modCmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	modCmd.Stdin = strings.NewReader(ldif)
+	modOut, modErr := modCmd.CombinedOutput()
+	if modErr != nil {
+		return fmt.Errorf("auto-heal daemon bind credential: %s (%w)", strings.TrimSpace(string(modOut)), modErr)
+	}
+	log.Printf("[Directory] Auto-healed out-of-sync userPassword for %s", daemonBindDN(baseDN))
+	return nil
+}
+
+// EnsureDaemonBind verifies and heals the runtime daemon LDAP bind identity.
+func (d *DirectoryManager) EnsureDaemonBind() error {
+	d.mu.RLock()
+	baseDN := d.baseDN
+	d.mu.RUnlock()
+	return EnsureDaemonLDAPBind(baseDN)
 }

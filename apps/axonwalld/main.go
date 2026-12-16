@@ -4539,6 +4539,9 @@ func main() {
 	etckeeperManager := engine.NewEtckeeperManager("/etc")
 	userManager := engine.NewUserManager(etckeeperManager)
 	directoryManager := engine.NewDirectoryManager(userManager, etckeeperManager)
+	if err := directoryManager.EnsureDaemonBind(); err != nil {
+		log.Printf("[Directory] Startup daemon bind check warning: %v", err)
+	}
 	vigilSyncCoordinator := engine.NewVigilSyncCoordinator(directoryManager)
 	directoryManager.SetVigilSyncCoordinator(vigilSyncCoordinator)
 	pluginManager := engine.NewPluginManager(stateDir)

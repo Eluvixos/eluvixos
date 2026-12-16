@@ -141,3 +141,28 @@ func TestRotateDaemonBindCredentialRejectedKeepsOld(t *testing.T) {
 		t.Fatal("staged credential left behind")
 	}
 }
+
+func TestNormalizeSecretFileNoNewline(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "daemon.pw")
+	if err := os.WriteFile(path, []byte("secret-value-0123456789\r\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := normalizeSecretFileNoNewline(path); err != nil {
+		t.Fatalf("normalizeSecretFileNoNewline error: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "secret-value-0123456789" {
+		t.Fatalf("normalized content = %q, want %q", got, "secret-value-0123456789")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("normalized mode = %o, want 600", info.Mode().Perm())
+	}
+}
