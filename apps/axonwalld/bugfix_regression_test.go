@@ -24,6 +24,9 @@ import (
 )
 
 func TestBugfixGroup1_SingleNicLanDhcpNoNoGatewayFlag(t *testing.T) {
+	origExists := bootNetdevExists
+	bootNetdevExists = func(dev string) bool { return true }
+	t.Cleanup(func() { bootNetdevExists = origExists })
 	dir := t.TempDir()
 	etcDir := filepath.Join(dir, "etc")
 	stateDir := filepath.Join(dir, "state")
@@ -115,6 +118,9 @@ func TestBugfixGroup1_SingleNicLanDhcpNoNoGatewayFlag(t *testing.T) {
 }
 
 func TestBugfixGroup1_SingleNicStaticLanGatewayAndDhcpHelpers(t *testing.T) {
+	origExists := bootNetdevExists
+	bootNetdevExists = func(dev string) bool { return true }
+	t.Cleanup(func() { bootNetdevExists = origExists })
 	// 1. Legacy LAN_IPV4_GATEWAY parsing + conditional default route when !hasWan vs hasWan.
 	dir := t.TempDir()
 	etcDir := filepath.Join(dir, "etc")

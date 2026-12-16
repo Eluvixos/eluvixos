@@ -238,6 +238,9 @@ func TestConfirmRejectsOnForwardingProbeFailure(t *testing.T) {
 }
 
 func TestAllowStaticBootDefaultRouteWithDelegatedWan(t *testing.T) {
+	origExists := bootNetdevExists
+	defer func() { bootNetdevExists = origExists }()
+	bootNetdevExists = func(dev string) bool { return true }
 	specs := []bootIfaceSpec{
 		{Name: "wan", Role: "wan-delegated", Device: "enp2s0", Mode: "dhcp"},
 		{Name: "lan", Role: "lan", Device: "br-lan", Mode: "static", IPv4: "10.11.5.2/24", Gateway: "10.11.5.1"},
