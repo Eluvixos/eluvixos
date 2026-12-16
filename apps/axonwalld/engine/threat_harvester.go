@@ -413,29 +413,37 @@ type ThreatHarvesterStatusSnapshot struct {
 }
 
 type pendingFlowRecord struct {
-	key            axebpf.ThreatHarvesterHarvesterFlowKey
-	firstSeen      time.Time
-	lastSeen       time.Time
-	socketCookie   uint64
-	cgroupID       uint64
-	pktCount       uint32
-	byteCount      uint64
-	pktSizes       [16]int16
-	iatUs          [16]uint32
-	ja4t           string
-	sni            string
-	procComm       string
-	procPid        uint32
-	procTid        uint32
-	memfdExec      bool
-	darkPortHit    bool
-	watchlistHit   bool
+	key          axebpf.ThreatHarvesterHarvesterFlowKey
+	firstSeen    time.Time
+	lastSeen     time.Time
+	socketCookie uint64
+	cgroupID     uint64
+	pktCount     uint32
+	byteCount    uint64
+	pktSizes     [16]int16
+	iatUs        [16]uint32
+	ja4t         string
+	sni          string
+	procComm     string
+	procPid      uint32
+	procTid      uint32
+	memfdExec    bool
+	darkPortHit  bool
+	watchlistHit bool
+	// dnsEntropyHigh is the raw eBPF hint flag only; it is never
+	// sufficient for the DNS oracle (see threat_harvester_dns.go).
 	dnsEntropyHigh bool
-	firehose       bool
-	tlsCleartext   bool
-	redactions     int
-	payloadBuf     bytes.Buffer
-	timeline       []string
+	// Userspace-verified DNS evidence parsed from captured payloads.
+	dnsQueries        int
+	dnsTxtNullQueries int
+	dnsEntropy        float64
+	dnsMaxLabelLen    int
+	dnsQName          string
+	firehose          bool
+	tlsCleartext      bool
+	redactions        int
+	payloadBuf        bytes.Buffer
+	timeline          []string
 }
 
 type ThreatHarvesterManager struct {
@@ -1598,6 +1606,9 @@ func (m *ThreatHarvesterManager) ingestRingEvent(ev *axebpf.ThreatHarvesterHarve
 		if plen > len(ev.Payload) {
 			plen = len(ev.Payload)
 		}
+		// Parse DNS evidence from the raw bytes; the scrubbed
+		// string below mangles the binary question section.
+		rec.observeDnsPayload(ev.Payload[:plen])
 		rawSlice := string(ev.Payload[:plen])
 		scrubbed, reds := ScrubThreatPayload(rawSlice)
 		rec.redactions += reds
@@ -1691,6 +1702,17 @@ func (m *ThreatHarvesterManager) FlushReadyFlows(forceAll bool) (created, failed
 		}
 	}
 
+	// Tunneling volume may span flow records (fresh socket per
+	// query), so aggregate suspicious DNS queries per src->dst
+	// pair across this flush batch before labelling.
+	suspiciousDnsByPair := make(map[string]int)
+	for _, rec := range ready {
+		if rec.dnsSuspiciousName() {
+			pair := uint32ToIPv4(rec.key.SrcV4) + "->" + uint32ToIPv4(rec.key.DstV4)
+			suspiciousDnsByPair[pair] += rec.dnsQueries
+		}
+	}
+
 	created = 0
 	var firstErr error
 	for idx, rec := range ready {
@@ -1731,7 +1753,12 @@ func (m *ThreatHarvesterManager) FlushReadyFlows(forceAll bool) (created, failed
 			silver = true
 			oracles = append(oracles, "xdp_soar_blocklist")
 		}
-		if rec.dnsEntropyHigh {
+		// The eBPF dns-entropy flag (rec.dnsEntropyHigh) is only a
+		// hint; the oracle fires solely on userspace-verified
+		// tunneling evidence. Ordinary DNS to a resolver — and any
+		// flow whose payload was never captured — must not be
+		// labelled silver_malicious.
+		if dnsTunnelingOracle(rec, dstIP, suspiciousDnsByPair[srcIP+"->"+dstIP]) {
 			silver = true
 			oracles = append(oracles, "ebpf_dns_entropy")
 			mitre = append(mitre, "T1071.004")
@@ -1863,8 +1890,12 @@ func buildEpisodeFromFlow(rec *pendingFlowRecord, srcIP, dstIP, labelTier string
 		if len(mitre) > 0 {
 			mitreTag = mitre[0]
 		}
-		toolCall = fmt.Sprintf(`blackhole_traffic({"target":%q,"mode":"nft_drop","direction":"inbound","ttlSeconds":3600,"reason":"Autonomous Blackbox threat correlation (%s)"})`, srcIP, mitreTag)
-		reasoning = fmt.Sprintf("Flow from %s targeting %s:%d triggered %s (%s). Coordinated wire timing + host lineage confirms threat posture; recommend immediate TTL-bounded NFT/XDP containment.",
+		// Never recommend blackholing an internal, protected, or
+		// known-resolver address (the DNS-response source is the
+		// resolver itself); sinkhole the exfil domain or defer to
+		// the operator instead.
+		toolCall = harvesterRecommendedTool(rec, srcIP, mitreTag, oracles)
+		reasoning = fmt.Sprintf("Flow from %s targeting %s:%d triggered %s (%s). Coordinated wire timing + host lineage confirms threat posture; recommend TTL-bounded containment via the recommended tool.",
 			srcIP, dstIP, rec.key.DstPort, strings.Join(oracles, " + "), mitreTag)
 	} else {
 		toolCall = "none (benign baseline verified)"
@@ -1897,6 +1928,7 @@ func buildEpisodeFromFlow(rec *pendingFlowRecord, srcIP, dstIP, labelTier string
 		PktCount:           rec.pktCount,
 		ByteCount:          rec.byteCount,
 		DurationMs:         durMs,
+		DnsEntropy:         rec.dnsEntropy,
 		JA4T:               rec.ja4t,
 		SNI:                rec.sni,
 		CgroupID:           rec.cgroupID,
@@ -2550,7 +2582,7 @@ func (m *ThreatHarvesterManager) AnnotateEpisodeWithTeacherLLM(ctx context.Conte
 				m.episodes[i].MitreAttack = llmOut.MitreAttack
 			}
 			if llmOut.RecommendedMcpTool != "" {
-				m.episodes[i].RecommendedMcpTool = llmOut.RecommendedMcpTool
+				m.episodes[i].RecommendedMcpTool = sanitizeRecommendedMcpTool(llmOut.RecommendedMcpTool)
 			}
 			m.episodes[i].OracleSources = appendIfMissing(m.episodes[i].OracleSources, "teacher_llm")
 			_ = m.writeEpisodeShardLocked(&m.episodes[i])
