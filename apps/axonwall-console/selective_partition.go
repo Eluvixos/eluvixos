@@ -341,6 +341,18 @@ func EnumerateExistingPartitions(disk string) []ExistingPartition {
 		return nil
 	}
 	blkid := collectBlkidMap()
+	// util-linux blkid never emits PARTTYPE, so ESP-type detection from
+	// blkid alone fails on real hardware. Merge GPT/MBR partition types
+	// (and GPT names) from the raw partition-table parser instead.
+	rawTypes := map[string]PartitionProbe{}
+	if f, err := os.Open(disk); err == nil {
+		buf := make([]byte, 256*1024)
+		n, _ := f.Read(buf)
+		f.Close()
+		for _, rp := range inspectRawDiskHeader(disk, buf[:n]).Partitions {
+			rawTypes[rp.Path] = rp
+		}
+	}
 	mounts := map[string][]string{}
 	if data, err := os.ReadFile("/proc/mounts"); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
@@ -368,6 +380,14 @@ func EnumerateExistingPartitions(disk string) []ExistingPartition {
 			p.PartLabel = kv["PARTLABEL"]
 			p.PartType = strings.ToLower(kv["PARTTYPE"])
 		}
+		if rp, ok := rawTypes[p.Path]; ok {
+			if p.PartType == "" {
+				p.PartType = strings.ToLower(rp.PartType)
+			}
+			if p.PartLabel == "" {
+				p.PartLabel = rp.PartLabel
+			}
+		}
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
@@ -379,13 +399,24 @@ func EnumerateExistingPartitions(disk string) []ExistingPartition {
 // formatted). Returns the plan and validation problems (empty = usable).
 func DiscoverSelectivePlan(disk, installMode string) (SelectivePlan, []string) {
 	existing := EnumerateExistingPartitions(disk)
-	esp := ""
-	for _, p := range existing {
-		if p.PartType == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || p.PartType == "0xef" {
-			esp = p.Path
-			break
-		}
-	}
+	esp := pickSelectiveESP(existing)
 	plan := SelectivePlanFromLabels(disk, installMode, SelectiveESPReuse, esp, existing)
 	return plan, ValidateSelectivePlan(plan)
+}
+
+// pickSelectiveESP finds the ESP to reuse: GPT/MBR ESP partition type
+// first, then an AXON_EFI/axon_esp-labeled vfat partition (pre-created
+// dedicated ESP whose type GUID may be unreadable).
+func pickSelectiveESP(existing []ExistingPartition) string {
+	for _, p := range existing {
+		if strings.EqualFold(p.PartType, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b") || p.PartType == "0xef" {
+			return p.Path
+		}
+	}
+	for _, p := range existing {
+		if strings.EqualFold(p.FSType, "vfat") && selectiveLabelMatches(SelectiveRoleESP, p) {
+			return p.Path
+		}
+	}
+	return ""
 }

@@ -236,8 +236,10 @@ func normalizeAssignedDevice(dev string) string {
 }
 
 func getInterfaceAssignments() (wan, lan, opt1, opt2 string) {
-	wan = "eth0"
-	lan = "eth1"
+	// No eth0/eth1 defaults: on hosts whose NICs use predictable names
+	// (enp2s0f0, ens18, ...) a phantom default assignment suppresses the
+	// real interface's DHCP gateway and leaves the box with no default
+	// route. Unconfigured means unassigned until a real device is picked.
 	hasConf := false
 	if data, err := os.ReadFile("/etc/axonwall/interfaces.conf"); err == nil {
 		hasConf = true
@@ -529,14 +531,12 @@ func readCurrentNetworkConfig() NetworkConfig {
 
 func readCurrentNetworkConfigForEdition(edition, confPath string) NetworkConfig {
 	cfg := NetworkConfig{
-		WanDevice: "eth0",
-		WanMode:   "dhcp",
-		LanDevice: "eth1",
-		LanMode:   "static",
-		LanIP:     "192.168.1.1/24",
-		LanDHCP:   edition != "minimal",
-		WanDNS1:   "1.1.1.1",
-		WanDNS2:   "8.8.8.8",
+		WanMode: "dhcp",
+		LanMode: "static",
+		LanIP:   "192.168.1.1/24",
+		LanDHCP: edition != "minimal",
+		WanDNS1: "1.1.1.1",
+		WanDNS2: "8.8.8.8",
 	}
 
 	if data, err := os.ReadFile(confPath); err == nil {
@@ -3057,8 +3057,8 @@ func actionAssignInterfaces(reader *bufio.Reader) {
 		fmt.Printf(" [%d] %s (%s) - %s\n", i+1, iface.Name, iface.MAC, carrierTag)
 	}
 
-	currentWan := "eth0"
-	currentLan := "eth1"
+	currentWan := ""
+	currentLan := ""
 	currentOpt1 := ""
 	currentOpt2 := ""
 	if data, err := os.ReadFile("/etc/axonwall/interfaces.conf"); err == nil {
@@ -3130,15 +3130,46 @@ func actionAssignInterfaces(reader *bufio.Reader) {
 	pause(reader)
 }
 
+// resolveInterfaceInput maps an assignment answer to a device that
+// actually exists on this host. A typed or previously-saved name that is
+// not in the detected list (the classic leftover "eth0" on an
+// enp2s0f0/enp2s0f1 host) resolves to unassigned instead of persisting a
+// phantom assignment that suppresses the real interface's DHCP gateway.
 func resolveInterfaceInput(input, current string, ifaces []InterfaceInfo) string {
+	detected := func(dev string) bool {
+		for _, iface := range ifaces {
+			if iface.Name == dev {
+				return true
+			}
+		}
+		return false
+	}
 	input = strings.TrimSpace(input)
 	if input == "" {
-		return current
+		if detected(current) {
+			return current
+		}
+		return ""
 	}
 	if idx, err := strconv.Atoi(input); err == nil && idx >= 1 && idx <= len(ifaces) {
 		return normalizeAssignedDevice(ifaces[idx-1].Name)
 	}
-	return normalizeAssignedDevice(input)
+	dev := normalizeAssignedDevice(input)
+	if dev == "" || !detected(dev) {
+		return ""
+	}
+	return dev
+}
+
+func detectedInterfaceNames(ifaces []InterfaceInfo) string {
+	names := make([]string, 0, len(ifaces))
+	for _, iface := range ifaces {
+		names = append(names, iface.Name)
+	}
+	if len(names) == 0 {
+		return "(none detected)"
+	}
+	return strings.Join(names, ", ")
 }
 
 func clearCollidingInterfaceRole(cfg *NetworkConfig, activeRole, iface string) {
@@ -3214,61 +3245,59 @@ func actionConfigureInterfaceIP(reader *bufio.Reader) {
 	ifChoice = strings.TrimSpace(ifChoice)
 
 	ifName := "wan"
-	defaultDevice := "eth0"
+	defaultDevice := ""
 	isWan := true
 	isOpt := false
 	if ifChoice == "2" {
 		ifName = "lan"
-		defaultDevice = "eth1"
 		isWan = false
 	} else if ifChoice == "3" {
 		ifName = "opt1"
-		defaultDevice = "eth2"
 		isWan = false
 		isOpt = true
 	} else if ifChoice == "4" {
 		ifName = "opt2"
-		defaultDevice = "eth3"
 		isWan = false
 		isOpt = true
 	}
 
-	// Try reading device mapping from interfaces.conf
+	// Try reading device mapping from interfaces.conf. Normalize so a
+	// saved "none" (or other placeholder) never becomes a device name.
 	if data, err := os.ReadFile("/etc/axonwall/interfaces.conf"); err == nil {
+		confKey := strings.ToUpper(ifName) + "_INTERFACE="
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
-			if ifName == "wan" && strings.HasPrefix(line, "WAN_INTERFACE=") {
-				val := strings.TrimPrefix(line, "WAN_INTERFACE=")
-				if val != "" {
-					defaultDevice = val
-				}
-			} else if ifName == "lan" && strings.HasPrefix(line, "LAN_INTERFACE=") {
-				val := strings.TrimPrefix(line, "LAN_INTERFACE=")
-				if val != "" {
-					defaultDevice = val
-				}
-			} else if ifName == "opt1" && strings.HasPrefix(line, "OPT1_INTERFACE=") {
-				val := strings.TrimPrefix(line, "OPT1_INTERFACE=")
-				if val != "" {
-					defaultDevice = val
-				}
-			} else if ifName == "opt2" && strings.HasPrefix(line, "OPT2_INTERFACE=") {
-				val := strings.TrimPrefix(line, "OPT2_INTERFACE=")
-				if val != "" {
-					defaultDevice = val
-				}
+			if strings.HasPrefix(line, confKey) {
+				defaultDevice = normalizeAssignedDevice(strings.TrimPrefix(line, confKey))
 			}
 		}
 	}
 
-	fmt.Printf("\nEnter %s physical network device [%s]: ", strings.ToUpper(ifName), defaultDevice)
-	iface, _ := reader.ReadString('\n')
-	iface = strings.TrimSpace(iface)
-	if iface == "" {
-		iface = defaultDevice
+	detectedIfaces := getInterfaces()
+	if defaultDevice != "" && resolveInterfaceInput("", defaultDevice, detectedIfaces) == "" {
+		// Saved device does not exist on this host (e.g. leftover eth0);
+		// do not offer it as the default.
+		defaultDevice = ""
 	}
-	if !validIfNameRe.MatchString(iface) {
-		fmt.Printf("%s[!] Invalid network interface name: %s%s\n", colorRed, iface, colorReset)
+	if defaultDevice == "" {
+		// Offer the first detected device with carrier (else the first
+		// detected device) instead of guessing eth0/eth1/eth2/eth3.
+		for _, info := range detectedIfaces {
+			if info.Carrier == "UP" {
+				defaultDevice = info.Name
+				break
+			}
+		}
+		if defaultDevice == "" && len(detectedIfaces) > 0 {
+			defaultDevice = detectedIfaces[0].Name
+		}
+	}
+
+	fmt.Printf("\nEnter %s physical network device [%s]: ", strings.ToUpper(ifName), valueOrNone(defaultDevice))
+	iface, _ := reader.ReadString('\n')
+	iface = resolveInterfaceInput(iface, defaultDevice, detectedIfaces)
+	if iface == "" {
+		fmt.Printf("%s[!] No such network interface on this host. Detected: %s%s\n", colorRed, detectedInterfaceNames(detectedIfaces), colorReset)
 		pause(reader)
 		return
 	}

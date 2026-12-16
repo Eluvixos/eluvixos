@@ -2877,9 +2877,32 @@ type bootIfaceSpec struct {
 	AllowDefaultRoute *bool
 }
 
+// bootNetdevExists reports whether dev is present in the kernel right
+// now. A variable so tests can stub the host's device set.
+var bootNetdevExists = func(dev string) bool {
+	_, err := os.Stat(filepath.Join("/sys/class/net", dev))
+	return err == nil
+}
+
+// specDeviceUsableAtBoot reports whether a boot spec's device can carry
+// traffic. Bridges, bonds, and VLAN subinterfaces may not exist yet when
+// boot-apply runs (they are created during apply), so they always count.
+// A plain physical name that is absent (e.g. a leftover WAN=eth0 on a
+// host whose NICs are enp2s0f0/enp2s0f1) can never lease or route, so it
+// must not suppress the LAN DHCP gateway: that combination left lab
+// hosts with no default route at all after a power outage.
+func specDeviceUsableAtBoot(s bootIfaceSpec) bool {
+	if bootNetdevExists(s.Device) {
+		return true
+	}
+	return strings.HasPrefix(s.Device, "br-") ||
+		strings.HasPrefix(s.Device, "bond") ||
+		strings.Contains(s.Device, ".")
+}
+
 func specsHaveWan(specs []bootIfaceSpec) bool {
 	for _, s := range specs {
-		if s.Role == "wan" || s.Role == "wan-delegated" {
+		if (s.Role == "wan" || s.Role == "wan-delegated") && specDeviceUsableAtBoot(s) {
 			return true
 		}
 	}
@@ -2888,7 +2911,7 @@ func specsHaveWan(specs []bootIfaceSpec) bool {
 
 func specsHaveHostWan(specs []bootIfaceSpec) bool {
 	for _, s := range specs {
-		if s.Role == "wan" {
+		if s.Role == "wan" && specDeviceUsableAtBoot(s) {
 			return true
 		}
 	}
@@ -3577,6 +3600,9 @@ func applyBootInterfaces() error {
 	hasHostWan := specsHaveHostWan(specs)
 
 	for _, spec := range specs {
+		if !specDeviceUsableAtBoot(spec) {
+			log.Printf("[Agent] Boot-apply: WARNING %s device %s does not exist on this host; it cannot lease or route and will not suppress another interface's default route (fix the assignment or set it to none)", spec.Name, spec.Device)
+		}
 		if isExternallyManagedHostIface(spec.Device) {
 			log.Printf("[Agent] Host mode: skipping externally managed interface %s (%s)", spec.Device, spec.Name)
 			continue
