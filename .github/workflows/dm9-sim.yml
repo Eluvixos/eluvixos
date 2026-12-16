@@ -65,7 +65,8 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          # Audit L-22: exact Node version (latest 22.x patch resolved 2026-12-14; the installed node v24.22.1 is NOT the CI version). Bump together with the repo's engines field.
+          node-version: 22.24.0
 
       - name: Setup PNPM
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -103,7 +104,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.x'
+          # Audit L-22: exact Go version (latest 1.26.x patch resolved 2026-12-14; matches the `go 1.26.0` directive in the go.mod files). Bump together with the go.mod directives.
+          go-version: '1.26.12'
           cache: 'true'
           cache-dependency-path: |
             go.sum
