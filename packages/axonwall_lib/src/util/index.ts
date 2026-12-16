@@ -3,22 +3,14 @@
  * High-performance IP, CIDR, Port, and MAC manipulation
  */
 
+import { isIPv4, isIPv6 } from 'node:net';
+
 export function isValidIPv4(ip: string): boolean {
-  const parts = ip.split('.');
-  if (parts.length !== 4) return false;
-  for (const part of parts) {
-    if (!/^\d+$/.test(part)) return false;
-    const num = Number.parseInt(part, 10);
-    if (num < 0 || num > 255) return false;
-    if (part.length > 1 && part.startsWith('0')) return false;
-  }
-  return true;
+  return isIPv4(ip);
 }
 
 export function isValidIPv6(ip: string): boolean {
-  // Basic IPv6 regex pattern
-  const ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]+|::(ffff(:0{1,4})?:)?((25[0-5]|(2[0-4]|1?[0-9])?[0-9])\.){3}(25[0-5]|(2[0-4]|1?[0-9])?[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1?[0-9])?[0-9])\.){3}(25[0-5]|(2[0-4]|1?[0-9])?[0-9]))$/;
-  return ipv6Regex.test(ip);
+  return isIPv6(ip);
 }
 
 export function isValidCIDR(cidr: string): boolean {
@@ -30,10 +22,10 @@ export function isValidCIDR(cidr: string): boolean {
   }
   const prefixNum = Number.parseInt(prefix, 10);
 
-  if (isValidIPv4(ip)) {
+  if (isIPv4(ip)) {
     return prefixNum >= 0 && prefixNum <= 32;
   }
-  if (isValidIPv6(ip)) {
+  if (isIPv6(ip)) {
     return prefixNum >= 0 && prefixNum <= 128;
   }
   return false;

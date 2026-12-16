@@ -79,14 +79,8 @@ export function resolveDevRootDir(): string {
 function parseEnvValue(filePath: string, key: string): string | undefined {
   try {
     if (!fs.existsSync(filePath)) return undefined;
-    const raw = fs.readFileSync(filePath, 'utf8');
-    for (const rawLine of raw.split('\n')) {
-      const line = rawLine.trim();
-      if (line.startsWith(`${key}=`)) {
-        const v = line.slice(key.length + 1).trim();
-        if (v) return v;
-      }
-    }
+    const { parseEnv } = require('node:util');
+    return parseEnv(fs.readFileSync(filePath, 'utf8'))[key];
   } catch {}
   return undefined;
 }
