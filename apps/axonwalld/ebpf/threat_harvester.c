@@ -577,20 +577,21 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 				anom |= HARVESTER_ANOM_TLS_HELLO;
 			}
 		}
-		if (iph.protocol == IPPROTO_UDP && (dst_port == 53 || src_port == 53) && l7_avail >= 32) {
-			if (bpf_skb_load_bytes(skb, l7_off, probe, 32) == 0) {
-				__u8 high_ent = 0;
-#pragma unroll
-				for (int i = 12; i < 32; i++) {
-					__u8 c = probe[i];
-					if ((c >= '0' && c <= '9') || c == '-' || c == '_')
-						high_ent++;
-				}
-				if (high_ent >= 12) {
-					fval->dns_high_entropy_chars = high_ent;
-					anom |= HARVESTER_ANOM_DNS_ENTROPY;
-					fval->tier1_escalated = 1;
-				}
+		/* DNS tunneling hint only: query direction (dst port 53,
+		 * QR=0) with a long first label. This flag merely escalates
+		 * the payload to userspace, which parses the query name,
+		 * computes real Shannon entropy, and decides the oracle —
+		 * the flag alone never labels a flow. The previous
+		 * digit/punctuation density count also fired on response
+		 * flows (src port 53), i.e. on the resolver itself, and on
+		 * ordinary names, which labelled ~93% of episodes
+		 * silver_malicious. */
+		if (iph.protocol == IPPROTO_UDP && dst_port == 53 && l7_avail >= 32) {
+			if (bpf_skb_load_bytes(skb, l7_off, probe, 32) == 0 &&
+			    (probe[2] & 0x80) == 0 && probe[12] >= 32 && probe[12] <= 63) {
+				fval->dns_qlen = probe[12];
+				anom |= HARVESTER_ANOM_DNS_ENTROPY;
+				fval->tier1_escalated = 1;
 			}
 		}
 	}
