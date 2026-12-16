@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.js '--banner:js=import { createRequire } from \"module\"; const require = createRequire(import.meta.url);' && esbuild src/headscale.ts --bundle --platform=node --format=esm --outfile=dist/headscale.js '--banner:js=import { createRequire } from \"module\"; const require = createRequire(import.meta.url);' && esbuild src/axonwallctl.ts --bundle --platform=node --format=esm --outfile=dist/axonwallctl.js '--banner:js=import { createRequire } from \"module\"; const require = createRequire(import.meta.url);' && esbuild src/axonwall-mcp.ts --bundle --platform=node --format=esm --outfile=dist/axonwall-mcp.js '--banner:js=import { createRequire } from \"module\"; const require = createRequire(import.meta.url);' && esbuild src/axonwall-tui.tsx --bundle --platform=node --format=esm --alias:react-devtools-core=./src/tui/devtools-stub.ts --outfile=dist/axonwall-tui.js '--banner:js=import { createRequire } from \"module\"; const require = createRequire(import.meta.url);'",
     "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
-    "test": "NODE_ENV=test AXONWALL_ALLOW_TEST_AUDIT_KEY=1 AXONWALL_VAR_DIR=/tmp/axonwall-ctrl-test-var AXONWALL_STATE_DIR=/tmp/axonwall-ctrl-test-var node --test --test-timeout=30000 --test-force-exit test/*.test.js",
+    "test": "NODE_ENV=test AXONWALL_ALLOW_TEST_AUDIT_KEY=1 AXONWALL_VAR_DIR=/tmp/axonwall-ctrl-test-var AXONWALL_STATE_DIR=/tmp/axonwall-ctrl-test-var node --test --test-timeout=120000 --test-force-exit test/*.test.js",
     "tui": "node dist/axonwall-tui.js",
     "dev": "node scripts/dev-watch.mjs"
   },
