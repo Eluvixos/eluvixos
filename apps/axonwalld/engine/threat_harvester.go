@@ -50,6 +50,9 @@ const (
 	harvesterAnomWatchlistHit uint8 = 1 << 3
 	harvesterAnomFirehose     uint8 = 1 << 4
 	harvesterAnomTlsHello     uint8 = 1 << 5
+	// Payload emitted only for feature derivation (DNS entropy /
+	// TLS SNI); see threat_harvester_features.go.
+	harvesterAnomFeaturePayload uint8 = 1 << 6
 
 	maxPendingHarvesterFlows         = 8192
 	maxInMemoryEpisodes              = 2000
@@ -441,9 +444,13 @@ type pendingFlowRecord struct {
 	dnsQName          string
 	firehose          bool
 	tlsCleartext      bool
-	redactions        int
-	payloadBuf        bytes.Buffer
-	timeline          []string
+	// ClientHello reassembly for SNI extraction; dropped once
+	// the SNI is known or the stream is ruled out.
+	tlsHelloBuf  []byte
+	tlsHelloDone bool
+	redactions   int
+	payloadBuf   bytes.Buffer
+	timeline     []string
 }
 
 type ThreatHarvesterManager struct {
@@ -1579,8 +1586,14 @@ func (m *ThreatHarvesterManager) ingestRingEvent(ev *axebpf.ThreatHarvesterHarve
 	}
 	rec.pktSizes = ev.PktSizes
 	rec.iatUs = ev.IatUs
-	if rec.ja4t == "" && (ev.TcpWindow > 0 || ev.TcpMss > 0) {
-		rec.ja4t = fmt.Sprintf("%d_2-%d_w%d", ev.TcpWindow, ev.TcpMss, ev.TcpWscale)
+	if rec.ja4t == "" {
+		opts := ev.TcpOptions[:]
+		if int(ev.TcpOptionsLen) < len(opts) {
+			opts = opts[:ev.TcpOptionsLen]
+		}
+		// Only a seen client SYN yields a JA4T; formatJA4T
+		// returns "" otherwise.
+		rec.ja4t = formatJA4T(ev.TcpWindow, opts, ev.TcpMss, ev.TcpWscale, ev.TcpOptionFlags)
 	}
 	if sni != "" && rec.sni == "" {
 		rec.sni = sni
@@ -1606,14 +1619,30 @@ func (m *ThreatHarvesterManager) ingestRingEvent(ev *axebpf.ThreatHarvesterHarve
 		if plen > len(ev.Payload) {
 			plen = len(ev.Payload)
 		}
-		// Parse DNS evidence from the raw bytes; the scrubbed
-		// string below mangles the binary question section.
+		// Parse DNS/TLS feature evidence from the raw bytes;
+		// the scrubbed string below mangles binary sections.
 		rec.observeDnsPayload(ev.Payload[:plen])
-		rawSlice := string(ev.Payload[:plen])
-		scrubbed, reds := ScrubThreatPayload(rawSlice)
-		rec.redactions += reds
-		if rec.payloadBuf.Len() < 4096 {
-			rec.payloadBuf.WriteString(scrubbed)
+		if rec.key.Proto == harvesterProtoTCP {
+			rec.observeTlsPayload(ev.Payload[:plen])
+		}
+		// Feature-only payloads (ordinary DNS, benign TLS
+		// ClientHello) are parsed above and discarded: storing
+		// them would turn feature enrichment into payload
+		// capture for every DNS/TLS flow. A payload is stored
+		// only when the flow was independently escalated
+		// (dark port, watchlist, firehose, DNS hint, memfd) or
+		// arrived via the guarded TLS uprobe.
+		featureOnly := ev.AnomalyFlags&harvesterAnomFeaturePayload != 0 &&
+			ev.AnomalyFlags&(harvesterAnomDarkPort|harvesterAnomWatchlistHit|
+				harvesterAnomFirehose|harvesterAnomDnsEntropy|harvesterAnomMemfdProc) == 0 &&
+			ev.EventType != harvesterEvtTlsCleartext
+		if !featureOnly {
+			rawSlice := string(ev.Payload[:plen])
+			scrubbed, reds := ScrubThreatPayload(rawSlice)
+			rec.redactions += reds
+			if rec.payloadBuf.Len() < 4096 {
+				rec.payloadBuf.WriteString(scrubbed)
+			}
 		}
 	}
 }
@@ -1858,10 +1887,16 @@ func buildEpisodeFromFlow(rec *pendingFlowRecord, srcIP, dstIP, labelTier string
 	redactions := rec.redactions + extraRed
 
 	var dsl strings.Builder
-	fmt.Fprintf(&dsl, "[T+0.000s] WIRE_FLOW src=%s:%d -> dst=%s:%d proto=%s cookie=0x%x ja4t=%s",
-		srcIP, rec.key.SrcPort, dstIP, rec.key.DstPort, protoNameFromNum(rec.key.Proto), rec.socketCookie, rec.ja4t)
+	fmt.Fprintf(&dsl, "[T+0.000s] WIRE_FLOW src=%s:%d -> dst=%s:%d proto=%s cookie=%d",
+		srcIP, rec.key.SrcPort, dstIP, rec.key.DstPort, protoNameFromNum(rec.key.Proto), rec.socketCookie)
+	if rec.ja4t != "" {
+		fmt.Fprintf(&dsl, " ja4t=%s", rec.ja4t)
+	}
 	if rec.sni != "" {
 		fmt.Fprintf(&dsl, " sni=%s", rec.sni)
+	}
+	if rec.dnsEntropy > 0 {
+		fmt.Fprintf(&dsl, " dns_entropy=%.2f", rec.dnsEntropy)
 	}
 	dsl.WriteByte('\n')
 	if seq := formatSequencePreview(pktSizes, iats); seq != "" {
@@ -2920,7 +2955,7 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 			ByteCount:          4810,
 			DurationMs:         1840.2,
 			DnsEntropy:         4.62,
-			JA4T:               "0_0_w0",
+			JA4T:               "",
 			SNI:                "a9f3e2c8b1.beacon-c2.example",
 			CgroupID:           9182311,
 			ProcComm:           "curl",
@@ -2951,7 +2986,7 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 			PktCount:           14,
 			ByteCount:          3120,
 			DurationMs:         320.5,
-			JA4T:               "64240_2-1460_w7",
+			JA4T:               "64240_2-1-3-1-1-4_1460_7",
 			SNI:                "portal.internal",
 			CgroupID:           44120,
 			ProcComm:           "haproxy",
@@ -2959,7 +2994,7 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 			PktSizes:           []int16{-60, 60, -52, -412, 318, -52},
 			IatUs:              []uint32{0, 180, 120, 410, 8900, 95},
 			ScrubbedPayload:    "POST /api/login HTTP/1.1\nHost: portal.internal\nemail=alice@corp.example&password=Hunter2!Secret99&api_key=sk-test-1234567890abcdefghijklmnop",
-			CausalDsl:          "[T+0.000s] WIRE_FLOW src=203.0.113.55:49210 -> dst=192.168.10.12:443 proto=TCP ja4t=64240_2-1460_w7 sni=portal.internal\n[T+0.014s] TLS_UPROBE_CLEARTEXT pid=2104 comm=\"haproxy\" pre-disk PII scrubbed\n[T+0.320s] ORACLE_VERDICT xdp_soar_blocklist HTTP 401 surge",
+			CausalDsl:          "[T+0.000s] WIRE_FLOW src=203.0.113.55:49210 -> dst=192.168.10.12:443 proto=TCP ja4t=64240_2-1-3-1-1-4_1460_7 sni=portal.internal\n[T+0.014s] TLS_UPROBE_CLEARTEXT pid=2104 comm=\"haproxy\" pre-disk PII scrubbed\n[T+0.320s] ORACLE_VERDICT xdp_soar_blocklist HTTP 401 surge",
 			ReasoningTrace:     "Rapid automated POST /api/login credential stuffing over headless Python/Go TLS fingerprint; inline pre-disk scrubber removed email, password, and API key before storage.",
 			RecommendedMcpTool: `shape_traffic({"target":"203.0.113.55/32","rateKbps":32,"latencyMs":800,"ttlSeconds":1800,"reason":"HTTP auth credential stuffing tarpit"})`,
 		}
@@ -2982,7 +3017,7 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 			PktCount:           12,
 			ByteCount:          5120,
 			DurationMs:         42.1,
-			JA4T:               "64240_2-1460_w7",
+			JA4T:               "64240_2-1-3-1-1-4_1460_7",
 			SNI:                "metrics.axonwall.local",
 			CgroupID:           104421,
 			ProcComm:           "coredns",
@@ -2990,7 +3025,7 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 			PktSizes:           []int16{60, -60, 52, 517, -1420, 52},
 			IatUs:              []uint32{0, 110, 45, 220, 1800, 75},
 			ScrubbedPayload:    "TLSv1.3 ClientHello SNI=metrics.axonwall.local ALPN=h2,http/1.1",
-			CausalDsl:          "[T+0.000s] WIRE_FLOW src=10.42.0.10:54822 -> dst=192.168.10.1:443 proto=TCP ja4t=64240_2-1460_w7\n[T+0.011s] HOST_PROC comm=\"coredns\" pid=1922 memfd=false\n[T+0.042s] ORACLE_VERDICT stratified_benign_negative",
+			CausalDsl:          "[T+0.000s] WIRE_FLOW src=10.42.0.10:54822 -> dst=192.168.10.1:443 proto=TCP ja4t=64240_2-1-3-1-1-4_1460_7 sni=metrics.axonwall.local\n[T+0.011s] HOST_PROC comm=\"coredns\" pid=1922 memfd=false\n[T+0.042s] ORACLE_VERDICT stratified_benign_negative",
 			ReasoningTrace:     "Stratified benign negative sample: clean K3s pod HTTPS handshake with zero dark-port, LSM, or IDS triggers.",
 			RecommendedMcpTool: "none (benign baseline verified)",
 		}
@@ -3014,7 +3049,7 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 			PktCount:           19,
 			ByteCount:          2840,
 			DurationMs:         215.4,
-			JA4T:               "29200_2-1460_w7",
+			JA4T:               "29200_2-4-8-1-3_1460_7",
 			CgroupID:           772104,
 			ProcComm:           "sh",
 			ProcPid:            9412,

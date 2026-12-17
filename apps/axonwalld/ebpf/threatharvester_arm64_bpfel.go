@@ -64,38 +64,49 @@ type ThreatHarvesterHarvesterFlowVal struct {
 	Pad                 uint8
 	Sni                 [48]uint8
 	Pad2                uint32
+	FeatureBytesSent    uint32
+	Ja4tOptions         [40]uint8
+	Ja4tOptionsLen      uint8
+	Ja4tFlags           uint8
+	FeatureFlags        uint8
+	Pad3                [5]uint8
+	_                   [4]byte
 }
 
 type ThreatHarvesterHarvesterRingEvent struct {
-	_            structs.HostLayout
-	TsNs         uint64
-	SocketCookie uint64
-	CgroupId     uint64
-	ByteCount    uint64
-	Ifindex      uint32
-	Pid          uint32
-	Tid          uint32
-	PadTid       uint32
-	Uid          uint32
-	SrcV4        uint32
-	DstV4        uint32
-	PktCount     uint32
-	IatUs        [16]uint32
-	PktSizes     [16]int16
-	SrcPort      uint16
-	DstPort      uint16
-	TcpWindow    uint16
-	TcpMss       uint16
-	PayloadLen   uint16
-	EventType    uint8
-	Direction    uint8
-	Proto        uint8
-	AnomalyFlags uint8
-	TcpFlags     uint8
-	TcpWscale    uint8
-	Comm         [16]uint8
-	Sni          [48]uint8
-	Payload      [256]uint8
+	_              structs.HostLayout
+	TsNs           uint64
+	SocketCookie   uint64
+	CgroupId       uint64
+	ByteCount      uint64
+	Ifindex        uint32
+	Pid            uint32
+	Tid            uint32
+	PadTid         uint32
+	Uid            uint32
+	SrcV4          uint32
+	DstV4          uint32
+	PktCount       uint32
+	IatUs          [16]uint32
+	PktSizes       [16]int16
+	SrcPort        uint16
+	DstPort        uint16
+	TcpWindow      uint16
+	TcpMss         uint16
+	PayloadLen     uint16
+	EventType      uint8
+	Direction      uint8
+	Proto          uint8
+	AnomalyFlags   uint8
+	TcpFlags       uint8
+	TcpWscale      uint8
+	Comm           [16]uint8
+	Sni            [48]uint8
+	TcpOptions     [40]uint8
+	TcpOptionsLen  uint8
+	TcpOptionFlags uint8
+	PadOpts        [6]uint8
+	Payload        [512]uint8
 }
 
 type ThreatHarvesterHarvesterRuntimeCfg struct {

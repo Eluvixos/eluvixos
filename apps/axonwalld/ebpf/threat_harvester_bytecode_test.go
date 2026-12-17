@@ -77,7 +77,9 @@ func verifyHelperLenMask(insns asm.Instructions, callIdx int, lenReg asm.Registe
 		srcType := ins.OpCode.Source()
 		if aluOp == asm.And && srcType == asm.ImmSource {
 			switch ins.Constant {
-			case 0x7, 0x1f, 0xff:
+			// 0x1ff: harvester payload slice grew 256 -> 512
+			// bytes so a ClientHello SNI survives capture.
+			case 0x7, 0x1f, 0xff, 0x1ff:
 				return false, true, ins.Constant
 			}
 		}
@@ -128,7 +130,7 @@ func TestThreatHarvesterBytecodeVariableLoadMasks(t *testing.T) {
 					if !isConst {
 						varSkbLoadChecks++
 						if !hasMask {
-							t.Errorf("%s %s insn %d: variable-length bpf_skb_load_bytes lacks explicit R4 & {0x7,0x1f,0xff} barrier mask",
+							t.Errorf("%s %s insn %d: variable-length bpf_skb_load_bytes lacks explicit R4 & {0x7,0x1f,0xff,0x1ff} barrier mask",
 								elfFile, progName, i)
 						}
 					}
@@ -137,7 +139,7 @@ func TestThreatHarvesterBytecodeVariableLoadMasks(t *testing.T) {
 					if !isConst {
 						varProbeUserChecks++
 						if !hasMask {
-							t.Errorf("%s %s insn %d: variable-length bpf_probe_read_user lacks explicit R2 & {0x7,0x1f,0xff} barrier mask",
+							t.Errorf("%s %s insn %d: variable-length bpf_probe_read_user lacks explicit R2 & {0x7,0x1f,0xff,0x1ff} barrier mask",
 								elfFile, progName, i)
 						}
 					}

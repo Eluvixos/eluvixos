@@ -46,6 +46,26 @@
 #define HARVESTER_ANOM_WATCHLIST_HIT (1U << 3)
 #define HARVESTER_ANOM_FIREHOSE      (1U << 4)
 #define HARVESTER_ANOM_TLS_HELLO     (1U << 5)
+/* Payload emitted only so userspace can derive episode features
+ * (DNS entropy, TLS SNI); it is not Tier-1 evidence and userspace
+ * must not store it as scrubbed payload unless another anomaly
+ * flag on the same event escalated the flow. */
+#define HARVESTER_ANOM_FEATURE_PAYLOAD (1U << 6)
+
+/* JA4T capture state (harvester_flow_val.ja4t_flags, mirrored to
+ * harvester_ring_event.tcp_option_flags). JA4T is defined on the
+ * client SYN only: window/MSS/wscale from later packets or from a
+ * SYN-ACK would fabricate a fingerprint for the wrong endpoint. */
+#define HARVESTER_JA4T_SYN_SEEN      (1U << 0)
+#define HARVESTER_JA4T_MSS_PRESENT   (1U << 1)
+#define HARVESTER_JA4T_WSCALE_PRESENT (1U << 2)
+
+#define HARVESTER_FEATURE_DNS_RESP_SENT (1U << 0)
+/* Bound feature-payload volume per flow: enough for a segmented
+ * ClientHello / DNS query stream to yield entropy+SNI, far below
+ * capturing the encrypted application stream that follows. */
+#define HARVESTER_FEATURE_MAX_BYTES  2048U
+#define HARVESTER_PAYLOAD_BYTES      512U
 
 #define HARVESTER_WATCH_TTL_NS       300000000000ULL /* 300s */
 
@@ -107,6 +127,12 @@ struct harvester_flow_val {
 	__u8  pad;
 	__u8  sni[48];
 	__u32 pad2;
+	__u32 feature_bytes_sent;
+	__u8  ja4t_options[40];
+	__u8  ja4t_options_len;
+	__u8  ja4t_flags;
+	__u8  feature_flags;
+	__u8  pad3[5];
 };
 
 struct harvester_watch_entry {
@@ -173,7 +199,11 @@ struct harvester_ring_event {
 	__u8  tcp_wscale;
 	__u8  comm[16];
 	__u8  sni[48];
-	__u8  payload[256];
+	__u8  tcp_options[40];
+	__u8  tcp_options_len;
+	__u8  tcp_option_flags;
+	__u8  pad_opts[6];
+	__u8  payload[512];
 };
 
 const struct harvester_ring_event *unused_harvester_ring_event __attribute__((unused));
@@ -323,43 +353,55 @@ static __always_inline struct harvester_ring_event *reserve_harvester_event(stru
 	return ev;
 }
 
+/* Parse SYN TCP options into the flow's JA4T state: MSS, window
+ * scale, and the option-kind order (NOPs included, EOL excluded)
+ * that the JA4T fingerprint is defined over. Writes go to map-value
+ * memory (variable offset is verifier-safe there, unlike stack).
+ * Iteration cap covers the full 40-byte option area: the previous
+ * 8-iteration cap missed MSS/wscale sitting behind >8 NOPs. */
 static __always_inline void parse_tcp_options(struct __sk_buff *skb, __u32 opt_off, __u32 opt_len,
-					      __u16 *out_mss, __u8 *out_wscale)
+					      struct harvester_flow_val *fval)
 {
-	if (opt_len == 0)
-		return;
 	if (opt_len > 40)
 		opt_len = 40;
 
 	__u32 idx = 0;
 #pragma unroll
-	for (int iter = 0; iter < 8; iter++) {
-		if (idx >= opt_len || idx >= 40)
+	for (int iter = 0; iter < 40; iter++) {
+		if (idx >= opt_len)
 			break;
 		__u8 kind = 0;
 		if (bpf_skb_load_bytes(skb, opt_off + idx, &kind, sizeof(kind)) != 0)
 			break;
 		if (kind == 0)
 			break;
+		if (fval->ja4t_options_len < 40) {
+			fval->ja4t_options[fval->ja4t_options_len] = kind;
+			fval->ja4t_options_len += 1;
+		}
 		if (kind == 1) {
 			idx += 1;
 			continue;
 		}
-		if (idx + 1 >= opt_len || idx + 1 >= 40)
+		if (idx + 1 >= opt_len)
 			break;
 		__u8 olen = 0;
 		if (bpf_skb_load_bytes(skb, opt_off + idx + 1, &olen, sizeof(olen)) != 0)
 			break;
-		if (olen < 2 || idx + (__u32)olen > opt_len || idx + (__u32)olen > 40)
+		if (olen < 2 || idx + (__u32)olen > opt_len)
 			break;
 		if (kind == 2 && olen == 4) {
 			__be16 mss_be = 0;
-			if (bpf_skb_load_bytes(skb, opt_off + idx + 2, &mss_be, sizeof(mss_be)) == 0)
-				*out_mss = bpf_ntohs(mss_be);
+			if (bpf_skb_load_bytes(skb, opt_off + idx + 2, &mss_be, sizeof(mss_be)) == 0) {
+				fval->ja4t_mss = bpf_ntohs(mss_be);
+				fval->ja4t_flags |= HARVESTER_JA4T_MSS_PRESENT;
+			}
 		} else if (kind == 3 && olen == 3) {
 			__u8 ws = 0;
-			if (bpf_skb_load_bytes(skb, opt_off + idx + 2, &ws, sizeof(ws)) == 0)
-				*out_wscale = ws;
+			if (bpf_skb_load_bytes(skb, opt_off + idx + 2, &ws, sizeof(ws)) == 0) {
+				fval->ja4t_wscale = ws;
+				fval->ja4t_flags |= HARVESTER_JA4T_WSCALE_PRESENT;
+			}
 		}
 		idx += (__u32)olen;
 	}
@@ -412,8 +454,8 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 	__u16 dst_port = 0;
 	__u8 tcp_flags = 0;
 	__u16 tcp_win = 0;
-	__u16 tcp_mss = 0;
-	__u8 tcp_wscale = 0;
+	__u32 tcp_opt_off = 0;
+	__u32 tcp_opt_len = 0;
 	__u32 l7_off = l4_off;
 
 	if (!is_noninitial_frag4) {
@@ -433,10 +475,8 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 				    (((__u8)tcph.ack) << 4) |
 				    (((__u8)tcph.urg) << 5);
 			__u32 tcp_hdr_len = (__u32)tcph.doff * 4U;
-			if (tcp_hdr_len > sizeof(tcph) && tcph.syn) {
-				parse_tcp_options(skb, l4_off + sizeof(tcph), tcp_hdr_len - sizeof(tcph),
-						  &tcp_mss, &tcp_wscale);
-			}
+			tcp_opt_off = l4_off + sizeof(tcph);
+			tcp_opt_len = tcp_hdr_len > sizeof(tcph) ? tcp_hdr_len - sizeof(tcph) : 0;
 			l7_off = l4_off + tcp_hdr_len;
 		} else if (iph.protocol == IPPROTO_UDP) {
 			struct udphdr udph = {};
@@ -524,12 +564,19 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 	fval->pkt_count += 1;
 	fval->byte_count += skb->len;
 	fval->tcp_flags_seen |= tcp_flags;
-	if (tcp_win && fval->ja4t_window == 0)
+	/* JA4T from the client SYN only (SYN set, ACK clear), first
+	 * SYN wins. The previous capture took the window from the
+	 * first packet of any kind and MSS/wscale from SYN-ACKs too,
+	 * so inbound flows carried the server's fingerprint and
+	 * mid-stream flows carried a fabricated one. A flow whose SYN
+	 * was never seen honestly reports no JA4T. */
+	if (iph.protocol == IPPROTO_TCP && (tcp_flags & 0x02) && !(tcp_flags & 0x10) &&
+	    !(fval->ja4t_flags & HARVESTER_JA4T_SYN_SEEN)) {
+		fval->ja4t_flags |= HARVESTER_JA4T_SYN_SEEN;
 		fval->ja4t_window = tcp_win;
-	if (tcp_mss && fval->ja4t_mss == 0)
-		fval->ja4t_mss = tcp_mss;
-	if (tcp_wscale && fval->ja4t_wscale == 0)
-		fval->ja4t_wscale = tcp_wscale;
+		if (tcp_opt_len > 0)
+			parse_tcp_options(skb, tcp_opt_off, tcp_opt_len, fval);
+	}
 
 	__u8 anom = 0;
 	if (cfg->firehose_mode) {
@@ -568,31 +615,43 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 
 	__u32 l7_avail = (!is_noninitial_frag4 && skb->len > l7_off) ? (skb->len - l7_off) : 0;
 
-	/* Lightweight L7 DNS entropy & TLS ClientHello inspection on first payload packet */
-	if (l7_avail >= 16 && fval->pkt_count <= 4) {
-		__u8 probe[64] = {};
-		if (bpf_skb_load_bytes(skb, l7_off, probe, 16) == 0) {
-			if (probe[0] == 0x16 && probe[1] == 0x03) {
-				fval->tls_client_hello = 1;
-				anom |= HARVESTER_ANOM_TLS_HELLO;
-			}
+	__u8 is_dns = (!is_noninitial_frag4 &&
+		       (iph.protocol == IPPROTO_UDP || iph.protocol == IPPROTO_TCP) &&
+		       (src_port == 53 || dst_port == 53)) ? 1 : 0;
+
+	/* Lightweight L7 inspection: TLS ClientHello detection and the
+	 * DNS tunneling hint. The previous pkt_count<=4 gate missed
+	 * ClientHellos after retransmits/STARTTLS/proxy preambles, so
+	 * probe TCP payloads until a hello is seen (bounded), and
+	 * require handshake type 1 so any 0x16 0x03 record (e.g. a
+	 * ServerHello on the reverse tuple) does not count. */
+	if (l7_avail >= 6 && iph.protocol == IPPROTO_TCP && !fval->tls_client_hello &&
+	    fval->pkt_count <= 16) {
+		__u8 probe[16] = {};
+		if (bpf_skb_load_bytes(skb, l7_off, probe, 6) == 0 &&
+		    probe[0] == 0x16 && probe[1] == 0x03 && probe[5] == 0x01) {
+			fval->tls_client_hello = 1;
+			anom |= HARVESTER_ANOM_TLS_HELLO;
 		}
-		/* DNS tunneling hint only: query direction (dst port 53,
-		 * QR=0) with a long first label. This flag merely escalates
-		 * the payload to userspace, which parses the query name,
-		 * computes real Shannon entropy, and decides the oracle —
-		 * the flag alone never labels a flow. The previous
-		 * digit/punctuation density count also fired on response
-		 * flows (src port 53), i.e. on the resolver itself, and on
-		 * ordinary names, which labelled ~93% of episodes
-		 * silver_malicious. */
-		if (iph.protocol == IPPROTO_UDP && dst_port == 53 && l7_avail >= 32) {
-			if (bpf_skb_load_bytes(skb, l7_off, probe, 32) == 0 &&
-			    (probe[2] & 0x80) == 0 && probe[12] >= 32 && probe[12] <= 63) {
-				fval->dns_qlen = probe[12];
-				anom |= HARVESTER_ANOM_DNS_ENTROPY;
-				fval->tier1_escalated = 1;
-			}
+	}
+	/* DNS tunneling hint only: query direction (dst port 53,
+	 * QR=0) with a long first label. This flag merely escalates
+	 * the payload to userspace, which parses the query name,
+	 * computes real Shannon entropy, and decides the oracle —
+	 * the flag alone never labels a flow. The previous
+	 * digit/punctuation density count also fired on response
+	 * flows (src port 53), i.e. on the resolver itself, and on
+	 * ordinary names, which labelled ~93% of episodes
+	 * silver_malicious. TCP DNS carries a 2-byte length prefix,
+	 * shifting the header fields by two. */
+	if (is_dns && dst_port == 53 && l7_avail >= 32) {
+		__u8 probe[16] = {};
+		__u32 dns_off = l7_off + (iph.protocol == IPPROTO_TCP ? 2 : 0);
+		if (bpf_skb_load_bytes(skb, dns_off, probe, 16) == 0 &&
+		    (probe[2] & 0x80) == 0 && probe[12] >= 32 && probe[12] <= 63) {
+			fval->dns_qlen = probe[12];
+			anom |= HARVESTER_ANOM_DNS_ENTROPY;
+			fval->tier1_escalated = 1;
 		}
 	}
 
@@ -602,12 +661,42 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 		emit_tier1 = 1;
 	}
 
+	/* Feature payloads: the payload slices userspace needs to
+	 * populate dns_entropy / SNI on *every* episode, not just
+	 * escalated ones. Previously ordinary DNS and benign TLS
+	 * flows only ever emitted sketches, so dns_entropy was 0 and
+	 * SNI was 100% missing outside silver/firehose episodes.
+	 *  - DNS query direction: every query packet (entropy +
+	 *    query-volume evidence for the tunneling oracle).
+	 *  - DNS response direction: first packet only (entropy for
+	 *    the record; the resolver must never accrue volume).
+	 *  - TLS: packets after the ClientHello is seen, byte-capped,
+	 *    so a segmented/slow-drip hello can be reassembled.
+	 * Userspace parses features from these and discards them;
+	 * they are not stored as episode payload. */
+	__u8 emit_feature = 0;
+	if (!cfg->drop_tier1_backpressure && l7_avail > 0 &&
+	    fval->feature_bytes_sent < HARVESTER_FEATURE_MAX_BYTES) {
+		if (is_dns && dst_port == 53) {
+			emit_feature = 1;
+		} else if (is_dns && src_port == 53 &&
+			   !(fval->feature_flags & HARVESTER_FEATURE_DNS_RESP_SENT)) {
+			emit_feature = 1;
+			fval->feature_flags |= HARVESTER_FEATURE_DNS_RESP_SENT;
+		} else if (iph.protocol == IPPROTO_TCP && fval->tls_client_hello &&
+			   fval->pkt_count <= 32) {
+			emit_feature = 1;
+		}
+	}
+	if (emit_feature)
+		anom |= HARVESTER_ANOM_FEATURE_PAYLOAD;
+
 	__u8 emit_sketch = 0;
 	if (fval->pkt_count == 1 || fval->pkt_count == 8 || fval->pkt_count == 16 || (tcp_flags & 0x05)) {
 		emit_sketch = 1;
 	}
 
-	if (!emit_tier1 && !emit_sketch)
+	if (!emit_tier1 && !emit_feature && !emit_sketch)
 		return TC_ACT_OK;
 
 	struct harvester_ring_event *ev = reserve_harvester_event(cnt);
@@ -644,25 +733,39 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 	ev->tcp_flags = fval->tcp_flags_seen;
 	ev->tcp_wscale = fval->ja4t_wscale;
 	ev->comm[0] = '\0';
+	/* SNI is parsed in userspace from the feature payload; the
+	 * kernel field stays zero rather than risking a verifier-
+	 * fragile in-kernel TLS parser. */
 	ev->sni[0] = '\0';
+#pragma unroll
+	for (int i = 0; i < 40; i++)
+		ev->tcp_options[i] = fval->ja4t_options[i];
+	ev->tcp_options_len = fval->ja4t_options_len;
+	ev->tcp_option_flags = fval->ja4t_flags;
 
-	if (emit_tier1 && l7_avail > 0) {
+	if ((emit_tier1 || emit_feature) && l7_avail > 0) {
 		ev->event_type = HARVESTER_EVT_NET_PAYLOAD;
-		if (l7_avail >= 256) {
-			if (bpf_skb_load_bytes(skb, l7_off, ev->payload, 256) == 0) {
-				ev->payload_len = 256;
-				fval->tier1_bytes_sent += 256;
+		if (l7_avail >= HARVESTER_PAYLOAD_BYTES) {
+			if (bpf_skb_load_bytes(skb, l7_off, ev->payload, HARVESTER_PAYLOAD_BYTES) == 0) {
+				ev->payload_len = HARVESTER_PAYLOAD_BYTES;
+				if (emit_tier1)
+					fval->tier1_bytes_sent += HARVESTER_PAYLOAD_BYTES;
+				if (emit_feature)
+					fval->feature_bytes_sent += HARVESTER_PAYLOAD_BYTES;
 			}
 		} else {
-			__u32 clen = l7_avail & 0xFF;
+			__u32 clen = l7_avail & 0x1FF;
 			barrier_var(clen);
-			clen &= 0xFF;
+			clen &= 0x1FF;
 			if (clen > 0 && bpf_skb_load_bytes(skb, l7_off, ev->payload, clen) == 0) {
 				ev->payload_len = (__u16)clen;
-				fval->tier1_bytes_sent += clen;
+				if (emit_tier1)
+					fval->tier1_bytes_sent += clen;
+				if (emit_feature)
+					fval->feature_bytes_sent += clen;
 			}
 		}
-		if (cnt)
+		if (cnt && emit_tier1)
 			cnt->tier1_payload_events += 1;
 	} else {
 		ev->event_type = HARVESTER_EVT_NET_SKETCH;
@@ -850,16 +953,16 @@ int uprobe_harvester_ssl_write(struct harvester_pt_regs *ctx)
 	bpf_get_current_comm(ev->comm, sizeof(ev->comm));
 	ev->sni[0] = '\0';
 
-	if (write_len >= 256) {
-		if (bpf_probe_read_user(ev->payload, 256, buf_ptr) == 0) {
-			ev->payload_len = 256;
+	if (write_len >= HARVESTER_PAYLOAD_BYTES) {
+		if (bpf_probe_read_user(ev->payload, HARVESTER_PAYLOAD_BYTES, buf_ptr) == 0) {
+			ev->payload_len = HARVESTER_PAYLOAD_BYTES;
 		} else {
 			ev->payload_len = 0;
 		}
 	} else {
-		__u32 clen = write_len & 0xFF;
+		__u32 clen = write_len & 0x1FF;
 		barrier_var(clen);
-		clen &= 0xFF;
+		clen &= 0x1FF;
 		if (clen > 0 && bpf_probe_read_user(ev->payload, clen, buf_ptr) == 0) {
 			ev->payload_len = (__u16)clen;
 		} else {
