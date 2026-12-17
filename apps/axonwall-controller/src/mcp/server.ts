@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
-import { readAgentToken as readValidatedAgentToken, resolveControllerDirs, resolveHostedEdgeCompileOptions } from '../dev-paths.js';
+import { readAgentToken as readValidatedAgentToken, resolveControllerDirs, resolveHostedEdgeCompileOptions, validateEnvPath } from '../dev-paths.js';
 import * as crypto from 'node:crypto';
 import * as net from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +43,7 @@ import { serializeDesiredStateToYamlFiles } from '@axonwall/lib/yaml';
 import { hasMcpScope } from './authz.js';
 import { acquireMcpLockFile, desiredStateLockPath } from './lockfile.js';
 export { desiredStateLockPath } from './lockfile.js';
-import { assertMcpAuditWritable, recordMcpAuditEntry, queryMcpAuditEntries } from './audit.js';
+import { assertMcpAuditWritable, recordMcpAuditEntry, queryMcpAuditEntries, scrubAuditString } from './audit.js';
 import { readCanonicalConfig, writeCanonicalConfig, writeFileAtomicSync } from '../atomic-config.js';
 import {
   assertSafeObservabilityDns,
@@ -66,6 +66,22 @@ function readAgentToken(): string {
 // random suffix.
 export function newMcpApplyJobId(): string {
   return `mcp_apply_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+// Hunt2 S2-6: pending commit-confirm jobs are owned by the key
+// that proposed them. mcp_confirm_apply used to let ANY
+// apply-scoped key confirm another key's pending job. Ownership
+// is in-process (a controller restart or a propose over stdio /
+// confirm over HTTP loses the record and confirm fails closed —
+// the commit-confirm window is short, so re-propose instead).
+const mcpApplyJobOwners = new Map<string, { keyId: string; createdAtMs: number }>();
+
+function rememberMcpApplyJobOwner(jobId: string, keyId: string): void {
+  const cutoff = Date.now() - 60 * 60 * 1000;
+  for (const [id, owner] of mcpApplyJobOwners.entries()) {
+    if (owner.createdAtMs < cutoff) mcpApplyJobOwners.delete(id);
+  }
+  if (jobId) mcpApplyJobOwners.set(jobId, { keyId, createdAtMs: Date.now() });
 }
 
 // B-L3: the initialize handshake used to report a hardcoded '0.11.64',
@@ -121,7 +137,24 @@ export async function callAxonwalldApi<T = any>(
   timeoutMs = 15000
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const agentSocketPath = resolveControllerDirs().agentSock;
-  if (!fs.existsSync(agentSocketPath)) {
+  // Hunt2 S2-12: the agent token is sent to this socket — verify
+  // it is a real socket (not a symlink/regular file planted at the
+  // path) owned by root or the controller UID before trusting it.
+  try {
+    const sockStat = fs.lstatSync(agentSocketPath);
+    const controllerUid = typeof process.getuid === 'function' ? process.getuid() : 0;
+    if (
+      sockStat.isSymbolicLink() ||
+      !sockStat.isSocket() ||
+      (sockStat.uid !== 0 && sockStat.uid !== controllerUid)
+    ) {
+      return {
+        ok: false,
+        status: 503,
+        data: { error: `axonwalld socket at ${agentSocketPath} failed ownership/type verification` } as unknown as T,
+      };
+    }
+  } catch {
     return {
       ok: false,
       status: 503,
@@ -146,9 +179,31 @@ export async function callAxonwalldApi<T = any>(
         timeout: timeoutMs,
       },
       (res) => {
+        // Hunt2 suspected: cap the daemon response size — a
+        // compromised/wedged daemon socket could otherwise OOM
+        // the controller with an unbounded body.
+        const MAX_DAEMON_RESPONSE_BYTES = 16 * 1024 * 1024;
         const chunks: Buffer[] = [];
-        res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        let receivedBytes = 0;
+        let responseTooLarge = false;
+        res.on('data', (c) => {
+          if (responseTooLarge) return;
+          const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+          receivedBytes += buf.length;
+          if (receivedBytes > MAX_DAEMON_RESPONSE_BYTES) {
+            responseTooLarge = true;
+            req.destroy();
+            resolve({
+              ok: false,
+              status: 502,
+              data: { error: 'axonwalld response exceeded size cap' } as unknown as T,
+            });
+            return;
+          }
+          chunks.push(buf);
+        });
         res.on('end', () => {
+          if (responseTooLarge) return;
           const raw = Buffer.concat(chunks).toString('utf8');
           let parsed: any = raw;
           try {
@@ -230,7 +285,10 @@ function loadLocalDesiredState(): DesiredState | null {
 // there is a failure. Callers must fail closed on false.
 function persistDesiredStateToDisk(targetState: DesiredState): boolean {
   const dirs = resolveControllerDirs();
-  const customState = process.env.AXONWALL_STATE_JSON_PATH || process.env.AXONWALL_STATE_FILE;
+  // Hunt2 S2-12: validated env path only (see dev-paths.ts).
+  const customState =
+    validateEnvPath('AXONWALL_STATE_JSON_PATH', process.env.AXONWALL_STATE_JSON_PATH, 'file') ??
+    validateEnvPath('AXONWALL_STATE_FILE', process.env.AXONWALL_STATE_FILE, 'file');
   const serializedJson = JSON.stringify(targetState, null, 2);
   if (customState) {
     try {
@@ -410,7 +468,13 @@ function readTailLines(filePath: string, maxBytes = 1024 * 1024): string[] {
 }
 
 function suricataEvePath(): string {
-  return process.env.AXONWALL_SURICATA_EVE_PATH?.trim() || '/var/log/suricata/eve.json';
+  // Hunt2 S2-12: validated env path only (see dev-paths.ts).
+  return (
+    validateEnvPath('AXONWALL_SURICATA_EVE_PATH', process.env.AXONWALL_SURICATA_EVE_PATH, 'file', [
+      '/var/log/suricata',
+      '/var/log/axonwall',
+    ]) ?? '/var/log/suricata/eve.json'
+  );
 }
 
 const MANAGEMENT_AND_ANTILOCKOUT_PORTS = [22, 80, 443, 2966, 3000, 9876] as const;
@@ -1187,6 +1251,14 @@ async function buildGuardContext(key: McpApiKey, clientIp: string): Promise<{
 
   // 2. Query live posture & leases from axonwalld if running
   const postureRes = await callAxonwalldApi('GET', '/v1/mcp/posture');
+  if (!postureRes.ok || !postureRes.data || !Array.isArray(postureRes.data.leases)) {
+    // Hunt2 suspected (lease-cap race): a posture-endpoint failure
+    // used to count 0 active leases, so lease-creating tools
+    // sailed past maxActiveLeases whenever the daemon was wedged.
+    // Fail closed: report the cap as reached. (Parallel-call
+    // races within the cap remain daemon-enforced territory.)
+    activeLeasesCount = key.policyLimits.maxActiveLeases;
+  }
   if (postureRes.ok && postureRes.data) {
     for (const ip of postureRes.data.posture?.applianceIps ?? []) {
       applianceHostIps.add(ip);
@@ -1587,7 +1659,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: 'mcp_inspect_ebpf_dataplane',
     description:
-      'Inspect unified Ring-0 eBPF telemetry: dual-stack IPv4/IPv6 + 802.1Q/802.1ad VLAN XDP LRU flow maps, per-CPU XDP PASS/DROP verdicts, active TTL-bounded XDP drops, 5-hook CO-RE BPF-LSM enforcement events, Linux 6.9+ BPF_TOKEN_CREATE profiles, and cross-duty Virt/K3s/NAS dataplane posture. Requires scope: mcp:ebpf:read or mcp:telemetry:read.',
+      'Inspect unified Ring-0 eBPF telemetry: dual-stack IPv4/IPv6 + 802.1Q/802.1ad VLAN XDP LRU flow maps, per-CPU XDP PASS/DROP verdicts, active TTL-bounded XDP drops, 5-hook CO-RE BPF-LSM enforcement events, Linux 6.9+ BPF_TOKEN_CREATE profiles, and cross-duty Virt/K3s/NAS dataplane posture. Requires scope: mcp:ebpf:read.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1666,7 +1738,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: 'mcp_inspect_virt_workloads',
     description:
-      'Inspect KVM/QEMU virtual machines, unprivileged LXC containers (including CLONE_NEWUSER + BPF_TOKEN status), VFIO/IOMMU PCI devices, backups, and host TAP/veth XDP dataplane stats. Requires scope: mcp:virt:read or mcp:telemetry:read.',
+      'Inspect KVM/QEMU virtual machines, unprivileged LXC containers (including CLONE_NEWUSER + BPF_TOKEN status), VFIO/IOMMU PCI devices, backups, and host TAP/veth XDP dataplane stats. Requires scope: mcp:virt:read.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1759,7 +1831,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: 'mcp_inspect_k3s_cluster',
     description:
-      'Inspect K3s Kubernetes HA cluster health, node inventory, OpenEBS ZFS PVCs, CNI bridge/vxlan traffic & XDP program attachments, and K3s UserNS BPF_TOKEN delegation profiles. Requires scope: mcp:k3s:read or mcp:telemetry:read.',
+      'Inspect K3s Kubernetes HA cluster health, node inventory, OpenEBS ZFS PVCs, CNI bridge/vxlan traffic & XDP program attachments, and K3s UserNS BPF_TOKEN delegation profiles. Requires scope: mcp:k3s:read.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -1788,7 +1860,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: 'mcp_inspect_nas_storage',
     description:
-      'Inspect OpenZFS pools, datasets, physical disk SMART/inventory, snapshots, SMB/NFS/iSCSI shares, and deep /proc/spl/kstat/zfs telemetry (ARC/L2ARC hit ratios, ZIL/SLOG sync commits, per-pool ZIO queue depth). Requires scope: mcp:nas:read or mcp:telemetry:read.',
+      'Inspect OpenZFS pools, datasets, physical disk SMART/inventory, snapshots, SMB/NFS/iSCSI shares, and deep /proc/spl/kstat/zfs telemetry (ARC/L2ARC hit ratios, ZIL/SLOG sync commits, per-pool ZIO queue depth). Requires scope: mcp:nas:read.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2023,18 +2095,22 @@ export interface McpExecutionEnvironment {
 
 function getAllowedScopesForResourceUri(uri: string): McpScope[] {
   switch (uri) {
+    // Hunt2 S2-7 (B28 residual): mcp:telemetry:read no longer
+    // unlocks eBPF/virt/k3s/NAS/rootkit/libvirt-XML resources —
+    // a readonly-analyst telemetry key was getting deep infra
+    // recon. Each area requires its dedicated read scope.
     case 'axonwall://ebpf/dataplane':
     case 'axonwall://ebpf/bpf-tokens':
     case 'axonwall://security/rootkit-posture':
-      return ['mcp:ebpf:read', 'mcp:telemetry:read'];
+      return ['mcp:ebpf:read'];
     case 'axonwall://virt/workloads':
     case 'axonwall://virt/libvirt-domains':
-      return ['mcp:virt:read', 'mcp:telemetry:read'];
+      return ['mcp:virt:read'];
     case 'axonwall://k3s/cluster':
     case 'axonwall://k3s/etcd-snapshots':
-      return ['mcp:k3s:read', 'mcp:telemetry:read'];
+      return ['mcp:k3s:read'];
     case 'axonwall://nas/storage-telemetry':
-      return ['mcp:nas:read', 'mcp:telemetry:read'];
+      return ['mcp:nas:read'];
     case 'axonwall://firewall/ruleset-summary':
       // B28: the full declarative ruleset used to be readable with any
       // mcp:telemetry:read key. Narrow it to the existing firewall
@@ -2397,7 +2473,7 @@ export async function handleMcpReadResource(
       throw new Error(`Unknown MCP resource URI: ${uri}`);
   }
 
-  recordMcpAuditEntry({
+  const resourceAudit = recordMcpAuditEntry({
     keyId: env.key.id,
     keyName: env.key.name,
     agentType: env.key.agentType,
@@ -2407,6 +2483,11 @@ export async function handleMcpReadResource(
     decision: 'allowed',
     paramsSummary: { uri },
   });
+  // Hunt2 S2-9: a read that could not be audited is an error,
+  // not a silent success (recorded:false used to be ignored).
+  if (!resourceAudit.recorded) {
+    throw new Error('Audit recording failed: resource read was not recorded in the MCP audit trail');
+  }
 
   return {
     contents: [
@@ -2423,14 +2504,30 @@ export async function handleMcpReadResource(
 // 'token'/'secret'/etc, so bearerToken, agentToken, clientSecret and friends were stored verbatim
 // in the audit trail. 'token' covers bearerToken/agentToken, 'secret' covers clientSecret;
 // bearer/credential/session/cookie/authorization are listed explicitly for clarity.
-const SENSITIVE_AUDIT_KEY_RE = /(keymaterial|password|passphrase|token|secret|privatekey|authkey|apikey|mtlskey|radiussecret|ztptoken|rawconfig|bearer|credential|session|cookie|authorization)/i;
+const SENSITIVE_AUDIT_KEY_RE = /(keymaterial|password|passphrase|token|secret|privatekey|authkey|apikey|mtlskey|radiussecret|ztptoken|rawconfig|bearer|credential|session|cookie|authorization|jwt|psk)/i;
+
+const SENSITIVE_ARG_FLAG_RE = /^--(?:password|passwd|passphrase|token|secret|psk|jwt|api[-_]?key)$/i;
 
 function redactSensitiveArgs(value: unknown, depth = 0): unknown {
-  if (depth > 8 || value === null || typeof value !== 'object') {
+  // Hunt2 S2-14: beyond the depth cap, redact instead of returning
+  // the subtree verbatim; scrub value-embedded secrets in strings
+  // (credential URLs, Bearer tokens, --password x, JWTs) via the
+  // shared audit scrubber.
+  if (depth > 8) {
+    return '[REDACTED]';
+  }
+  if (typeof value === 'string') {
+    return scrubAuditString(value);
+  }
+  if (value === null || typeof value !== 'object') {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveArgs(item, depth + 1));
+    return value.map((item, i) =>
+      i > 0 && typeof value[i - 1] === 'string' && SENSITIVE_ARG_FLAG_RE.test(value[i - 1] as string)
+        ? '[REDACTED]'
+        : redactSensitiveArgs(item, depth + 1)
+    );
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
@@ -2539,12 +2636,30 @@ async function handleMcpCallToolInner(
   // emitting a premature 'allowed' entry or re-calling
   // recordMcpAuditEntry() on failure.
   const requireAuditWritable = (
-    _requiredScope: string,
-    _paramsSummary: Record<string, unknown>,
-    _auditMeta?: any
+    requiredScope: string,
+    paramsSummary: Record<string, unknown>,
+    auditMeta?: any
   ): { content: { type: 'text'; text: string }[]; isError: boolean } | null => {
     try {
       assertMcpAuditWritable();
+      // Hunt2 S2-9 (B14 residual): record a pre-action INTENT
+      // entry, not just a writability probe — a crash/kill during
+      // the daemon action used to leave no audit record at all.
+      // The post-action entry remains the outcome record.
+      const intent = recordMcpAuditEntry({
+        keyId: env.key.id,
+        keyName: env.key.name,
+        agentType: env.key.agentType,
+        clientIp: env.clientIp,
+        toolName: `${toolName}:intent`,
+        requiredScope,
+        decision: 'allowed',
+        paramsSummary: redactSensitiveArgs({ _intent: true, ...paramsSummary }) as Record<string, unknown>,
+        auditMetadata: auditMeta === undefined ? undefined : (redactSensitiveArgs(auditMeta) as typeof auditMeta),
+      });
+      if (!intent.recorded) {
+        throw new Error('pre-action audit intent entry could not be recorded');
+      }
       return null;
     } catch (err: any) {
       return {
@@ -3175,7 +3290,7 @@ async function handleMcpCallToolInner(
         return deny('mcp:traffic:*', 'leaseId is required');
       }
 
-      const leasesRes = await callAxonwalldApi<{ leases?: Array<{ id?: string; kind?: string; normalizedTarget?: string }> }>('GET', '/v1/mcp/leases');
+      const leasesRes = await callAxonwalldApi<{ leases?: Array<{ id?: string; kind?: string; normalizedTarget?: string; createdByKeyId?: string }> }>('GET', '/v1/mcp/leases');
       const targetLease = leasesRes.ok && Array.isArray(leasesRes.data?.leases)
         ? leasesRes.data.leases.find((l) => l.id === leaseId)
         : undefined;
@@ -3204,6 +3319,30 @@ async function handleMcpCallToolInner(
       }
       if (!hasMcpScope(env.key, requiredForKind)) {
         return deny(requiredForKind, `MCP key lacks required scope '${requiredForKind}' to revert ${targetLease.kind} lease '${leaseId}'`);
+      }
+      // Hunt2 S2-6: lease ownership. Scope-by-kind alone let any
+      // blackhole-scoped key revert another key's leases. Only the
+      // creating key may revert; a lease with no recorded owner
+      // fails closed (use emergency clear with its scopes).
+      if (!targetLease.createdByKeyId || targetLease.createdByKeyId !== env.key.id) {
+        return deny(
+          requiredForKind,
+          `Lease '${leaseId}' was not created by this MCP key; only its owner may revert it`
+        );
+      }
+      // Reverting a propagated blackhole also unblocks the fleet:
+      // require the fleet scope up front instead of half-applying
+      // (hub reverted, satellites still blocking).
+      if (
+        targetLease.kind === 'blackhole' &&
+        targetLease.normalizedTarget &&
+        env.onFleetBroadcastUnblock &&
+        !hasMcpScope(env.key, 'mcp:fleet:broadcast')
+      ) {
+        return deny(
+          'mcp:fleet:broadcast',
+          `Reverting propagated blackhole lease '${leaseId}' also unblocks the fleet and requires scope 'mcp:fleet:broadcast'`
+        );
       }
 
       // B14: audit-before-action — fail closed when the audit trail cannot record this action.
@@ -3280,6 +3419,23 @@ async function handleMcpCallToolInner(
       if (!leasesBeforeFlush.ok) {
         console.error('[MCP] Could not list leases before emergency clear-all; fleet blackhole blocks may survive the flush');
       }
+      // Hunt2 S2-6: emergency clear flushes ALL keys' leases and
+      // broadcasts fleet UNBLOCK. The fleet effect requires
+      // mcp:fleet:broadcast in addition to mcp:firewall:apply —
+      // checked before anything is flushed, so a key without it
+      // cannot half-apply the clear. When the lease snapshot
+      // failed we cannot prove there is no fleet effect, so the
+      // scope is required then too (fail closed).
+      const hasFleetBlackholeTargets =
+        !leasesBeforeFlush.ok ||
+        (Array.isArray(leasesBeforeFlush.data?.leases) &&
+          leasesBeforeFlush.data.leases.some((l) => l.kind === 'blackhole' && l.normalizedTarget));
+      if (env.onFleetBroadcastUnblock && hasFleetBlackholeTargets && !hasMcpScope(env.key, 'mcp:fleet:broadcast')) {
+        return deny(
+          'mcp:fleet:broadcast',
+          "Authorization denied: 'mcp_emergency_clear_all' would unblock propagated blackhole targets across the fleet and requires scope 'mcp:fleet:broadcast' in addition to 'mcp:firewall:apply'"
+        );
+      }
       // B14: audit-before-action — fail closed when the audit trail cannot record this action.
       const auditGateErr = requireAuditWritable('mcp:firewall:apply', { reason });
       if (auditGateErr) return auditGateErr;
@@ -3305,6 +3461,20 @@ async function handleMcpCallToolInner(
       // so a failed clear denies before any fleet change.)
       const xdpRes = await callAxonwalldApi('DELETE', '/v1/ebpf/xdp/block', { clearAll: true });
       if (!xdpRes.ok) {
+        // Hunt2 S2-9: this action partially applied (leases
+        // flushed) — record a 'failed' outcome, not only the
+        // 'denied' entry deny() writes.
+        recordMcpAuditEntry({
+          keyId: env.key.id,
+          keyName: env.key.name,
+          agentType: env.key.agentType,
+          clientIp: env.clientIp,
+          toolName,
+          requiredScope: 'mcp:firewall:apply',
+          decision: 'failed',
+          denialReason: 'Emergency clear-all partially applied: leases flushed, XDP clear-all failed',
+          paramsSummary: { reason, clearedCount: daemonRes.data?.clearedCount ?? 0 },
+        });
         return deny(
           'mcp:firewall:apply',
           `Emergency clear-all partially applied: tactical leases were flushed (${daemonRes.data?.clearedCount ?? 0} cleared) but the XDP fast-drop clear-all failed (${xdpRes.data?.error || `daemon HTTP ${xdpRes.status}`}); XDP blocks placed via mcp_xdp_fast_drop may still be enforced in the kernel`
@@ -3448,6 +3618,7 @@ async function handleMcpCallToolInner(
         // the caller can confirm the apply with mcp_confirm_apply
         // before the commit-confirm window expires.
         applyJobId = newMcpApplyJobId();
+        rememberMcpApplyJobOwner(applyJobId, env.key.id);
         const applyRes = await callAxonwalldApi('POST', '/v1/apply', {
           nftScript: compiled.nftScript,
           confirmTimeoutSeconds: req.confirmTimeoutSeconds,
@@ -3462,9 +3633,25 @@ async function handleMcpCallToolInner(
         // the caller must confirm with that ID, not the client one.
         if (applyRes.ok && (applyRes.data?.jobId || applyRes.data?.job_id)) {
           applyJobId = String(applyRes.data.jobId || applyRes.data.job_id);
+          rememberMcpApplyJobOwner(applyJobId, env.key.id);
         }
         if (!applyRes.ok || applyRes.data?.success === false) {
           if (applyRes.status === 504) {
+            // Hunt2 S2-9: partially applied (rule staged, apply
+            // outcome unknown) — 'failed' outcome entry, not only
+            // deny()'s 'denied'.
+            recordMcpAuditEntry({
+              keyId: env.key.id,
+              keyName: env.key.name,
+              agentType: env.key.agentType,
+              clientIp: env.clientIp,
+              toolName,
+              requiredScope: 'mcp:firewall:apply',
+              decision: 'failed',
+              denialReason: 'Daemon apply timed out; staged rule left on disk, outcome unverified',
+              paramsSummary: { jobId: applyJobId, ruleId: req.rule.id },
+              auditMetadata: redactSensitiveArgs(req.audit) as typeof req.audit,
+            });
             return deny(
               'mcp:firewall:apply',
               `Daemon apply timed out waiting for response (pending jobId=${applyJobId}); did NOT roll back staged rule on disk—inspect pending job before retrying`,
@@ -3563,6 +3750,16 @@ async function handleMcpCallToolInner(
       if (!jobId) {
         return deny('mcp:firewall:apply', 'jobId is required: pass the jobId returned by mcp_propose_firewall_rule when the rule was applied');
       }
+      // Hunt2 S2-6: only the key that proposed the job may confirm
+      // it. Unknown jobs (proposed before a restart, or over a
+      // different transport/process) fail closed.
+      const jobOwner = mcpApplyJobOwners.get(jobId);
+      if (!jobOwner || jobOwner.keyId !== env.key.id) {
+        return deny(
+          'mcp:firewall:apply',
+          `Job '${jobId}' was not proposed by this MCP key (or its ownership record has expired); only the proposing key may confirm it`
+        );
+      }
 
       // B2-M2: the other half of the propose flow. The daemon
       // requires an exact job-id match to confirm, and a mismatch
@@ -3582,6 +3779,7 @@ async function handleMcpCallToolInner(
       if (confirmRes.data?.success !== true) {
         return deny('mcp:firewall:apply', confirmRes.data?.message || `Daemon refused to confirm job ${jobId}`);
       }
+      mcpApplyJobOwners.delete(jobId);
 
       const auditEntry = recordMcpAuditEntry({
         keyId: env.key.id,
@@ -3617,7 +3815,7 @@ async function handleMcpCallToolInner(
     }
 
     case 'mcp_inspect_ebpf_dataplane': {
-      const { matched, err } = requireAnyScope(['mcp:ebpf:read', 'mcp:telemetry:read']);
+      const { matched, err } = requireAnyScope(['mcp:ebpf:read']);
       if (err) return err;
 
       const limit = typeof args.limit === 'number' ? Math.min(200, Math.max(1, Math.trunc(args.limit))) : 50;
@@ -3949,7 +4147,7 @@ async function handleMcpCallToolInner(
     }
 
     case 'mcp_inspect_virt_workloads': {
-      const { matched, err } = requireAnyScope(['mcp:virt:read', 'mcp:telemetry:read']);
+      const { matched, err } = requireAnyScope(['mcp:virt:read']);
       if (err) return err;
 
       const includeBackups = args.includeBackups !== false;
@@ -4498,7 +4696,7 @@ async function handleMcpCallToolInner(
     }
 
     case 'mcp_inspect_k3s_cluster': {
-      const { matched, err } = requireAnyScope(['mcp:k3s:read', 'mcp:telemetry:read']);
+      const { matched, err } = requireAnyScope(['mcp:k3s:read']);
       if (err) return err;
 
       const res = await callAxonwalldApi('GET', '/v1/k3s/telemetry');
@@ -4626,7 +4824,7 @@ async function handleMcpCallToolInner(
     }
 
     case 'mcp_inspect_nas_storage': {
-      const { matched, err } = requireAnyScope(['mcp:nas:read', 'mcp:telemetry:read']);
+      const { matched, err } = requireAnyScope(['mcp:nas:read']);
       if (err) return err;
 
       const includeDisks = args.includeDisks !== false;
@@ -5037,6 +5235,20 @@ async function handleMcpCallToolInner(
           (report.state.routes?.length || 0) > 0 ||
           (report.state.dns?.hostOverrides?.length || 0) > 0 ||
           (report.state.dhcp?.subnets?.length || 0) > 0;
+        // Hunt2 S2-1: service/plugin sections (VPN, DDNS, ACME
+        // certs, HAProxy, …) were merged unconditionally and never
+        // counted here, so a firewall:write-only key could stage-
+        // enable them. Count them and require the stronger
+        // firewall:apply scope to stage them.
+        const importedState = report.state as unknown as Record<string, { enabled?: boolean } | undefined>;
+        const hasServiceSections = [
+          'wireguard', 'openvpn', 'ddns', 'acme', 'haproxy', 'crowdsec',
+          'hostDefense', 'observability', 'snmp', 'mailGateway',
+          'cachingProxy', 'netbootPxe', 'reverseProxyWaf',
+        ].some((section) => {
+          const value = importedState[section];
+          return Boolean(value && (value.enabled || section === 'acme' || !('enabled' in value)));
+        });
 
         if (hasVirtObjects) {
           const vErr = requireScope('mcp:virt:manage', req.audit);
@@ -5054,6 +5266,10 @@ async function handleMcpCallToolInner(
           const netErr = requireScope('mcp:firewall:apply', req.audit);
           if (netErr) return netErr;
         }
+        if (hasServiceSections) {
+          const svcErr = requireScope('mcp:firewall:apply', req.audit);
+          if (svcErr) return svcErr;
+        }
 
         const mergeOpts: MergeOptions = {
           includeInterfaces: false,
@@ -5066,6 +5282,7 @@ async function handleMcpCallToolInner(
           includeDhcpStaticLeases: hasMcpScope(env.key, 'mcp:firewall:apply'),
           includeRoutes: hasMcpScope(env.key, 'mcp:firewall:apply'),
           includeVlans: hasMcpScope(env.key, 'mcp:firewall:apply'),
+          includeServiceSections: hasMcpScope(env.key, 'mcp:firewall:apply'),
         };
 
         const { ctx } = await buildGuardContext(env.key, env.clientIp);

@@ -55,10 +55,26 @@ export function isPathUnderSecureAllowlist(resolved: string): boolean {
  * is allowed, or null when the var is unset or the override is
  * rejected (fail closed: callers fall back to their default).
  */
+// Hunt2 S2-12: NODE_ENV=test alone used to disable path
+// validation entirely. The bypass now also requires a real test
+// harness signal (vitest/jest/node:test) or an explicit opt-in, so
+// setting NODE_ENV=test on a production controller does not
+// silently un-guard every env path override.
+function isTestHarnessRuntime(): boolean {
+  return (
+    process.env.NODE_ENV === 'test' &&
+    (process.env.VITEST === 'true' ||
+      process.env.JEST_WORKER_ID !== undefined ||
+      process.env.NODE_TEST_CONTEXT !== undefined ||
+      process.env.AXONWALL_ALLOW_TEST_PATHS === '1')
+  );
+}
+
 export function validateEnvPath(
   envName: string,
   rawValue: string | undefined,
-  kind: 'file' | 'dir' = 'file'
+  kind: 'file' | 'dir' | 'any' = 'file',
+  extraAllowlistPrefixes: string[] = []
 ): string | null {
   if (!rawValue || !rawValue.trim()) return null;
   const resolved = path.resolve(rawValue.trim());
@@ -71,22 +87,60 @@ export function validateEnvPath(
     }
     return null;
   };
-  // Test and explicitly opted-in dev runtimes may use arbitrary paths.
-  if (process.env.NODE_ENV === 'test' || isControllerDevRuntime()) return resolved;
-  if (!isPathUnderSecureAllowlist(resolved)) {
-    return reject('it is outside the allowed production paths (/etc/axonwall, /var/lib/axonwall)');
+  // Test-harness and explicitly opted-in dev runtimes may use
+  // arbitrary paths (see isTestHarnessRuntime, Hunt2 S2-12).
+  if (isTestHarnessRuntime() || isControllerDevRuntime()) return resolved;
+  const allowlist = [...SECURE_ENV_PATH_ALLOWLIST, ...extraAllowlistPrefixes];
+  const underAllowlist = (candidate: string): boolean =>
+    allowlist.some((prefix) => candidate === prefix || candidate.startsWith(`${prefix}${path.sep}`));
+  if (!underAllowlist(resolved)) {
+    return reject(
+      `it is outside the allowed production paths (${allowlist.join(', ')})`
+    );
+  }
+  // Hunt2 S2-12: the allowlist check used to be purely lexical, so
+  // a symlinked parent component under /etc/axonwall/… escaped it.
+  // Resolve the nearest existing ancestor with realpath and require
+  // the real location to stay under the (realpathed) allowlist.
+  try {
+    let ancestor = resolved;
+    while (!fs.existsSync(ancestor)) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    const realAncestor = fs.realpathSync(ancestor);
+    const realAllowlist = allowlist.map((prefix) => {
+      try {
+        return fs.realpathSync(prefix);
+      } catch {
+        return prefix;
+      }
+    });
+    const realUnder = realAllowlist.some(
+      (prefix) => realAncestor === prefix || realAncestor.startsWith(`${prefix}${path.sep}`)
+    );
+    if (!realUnder) {
+      return reject('its real path (through symlinked parents) escapes the allowed production paths');
+    }
+  } catch (err: any) {
+    return reject(`its real path cannot be inspected (${err?.message || err})`);
   }
   try {
     const st = fs.lstatSync(resolved);
     if (st.isSymbolicLink()) return reject('it is a symlink');
     if (kind === 'file' && !st.isFile()) return reject('it is not a regular file');
     if (kind === 'dir' && !st.isDirectory()) return reject('it is not a directory');
-    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+    if (
+      typeof process.getuid === 'function' &&
+      st.uid !== process.getuid() &&
+      !(kind === 'any' && st.uid === 0)
+    ) {
       return reject('it is not owned by the controller UID');
     }
   } catch (err: any) {
     if (err && err.code !== 'ENOENT') return reject(`it cannot be inspected (${err?.message || err})`);
-    // ENOENT: not created yet; the allowlist check above is the guard.
+    // ENOENT: not created yet; the allowlist + realpath checks above are the guard.
   }
   return resolved;
 }
@@ -96,9 +150,10 @@ export function resolveValidatedEnvPath(
   envName: string,
   rawValue: string | undefined,
   fallback: string,
-  kind: 'file' | 'dir' = 'file'
+  kind: 'file' | 'dir' | 'any' = 'file',
+  extraAllowlistPrefixes: string[] = []
 ): string {
-  return validateEnvPath(envName, rawValue, kind) ?? fallback;
+  return validateEnvPath(envName, rawValue, kind, extraAllowlistPrefixes) ?? fallback;
 }
 
 function findWorkspaceRootFromModule(): string | null {
@@ -203,9 +258,17 @@ export function detectHostOSFamily(): 'arch' | 'alpine' | 'debian' | 'linux' {
 }
 
 function resolveAgentSocket(runDir: string, devMode: boolean): string {
-  const explicit = process.env.AXONWALL_AGENT_API_SOCK || process.env.AGENT_API_SOCKET;
-  if (explicit && explicit.trim()) {
-    return explicit.trim();
+  // Hunt2 S2-12: the agent token is sent to this socket, so an env
+  // override must stay under the production run/state dirs (the
+  // socket-ownership check at connect time is in mcp/server.ts).
+  const explicit = validateEnvPath(
+    process.env.AXONWALL_AGENT_API_SOCK ? 'AXONWALL_AGENT_API_SOCK' : 'AGENT_API_SOCKET',
+    process.env.AXONWALL_AGENT_API_SOCK || process.env.AGENT_API_SOCKET,
+    'any',
+    ['/run/axonwall']
+  );
+  if (explicit) {
+    return explicit;
   }
   const primarySock = path.join(runDir, 'agent-api.sock');
   if (devMode) {
@@ -263,21 +326,44 @@ export function resolveControllerDirs(): ControllerDirs {
     devMode ? path.join(devRoot, 'var') : '/var/lib/axonwall',
     'dir'
   );
-  const persistYamlDir =
-    process.env.AXONWALL_PERSIST_YAML_DIR || path.join(varDir, 'etc-axonwall');
-  const logDir =
-    process.env.AXONWALL_LOG_DIR || (devMode ? path.join(varDir, 'log') : '/var/log/axonwall');
+  // Hunt2 S2-12: every env path override below goes through
+  // validateEnvPath (production allowlist + realpath check); a
+  // rejected override falls back to the default, loudly. These
+  // used to be honoured verbatim in production.
+  const persistYamlDir = resolveValidatedEnvPath(
+    'AXONWALL_PERSIST_YAML_DIR',
+    process.env.AXONWALL_PERSIST_YAML_DIR,
+    path.join(varDir, 'etc-axonwall'),
+    'dir'
+  );
+  const logDir = resolveValidatedEnvPath(
+    'AXONWALL_LOG_DIR',
+    process.env.AXONWALL_LOG_DIR,
+    devMode ? path.join(varDir, 'log') : '/var/log/axonwall',
+    'dir',
+    ['/var/log/axonwall']
+  );
   const runDir = devMode ? path.join(devRoot, 'run') : '/run/axonwall';
 
   const stateFile =
-    process.env.AXONWALL_STATE_FILE ||
-    process.env.AXONWALL_STATE_JSON_PATH ||
+    validateEnvPath('AXONWALL_STATE_FILE', process.env.AXONWALL_STATE_FILE, 'file') ??
+    validateEnvPath('AXONWALL_STATE_JSON_PATH', process.env.AXONWALL_STATE_JSON_PATH, 'file') ??
     path.join(varDir, 'state.json');
-  const gitopsDir = process.env.AXONWALL_GITOPS_DIR || path.join(varDir, 'gitops');
+  const gitopsDir = resolveValidatedEnvPath(
+    'AXONWALL_GITOPS_DIR',
+    process.env.AXONWALL_GITOPS_DIR,
+    path.join(varDir, 'gitops'),
+    'dir'
+  );
   const agentSock = resolveAgentSocket(runDir, devMode);
 
-  const agentTokenPaths = process.env.AXONWALL_AGENT_TOKEN_FILE
-    ? [process.env.AXONWALL_AGENT_TOKEN_FILE]
+  const validatedAgentTokenFile = validateEnvPath(
+    'AXONWALL_AGENT_TOKEN_FILE',
+    process.env.AXONWALL_AGENT_TOKEN_FILE,
+    'file'
+  );
+  const agentTokenPaths = validatedAgentTokenFile
+    ? [validatedAgentTokenFile]
     : Array.from(
         new Set([
           path.join(etcDir, 'agent.token'),
@@ -289,19 +375,31 @@ export function resolveControllerDirs(): ControllerDirs {
         ]),
       );
 
-  const haStatePaths = process.env.AXONWALL_HA_STATE_PATH
-    ? [process.env.AXONWALL_HA_STATE_PATH]
+  const validatedHaStatePath = validateEnvPath(
+    'AXONWALL_HA_STATE_PATH',
+    process.env.AXONWALL_HA_STATE_PATH,
+    'file'
+  );
+  const haStatePaths = validatedHaStatePath
+    ? [validatedHaStatePath]
     : Array.from(
         new Set([path.join(varDir, 'active-ha-edge.json'), path.join(etcDir, 'active-ha-edge.json')]),
       );
 
-  const syncedRoutesStatePaths = process.env.AXONWALL_SYNCED_ROUTES_PATH
-    ? [process.env.AXONWALL_SYNCED_ROUTES_PATH]
+  const validatedSyncedRoutesPath = validateEnvPath(
+    'AXONWALL_SYNCED_ROUTES_PATH',
+    process.env.AXONWALL_SYNCED_ROUTES_PATH,
+    'file'
+  );
+  const syncedRoutesStatePaths = validatedSyncedRoutesPath
+    ? [validatedSyncedRoutesPath]
     : Array.from(
         new Set([path.join(varDir, 'synced-routes.json'), path.join(etcDir, 'synced-routes.json')]),
       );
 
-  const customState = process.env.AXONWALL_STATE_JSON_PATH || process.env.AXONWALL_STATE_FILE;
+  const customState =
+    validateEnvPath('AXONWALL_STATE_JSON_PATH', process.env.AXONWALL_STATE_JSON_PATH, 'file') ??
+    validateEnvPath('AXONWALL_STATE_FILE', process.env.AXONWALL_STATE_FILE, 'file');
   const desiredStateCandidates = Array.from(
     new Set([
       ...(customState ? [customState] : []),

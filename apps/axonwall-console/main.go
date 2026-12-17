@@ -44,7 +44,70 @@ var (
 	consoleMaxFailures     = 5
 	consoleLockoutBase     = 5 * time.Minute
 	consoleLockoutMax      = 60 * time.Minute
+	consoleLockoutLoaded   bool
 )
+
+// Hunt S4 suspected: the lockout was in-memory only, so restarting the
+// console (or rebooting) reset it and physical-access brute force got
+// a fresh budget. Persist failures + lockout deadline to a root-only
+// state file (atomic rename, 0600); load once per process. A corrupt
+// or unreadable state file keeps the in-memory values (fail-safe: the
+// in-process lockout still applies).
+const consoleLockoutStatePath = "/var/lib/axonwall/.console-lockout.json"
+
+type consoleLockoutState struct {
+	Failures     int       `json:"failures"`
+	LockoutUntil time.Time `json:"lockoutUntil"`
+}
+
+func loadConsoleLockoutState() {
+	if consoleLockoutLoaded {
+		return
+	}
+	consoleLockoutLoaded = true
+	raw, err := os.ReadFile(consoleLockoutStatePath)
+	if err != nil {
+		return
+	}
+	var st consoleLockoutState
+	if err := json.Unmarshal(raw, &st); err != nil || st.Failures < 0 {
+		return
+	}
+	consoleLoginFailures = st.Failures
+	consoleLockoutUntil = st.LockoutUntil
+}
+
+func saveConsoleLockoutState() {
+	raw, err := json.Marshal(consoleLockoutState{
+		Failures:     consoleLoginFailures,
+		LockoutUntil: consoleLockoutUntil,
+	})
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(consoleLockoutStatePath)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".console-lockout-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	_ = os.Rename(tmpName, consoleLockoutStatePath)
+}
 
 func consoleLockoutDelay() time.Duration {
 	if consoleLoginFailures <= consoleMaxFailures {
@@ -2621,6 +2684,7 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 	// is checked before any prompt so a locked-out console cannot be
 	// brute-forced, and the delay doubles after each further failure
 	// (5m, 10m, 20m, 40m, capped at 60m).
+	loadConsoleLockoutState()
 	if time.Now().Before(consoleLockoutUntil) {
 		fmt.Printf(" %s[!] Console locked after repeated failed logins. Try again after %s.%s\n", colorRed, consoleLockoutUntil.Format(time.RFC3339), colorReset)
 		time.Sleep(2 * time.Second)
@@ -2691,6 +2755,7 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 	if userMatches && passMatches {
 		consoleLoginFailures = 0
 		consoleLockoutUntil = time.Time{}
+		saveConsoleLockoutState()
 		// Audit C4: force a password change on first login. The initial
 		// (installer-provisioned, random) password is single-use: the
 		// operator must set their own password before any console
@@ -2728,6 +2793,7 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 	if consoleLoginFailures >= consoleMaxFailures {
 		consoleLockoutUntil = time.Now().Add(consoleLockoutDelay())
 	}
+	saveConsoleLockoutState()
 	time.Sleep(1500 * time.Millisecond) // Throttling brute-force attempts
 	fmt.Printf("\n%s[!] Login incorrect.%s\n\n", colorRed, colorReset)
 	time.Sleep(1 * time.Second)

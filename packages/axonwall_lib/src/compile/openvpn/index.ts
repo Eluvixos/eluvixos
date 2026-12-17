@@ -1,4 +1,5 @@
 import type { OpenVpnConfig, OpenVpnServer } from '../../schemas/index.js';
+import { isValidCIDR, isValidIPv4 } from '../../util/index.js';
 
 export interface CompiledOpenVpnServer {
   name: string;
@@ -23,10 +24,18 @@ export function compileOpenVpn(config?: OpenVpnConfig): CompiledOpenVpn {
 
   const servers: CompiledOpenVpnServer[] = [];
   const usedDevNames = new Set<string>();
+  const usedSafeNames = new Set<string>();
   let enabledIdx = 0;
 
   for (const server of config.servers) {
     if (!server.enabled) continue;
+    // Hunt #2 S5-16/S5-7: duplicate sanitized names overwrite each
+    // other's config/PKI/CCD directories. Fail loudly.
+    const safeName = server.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (usedSafeNames.has(safeName)) {
+      throw new Error(`Duplicate OpenVPN server name after sanitization: '${server.name}'`);
+    }
+    usedSafeNames.add(safeName);
     servers.push(compileSingleServer(server, enabledIdx, usedDevNames));
     enabledIdx++;
   }
@@ -41,13 +50,25 @@ function sanitizeSingleToken(val: string | undefined, fallback: string): string 
 
 function resolveUniqueDevName(rawDevName: string | undefined, usedDevNames: Set<string>): string {
   let candidate = (rawDevName || 'ovpn-dco0').replace(/[^a-zA-Z0-9_-]/g, '') || 'ovpn-dco0';
-  if (usedDevNames.has(candidate) && (!rawDevName || rawDevName === 'ovpn-dco0')) {
+  if (usedDevNames.has(candidate)) {
+    if (rawDevName && rawDevName !== 'ovpn-dco0') {
+      throw new Error(`Duplicate OpenVPN devName '${rawDevName}'`);
+    }
     let idx = 1;
     while (usedDevNames.has(`ovpn-dco${idx}`)) idx++;
     candidate = `ovpn-dco${idx}`;
   }
   usedDevNames.add(candidate);
   return candidate;
+}
+
+function parseIpv4Cidr(value: string, label: string): { ip: string; prefix: number } {
+  const trimmed = value.trim();
+  if (!isValidCIDR(trimmed) || trimmed.includes(':')) {
+    throw new Error(`Invalid ${label} '${value}' (expected an IPv4 CIDR)`);
+  }
+  const [ip, prefixStr] = trimmed.split('/');
+  return { ip: ip!, prefix: Number.parseInt(prefixStr!, 10) };
 }
 
 function compileSingleServer(
@@ -58,13 +79,27 @@ function compileSingleServer(
   const safeName = server.name.replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeCommentName = server.name.replace(/[\r\n]+/g, ' ').trim();
   const safeDevName = resolveUniqueDevName(server.devName, usedDevNames);
-  const tunnelParts = server.tunnelNetwork.split('/');
-  const networkIp = sanitizeSingleToken(tunnelParts[0], '10.8.0.0');
-  const parsedTunnelPrefix = Number.parseInt(tunnelParts[1] ?? '', 10);
-  const prefix = Number.isNaN(parsedTunnelPrefix) ? 24 : Math.max(0, Math.min(32, parsedTunnelPrefix));
+  // Hunt #2 S5-16: validate, don't token-mangle. A server without
+  // ca/cert/key used to compile into a config OpenVPN refuses (or
+  // worse, an unauthenticated one); refuse here with a clear error.
+  if (!server.caCert?.trim() || !server.serverCert?.trim() || !server.serverKey?.trim()) {
+    throw new Error(
+      `OpenVPN server '${server.name}' is missing caCert/serverCert/serverKey; refusing to compile an unauthenticated server`,
+    );
+  }
+  if (!Number.isInteger(server.port) || server.port < 1 || server.port > 65535) {
+    throw new Error(`Invalid OpenVPN port '${server.port}' for server '${server.name}'`);
+  }
+  const { ip: networkIp, prefix } = parseIpv4Cidr(server.tunnelNetwork, 'OpenVPN tunnelNetwork');
   const netmask = cidrToNetmask(prefix);
   const safeCipher = sanitizeSingleToken(server.cipher, 'AES-256-GCM');
+  if (!/^[A-Z0-9]+(-[A-Z0-9]+)*$/.test(safeCipher.toUpperCase())) {
+    throw new Error(`Invalid OpenVPN cipher '${server.cipher}'`);
+  }
   const safeAuth = sanitizeSingleToken(server.authDigest, 'SHA256');
+  if (!/^(SHA1|SHA224|SHA256|SHA384|SHA512)$/.test(safeAuth.toUpperCase())) {
+    throw new Error(`Invalid OpenVPN authDigest '${server.authDigest}'`);
+  }
   const safeDevType = server.deviceType === 'tap' ? 'tap' : 'tun';
   const isCbcCipher = safeCipher.toUpperCase().includes('CBC');
   const effectiveDco = server.dcoEnabled !== false && safeDevType === 'tun' && !isCbcCipher;
@@ -102,14 +137,8 @@ function compileSingleServer(
   }
 
   if (server.localNetwork) {
-    const localParts = server.localNetwork.split('/');
-    const localIp = sanitizeSingleToken(localParts[0], '');
-    const parsedLocalPrefix = Number.parseInt(localParts[1] ?? '', 10);
-    const localPrefix = Number.isNaN(parsedLocalPrefix) ? 24 : Math.max(0, Math.min(32, parsedLocalPrefix));
-    const localMask = cidrToNetmask(localPrefix);
-    if (localIp) {
-      lines.push(`push "route ${localIp} ${localMask}"`);
-    }
+    const { ip: localIp, prefix: localPrefix } = parseIpv4Cidr(server.localNetwork, 'OpenVPN localNetwork');
+    lines.push(`push "route ${localIp} ${cidrToNetmask(localPrefix)}"`);
   }
 
   if (server.caCert) {
@@ -147,22 +176,19 @@ function compileSingleServer(
       if (!safeCn || safeCn.includes('..') || safeCn.startsWith('.')) {
         continue;
       }
+      if (ccdFiles[safeCn] !== undefined) {
+        throw new Error(`Duplicate OpenVPN CSO common name after sanitization: '${cso.commonName}'`);
+      }
       const csoLines: string[] = [`# Client Specific Override for ${safeCn}`];
       if (cso.assignedIp) {
-        const safeAssignedIp = sanitizeSingleToken(cso.assignedIp, '');
-        if (safeAssignedIp) {
-          csoLines.push(`ifconfig-push ${safeAssignedIp} ${netmask}`);
+        if (!isValidIPv4(cso.assignedIp.trim())) {
+          throw new Error(`Invalid OpenVPN CSO assignedIp '${cso.assignedIp}' for '${cso.commonName}'`);
         }
+        csoLines.push(`ifconfig-push ${cso.assignedIp.trim()} ${netmask}`);
       }
       for (const route of cso.pushRoutes) {
-        const routeParts = route.split('/');
-        const rIp = sanitizeSingleToken(routeParts[0], '');
-        const parsedRoutePrefix = Number.parseInt(routeParts[1] ?? '', 10);
-        const rPrefix = Number.isNaN(parsedRoutePrefix) ? 24 : Math.max(0, Math.min(32, parsedRoutePrefix));
-        const rMask = cidrToNetmask(rPrefix);
-        if (rIp) {
-          csoLines.push(`push "route ${rIp} ${rMask}"`);
-        }
+        const { ip: rIp, prefix: rPrefix } = parseIpv4Cidr(route, 'OpenVPN CSO pushRoute');
+        csoLines.push(`push "route ${rIp} ${cidrToNetmask(rPrefix)}"`);
       }
       ccdFiles[safeCn] = csoLines.join('\n') + '\n';
     }

@@ -280,3 +280,32 @@ func TestMissingTrustedAllowlistPathsDetectsLateInstallAndReplacement(t *testing
 		t.Fatalf("expected no stale IDs for identical entry sets, got %v", stale)
 	}
 }
+
+// Hunt S3-5: appearance at a trusted path is not trust — the file
+// must be a regular, executable, non-group/world-writable file
+// owned by root or the daemon, in a similarly-owned parent dir.
+func TestValidateTrustedExecutable(t *testing.T) {
+	tmpDir := t.TempDir()
+	binPath := filepath.Join(tmpDir, "runc")
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTrustedExecutable(binPath); err != nil {
+		t.Fatalf("owner-executable 0755 file should validate: %v", err)
+	}
+	if err := os.Chmod(binPath, 0775); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTrustedExecutable(binPath); err == nil {
+		t.Fatalf("group-writable executable must not validate")
+	}
+	if err := os.Chmod(binPath, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTrustedExecutable(tmpDir); err == nil {
+		t.Fatalf("directory must not validate as a trusted executable")
+	}
+	if err := validateTrustedExecutable(filepath.Join(tmpDir, "missing")); err == nil {
+		t.Fatalf("missing file must not validate")
+	}
+}

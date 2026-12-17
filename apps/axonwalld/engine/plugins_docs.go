@@ -15,8 +15,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"net"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -74,12 +76,12 @@ func defaultReleaseSigningPubkeyPaths() []string {
 	}
 	var paths []string
 	primary := filepath.Join(etcDir, "release-signing.pub")
-	if info, err := os.Lstat(primary); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+	if trustedReleaseKeyFile(primary) {
 		paths = append(paths, primary)
 	}
 	if matches, err := filepath.Glob(filepath.Join(etcDir, "release-signing.d", "*.pub")); err == nil {
 		for _, m := range matches {
-			if info, statErr := os.Lstat(m); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			if trustedReleaseKeyFile(m) {
 				paths = append(paths, m)
 			}
 		}
@@ -87,11 +89,33 @@ func defaultReleaseSigningPubkeyPaths() []string {
 	return paths
 }
 
+// trustedReleaseKeyFile reports whether a release-signing public
+// key may be trusted as a verification anchor: regular file, owned
+// by root or the daemon, not group/world-writable. The config tree
+// is group-writable by design (shared control plane), so a key
+// planted/replaced by a group member must not become a trust
+// anchor (Hunt S3 suspected; S3-1's IMDS path is slice 4's).
+func trustedReleaseKeyFile(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		if int(st.Uid) != 0 && int(st.Uid) != os.Geteuid() {
+			return false
+		}
+	}
+	return true
+}
+
 func (pm *PluginManager) collectReleaseSigningPubkeys() []string {
 	if len(pm.releaseKeyPaths) > 0 {
 		var out []string
 		for _, p := range pm.releaseKeyPaths {
-			if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			if trustedReleaseKeyFile(p) {
 				out = append(out, p)
 			}
 		}
@@ -187,14 +211,42 @@ func parseSHA256FileBytes(data []byte, expectedFilename string) (string, error) 
 
 func fetchSmallURL(rawURL string) ([]byte, int, error) {
 	// Audit 2026-12-14 (L-12): checksum/signature fetches use the
-	// SSRF-hardened client (as downloadVerified does) instead of a
-	// plain redirect-following client, so an operator-chosen docs
-	// base URL cannot make the daemon request internal hosts.
-	// Loopback stays allowed: a local docs mirror is a legitimate
-	// operator choice, and the safe client's link-local/IMDS prefix
-	// block still applies.
-	client, tr := newSafeHTTPClient(SafeHTTPClientOptions{Timeout: 30 * time.Second, AllowLoopback: true})
+	// SSRF-hardened transport (as downloadVerified does) instead of
+	// a plain client, so an operator-chosen docs base URL cannot
+	// make the daemon request internal hosts. Loopback stays
+	// allowed: a local docs mirror is a legitimate operator choice,
+	// and the transport's link-local/IMDS prefix block still applies.
+	//
+	// Hunt S3-7: redirects ARE followed (bounded, https-only except
+	// loopback http mirrors). The old code used newSafeHTTPClient,
+	// whose CheckRedirect refuses every redirect, so the official
+	// github.com/releases/download base — which 302s to
+	// objects.githubusercontent.com — always failed and Path B was
+	// dead. Every hop is re-validated at dial time by the transport.
+	tr := newSafeHTTPTransport(SafeHTTPClientOptions{Timeout: 30 * time.Second, AllowLoopback: true})
 	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("fetch: too many redirects")
+			}
+			if req.URL.Scheme == "https" {
+				return nil
+			}
+			if req.URL.Scheme == "http" {
+				host := req.URL.Hostname()
+				if host == "localhost" {
+					return nil
+				}
+				if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+					return nil
+				}
+			}
+			return fmt.Errorf("fetch: redirect to non-https URL %s refused", req.URL.Redacted())
+		},
+	}
 	resp, err := client.Get(rawURL)
 	if err != nil {
 		return nil, 0, fmt.Errorf("fetch %s: %w", rawURL, err)
@@ -203,9 +255,14 @@ func fetchSmallURL(rawURL string) ([]byte, int, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.StatusCode, fmt.Errorf("fetch %s: unexpected HTTP status %s", rawURL, resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+	// Hunt S3-19: detect truncation instead of silently returning
+	// a clipped checksum/signature.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024+1))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read %s: %w", rawURL, err)
+	}
+	if len(body) > 16*1024 {
+		return nil, resp.StatusCode, fmt.Errorf("fetch %s: response exceeds %d bytes; refusing truncated checksum/signature", rawURL, 16*1024)
 	}
 	return body, resp.StatusCode, nil
 }

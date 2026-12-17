@@ -1,4 +1,5 @@
 {{- include "axonwall.requireImageDigests" . }}
+{{- include "axonwall.validateValues" . }}
 {{- if .Values.nodeFirewall.enabled }}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -21,6 +22,10 @@ spec:
       automountServiceAccountToken: false
       hostNetwork: true
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
         seccompProfile:
           type: RuntimeDefault
       tolerations:
@@ -43,6 +48,9 @@ spec:
                   name: {{ .Values.auth.existingSecret | default "axonwall-auth-secret" }}
                   key: {{ .Values.auth.agentTokenKey | default "agent-token" }}
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -52,6 +60,18 @@ spec:
                 - NET_RAW
                 - BPF
                 - PERFMON
+          resources:
+            {{- toYaml .Values.nodeFirewall.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["test", "-S", "/run/axonwalld/agent.sock"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["test", "-S", "/run/axonwalld/agent.sock"]
+            initialDelaySeconds: 15
+            periodSeconds: 30
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -147,16 +167,33 @@ spec:
                   name: {{ .Values.auth.existingSecret | default "axonwall-auth-secret" }}
                   key: {{ .Values.auth.localAdminPasswordKey | default "local-admin-password" }}
             - name: LDAP_URL
-              value: "ldaps://{{ .Values.ldap.host | default "axonwall-ldap" }}:{{ .Values.ldap.port | default 636 }}"
+              value: "ldaps://{{ .Values.ldap.host | default "axonwall-ldap" }}:{{ .Values.ldap.port | default 6360 }}"
             - name: LDAP_BASE_DN
               value: {{ .Values.ldap.baseDn | default "dc=axonwall,dc=internal" | quote }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
           volumeMounts:
             - name: tmp
               mountPath: /tmp
             - name: run
               mountPath: /run
+            # Hunt S6-8: UI only connects to the agent socket; a
+            # read-write hostPath mount let a compromised UI tamper
+            # with/replace the socket directory on its node.
             - name: run-axonwalld
               mountPath: /run/axonwalld
+              readOnly: true
           ports:
             - name: http
               containerPort: {{ .Values.service.port | default 3000 }}
@@ -169,7 +206,9 @@ spec:
         - name: run-axonwalld
           hostPath:
             path: /run/axonwalld
-            type: DirectoryOrCreate
+            # Hunt S6-8: fail if the daemon has not created it;
+            # the UI must not create the socket dir itself.
+            type: Directory
 ---
 apiVersion: v1
 kind: Service

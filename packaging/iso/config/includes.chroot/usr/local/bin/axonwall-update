@@ -23,6 +23,10 @@ cleanup_work_dir() {
   _rc=$?
   set +e
   trap - EXIT INT TERM
+  if [ -n "${UPDATE_LOCK_DIR:-}" ] && [ -d "${UPDATE_LOCK_DIR}" ]; then
+    rmdir "${UPDATE_LOCK_DIR}" 2>/dev/null || true
+    UPDATE_LOCK_DIR=""
+  fi
   if [ -n "${WORK_DIR:-}" ] && [ -d "${WORK_DIR}" ]; then
     if [ -r /proc/mounts ]; then
       _mpts="$(awk -v p="${WORK_DIR}/" 'index($2, p) == 1 {print $2}' /proc/mounts 2>/dev/null || true)"
@@ -129,12 +133,20 @@ check_downgrade() {
   _cd_running="$2"
   _cd_allow="${3:-0}"
   [ -n "$_cd_target" ] || return 0
-  if [ -z "$_cd_running" ] || [ "$_cd_running" = "unknown" ]; then
-    return 0
-  fi
-  if ! validate_semver "$_cd_running"; then
-    echo "[!] WARNING: /etc/axonwall/version ('${_cd_running}') is not a valid semantic version; skipping downgrade check." >&2
-    return 0
+  # Hunt S4-3: fail closed when the running version is missing or
+  # invalid. The old code skipped the check, so a box with a deleted
+  # or corrupt /etc/axonwall/version accepted any older signed
+  # release (replay of a known-vulnerable .deb) with no override,
+  # no YES prompt and no audit entry. Unknown running version now
+  # requires the same --allow-downgrade + YES + audit path as a
+  # known downgrade.
+  if [ -z "$_cd_running" ] || [ "$_cd_running" = "unknown" ] || ! validate_semver "$_cd_running"; then
+    if [ "$_cd_allow" = "1" ]; then
+      echo "[!] Warning: --allow-downgrade specified; installing v${_cd_target} with unknown/invalid running version ('${_cd_running}')." >&2
+      return 0
+    fi
+    echo "[-] ERROR: running version is unknown or invalid ('${_cd_running}'); refusing to install v${_cd_target} without anti-rollback state (pass --allow-downgrade to override)." >&2
+    return 1
   fi
   _cd_cmp="$(semver_compare "$_cd_target" "$_cd_running")" || return 1
   if [ "$_cd_cmp" = "-1" ]; then
@@ -318,8 +330,54 @@ detect_channel() {
       esac
     fi
   fi
-  echo "[-] ERROR: cannot determine release channel (missing or empty ${_ch_file}; must be stable, beta, or nightly). Refusing to guess." >&2
+  # Hunt S4-6: the channel is now enforced against the target
+  # version (check_channel_version), so a missing/empty channel
+  # file fails closed rather than guessing. The message names
+  # the exact fix so this cannot silently brick updates.
+  echo "[-] ERROR: release channel file ${_ch_file} is missing or empty; refusing to guess. Create it containing stable, beta, or nightly (e.g. echo stable > ${_ch_file}) or pass --channel." >&2
   exit 1
+}
+
+# Hunt S4-6: enforce the release channel against the target version.
+# A stable box must not install a prerelease build just because the
+# caller passed its version; beta accepts beta/rc prereleases;
+# nightly accepts anything (incl. alpha). Plain release versions are allowed on
+# every channel (a nightly box may pin a release).
+check_channel_version() {
+  _cc_channel="$1"
+  _cc_ver="$2"
+  case "$_cc_ver" in
+    *-*)
+      _cc_pre="${_cc_ver#*-}"
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+  case "$_cc_channel" in
+    stable)
+      echo "[-] ERROR: refusing prerelease v${_cc_ver} on the stable channel (pass --channel beta or nightly to override deliberately)." >&2
+      return 1
+      ;;
+    beta)
+      case "$_cc_pre" in
+        beta*|rc*)
+          return 0
+          ;;
+        *)
+          echo "[-] ERROR: refusing v${_cc_ver} on the beta channel (prerelease '${_cc_pre}' is not beta/rc; pass --channel nightly to override deliberately)." >&2
+          return 1
+          ;;
+      esac
+      ;;
+    nightly)
+      return 0
+      ;;
+    *)
+      echo "[-] ERROR: unknown release channel '${_cc_channel}'." >&2
+      return 1
+      ;;
+  esac
 }
 
 detect_edition() {
@@ -429,7 +487,68 @@ extract_deb() {
   dest_dir="$2"
 
   if command -v dpkg-deb >/dev/null 2>&1; then
-    dpkg-deb -x "$deb_file" "$dest_dir" 2>/dev/null && return 0
+    if dpkg-deb -x "$deb_file" "$dest_dir" 2>/dev/null; then
+      # Hunt S4-5: the dpkg-deb path (the normal Debian case) used to
+      # return here, bypassing every hardening the ar/tar fallback
+      # enforces below. Validate the extracted tree the same way:
+      # no device/FIFO/socket nodes, no hardlinked files, no absolute
+      # or escaping symlinks, and strip setuid/setgid + group/world
+      # write before apply_staged_tree preserves modes into the root.
+      if [ -n "$(find "$dest_dir" \( -type b -o -type c -o -type p -o -type s \) -print 2>/dev/null | head -n1)" ]; then
+        echo "[!] Update package contains device/FIFO/socket nodes; refusing to extract." >&2
+        return 1
+      fi
+      if [ -n "$(find "$dest_dir" -type f -links +1 -print 2>/dev/null | head -n1)" ]; then
+        echo "[!] Update package contains hardlinked files; refusing to extract." >&2
+        return 1
+      fi
+      _bad_link=0
+      find "$dest_dir" -type l -print 2>/dev/null | while IFS= read -r _link; do
+        set -f
+        _target="$(readlink "$_link" 2>/dev/null || true)"
+        case "$_target" in
+          ""|/*)
+            echo "[!] Update package contains absolute/empty symlink ${_link} -> ${_target}; refusing to extract." >&2
+            exit 1
+            ;;
+        esac
+        # Resolve .. lexically against the link's depth inside dest.
+        _rel="${_link#"$dest_dir"/}"
+        _depth=0
+        _old_ifs="$IFS"; IFS='/'
+        # shellcheck disable=SC2086
+        set -- $_rel
+        IFS="$_old_ifs"
+        _n=$#
+        for _part in "$@"; do
+          [ "$_n" -gt 1 ] && _depth=$((_depth + 1))
+          _n=$((_n - 1))
+        done
+        _old_ifs="$IFS"; IFS='/'
+        # shellcheck disable=SC2086
+        set -- $_target
+        IFS="$_old_ifs"
+        for _part in "$@"; do
+          case "$_part" in
+            ""|.) ;;
+            ..)
+              _depth=$((_depth - 1))
+              if [ "$_depth" -lt 0 ]; then
+                echo "[!] Update package symlink ${_link} escapes the staging tree; refusing to extract." >&2
+                exit 1
+              fi
+              ;;
+            *) _depth=$((_depth + 1)) ;;
+          esac
+        done
+      done || _bad_link=1
+      if [ "$_bad_link" = "1" ]; then
+        return 1
+      fi
+      find "$dest_dir" -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + 2>/dev/null || true
+      find "$dest_dir" \( -type f -o -type d \) -perm -0022 -exec chmod go-w {} + 2>/dev/null || true
+      return 0
+    fi
   fi
 
   if [ -n "${WORK_DIR:-}" ] && [ -d "${WORK_DIR}" ]; then
@@ -586,28 +705,54 @@ extract_deb() {
   return 1
 }
 
-# Sync static non-secret /etc/axonwall assets into both target root and persistent bind-mount
+# Sync static non-secret /etc/axonwall assets into a target root or the
+# persistent bind-mount. Hunt S4-2: staging a signed update used to
+# immediately rotate/delete the LIVE persistent trust anchors, so a
+# failed staging/arming/boot or a rollback left the still-running old
+# version trusting the new key set and possibly missing its old anchor
+# (future old-key-signed updates refused = brick). Modes:
+#   full  (default) target root only: overwrite + prune anchors the new
+#         package dropped; that root only ever runs the new version.
+#   union live/persistent: only ADD anchors that are absent (the
+#         package was verified by an existing anchor, so delivering
+#         its successor is the intended rotation); never overwrite or
+#         delete an existing anchor pre-commit. Retired anchors are
+#         pruned by the next full sync into a target root, or manually
+#         by the operator after a successful boot.
 sync_static_etc_axonwall() {
   src_etc="$1"
   dst_etc="$2"
+  _sync_mode="${3:-full}"
   [ -d "$src_etc" ] || return 0
   mkdir -p "$dst_etc" 2>/dev/null || true
-  for item in nvim yara branding starship.toml release-signing.pub; do
+  for item in nvim yara branding starship.toml; do
     if [ -e "${src_etc}/${item}" ]; then
       cp -af "${src_etc}/${item}" "${dst_etc}/" 2>/dev/null || true
     fi
   done
+  if [ -e "${src_etc}/release-signing.pub" ]; then
+    if [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/release-signing.pub" ]; then
+      : # never overwrite a live anchor pre-commit (S4-2)
+    else
+      cp -af "${src_etc}/release-signing.pub" "${dst_etc}/" 2>/dev/null || true
+    fi
+  fi
   if [ -d "${src_etc}/release-signing.d" ]; then
     mkdir -p "${dst_etc}/release-signing.d" 2>/dev/null || true
-    for _dst_pub in "${dst_etc}/release-signing.d/"*.pub; do
-      [ -e "$_dst_pub" ] || [ -L "$_dst_pub" ] || continue
-      _pub_name="$(basename "$_dst_pub")"
-      if [ ! -e "${src_etc}/release-signing.d/${_pub_name}" ]; then
-        rm -f "$_dst_pub" 2>/dev/null || true
-      fi
-    done
+    if [ "$_sync_mode" != "union" ]; then
+      for _dst_pub in "${dst_etc}/release-signing.d/"*.pub; do
+        [ -e "$_dst_pub" ] || [ -L "$_dst_pub" ] || continue
+        _pub_name="$(basename "$_dst_pub")"
+        if [ ! -e "${src_etc}/release-signing.d/${_pub_name}" ]; then
+          rm -f "$_dst_pub" 2>/dev/null || true
+        fi
+      done
+    fi
     for _src_kentry in "${src_etc}/release-signing.d/"*; do
       [ -e "$_src_kentry" ] || [ -L "$_src_kentry" ] || continue
+      if [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/release-signing.d/$(basename "$_src_kentry")" ]; then
+        continue
+      fi
       cp -af "$_src_kentry" "${dst_etc}/release-signing.d/" 2>/dev/null || true
     done
   fi
@@ -730,7 +875,9 @@ apply_staged_tree() {
   if [ -d "${pkg_stage}/etc/axonwall" ]; then
     sync_static_etc_axonwall "${pkg_stage}/etc/axonwall" "${dest_root}/etc/axonwall"
     if [ -d /var/lib/axonwall/etc-axonwall ]; then
-      sync_static_etc_axonwall "${pkg_stage}/etc/axonwall" /var/lib/axonwall/etc-axonwall
+      # Persistent/live anchors: union-add only, never rotate/delete
+      # pre-commit (hunt S4-2).
+      sync_static_etc_axonwall "${pkg_stage}/etc/axonwall" /var/lib/axonwall/etc-axonwall union
     fi
   fi
 
@@ -1048,6 +1195,29 @@ main() {
   # propagate to this script.
   EDITION="$(detect_edition)" || exit 1
   RELEASE_CHANNEL="$(detect_channel "${CHANNEL_OVERRIDE:-}")" || exit 1
+  check_channel_version "$RELEASE_CHANNEL" "$CLEAN_VER" || exit 1
+
+  # Hunt S4-4: exclusive updater lock. Concurrent runs (daemon/UI
+  # plus CLI, or two API calls) raced on slot mount, rsync --delete,
+  # grubenv, slot_versions.json and live-bin installs. Hold an flock
+  # for the whole run; fall back to an atomic mkdir lock where flock
+  # is unavailable (Alpine). Fail immediately if another update runs.
+  UPDATE_LOCK_FILE="${AXONWALL_UPDATE_LOCK_FILE:-/run/axonwall-update.lock}"
+  UPDATE_LOCK_DIR=""
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$UPDATE_LOCK_FILE" || { echo "[-] ERROR: cannot open updater lock ${UPDATE_LOCK_FILE}." >&2; exit 1; }
+    if ! flock -n 9; then
+      echo "[-] ERROR: another axonwall-update is already running (lock ${UPDATE_LOCK_FILE} held); refusing concurrent update." >&2
+      exit 1
+    fi
+  else
+    UPDATE_LOCK_DIR="${UPDATE_LOCK_FILE}.d"
+    if ! mkdir "$UPDATE_LOCK_DIR" 2>/dev/null; then
+      echo "[-] ERROR: another axonwall-update is already running (lock ${UPDATE_LOCK_DIR} held); refusing concurrent update." >&2
+      exit 1
+    fi
+    trap 'cleanup_work_dir' EXIT
+  fi
 
   # D-L3: "unknown" when the version file is absent -- the running
   # version is genuinely unknown then; a stale literal (0.8.13) fed
@@ -1068,9 +1238,9 @@ main() {
     confirm_override_flags "$ALLOW_UNSIGNED" "$ALLOW_DOWNGRADE" "$CLEAN_VER" "$RUNNING_VER" || exit 1
   fi
 
-  if [ -n "$CLEAN_VER" ] && [ "$RUNNING_VER" != "unknown" ]; then
-    check_downgrade "$CLEAN_VER" "$RUNNING_VER" "$ALLOW_DOWNGRADE" || exit 1
-  fi
+  # Hunt S4-3: always run the downgrade check; unknown/invalid
+  # running version fails closed inside check_downgrade.
+  check_downgrade "$CLEAN_VER" "$RUNNING_VER" "$ALLOW_DOWNGRADE" || exit 1
 
   ZBM_MODE=0
   if [ "$FORCE_ZBM" = "1" ]; then
@@ -1146,6 +1316,7 @@ main() {
   fi
   echo "  Target Version: ${TARGET_VERSION:-latest}"
   echo "  Edition       : ${EDITION}"
+  echo "  Channel       : ${RELEASE_CHANNEL}"
   echo "================================================================================"
 
   # Pre-Update OpenLDAP Directory Backup (protects against MDB version skew on rollback)
@@ -1162,16 +1333,23 @@ main() {
     _ldap_backup_failed=0
     _ldap_config_ldif="/var/lib/axonwall/ldap/backups/pre-update-slot-${TARGET_SLOT}-config-${BACKUP_TS}.ldif"
     _ldap_data_ldif="/var/lib/axonwall/ldap/backups/pre-update-slot-${TARGET_SLOT}-data-${BACKUP_TS}.ldif"
-    if ! slapcat -F /var/lib/axonwall/ldap/config -n 0 -l "$_ldap_config_ldif"; then
+    # Hunt S4-13: LDIFs contain password hashes; create them 0600
+    # from the start (umask 077 + pre-created files) and chmod after
+    # each dump regardless of success, so a failed dump cannot leave
+    # default-permission LDIFs behind.
+    ( umask 077; : > "$_ldap_config_ldif"; : > "$_ldap_data_ldif" ) 2>/dev/null || true
+    chmod 0600 "$_ldap_config_ldif" "$_ldap_data_ldif" 2>/dev/null || true
+    if ! ( umask 077; slapcat -F /var/lib/axonwall/ldap/config -n 0 -l "$_ldap_config_ldif" ); then
       echo "[-] ERROR: slapcat failed to dump the OpenLDAP config database (cn=config)." >&2
       _ldap_backup_failed=1
     fi
-    if ! slapcat -F /var/lib/axonwall/ldap/config -n 1 -l "$_ldap_data_ldif"; then
+    chmod 0600 "$_ldap_config_ldif" 2>/dev/null || true
+    if ! ( umask 077; slapcat -F /var/lib/axonwall/ldap/config -n 1 -l "$_ldap_data_ldif" ); then
       echo "[-] ERROR: slapcat failed to dump the OpenLDAP data database." >&2
       _ldap_backup_failed=1
     fi
+    chmod 0600 "$_ldap_data_ldif" 2>/dev/null || true
     if [ "$_ldap_backup_failed" -eq 0 ]; then
-      chmod 0600 "$_ldap_config_ldif" "$_ldap_data_ldif" 2>/dev/null || true
       if [ ! -f "$_ldap_config_ldif" ] || [ ! -f "$_ldap_data_ldif" ]; then
         echo "[-] ERROR: pre-update OpenLDAP LDIF snapshot is incomplete (missing LDIF file)." >&2
         _ldap_backup_failed=1
@@ -1257,12 +1435,12 @@ main() {
     RELEASE_PUBKEY="/etc/axonwall/release-signing.pub"
     CANDIDATE_DEB="${WORK_DIR}/${EXPECTED_DEB_NAME}"
     echo "[+] Checking release artifact: ${DEB_URL}"
-    if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 180 -o "${CANDIDATE_DEB}" "${DEB_URL}" 2>/dev/null; then
+    if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 180 --max-filesize 2147483648 -o "${CANDIDATE_DEB}" "${DEB_URL}" 2>/dev/null; then
       # Fail closed: the .deb is only ever used after verification. A
       # checksum that cannot be fetched discards the download -- a
       # missing checksum must never mean "unverified is fine" for code
       # that will run as root.
-      if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 -o "${CANDIDATE_DEB}.sha256" "${SHA_URL}" 2>/dev/null; then
+      if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 --max-filesize 65536 -o "${CANDIDATE_DEB}.sha256" "${SHA_URL}" 2>/dev/null; then
         echo "[-] ERROR: could not fetch SHA-256 checksum for ${DEB_URL}; discarding unverified download." >&2
         rm -f "${CANDIDATE_DEB}"
         exit 1
@@ -1297,7 +1475,7 @@ main() {
         [ -s "$_pubkey" ] && _have_key=1 && break
       done
       if [ "$_have_key" = "1" ]; then
-        if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 -o "${CANDIDATE_DEB}.sha256.sig" "${SIG_URL}" 2>/dev/null; then
+        if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 --max-filesize 65536 -o "${CANDIDATE_DEB}.sha256.sig" "${SIG_URL}" 2>/dev/null; then
           for _pubkey in "$RELEASE_PUBKEY" /etc/axonwall/release-signing.d/*.pub /usr/share/axonwall/release-signing.pub /usr/share/axonwall/release-signing.d/*.pub; do
             [ -s "$_pubkey" ] || continue
             if openssl dgst -sha256 -verify "$_pubkey" -signature "${CANDIDATE_DEB}.sha256.sig" "${CANDIDATE_DEB}.sha256" >/dev/null 2>&1; then
@@ -1515,24 +1693,18 @@ if [ "$ZBM_MODE" = "1" ]; then
       rm -rf "${PKG_STAGE}"
       PKG_STAGE=""
       if [ -d "${ZBM_STAGE_MNT}/etc/axonwall" ] && [ -d /var/lib/axonwall/etc-axonwall ]; then
-        sync_static_etc_axonwall "${ZBM_STAGE_MNT}/etc/axonwall" /var/lib/axonwall/etc-axonwall
+        # Union-add only: never rotate/delete live anchors before the
+        # new BE is armed and booted (hunt S4-2).
+        sync_static_etc_axonwall "${ZBM_STAGE_MNT}/etc/axonwall" /var/lib/axonwall/etc-axonwall union
       fi
       ensure_cli_symlinks "${ZBM_STAGE_MNT}"
-      if [ -d "${ZBM_STAGE_MNT}/usr/local/bin" ]; then
-        for bin_f in "${ZBM_STAGE_MNT}/usr/local/bin/"*; do
-          if [ -e "$bin_f" ] || [ -L "$bin_f" ]; then
-            bname="$(basename "$bin_f")"
-            if [ ! -e "/usr/local/bin/${bname}" ] || [ "$bname" = "axonwall-update" ]; then
-              if [ "$bname" = "axonwall-update" ] && [ -f "$bin_f" ] && [ ! -L "$bin_f" ] && ! sh -n "$bin_f" 2>/dev/null; then
-                echo "[!] WARNING: staged axonwall-update failed sh -n syntax check; keeping live /usr/local/bin/axonwall-update." >&2
-                continue
-              fi
-              atomic_install_bin "$bin_f" "/usr/local/bin" "$bname" 2>/dev/null || true
-            fi
-          fi
-        done
+      # Hunt S4-2: do NOT install the new /usr/local/bin/* (including
+      # axonwall-update itself) into the live root before reboot. The
+      # staged BE already carries them; if arming/boot fails or the
+      # operator rolls back, the running system keeps its own updater.
+      if [ -f "${ZBM_STAGE_MNT}/usr/local/bin/axonwall-update" ] && [ ! -L "${ZBM_STAGE_MNT}/usr/local/bin/axonwall-update" ] && ! sh -n "${ZBM_STAGE_MNT}/usr/local/bin/axonwall-update" 2>/dev/null; then
+        echo "[!] WARNING: staged axonwall-update in the new Boot Environment failed sh -n syntax check." >&2
       fi
-      ensure_cli_symlinks "/"
     elif [ -d /opt/axonwall ]; then
       mkdir -p "${ZBM_STAGE_MNT}/opt/axonwall" 2>/dev/null || true
       # E-H3 (round-3): a failed local sync must fail the update, not
@@ -2024,6 +2196,10 @@ elif [ "$BTRFS_MODE" = "1" ]; then
         echo "[-] ERROR: apt-get upgrade failed; pre-update snapshot #${PRE_SNAP_ID} is available for rollback." >&2
         exit 1
       fi
+    else
+      # Hunt S4-12: --apt with no apt-get used to silently succeed.
+      echo "[-] ERROR: --apt requested but apt-get is not available; system packages were NOT upgraded." >&2
+      exit 1
     fi
   fi
 
@@ -2060,13 +2236,21 @@ elif [ "$BTRFS_MODE" = "1" ]; then
   fi
 
   if [ -n "$CLEAN_VER" ]; then
-    echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null || true
+    # Hunt S4-12: a failed version stamp used to be swallowed and the
+    # update still reported success, re-enabling downgrade/replay
+    # (S4-3). Fail loudly instead.
+    if ! echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null; then
+      echo "[-] ERROR: update applied but writing /etc/axonwall/version failed; anti-rollback state is stale. Fix and re-run." >&2
+      exit 1
+    fi
     echo "btrfs" > /etc/axonwall/install-mode 2>/dev/null || true
     echo "btrfs" > /var/lib/axonwall/install-mode 2>/dev/null || true
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "Snapper #%s",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$PRE_SNAP_ID" "$SV_TIMESTAMP")"
-    printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || true
-    printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null || true
+    if ! printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || ! printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null; then
+      echo "[-] ERROR: update applied but writing slot_versions.json failed." >&2
+      exit 1
+    fi
   fi
 
   POST_SNAP_ID=""
@@ -2075,6 +2259,12 @@ elif [ "$BTRFS_MODE" = "1" ]; then
   fi
   if [ -z "$POST_SNAP_ID" ] && [ -x /usr/local/bin/axonwall-btrfs-grub ]; then
     POST_SNAP_ID="$(/usr/local/bin/axonwall-btrfs-grub create-snapshot --type post --pre-number "$PRE_SNAP_ID" --description "Post-update Axonwall v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
+  fi
+  if [ -z "$POST_SNAP_ID" ]; then
+    # Hunt S4-12: a failed post-update snapshot used to be ignored
+    # and success printed with post=n/a.
+    echo "[-] ERROR: update applied but the post-update Btrfs/Snapper snapshot failed (pre-update snapshot #${PRE_SNAP_ID} preserved)." >&2
+    exit 1
   fi
   if [ -x /usr/local/bin/axonwall-btrfs-grub ]; then
     /usr/local/bin/axonwall-btrfs-grub sync 2>/dev/null || true
@@ -2108,6 +2298,10 @@ else
         echo "[-] ERROR: apt-get upgrade failed; system packages were NOT upgraded." >&2
         exit 1
       fi
+    else
+      # Hunt S4-12: --apt with no apt-get used to silently succeed.
+      echo "[-] ERROR: --apt requested but apt-get is not available; system packages were NOT upgraded." >&2
+      exit 1
     fi
   fi
 
@@ -2139,11 +2333,18 @@ else
   # It used to be written before the extract attempt, so a failed
   # extraction still stamped the new version on the live root.
   if [ -n "$CLEAN_VER" ]; then
-    echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null || true
+    # Hunt S4-12: failed version stamp must not report success
+    # (stale anti-rollback state re-enables downgrade/replay, S4-3).
+    if ! echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null; then
+      echo "[-] ERROR: update applied but writing /etc/axonwall/version failed; anti-rollback state is stale. Fix and re-run." >&2
+      exit 1
+    fi
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "Rolling",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$SV_TIMESTAMP")"
-    printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || true
-    printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null || true
+    if ! printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || ! printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null; then
+      echo "[-] ERROR: update applied but writing slot_versions.json failed." >&2
+      exit 1
+    fi
   fi
 fi
 

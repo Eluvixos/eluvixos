@@ -178,7 +178,7 @@ func TestWriteEpisodeShardLockedAnonymizes(t *testing.T) {
 		t.Fatalf("UpdateConfig failed: %v", err)
 	}
 	ep := &ThreatEpisode{
-		ID: "ep-r5-b-l3-test", LabelTier: "silver_malicious",
+		ID: "ep-1700000000000-abc123", LabelTier: "silver_malicious",
 		ReviewStatus: "pending", SrcIP: "192.168.50.10", DstIP: "10.0.0.9",
 		SrcPort: 44444, DstPort: 443, Proto: 6, ProtoName: "tcp",
 		SNI:            "secret.internal.example",
@@ -188,7 +188,7 @@ func TestWriteEpisodeShardLockedAnonymizes(t *testing.T) {
 	if err := mgr.writeEpisodeShardLocked(ep); err != nil {
 		t.Fatalf("writeEpisodeShardLocked failed: %v", err)
 	}
-	zstBytes, err := os.ReadFile(filepath.Join(spool, "episodes", "ep-r5-b-l3-test.jsonl.zst"))
+	zstBytes, err := os.ReadFile(filepath.Join(spool, "episodes", "ep-1700000000000-abc123.jsonl.zst"))
 	if err != nil {
 		t.Fatalf("shard zst missing: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestWriteEpisodeShardLockedAnonymizes(t *testing.T) {
 	if want := anon.AnonymizeIP("192.168.50.10"); !strings.Contains(string(plain), want) {
 		t.Fatalf("on-disk SFT shard does not carry the anonymized source IP %q:\n%s", want, plain)
 	}
-	pqBytes, err := os.ReadFile(filepath.Join(spool, "episodes", "ep-r5-b-l3-test.parquet"))
+	pqBytes, err := os.ReadFile(filepath.Join(spool, "episodes", "ep-1700000000000-abc123.parquet"))
 	if err != nil {
 		t.Fatalf("shard parquet missing: %v", err)
 	}
@@ -700,5 +700,45 @@ func TestTeacherLLMAnonymizesByDefault(t *testing.T) {
 	}
 	if len(bodies) != 2 || !strings.Contains(bodies[1], ep.SrcIP) {
 		t.Fatalf("raw-telemetry opt-in should send the unanonymized source IP %s; second body:\n%s", ep.SrcIP, bodies[1])
+	}
+}
+
+// Hunt S3-10: secret shapes the scrubber used to miss.
+func TestScrubThreatPayloadHuntS3Shapes(t *testing.T) {
+	cases := []struct{ name, raw, secret string }{
+		{"digest auth", `Authorization: Digest username="bob", response="6629fae49393a053974509785c4ee1"`, "6629fae49393a053974509785c4ee1"},
+		{"json password", `{"password": "hunter2secret", "user": "bob"}`, "hunter2secret"},
+		{"client_secret", "client_secret=abc123secret&grant_type=x", "abc123secret"},
+		{"aws secret", "aws_secret_access_key = wJalrXUtnFEMISECRET", "wJalrXUtnFEMISECRET"},
+		{"bare token kv", "token=abc123secret", "abc123secret"},
+		{"private_key kv", "private_key: abc123secret", "abc123secret"},
+		{"x-auth-token header", "GET / HTTP/1.1\nX-Auth-Token: abc123secret\nHost: x", "abc123secret"},
+		{"api-key header", "Api-Key: abc123secret", "abc123secret"},
+	}
+	for _, tc := range cases {
+		scrubbed, count := ScrubThreatPayload(tc.raw)
+		if count < 1 {
+			t.Errorf("%s: expected >=1 redaction, got %d; scrubbed:\n%s", tc.name, count, scrubbed)
+		}
+		if strings.Contains(scrubbed, tc.secret) {
+			t.Errorf("%s: secret %q leaked into scrubbed payload:\n%s", tc.name, tc.secret, scrubbed)
+		}
+	}
+}
+
+// Hunt S3-11: TLS uprobe allowlist is exact-path only.
+func TestTlsUprobeExactPathOnly(t *testing.T) {
+	allow := []string{"/opt/app/client"}
+	if IsBinaryAllowedForTlsUprobe("/tmp/client", "client", allow, false, false) {
+		t.Fatalf("same-basename binary elsewhere must not be allowed")
+	}
+	if IsBinaryAllowedForTlsUprobe("", "client", allow, false, false) {
+		t.Fatalf("comm-only match must not be allowed")
+	}
+	if !IsBinaryAllowedForTlsUprobe("/opt/app/client", "client", allow, false, false) {
+		t.Fatalf("exact allowlisted path should be allowed")
+	}
+	if IsBinaryAllowedForTlsUprobe("/opt/app/client", "client", []string{"client"}, false, false) {
+		t.Fatalf("bare-name allowlist entry must not match")
 	}
 }

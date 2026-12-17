@@ -42,6 +42,8 @@
 
 #define ALLOW_FLAG_BPF_LOAD    (1U << 0)
 #define ALLOW_FLAG_AF_ALG_AEAD (1U << 1)
+/* Exemption applies regardless of uid (axonwalld itself only). */
+#define ALLOW_FLAG_ANY_UID     (1U << 2)
 
 #define HOOK_ID_SOCKET_BIND_AEAD    1
 #define HOOK_ID_BPF_PROG_LOAD       2
@@ -56,6 +58,8 @@
 #define POLICY_IDX_AUDIT_BPF_TOKENS      4
 #define POLICY_IDX_TOKEN_SAFE_PROGS_LO   5
 #define POLICY_IDX_TOKEN_SAFE_PROGS_HI   6
+/* Written last by userspace after all policy values verify. */
+#define POLICY_IDX_CONFIGURED            7
 
 /*
  * Safe networking BPF program types permitted for delegated UserNS BPF_TOKEN
@@ -336,11 +340,33 @@ static __always_inline int current_exe_has_flag(__u8 required_flag, struct lsm_e
 	__u8 *flags = bpf_map_lookup_elem(&allowlist, out_id);
 	if (!flags)
 		return 0;
-	return (*flags & required_flag) != 0;
+	if ((*flags & required_flag) == 0)
+		return 0;
+	/* Hunt S3-5: the exemption is (dev,ino) AND uid. Without the
+	 * uid check any local user executing a world-executable
+	 * allowlisted binary (tc, bpftool) inherited BPF_PROG_LOAD.
+	 * Only axonwalld's own entry carries ALLOW_FLAG_ANY_UID. */
+	if ((*flags & ALLOW_FLAG_ANY_UID) == 0 &&
+	    (__u32)bpf_get_current_uid_gid() != 0)
+		return 0;
+	return 1;
+}
+
+static __always_inline int policy_configured(void)
+{
+	__u32 idx = POLICY_IDX_CONFIGURED;
+	__u32 *val = bpf_map_lookup_elem(&policy_config, &idx);
+	return val && *val != 0;
 }
 
 static __always_inline int is_policy_enabled(__u32 policy_idx, int default_val)
 {
+	/* Hunt S3-3: the ARRAY map zero-initializes, so an unwritten
+	 * policy reads as 0. Until userspace marks the policy
+	 * configured (after verifying every write), fail closed with
+	 * the caller's default instead of trusting the zero. */
+	if (!policy_configured())
+		return default_val;
 	__u32 *val = bpf_map_lookup_elem(&policy_config, &policy_idx);
 	if (!val)
 		return default_val;
@@ -356,9 +382,12 @@ static __always_inline __u64 get_safe_token_prog_mask(void)
 	__u64 lo = custom_lo ? (__u64)(*custom_lo) : 0;
 	__u64 hi = custom_hi ? (__u64)(*custom_hi) : 0;
 	__u64 custom = (hi << 32) | lo;
-	if (custom != 0)
-		return custom & DEFAULT_SAFE_TOKEN_PROG_MASK & ~FORBIDDEN_RING0_TOKEN_PROG_MASK;
-	return DEFAULT_SAFE_TOKEN_PROG_MASK;
+	/* Hunt S3-4: once configured, mask 0 means the operator
+	 * delegated no prog types — it must not widen to the full
+	 * default set. The default applies only pre-configuration. */
+	if (!policy_configured())
+		return DEFAULT_SAFE_TOKEN_PROG_MASK;
+	return custom & DEFAULT_SAFE_TOKEN_PROG_MASK & ~FORBIDDEN_RING0_TOKEN_PROG_MASK;
 }
 
 static __always_inline int validate_bpf_token_masks(const struct bpf_token *token)
@@ -437,8 +466,11 @@ long BPF_PROG(copyfail_guard, struct socket *sock, struct sockaddr *address, int
 	if (ret != 0)
 		return clamp_lsm_ret(ret);
 
-	if (!address || addrlen < 25)
+	if (!address || addrlen < 24)
 		return 0;
+	/* Hunt S3 suspected: addrlen == 24 (header only, empty name)
+	 * still identifies an AF_ALG aead bind and must be checked;
+	 * the old < 25 gate waved it through. */
 
 	/* Read fixed 24-byte sockaddr_alg header (family, type, feat, mask) */
 	if (bpf_probe_read_kernel(&alg, 24, address) < 0)
@@ -515,7 +547,7 @@ long BPF_PROG(restrict_bpf_load, int cmd, union bpf_attr *attr, unsigned int siz
 		}
 	}
 
-	if ((prog_flags & BPF_F_TOKEN_FD) != 0 && prog_token_fd > 0 && is_policy_enabled(POLICY_IDX_ALLOW_BPF_TOKENS, 1)) {
+	if ((prog_flags & BPF_F_TOKEN_FD) != 0 && prog_token_fd > 0 && is_policy_enabled(POLICY_IDX_ALLOW_BPF_TOKENS, 0)) {
 		int userns_level = read_current_userns_level();
 		__u64 prog_bit = (prog_type < 64) ? (1ULL << prog_type) : 0;
 		__u64 safe_mask = get_safe_token_prog_mask();
@@ -589,7 +621,7 @@ long BPF_PROG(guard_bpf_token_create, struct bpf_token *token, union bpf_attr *a
 
 	read_current_exe_id(&id);
 
-	if (!is_policy_enabled(POLICY_IDX_ALLOW_BPF_TOKENS, 1)) {
+	if (!is_policy_enabled(POLICY_IDX_ALLOW_BPF_TOKENS, 0)) {
 		const char dis_detail[SALG_NAME_LEN] = "BPF_TOKEN_CREATE_POLICY_DISABLED";
 		emit_lsm_event(HOOK_ID_BPF_TOKEN_BLOCKED, 1, &id, dis_detail, 1);
 		return -EPERM;
@@ -633,7 +665,7 @@ long BPF_PROG(audit_bpf_token_cmd, const struct bpf_token *token, enum bpf_cmd c
 	if (ret != 0)
 		return clamp_lsm_ret(ret);
 
-	if (!is_policy_enabled(POLICY_IDX_ALLOW_BPF_TOKENS, 1)) {
+	if (!is_policy_enabled(POLICY_IDX_ALLOW_BPF_TOKENS, 0)) {
 		read_current_exe_id(&id);
 		const char dis_detail[SALG_NAME_LEN] = "BPF_TOKEN_CMD_POLICY_DISABLED";
 		emit_lsm_event(HOOK_ID_BPF_TOKEN_BLOCKED, 1, &id, dis_detail, 1);

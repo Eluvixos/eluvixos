@@ -199,6 +199,32 @@ PY
 )"
 fi
 
+# Hunt S4 suspected: SKU/HUB_URL/EXTRA_CMDLINE can come from
+# --recipe-json. Validate them before they reach filesystem paths
+# (SKU_CONFIG, OUTPUT_NAME) or the baked CONFIG_CMDLINE string,
+# where traversal or a quote breakout would corrupt the UKI config.
+if [[ ! "${SKU}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]] || [[ "${SKU}" == *".."* ]]; then
+  echo "[!] ERROR: Invalid --sku '${SKU}'" >&2
+  exit 1
+fi
+case "${HUB_URL}" in
+  wss://*[[:space:]]*|wss://*'"'*|wss://*"'"*|wss://*'\'*|"")
+    echo "[!] ERROR: Invalid --hub '${HUB_URL}' (must be a wss:// URL without whitespace or quotes)" >&2
+    exit 1
+    ;;
+  wss://?*) ;;
+  *)
+    echo "[!] ERROR: Invalid --hub '${HUB_URL}' (must be a wss:// URL without whitespace or quotes)" >&2
+    exit 1
+    ;;
+esac
+case "${EXTRA_CMDLINE}" in
+  *'"'*|*"'"*|*'\'*|*$'\n'*|*$'\r'*)
+    echo "[!] ERROR: Invalid --cmdline (quotes, backslashes and newlines are not allowed)" >&2
+    exit 1
+    ;;
+esac
+
 if [[ -n "${OUTPUT_NAME}" ]]; then
   if [[ ! "${OUTPUT_NAME}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]]; then
     echo "[!] ERROR: Invalid --output-name '${OUTPUT_NAME}'" >&2
@@ -315,7 +341,11 @@ elif [[ -s "${DEFAULT_RELEASE_PUBKEY}" ]]; then
   cp "${DEFAULT_RELEASE_PUBKEY}" "${INITRAMFS_ROOT}/etc/axonwall/certs/release-signing.pub"
   chmod 0644 "${INITRAMFS_ROOT}/etc/axonwall/certs/release-signing.pub"
 else
-  echo "[!] WARNING: release-signing.pub not found at ${DEFAULT_RELEASE_PUBKEY}; edge UKI initramfs will omit /etc/axonwall/certs/release-signing.pub" >&2
+  # Hunt S4-8: fail the build. A UKI without the release anchor
+  # cannot verify signed kexec updates (the satellite now refuses
+  # unsigned kexec), so shipping one silently bricks that path.
+  echo "[!] ERROR: release-signing.pub not found at ${DEFAULT_RELEASE_PUBKEY}; refusing to build an edge UKI without the release trust anchor. Pass --release-pubkey <pem>." >&2
+  exit 1
 fi
 if [[ -f "${REPO_ROOT}/packaging/debian/lockdown.nft" ]]; then
   cp "${REPO_ROOT}/packaging/debian/lockdown.nft" "${INITRAMFS_ROOT}/etc/nftables.conf"
@@ -622,9 +652,17 @@ done
 
 # 5. Optional Full Linux Kernel + Single-File EFI UKI compilation
 if [[ "${MODE}" == "full-uki" ]]; then
-  if [[ ( -n "${KEXEC_SIGN_CERT}" && -z "${KEXEC_SIGN_KEY}" ) || ( -z "${KEXEC_SIGN_CERT}" && -n "${KEXEC_SIGN_KEY}" ) ]]; then
-    echo "[!] ERROR: In full-uki mode, --kexec-sign-cert and --kexec-sign-key must be supplied together." >&2
+  # Hunt S6-1: cert-only is allowed (and is what CI now does): the
+  # public cert is embedded via CONFIG_SYSTEM_TRUSTED_KEYS at kernel
+  # build time, while PE-signing with the private key happens later
+  # in an isolated signing job. A key without its cert is still an
+  # error. Local builds may still pass both to sign in one step.
+  if [[ -z "${KEXEC_SIGN_CERT}" && -n "${KEXEC_SIGN_KEY}" ]]; then
+    echo "[!] ERROR: --kexec-sign-key requires --kexec-sign-cert." >&2
     exit 1
+  fi
+  if [[ -n "${KEXEC_SIGN_CERT}" && -z "${KEXEC_SIGN_KEY}" ]]; then
+    echo "[!] WARNING: cert-only build: UKI will be UNSIGNED until PE-signed externally (CI sign-uki job). Do not publish it as-is." >&2
   fi
   if [[ -n "${KEXEC_SIGN_KEY}" ]]; then
     if [[ ! -f "${KEXEC_SIGN_KEY}" ]]; then
@@ -647,7 +685,7 @@ if [[ "${MODE}" == "full-uki" ]]; then
   TARBALL="${CACHE_DIR}/linux-${KERNEL_VERSION}.tar.xz"
   if [[ ! -f "${TARBALL}" ]]; then
     echo "[+] Downloading Linux ${KERNEL_VERSION} LTS source for full UKI compilation..."
-    curl -fsSL -o "${TARBALL}" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz"
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${TARBALL}" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz"
   fi
   echo "${KERNEL_SHA256}  ${TARBALL}" | sha256sum -c -
   echo "[+] Extracting Linux ${KERNEL_VERSION} source tree..."

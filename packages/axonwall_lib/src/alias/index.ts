@@ -1,4 +1,5 @@
-import { isValidCIDR, isValidIPv4 } from '../util/index.js';
+import { isValidCIDR, isValidIPv4, isValidIPv6 } from '../util/index.js';
+import { COUNTRY_CIDR_TABLE } from '../compile/geoip/index.js';
 export * from './threat_feeds.js';
 
 export interface SetDiff {
@@ -22,7 +23,7 @@ export function parseUrlTableFeed(rawText: string): string[] {
     }
     // Extract first token (in case line has inline comments)
     const token = line.split(/\s+/)[0]?.trim();
-    if (token && (isValidCIDR(token) || isValidIPv4(token))) {
+    if (token && (isValidCIDR(token) || isValidIPv4(token) || isValidIPv6(token))) {
       validIps.push(token);
     }
   }
@@ -44,12 +45,20 @@ export function computeSetDiff(
   if (!identRe.test(tableName) || !identRe.test(setName)) {
     throw new Error(`Invalid nftables identifier: table=${tableName}, set=${setName}`);
   }
-  const validEl = (el: string) => isValidCIDR(el) || isValidIPv4(el);
+  const validEl = (el: string) => isValidCIDR(el) || isValidIPv4(el) || isValidIPv6(el);
   const safeCurrent = currentElements.filter(validEl);
   const safeNew = newElements.filter(validEl);
   const currentSet = new Set(safeCurrent);
   const targetSet = new Set(safeNew);
 
+  // Hunt #2 S5-15: one nft set has one address family; mixing v4 and v6
+  // elements would produce statements nft rejects. Fail loudly.
+  const families = new Set([...safeCurrent, ...safeNew].map((el) => (el.includes(':') ? 'v6' : 'v4')));
+  if (families.size > 1) {
+    throw new Error(
+      `computeSetDiff: mixed IPv4 and IPv6 elements for set ${setName}; split into per-family sets`,
+    );
+  }
   const toAdd = safeNew.filter((el) => !currentSet.has(el));
   const toDelete = safeCurrent.filter((el) => !targetSet.has(el));
 
@@ -71,29 +80,23 @@ export function computeSetDiff(
 }
 
 /**
- * Mock GeoIP Country-to-Prefix Resolver (supports standard ISO 3166-1 alpha-2 codes).
+ * GeoIP country-to-prefix lookup against the same built-in table the
+ * nft compiler uses. Hunt #2 S5-15: this used to be a mock returning
+ * sample/TEST-NET prefixes for unknown countries, so a production
+ * caller silently firewalled the wrong networks. Unknown codes now
+ * return [] (fail-closed: no prefixes, caller must handle it).
  */
 export function resolveGeoIpPrefixes(countryCode: string): string[] {
-  const normalized = countryCode.toUpperCase();
-  const sampleGeoDb: Record<string, string[]> = {
-    US: ['198.51.100.0/24', '192.0.2.0/24', '142.250.0.0/16'],
-    DE: ['194.25.0.0/16', '193.159.0.0/16'],
-    CN: ['202.96.0.0/16', '202.106.0.0/16', '114.114.114.0/24'],
-    RU: ['95.173.128.0/17', '178.62.0.0/16'],
-  };
-
-  return sampleGeoDb[normalized] || [`203.0.113.0/24`];
+  const prefixes = COUNTRY_CIDR_TABLE[countryCode.trim().toUpperCase()];
+  return prefixes ? [...prefixes] : [];
 }
 
 /**
- * Mock ASN to IP Prefix Resolver.
+ * ASN-to-prefix resolution. Hunt #2 S5-15: there is no real ASN data
+ * source in lib; the old mock returned a few sample prefixes (and a
+ * TEST-NET prefix for every other ASN). Return [] until a real source
+ * is wired in, so callers fail closed instead of firewalling samples.
  */
-export function resolveAsnPrefixes(asn: number): string[] {
-  const sampleAsnDb: Record<number, string[]> = {
-    15169: ['8.8.8.0/24', '8.8.4.0/24', '142.250.0.0/16'], // Google
-    13335: ['1.1.1.0/24', '1.0.0.0/24', '104.16.0.0/12'], // Cloudflare
-    16509: ['3.0.0.0/9', '52.94.0.0/16'],                  // Amazon AWS
-  };
-
-  return sampleAsnDb[asn] || [`198.51.100.0/24`];
+export function resolveAsnPrefixes(_asn: number): string[] {
+  return [];
 }

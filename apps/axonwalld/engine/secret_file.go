@@ -1,6 +1,9 @@
 package engine
 
-import "os"
+import (
+	"os"
+	"syscall"
+)
 
 // writeSecretFile writes a secret-bearing file and guarantees the
 // resulting mode is exactly perm.
@@ -19,11 +22,57 @@ import "os"
 // (unlike temp+rename), so group-readable arrangements (bind reading
 // named.conf via its group) keep working.
 func writeSecretFile(path string, data []byte, perm os.FileMode) error {
-	if _, err := os.Stat(path); err == nil {
-		_ = os.Chmod(path, perm)
-	}
-	if err := os.WriteFile(path, data, perm); err != nil {
+	// Hunt S3-13: never follow a symlink to write a secret, and
+	// never ignore a chmod failure. A pre-planted symlink at the
+	// secret path previously redirected the write (and the
+	// chmod-before-write error was discarded, so the secret could
+	// land in a world-readable file).
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return &os.PathError{Op: "writeSecretFile", Path: path, Err: syscall.ELOOP}
+		}
+		if !fi.Mode().IsRegular() {
+			return &os.PathError{Op: "writeSecretFile", Path: path, Err: syscall.EINVAL}
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		// Tighten BEFORE the new content lands, and propagate
+		// failure instead of writing into a loose-mode file.
+		if err := f.Chmod(perm); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Truncate(0); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Chmod(perm); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return os.Chmod(path, perm)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	// Create mode is umask-filtered; force exact perm before write.
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

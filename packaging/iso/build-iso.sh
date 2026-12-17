@@ -71,6 +71,31 @@ if [[ $EUID -ne 0 ]]; then
    echo "    In CI/CD, this executes inside an unprivileged Docker container with CAP_SYS_ADMIN."
 fi
 
+# Hunt S4 suspected: WORK_DIR comes from the environment and is
+# recursively deleted below as root. Refuse system directories,
+# shallow paths, and anything at/above the script or repo tree.
+case "${WORK_DIR}" in
+  /*) ;;
+  *)
+    echo "[!] ERROR: WORK_DIR must be an absolute path (got '${WORK_DIR}')." >&2
+    exit 1
+    ;;
+esac
+_WORK_DIR_CANON="$(readlink -m "${WORK_DIR}")"
+case "${_WORK_DIR_CANON}" in
+  /|/etc|/etc/*|/usr|/usr/*|/var|/var/*|/home|/home/*|/root|/root/*|/boot|/boot/*|/bin|/sbin|/lib|/lib64|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*)
+    echo "[!] ERROR: refusing WORK_DIR '${_WORK_DIR_CANON}' (system directory; it is recursively deleted)." >&2
+    exit 1
+    ;;
+esac
+case "${SCRIPT_DIR}/" in
+  "${_WORK_DIR_CANON}/"*)
+    echo "[!] ERROR: refusing WORK_DIR '${_WORK_DIR_CANON}' (contains the builder script tree; it is recursively deleted)." >&2
+    exit 1
+    ;;
+esac
+WORK_DIR="${_WORK_DIR_CANON}"
+
 mkdir -p "${WORK_DIR}" "${OUTPUT_DIR}"
 if [[ -d "${WORK_DIR}" ]]; then
   (cd "${WORK_DIR}" && lb clean 2>/dev/null || true)
@@ -489,7 +514,7 @@ ZBM_CACHE="${WORK_DIR}/cache/zfsbootmenu-release-x86_64-v${ZBM_VERSION}-${ZBM_KV
 mkdir -p "${WORK_DIR}/cache" config/includes.chroot/usr/lib/zfsbootmenu config/includes.chroot/usr/lib/axonwall
 if [[ ! -f "${ZBM_CACHE}" ]]; then
   echo "[+] Fetching ZFSBootMenu v${ZBM_VERSION} (${ZBM_KVER}) UKI..."
-  curl -fsSL -o "${ZBM_CACHE}" "https://github.com/zbm-dev/zfsbootmenu/releases/download/v${ZBM_VERSION}/zfsbootmenu-release-x86_64-v${ZBM_VERSION}-${ZBM_KVER}.EFI"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${ZBM_CACHE}" "https://github.com/zbm-dev/zfsbootmenu/releases/download/v${ZBM_VERSION}/zfsbootmenu-release-x86_64-v${ZBM_VERSION}-${ZBM_KVER}.EFI"
 fi
 echo "${ZBM_SHA256}  ${ZBM_CACHE}" | sha256sum -c -
 
@@ -602,7 +627,7 @@ stage_pinned_k3s() {
     local tmp_bin
     tmp_bin="$(mktemp "$(dirname "${dest_bin}")/.k3s.XXXXXX")"
     echo "[+] Fetching K3s ${K3S_VERSION} -> ${dest_bin}..."
-    if ! curl -fsSL --proto '=https' --tlsv1.2 -o "${tmp_bin}" "https://github.com/k3s-io/k3s/releases/download/${k3s_url_version}/k3s"; then
+    if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp_bin}" "https://github.com/k3s-io/k3s/releases/download/${k3s_url_version}/k3s"; then
       rm -f "${tmp_bin}"
       exit 1
     fi
@@ -623,7 +648,7 @@ HEADSCALE_VERSION="0.29.4"
 HEADSCALE_SHA256="212ed0a884c0d3541e094c4bebbe94397df6f4e01bd3d7f059c520cb55e0d757"
 if [[ ! -f config/includes.chroot/usr/sbin/headscale ]]; then
   echo "[+] Fetching Headscale v${HEADSCALE_VERSION}..."
-  curl -fsSL -o config/includes.chroot/usr/sbin/headscale "https://github.com/juanfont/headscale/releases/download/v${HEADSCALE_VERSION}/headscale_${HEADSCALE_VERSION}_linux_amd64"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o config/includes.chroot/usr/sbin/headscale "https://github.com/juanfont/headscale/releases/download/v${HEADSCALE_VERSION}/headscale_${HEADSCALE_VERSION}_linux_amd64"
   echo "${HEADSCALE_SHA256}  config/includes.chroot/usr/sbin/headscale" | sha256sum -c -
   chmod +x config/includes.chroot/usr/sbin/headscale
 fi
@@ -639,7 +664,7 @@ LITESTREAM_SHA256="eb75a3de5cab03875cdae9f5f539e6aedadd66607003d9b1e7a9077948818
 if [[ ! -f config/includes.chroot/usr/sbin/litestream ]]; then
   echo "[+] Fetching Litestream v${LITESTREAM_VERSION}..."
   LITE_TAR="$(mktemp -t litestream-XXXXXX.tar.gz)"
-  curl -fsSL -o "${LITE_TAR}" "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${LITE_TAR}" "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-amd64.tar.gz"
   echo "${LITESTREAM_SHA256}  ${LITE_TAR}" | sha256sum -c -
   tar -xzf "${LITE_TAR}" -C config/includes.chroot/usr/sbin/ litestream
   chmod +x config/includes.chroot/usr/sbin/litestream
@@ -653,7 +678,7 @@ mkdir -p config/includes.chroot/usr/local/bin
 if [[ ! -f config/includes.chroot/usr/local/bin/helm ]]; then
   echo "[+] Fetching Helm v${HELM_VERSION}..."
   HELM_TAR="$(mktemp -t helm-XXXXXX.tar.gz)"
-  curl -fsSL -o "${HELM_TAR}" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${HELM_TAR}" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
   echo "${HELM_SHA256}  ${HELM_TAR}" | sha256sum -c -
   tar -xzf "${HELM_TAR}" -C config/includes.chroot/usr/local/bin/ --strip-components=1 linux-amd64/helm
   chmod 0755 config/includes.chroot/usr/local/bin/helm
@@ -672,7 +697,7 @@ WEED_SHA256="4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
 if [[ ! -f config/includes.chroot/usr/share/axonwall/vault/weed ]]; then
   echo "[+] Fetching SeaweedFS v${WEED_VERSION} for unified Vault Edition installer support..."
   WEED_TAR="$(mktemp -t seaweedfs-XXXXXX.tar.gz)"
-  curl -fsSL -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
   echo "${WEED_SHA256}  ${WEED_TAR}" | sha256sum -c -
   tar -xzf "${WEED_TAR}" -C config/includes.chroot/usr/share/axonwall/vault/ weed
   chmod +x config/includes.chroot/usr/share/axonwall/vault/weed
@@ -740,7 +765,7 @@ elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
   rm -f config/includes.chroot/var/lib/axonwall/core-k3s/bin/k9s
   echo "[+] Fetching K9s v${K9S_VERSION}..."
   K9S_TAR="$(mktemp -t k9s-XXXXXX.tar.gz)"
-  curl -fsSL -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
   echo "${K9S_SHA256}  ${K9S_TAR}" | sha256sum -c -
   tar -xzf "${K9S_TAR}" -C config/includes.chroot/var/lib/axonwall/core-k3s/bin/ k9s
   chmod 0755 config/includes.chroot/var/lib/axonwall/core-k3s/bin/k9s
@@ -766,7 +791,7 @@ WEED_SHA256="4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
 if [[ ! -f config/includes.chroot/usr/sbin/weed ]]; then
   echo "[+] Fetching SeaweedFS v${WEED_VERSION}..."
   WEED_TAR="$(mktemp -t seaweedfs-XXXXXX.tar.gz)"
-  curl -fsSL -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
   echo "${WEED_SHA256}  ${WEED_TAR}" | sha256sum -c -
   tar -xzf "${WEED_TAR}" -C config/includes.chroot/usr/sbin/ weed
   chmod +x config/includes.chroot/usr/sbin/weed

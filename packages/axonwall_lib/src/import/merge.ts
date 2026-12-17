@@ -11,6 +11,14 @@ export interface MergeOptions {
   includeRoutes?: boolean;
   includeVirt?: boolean;
   includeNas?: boolean;
+  // Hunt2 S2-1: service/plugin sections (WireGuard, OpenVPN, DDNS,
+  // ACME incl. imported certificates, HAProxy, CrowdSec, host
+  // defense, observability, SNMP, mail gateway, caching proxy,
+  // netboot PXE, reverse-proxy WAF) are opt-in only. They used to be
+  // merged unconditionally, so a caller gated only for firewall
+  // rules (e.g. an MCP key with mcp:firewall:write) could stage-
+  // enable VPN/proxy services with attacker endpoints/certs.
+  includeServiceSections?: boolean;
   rulePlacement?: 'prepend' | 'append';
   aliasPrefix?: string;
 }
@@ -35,6 +43,7 @@ export function mergeFirewallConfigs(
     includeRoutes = true,
     includeVirt = true,
     includeNas = true,
+    includeServiceSections = false,
     rulePlacement = 'append',
     aliasPrefix = '',
   } = options;
@@ -216,6 +225,25 @@ export function mergeFirewallConfigs(
             existingCtids.add(ct.ctid);
           }
         }
+        // Hunt2 suspected (import merge drops gated objects): the
+        // scope gate counts vxlanZones/backupJobs/isos/pciDevices,
+        // so merge them too instead of silently dropping them when
+        // a virt section already exists. Dedupe by JSON identity;
+        // these records have no single stable key field.
+        for (const field of ['vxlanZones', 'backupJobs', 'isos', 'pciDevices'] as const) {
+          const importedItems = (imported.virt as unknown as Record<string, unknown[]>)[field];
+          if (!Array.isArray(importedItems) || importedItems.length === 0) continue;
+          const target = merged.virt as unknown as Record<string, unknown[]>;
+          target[field] = Array.isArray(target[field]) ? target[field] : [];
+          const seen = new Set(target[field].map((item) => JSON.stringify(item)));
+          for (const item of importedItems) {
+            const key = JSON.stringify(item);
+            if (!seen.has(key)) {
+              target[field].push(JSON.parse(JSON.stringify(item)));
+              seen.add(key);
+            }
+          }
+        }
         merged.virt.securityGroups = merged.virt.securityGroups || [];
         const existingSgs = new Set(merged.virt.securityGroups.map((sg) => sg.name));
         for (const sg of imported.virt.securityGroups || []) {
@@ -279,6 +307,28 @@ export function mergeFirewallConfigs(
           existingIscsi.add(t.iqn);
         }
       }
+      // Hunt2 suspected: snapshotPolicies/s3 are counted by the
+      // caller's NAS scope gate but were not merged when a nas
+      // section already existed.
+      const importedNasExtra = imported.nas as unknown as Record<string, unknown>;
+      const mergedNasExtra = merged.nas as unknown as Record<string, unknown>;
+      if (Array.isArray(importedNasExtra.snapshotPolicies)) {
+        const existingPolicies = Array.isArray(mergedNasExtra.snapshotPolicies)
+          ? (mergedNasExtra.snapshotPolicies as unknown[])
+          : [];
+        const seenPolicies = new Set(existingPolicies.map((item) => JSON.stringify(item)));
+        for (const item of importedNasExtra.snapshotPolicies as unknown[]) {
+          const key = JSON.stringify(item);
+          if (!seenPolicies.has(key)) {
+            existingPolicies.push(JSON.parse(JSON.stringify(item)));
+            seenPolicies.add(key);
+          }
+        }
+        mergedNasExtra.snapshotPolicies = existingPolicies;
+      }
+      if (importedNasExtra.s3 && !mergedNasExtra.s3) {
+        mergedNasExtra.s3 = JSON.parse(JSON.stringify(importedNasExtra.s3));
+      }
       merged.nas.cloudSyncTasks = merged.nas.cloudSyncTasks || [];
       const existingCs = new Set(merged.nas.cloudSyncTasks.map((c) => c.name));
       for (const c of imported.nas.cloudSyncTasks || []) {
@@ -296,7 +346,11 @@ export function mergeFirewallConfigs(
     }
   }
 
-  // 11. VPN, DDNS, ACME & Reverse Proxy Plugins (when not already enabled in active state)
+  // 11. VPN, DDNS, ACME & Reverse Proxy Plugins (when not already
+  // enabled in active state). Hunt2 S2-1: opt-in only via
+  // includeServiceSections — never merge these sections for a
+  // caller that was only authorized for firewall/NAT/virt/NAS.
+  if (includeServiceSections) {
   if (imported.wireguard?.enabled && !merged.wireguard?.enabled) {
     merged.wireguard = JSON.parse(JSON.stringify(imported.wireguard));
   }
@@ -352,6 +406,7 @@ export function mergeFirewallConfigs(
   }
   if (imported.reverseProxyWaf && !merged.reverseProxyWaf) {
     merged.reverseProxyWaf = JSON.parse(JSON.stringify(imported.reverseProxyWaf));
+  }
   }
 
   return merged;

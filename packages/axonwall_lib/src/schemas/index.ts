@@ -1,5 +1,25 @@
 import { z } from 'zod';
-import { isValidIPv4, isValidIPv6, isValidCIDR, isValidMAC, isValidPortRange } from '../util/index.js';
+import { isValidIPv4, isValidIPv6, isValidCIDR, isValidMAC, isValidPortRange, sanitizeIdentifier } from '../util/index.js';
+
+// Hunt #2 S5-S3: shared guard for operator-supplied URLs that downstream
+// code fetches. Only http(s), no embedded credentials, no whitespace.
+// Plain http is allowed only to loopback (local sidecars); anything
+// off-box must be https so tokens/feeds are not sent in cleartext.
+export function isSafeFetchUrl(val: string): boolean {
+  if (!val || /\s/.test(val)) return false;
+  try {
+    const u = new URL(val);
+    if (u.username || u.password) return false;
+    if (u.protocol === 'https:') return u.hostname.length > 0;
+    if (u.protocol === 'http:') {
+      const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 export const InterfaceTypeSchema = z.enum([
   'static',
@@ -79,9 +99,10 @@ export function isValidFirewallEndpoint(val: string): boolean {
 
 export function isValidPortSpec(val: string): boolean {
   if (!val || /[;#\r\n\t"'{}]/.test(val)) return false;
-  if (/^\$[a-zA-Z0-9_-]+$/.test(val)) return true;
-  if (/\s/.test(val.replace(/, */g, ','))) return false;
-  return isValidPortRange(val);
+  const trimmed = val.trim();
+  if (/^\$[a-zA-Z0-9_-]+$/.test(trimmed)) return true;
+  if (/\s/.test(trimmed.replace(/, */g, ','))) return false;
+  return isValidPortRange(trimmed);
 }
 
 export const AliasSchema = z.object({
@@ -93,7 +114,7 @@ export const AliasSchema = z.object({
       message: 'Alias entry contains invalid characters',
     }),
   ),
-  url: z.string().optional(),
+  url: z.string().refine(isSafeFetchUrl, { message: 'Alias url must be an https URL (http only to loopback)' }).optional(),
   refreshIntervalHours: z.number().int().optional(),
   description: z.string().max(255).default(''),
   enabled: z.boolean().default(true),
@@ -134,11 +155,33 @@ export const FirewallRuleSchema = z.object({
     ])
     .optional(), // QoS DSCP codepoint or DiffServ class match
   rateLimitPps: z.number().int().min(0).max(10000000).optional(), // per-rule PPS limit
-  schedule: z.string().max(128).optional(), // time schedule e.g. 08:00-18:00
+  // Daily local-time window HH:MM-HH:MM (may wrap past midnight, e.g.
+  // 22:00-06:00). Enforced by the nft compiler via meta hour (S5-3);
+  // free-form strings are rejected instead of silently ignored.
+  schedule: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/, 'schedule must be HH:MM-HH:MM')
+    .optional(),
   log: z.boolean().default(false),
   enabled: z.boolean().default(true),
   description: z.string().max(255).default(''),
   sortOrder: z.number().int().default(100),
+}).superRefine((rule, ctx) => {
+  // Hunt #2 S5-2: ports on a port-less protocol (icmp/esp/...) used to
+  // compile to a bare accept/drop for the whole protocol. Reject at
+  // schema time; protocol 'any' with ports is allowed and compiles to
+  // tcp+udp only (see compile/nft).
+  const portless = !['any', 'tcp', 'udp', 'tcp_udp'].includes(rule.protocol);
+  const hasPorts =
+    (rule.sourcePort && rule.sourcePort !== 'any') ||
+    (rule.destinationPort && rule.destinationPort !== 'any');
+  if (portless && hasPorts) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['destinationPort'],
+      message: `ports cannot be specified with protocol '${rule.protocol}' (no port concept); use tcp, udp, tcp_udp or any`,
+    });
+  }
 });
 export type FirewallRule = z.infer<typeof FirewallRuleSchema>;
 
@@ -316,8 +359,8 @@ export const DhcpSubnetSchema = z.object({
   subnet: z.string().refine(isValidCIDR, { message: 'Invalid subnet CIDR' }),
   poolStart: z.string().refine(isValidIPv4, { message: 'Invalid pool start IPv4' }),
   poolEnd: z.string().refine(isValidIPv4, { message: 'Invalid pool end IPv4' }),
-  routers: z.array(z.string()).default([]),
-  dnsServers: z.array(z.string()).default([]),
+  routers: z.array(z.string().refine(isValidIPv4, { message: 'Invalid IPv4 router' })).default([]),
+  dnsServers: z.array(z.string().refine(isValidIPv4, { message: 'Invalid IPv4 DNS server' })).default([]),
   staticMappings: z.array(DhcpStaticMappingSchema).default([]),
   enabled: z.boolean().default(true),
 });
@@ -373,7 +416,7 @@ export type DnsHostOverride = z.infer<typeof DnsHostOverrideSchema>;
 export const DnsBlocklistFeedSchema = z.object({
   id: z.string().uuid().optional(),
   name: z.string().min(1),
-  url: z.string(),
+  url: z.string().refine(isSafeFetchUrl, { message: 'Blocklist feed url must be https (http only to loopback)' }),
   entriesCount: z.number().int().default(0),
   enabled: z.boolean().default(true),
 });
@@ -445,7 +488,10 @@ export const DdnsEntrySchema = z.object({
   // Secret Access Key (apiToken is the Access Key ID). Redacted
   // alongside apiToken wherever config is echoed (cloudinit).
   apiSecret: z.string().optional(),
-  customUpdateUrl: z.string().optional(),
+  customUpdateUrl: z
+    .string()
+    .refine(isSafeFetchUrl, { message: 'customUpdateUrl must be https (http only to loopback); the DDNS token must not cross the network in cleartext' })
+    .optional(),
   checkIntervalSeconds: z.number().int().min(60).max(86400).default(300),
   proxied: z.boolean().default(false),
   enabled: z.boolean().default(true),
@@ -722,6 +768,9 @@ export const PacketTracerQuerySchema = z.object({
   protocol: z.enum(['tcp', 'udp', 'icmp']).default('tcp'),
   srcPort: z.number().int().min(1).max(65535).default(12345),
   dstPort: z.number().int().min(1).max(65535).default(80),
+  // Optional local time-of-day for evaluating scheduled rules (S5-3);
+  // defaults to the current local time in the simulator.
+  timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
 });
 export type PacketTracerQuery = z.infer<typeof PacketTracerQuerySchema>;
 
@@ -1156,7 +1205,7 @@ export const ObservabilityConfigSchema = z.object({
   }).default({ enabled: false, version: 'ipfix', collectorPort: 2055, interfaces: [] }),
   alerting: z.object({
     enabled: z.boolean().default(false),
-    webhookUrl: z.string().optional(),
+    webhookUrl: z.string().refine((v) => v === '' || isSafeFetchUrl(v), { message: 'webhookUrl must be https (http only to loopback)' }).optional(),
     emailRecipient: z.string().optional(),
     notifyOnFailover: z.boolean().default(true),
     notifyOnThreshold: z.boolean().default(true),
@@ -1393,11 +1442,14 @@ export const PluginBundledBinarySha256Schema = z
     'sha256 must be a 64-char hex digest, or a temporary SHA256_TODO_<name> marker to be replaced before install',
   );
 
+// Hunt #2 S5-10: bundled binaries are downloaded and executed; plain
+// http (even with a pinned sha256) leaks what is installed and invites
+// downgrade games. https only, no embedded credentials.
 const isValidHttpUrl = (val: string): boolean => {
   if (!val || /\s/.test(val)) return false;
   try {
     const parsed = new URL(val);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0;
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0 && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
@@ -1427,7 +1479,7 @@ export const PluginBundledArchiveBinarySchema = z
     url: z
       .string()
       .min(1)
-      .refine(isValidHttpUrl, 'archive url must be an http(s) URL'),
+      .refine(isValidHttpUrl, 'archive url must be an https URL'),
     sha256: PluginBundledBinarySha256Schema,
     // Archive container: 'tar' (uncompressed tar, e.g. the rosenpass
     // v0.2.3 release tarball), 'tar.gz'/'tgz', or 'zip'. Defaults to
@@ -1485,7 +1537,7 @@ export const PluginBundledRawBinarySchema = z
     url: z
       .string()
       .min(1)
-      .refine(isValidHttpUrl, 'binary url must be an http(s) URL'),
+      .refine(isValidHttpUrl, 'binary url must be an https URL'),
     sha256: PluginBundledBinarySha256Schema,
     oses: PluginBundledOSListSchema,
   })
@@ -1555,11 +1607,23 @@ export type PluginBinDir = z.infer<typeof PluginBinDirSchema>;
 // daemon/shell integration expands to the per-plugin directory
 // (e.g. EMACSDATA='${PLUGIN_DIR}/usr/share/emacs/30.1' points at the
 // bundled Emacs data tree). Values are otherwise taken literally.
+// Hunt #2 S5-10: loader/interpreter injection variables must never be
+// settable from a plugin manifest -- they would turn any plugin process
+// (or interactive shell that inherits them) into code execution.
+const FORBIDDEN_PLUGIN_ENV_KEYS = new Set([
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH', 'PATH', 'NODE_OPTIONS', 'PYTHONPATH',
+  'PYTHONSTARTUP', 'RUBYOPT', 'PERL5OPT', 'BASH_ENV', 'ENV', 'ZDOTDIR',
+]);
 export const PluginEnvSchema = z
   .record(z.string(), z.string())
   .refine(
     (env) => Object.keys(env).every((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)),
     'env keys must be valid environment variable names ([A-Za-z_][A-Za-z0-9_]*)',
+  )
+  .refine(
+    (env) => Object.keys(env).every((k) => !FORBIDDEN_PLUGIN_ENV_KEYS.has(k)),
+    'env must not set loader/interpreter injection variables (LD_PRELOAD, PATH, NODE_OPTIONS, ...)',
   );
 export type PluginEnv = z.infer<typeof PluginEnvSchema>;
 
@@ -1579,7 +1643,10 @@ export const PluginSourceSchema = z.object({
     .string()
     .regex(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/, 'source ref must be a pinned commit SHA')
     .optional(),
-  official: z.boolean().default(true),
+  // Hunt #2 S5-10: official must be claimed explicitly, never by
+  // default, and a non-allowlisted repo claiming it must carry
+  // catalog verification fields (checked in the superRefine below).
+  official: z.boolean().default(false),
   verification: z
     .object({
       catalogSha256: z
@@ -1590,6 +1657,19 @@ export const PluginSourceSchema = z.object({
       signingKeyFingerprint: z.string().optional(),
     })
     .optional(),
+}).superRefine((source, ctx) => {
+  const allowlisted = source.repo === 'axonwall/axonwall' || source.repo === 'axonwall/plugins';
+  if (source.official && !allowlisted) {
+    const v = source.verification;
+    if (!v?.catalogSha256 || !v?.signatureAlgorithm || !v?.signingKeyFingerprint) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['official'],
+        message:
+          'official:true from a non-allowlisted repo requires verification.catalogSha256, verification.signatureAlgorithm and verification.signingKeyFingerprint',
+      });
+    }
+  }
 });
 export type PluginSource = z.infer<typeof PluginSourceSchema>;
 
@@ -1613,6 +1693,12 @@ const FORBIDDEN_UKI_KCONFIG_SYMBOLS = new Set([
   'CONFIG_DEVMEM',
   'CONFIG_PROC_KCORE',
   'CONFIG_DEVKMEM',
+  // Hunt #2 S5-S2: string-valued symbols that smuggle a command line /
+  // initramfs / firmware payload past the extraCmdline guardrails.
+  'CONFIG_CMDLINE',
+  'CONFIG_INITRAMFS_SOURCE',
+  'CONFIG_EXTRA_FIRMWARE',
+  'CONFIG_SYSTEM_TRUSTED_KEYS',
 ]);
 
 export const UkiKconfigLineSchema = z
@@ -1641,7 +1727,21 @@ function isSafeUkiDestPath(destPath: string, allowedPrefixes: string[]): boolean
 export const PluginEdgeUkiBinarySchema = z.object({
   name: z.string().regex(/^[a-zA-Z0-9._-]+$/, 'binary name must be a plain filename'),
   fromBundledBinary: z.string().regex(/^[a-zA-Z0-9._-]+$/).optional(),
-  hostPath: z.string().min(1).optional(),
+  // Hunt #2 S5-S2: hostPath copies a host file into the UKI; require a
+  // clean absolute path outside credential stores, and (superRefine on
+  // the object below) a pinned sha256 so the copy is verifiable.
+  hostPath: z
+    .string()
+    .refine(
+      (p) =>
+        p.startsWith('/') &&
+        !p.includes('\\') &&
+        !p.split('/').some((s) => s === '..') &&
+        !/^\/(etc\/(shadow|gshadow|sudoers)|root|home)\//.test(p) &&
+        p !== '/etc/shadow',
+      'hostPath must be a clean absolute path outside credential stores (/etc/shadow, /root, /home)',
+    )
+    .optional(),
   destPath: z
     .string()
     .refine(
@@ -1652,6 +1752,14 @@ export const PluginEdgeUkiBinarySchema = z.object({
     .string()
     .regex(/^[0-9a-f]{64}$/, 'sha256 must be a 64-char hex digest')
     .optional(),
+}).superRefine((bin, ctx) => {
+  if (bin.hostPath && !bin.sha256) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['sha256'],
+      message: 'sha256 is required when hostPath copies a host file into the UKI',
+    });
+  }
 });
 export type PluginEdgeUkiBinary = z.infer<typeof PluginEdgeUkiBinarySchema>;
 
@@ -1671,7 +1779,8 @@ export const PluginEdgeUkiFileSchema = z
         'sourceRelPath must be relative without ..',
       )
       .optional(),
-    mode: z.string().regex(/^0?[0-7]{3,4}$/).default('0644').optional(),
+    // No setuid/setgid/sticky bits and no world-writable files in the UKI.
+    mode: z.string().regex(/^0?[0-7][0-7][0145]$/, 'mode must not set setuid/setgid/sticky or world-writable bits').default('0644').optional(),
   })
   .refine(
     (f) => f.content !== undefined || f.sourceRelPath !== undefined,
@@ -1726,15 +1835,27 @@ export const UkiCustomBuildSpecSchema = z.object({
     .default('sku-vm-virtio'),
   mode: z.enum(['initramfs-only', 'full-uki']).default('initramfs-only'),
   goamd64: z.enum(['', 'v1', 'v2', 'v3', 'v4']).default('').optional(),
-  kcflags: z.string().max(256).optional(),
+  kcflags: z
+    .string()
+    .max(256)
+    .regex(/^[A-Za-z0-9_+=.,:/ -]*$/, 'kcflags must be plain compiler flags (no shell metacharacters)')
+    .refine((v) => !/(^|\s)-{1,2}(o|MF|MT|include|imacros|specs|wrapper|B)\b/.test(v), 'kcflags must not redirect compiler output/includes')
+    .optional(),
   features: z.array(z.enum(UKI_KERNEL_FEATURE_PACKS)).default([]),
   customKconfig: z.array(UkiKconfigLineSchema).default([]),
   pluginIds: z.array(z.string().regex(/^[a-z0-9-]+$/)).default([]),
   extraBinaries: z.array(PluginEdgeUkiBinarySchema).default([]).optional(),
   extraFiles: z.array(PluginEdgeUkiFileSchema).default([]).optional(),
   extraServices: z.array(PluginEdgeUkiServiceSchema).default([]).optional(),
-  extraCmdline: z.string().max(1024).optional(),
-  hubUrl: z.string().optional(),
+  extraCmdline: z
+    .string()
+    .max(1024)
+    .refine(
+      (v) => !/[\r\n;"'`$]/.test(v) && !/(^|\s)(init|rdinit|rd\.break|emergency|systemd\.unit)=/.test(v),
+      'extraCmdline must not override init/rdinit or break into an emergency shell',
+    )
+    .optional(),
+  hubUrl: z.string().refine(isSafeFetchUrl, { message: 'hubUrl must be https (http only to loopback)' }).optional(),
   signKexec: z.boolean().default(false).optional(),
 });
 export type UkiCustomBuildSpec = z.infer<typeof UkiCustomBuildSpecSchema>;
@@ -1746,30 +1867,39 @@ export const PluginManifestSchema = z.object({
   source: PluginSourceSchema.optional(),
   category: PluginCategorySchema.default('extension').optional(),
   defaultEnabled: z.boolean().optional(),
-  dependencies: z.array(z.string()).default([]).optional(),
+  dependencies: z.array(z.string().regex(/^[a-z0-9-]+$/, 'dependency must be a plugin id')).default([]).optional(),
   provides: PluginCapabilityListSchema.optional(),
   conflicts: PluginCapabilityListSchema.optional(),
   description: z.string().default(''),
   author: z.string().default('Axonwall Community'),
-  systemdUnits: z.array(z.string()).default([]),
-  privileges: z.array(z.string()).default([]),
+  systemdUnits: z
+    .array(z.string().regex(/^[A-Za-z0-9@_-]+(\.[A-Za-z0-9@_-]+)*$/, 'systemdUnits entries must be plain unit names'))
+    .default([]),
+  privileges: z
+    .array(z.string().regex(/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/, 'privileges must be dotted lowercase identifiers'))
+    .default([]),
   ldapIntegration: PluginLdapIntegrationSpecSchema.optional(),
   nftHooks: z.array(z.object({
-    table: z.string(),
-    chain: z.string(),
-    priority: z.number().int(),
+    table: z.string().regex(/^(inet|ip|ip6|arp|bridge|netdev) [a-zA-Z_][a-zA-Z0-9_]*$/, 'nftHooks.table must be "<family> <name>"'),
+    chain: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, 'nftHooks.chain must be a plain chain name'),
+    priority: z.number().int().min(-1000).max(1000),
   })).optional(),
   menuEntry: z.object({
     title: z.string(),
-    path: z.string(),
+    path: z
+      .string()
+      .regex(/^\/[A-Za-z0-9/_-]*$/, 'menuEntry.path must be an absolute in-app path')
+      .refine((p) => !p.split('/').some((s) => s === '..'), 'menuEntry.path must not contain ..'),
     icon: z.string().optional(),
   }).optional(),
   packages: z.object({
-    debian: z.array(z.string()).default([]),
-    alpine: z.array(z.string()).default([]),
-    arch: z.array(z.string()).default([]),
+    debian: z.array(z.string().regex(/^[a-z0-9][a-z0-9+.-]*$/, 'invalid package name')).default([]),
+    alpine: z.array(z.string().regex(/^[a-z0-9][a-z0-9+._-]*$/, 'invalid package name')).default([]),
+    arch: z.array(z.string().regex(/^[a-z0-9][a-z0-9+._-]*$/, 'invalid package name')).default([]),
   }).optional(),
-  cliBinaries: z.array(z.string()).optional(),
+  cliBinaries: z
+    .array(z.string().regex(/^[A-Za-z0-9._-]+$/, 'cliBinaries entries must be plain binary names'))
+    .optional(),
   // Bundled binaries shipped with the plugin (downloaded + verified +
   // extracted into the plugin's own directory, never installed into
   // the system). Additive alongside cliBinaries/RequiredBinaries,
@@ -2579,7 +2709,7 @@ export const VowConfigSchema = z.object({
   enabled: z.boolean().default(false),
   cdRunner: VowCdRunnerSchema.default('argocd'),
   domain: z.string().default('vow.axonwall.local'),
-  gitRepoUrl: z.string().default('https://github.com/DeployCoop/vigilant-octo-waffle.git'),
+  gitRepoUrl: z.string().refine((v) => isSafeFetchUrl(v) || /^git@[A-Za-z0-9.-]+:[A-Za-z0-9_./-]+$/.test(v), { message: 'gitRepoUrl must be an https or git@ SSH URL' }).default('https://github.com/DeployCoop/vigilant-octo-waffle.git'),
   gitBranch: z.string().default('main'),
   fluxInterval: z.string().default('5m'),
   localTlsMkcert: z.boolean().default(true),
@@ -3519,7 +3649,7 @@ export const EluvixConfigSchema = z.object({
   listenPort: z.number().int().min(1).max(65535).default(3588),
   switchyardPort: z.number().int().min(1).max(65535).default(8080),
   domain: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('eluvix.axonwall.local'),
-  gitRepoUrl: z.string().default('git@github.com:Eluvixrouter/eluvix.git'),
+  gitRepoUrl: z.string().refine((v) => isSafeFetchUrl(v) || /^git@[A-Za-z0-9.-]+:[A-Za-z0-9_./-]+$/.test(v), { message: 'gitRepoUrl must be an https or git@ SSH URL' }).default('git@github.com:Eluvixrouter/eluvix.git'),
   samePortTlsAutoUpgrade: z.boolean().default(true),
   syncUnboundDns: z.boolean().default(true),
   routeAxonwallCopilotThroughEluvix: z.boolean().default(true),
@@ -4051,8 +4181,8 @@ export const NetFlowEnrichmentConfigSchema = z.object({
   geoipAsnDbPath: z.string().default('/var/lib/axonwall/geoip/GeoLite2-ASN.mmdb'),
   geoipAutoUpdate: z.boolean().default(false),
   geoipUpdateIntervalHours: z.number().int().min(1).max(720).default(168),
-  geoipCityDownloadUrl: z.string().default(''),
-  geoipAsnDownloadUrl: z.string().default(''),
+  geoipCityDownloadUrl: z.string().refine((v) => v === '' || isSafeFetchUrl(v), { message: 'geoipCityDownloadUrl must be https (http only to loopback)' }).default(''),
+  geoipAsnDownloadUrl: z.string().refine((v) => v === '' || isSafeFetchUrl(v), { message: 'geoipAsnDownloadUrl must be https (http only to loopback)' }).default(''),
   threatIntelMatch: z.boolean().default(true),
   customPortApps: z.record(z.string(), z.string()).default({}),
   internalCidrs: z
@@ -4084,7 +4214,7 @@ export const NetFlowReportingConfigSchema = z.object({
   groupBy: z.enum(['interface', 'exporter', 'vlan', 'subnet']).default('interface'),
   rangeDays: z.number().int().min(1).max(90).default(7),
   retentionCount: z.number().int().min(1).max(365).default(30),
-  webhookUrl: z.string().default(''),
+  webhookUrl: z.string().refine((v) => v === '' || isSafeFetchUrl(v), { message: 'webhookUrl must be https (http only to loopback)' }).default(''),
 });
 export type NetFlowReportingConfig = z.infer<typeof NetFlowReportingConfigSchema>;
 
@@ -4109,7 +4239,7 @@ export const NetFlowAlertRuleSchema = z.object({
   actions: z.array(NetFlowAlertActionSchema).default(['alert_log']),
   xdpBlockTtlSec: z.number().int().min(60).max(86400).default(900),
   remoteEdgeMitigation: z.boolean().default(false).optional(),
-  webhookUrl: z.string().optional(),
+  webhookUrl: z.string().refine((v) => v === '' || isSafeFetchUrl(v), { message: 'webhookUrl must be https (http only to loopback)' }).optional(),
 });
 export type NetFlowAlertRule = z.infer<typeof NetFlowAlertRuleSchema>;
 
@@ -4870,6 +5000,11 @@ interface CapabilityBackendState {
     dnsSecondary?: { enabled?: boolean; primaryServers?: string[] };
   };
   plugins?: Array<{ id: string; enabled?: boolean }>;
+  interfaces?: Array<{ name: string; device?: string }>;
+  aliases?: Array<{ name: string }>;
+  rules?: Array<{ id?: string }>;
+  virt?: { securityGroups?: Array<{ name: string }> };
+  openvpn?: { servers?: Array<{ name: string; cso?: Array<{ commonName: string }> }> };
   beaver?: {
     enabled?: boolean;
     profile?: string;
@@ -4897,6 +5032,62 @@ export function validateCapabilityBackends(
   state: CapabilityBackendState,
   ctx: z.RefinementCtx,
 ): void {
+  // Hunt #2 S5-7: names that sanitizeIdentifier() maps to the same nft
+  // set/chain/file (Foo/foo, lan-1/lan_1) used to collide silently --
+  // duplicate set definitions that fail the whole ruleset load, or one
+  // alias silently shadowing another. Reject duplicates and collisions
+  // at schema time.
+  const checkUnique = (
+    path: (string | number)[],
+    label: string,
+    names: Array<string | undefined>,
+    sanitize: boolean,
+  ): void => {
+    const seen = new Map<string, string>();
+    for (const raw of names) {
+      if (!raw) continue;
+      const key = sanitize ? sanitizeIdentifier(raw) : raw;
+      const prior = seen.get(key);
+      if (prior !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message:
+            prior === raw
+              ? `duplicate ${label} '${raw}'`
+              : `${label}s '${prior}' and '${raw}' collide after sanitization ('${key}'); rename one`,
+        });
+      } else {
+        seen.set(key, raw);
+      }
+    }
+  };
+  checkUnique(['interfaces'], 'interface name', (state.interfaces ?? []).map((i) => i.name), true);
+  checkUnique(['interfaces'], 'interface device', (state.interfaces ?? []).map((i) => i.device), false);
+  checkUnique(['aliases'], 'alias name', (state.aliases ?? []).map((a) => a.name), true);
+  checkUnique(['rules'], 'rule id', (state.rules ?? []).map((r) => r.id), false);
+  checkUnique(['plugins'], 'plugin id', (state.plugins ?? []).map((p) => p.id), false);
+  checkUnique(
+    ['virt', 'securityGroups'],
+    'security group name',
+    (state.virt?.securityGroups ?? []).map((g) => g.name),
+    true,
+  );
+  checkUnique(
+    ['openvpn', 'servers'],
+    'OpenVPN server name',
+    (state.openvpn?.servers ?? []).map((s) => s.name.replace(/[^a-zA-Z0-9_-]/g, '_')),
+    false,
+  );
+  for (const server of state.openvpn?.servers ?? []) {
+    checkUnique(
+      ['openvpn', 'servers'],
+      `OpenVPN CSO common name (server '${server.name}')`,
+      (server.cso ?? []).map((c) => c.commonName.replace(/[^a-zA-Z0-9_.-]/g, '_')),
+      false,
+    );
+  }
+
   const k3sEnabled = Boolean(state.capabilities?.k3sEnabled ?? state.k3s?.enabled);
   const identity = state.identity;
 
@@ -5727,6 +5918,15 @@ export const BeaverConfigSchema = z.object({
 });
 export type BeaverConfig = z.infer<typeof BeaverConfigSchema>;
 
+// Hunt #2 S5-1: unconditional accept for docker0/br-* container bridges
+// bypassed all firewall policy. It is now an explicit opt-in, default
+// OFF; enabling it restores the old behaviour (host input + forward
+// accept by interface-name pattern, minus Axonwall-managed bridges).
+export const ContainerBridgeTrustConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+});
+export type ContainerBridgeTrustConfig = z.infer<typeof ContainerBridgeTrustConfigSchema>;
+
 export const DesiredStateBaseSchema = z.object({
   version: z.number().int().default(1),
   capabilities: CoreCapabilitiesSchema.optional(),
@@ -5802,6 +6002,7 @@ export const DesiredStateBaseSchema = z.object({
   alertStack: AlertStackConfigSchema.optional(),
   glitchtip: GlitchTipConfigSchema.optional(),
   beaver: BeaverConfigSchema.optional(),
+  containerBridgeTrust: ContainerBridgeTrustConfigSchema.optional(),
 });
 
 export const DesiredStateSchema =

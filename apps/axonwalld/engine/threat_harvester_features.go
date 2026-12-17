@@ -92,12 +92,25 @@ func (rec *pendingFlowRecord) observeTlsPayload(payload []byte) {
 			return
 		}
 	}
+	// Hunt S3 suspected: no TCP sequence numbers reach userspace,
+	// so exact retransmits are deduped by content — a chunk
+	// identical to the last appended one, or one that is already
+	// a prefix of the buffer (retransmitted first segment), must
+	// not corrupt the reassembly. Out-of-order segments remain a
+	// known limitation until the ring-event ABI carries seq.
+	if len(rec.tlsHelloLastChunk) > 0 && string(payload) == string(rec.tlsHelloLastChunk) {
+		return
+	}
+	if len(rec.tlsHelloBuf) >= len(payload) && string(rec.tlsHelloBuf[:len(payload)]) == string(payload) {
+		return
+	}
 	if len(rec.tlsHelloBuf)+len(payload) > maxTlsHelloBufferBytes {
 		rec.tlsHelloBuf = nil
 		rec.tlsHelloDone = true
 		return
 	}
 	rec.tlsHelloBuf = append(rec.tlsHelloBuf, payload...)
+	rec.tlsHelloLastChunk = append(rec.tlsHelloLastChunk[:0], payload...)
 	sni, complete, valid := parseTlsClientHelloSNI(rec.tlsHelloBuf)
 	if sni != "" {
 		rec.sni = sni

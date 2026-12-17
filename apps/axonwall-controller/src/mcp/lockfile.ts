@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { isControllerDevRuntime, resolveControllerDirs } from '../dev-paths.js';
+import { isControllerDevRuntime, resolveControllerDirs, validateEnvPath } from '../dev-paths.js';
 
 // B2-M4: the lockfile path for DesiredState mutation. The lock
 // must be one path for every process sharing the state files (the
@@ -13,19 +13,31 @@ import { isControllerDevRuntime, resolveControllerDirs } from '../dev-paths.js';
 // itself, so the CLI and TUI can import the lock and its path from
 // this one tiny module instead of the whole MCP server.
 export function desiredStateLockPath(): string {
-  const override = process.env.AXONWALL_DESIRED_STATE_LOCK_PATH;
+  // Hunt2 S2-12: lock-path env overrides are validated like every
+  // other production path (allowlist + realpath); a rejected
+  // override falls through to the defaults below instead of
+  // redirecting the DesiredState lock to an attacker-chosen file.
+  const override = validateEnvPath(
+    'AXONWALL_DESIRED_STATE_LOCK_PATH',
+    process.env.AXONWALL_DESIRED_STATE_LOCK_PATH,
+    'any'
+  );
   if (override) return override;
-  if (process.env.AXONWALL_STATE_FILE) {
-    return `${process.env.AXONWALL_STATE_FILE}.lock`;
+  const stateFile =
+    validateEnvPath('AXONWALL_STATE_FILE', process.env.AXONWALL_STATE_FILE, 'file') ??
+    validateEnvPath('AXONWALL_STATE_JSON_PATH', process.env.AXONWALL_STATE_JSON_PATH, 'file');
+  if (stateFile) {
+    return `${stateFile}.lock`;
   }
-  if (process.env.AXONWALL_STATE_JSON_PATH) {
-    return `${process.env.AXONWALL_STATE_JSON_PATH}.lock`;
-  }
-  const configDir = process.env.AXONWALL_CONFIG_DIR || process.env.AXONWALL_ETC_DIR;
+  const configDir = validateEnvPath(
+    process.env.AXONWALL_CONFIG_DIR ? 'AXONWALL_CONFIG_DIR' : 'AXONWALL_ETC_DIR',
+    process.env.AXONWALL_CONFIG_DIR || process.env.AXONWALL_ETC_DIR,
+    'dir'
+  );
   if (configDir) {
     return path.join(configDir, 'state.json.lock');
   }
-  const stateDir = process.env.AXONWALL_STATE_DIR?.trim();
+  const stateDir = validateEnvPath('AXONWALL_STATE_DIR', process.env.AXONWALL_STATE_DIR, 'dir');
   if (stateDir) {
     return path.join(stateDir, 'state.json.lock');
   }
@@ -160,7 +172,14 @@ export function acquireMcpLockFile(lockPath: string, timeoutMs = 10000): () => v
         const mtimeStale = Date.now() - stat.mtimeMs > staleThresholdMs;
         if (stat.size > 0) {
           const parsed = JSON.parse(raw);
-          if (typeof parsed?.pid === 'number' && parsed.pid > 0 && parsed.pid !== process.pid) {
+          // Hunt2 S2-17: a same-process holder counts as a live
+          // holder. It used to be excluded from the liveness veto,
+          // and because the waiter's Atomics.wait blocks the event
+          // loop the holder's heartbeat could not fire — so a
+          // same-process waiter broke a live holder's lock after
+          // the stale threshold, admitting two holders. Now the
+          // waiter fails closed on timeout instead.
+          if (typeof parsed?.pid === 'number' && parsed.pid > 0) {
             holderPid = parsed.pid;
             try {
               process.kill(parsed.pid, 0);
@@ -203,7 +222,7 @@ export function acquireMcpLockFile(lockPath: string, timeoutMs = 10000): () => v
           if (stillStale && holderPid !== null && restat.size > 0) {
             const parsed = JSON.parse(raw);
             if (parsed?.pid !== holderPid) stillStale = false;
-            if (stillStale && typeof parsed?.pid === 'number' && parsed.pid > 0 && parsed.pid !== process.pid) {
+            if (stillStale && typeof parsed?.pid === 'number' && parsed.pid > 0) {
               try {
                 process.kill(parsed.pid, 0);
                 stillStale = false;

@@ -15,6 +15,7 @@ export interface CaptiveSession {
 
 export interface CompiledCaptivePortal {
   nftRules: string[];
+  warnings: string[];
 }
 
 /**
@@ -23,11 +24,19 @@ export interface CompiledCaptivePortal {
  */
 export function compileCaptivePortal(config?: CaptivePortalConfig): CompiledCaptivePortal {
   if (!config || !config.enabled || !config.zones || config.zones.length === 0) {
-    return { nftRules: [] };
+    return { nftRules: [], warnings: [] };
   }
 
   const SAFE_IFACE = /^[a-zA-Z0-9_.:-]+$/;
   const nftRules: string[] = [];
+  const warnings: string[] = [
+    // Hunt #2 S5-16: compiled rules only intercept HTTP in the NAT
+    // prerouting chain. They do not by themselves block unauthenticated
+    // forwarded traffic or admit authenticated sessions -- that
+    // enforcement must exist downstream (dynamic session sets), or the
+    // portal is advisory only.
+    'Captive portal compilation emits HTTP interception only; unauthenticated-traffic blocking and authenticated-session admission require downstream dynamic enforcement.',
+  ];
 
   for (const zone of config.zones) {
     if (!zone.enabled) continue;
@@ -60,14 +69,16 @@ export function compileCaptivePortal(config?: CaptivePortalConfig): CompiledCapt
       nftRules.push(`iifname "${iface}" ${family} saddr ${ip} accept comment "captive-passthrough-ip"`);
     }
 
-    // HTTP redirection to captive portal portal
+    // HTTP redirection to captive portal. Hunt #2 S5-16: HTTPS is NOT
+    // redirected to the plain-HTTP portal port -- that breaks TLS with
+    // a certificate error and trains users to click through warnings.
+    // OS captive-portal probes are HTTP; that is the interception point.
     nftRules.push(
-      `iifname "${iface}" tcp dport 80 redirect to :${port} comment "captive-${safeZoneName}-http"`,
-      `iifname "${iface}" tcp dport 443 redirect to :${port} comment "captive-${safeZoneName}-https"`
+      `iifname "${iface}" tcp dport 80 redirect to :${port} comment "captive-${safeZoneName}-http"`
     );
   }
 
-  return { nftRules };
+  return { nftRules, warnings };
 }
 
 /**

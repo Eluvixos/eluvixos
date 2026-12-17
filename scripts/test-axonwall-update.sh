@@ -466,10 +466,14 @@ exit 22
 EOF
 chmod 0755 "${SBOX}/mock_bin/curl"
 # Provide minimal PATH with mock curl & standard tools (no systemctl/dpkg-deb so fallback paths run)
-for tool in sh dash bash awk grep sed tr wc cat rm mkdir chmod mktemp ar tar gzip find mv cp ln readlink head tail date basename dirname sha256sum openssl ls touch rmdir stat; do
+for tool in sh dash bash awk grep sed tr wc cat rm mkdir chmod mktemp ar tar gzip find mv cp ln readlink head tail date basename dirname sha256sum openssl ls touch rmdir stat flock; do
   tpath="$(command -v "$tool" || true)"
   [ -n "$tpath" ] && ln -sf "$tpath" "${SBOX}/mock_bin/${tool}"
 done
+
+# Hunt S4-4 added an exclusive updater lock at /run/axonwall-update.lock;
+# keep it inside the sandbox (the sed rewrite above does not cover /run).
+export AXONWALL_UPDATE_LOCK_FILE="${SBOX}/run/axonwall-update.lock"
 
 # 5a. Downgrade rejected without --allow-downgrade
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --version 0.16.2 >/dev/null 2>&1; then
@@ -509,7 +513,7 @@ PRE_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.4 >"${TEST_TMP}/sbox_5c.log" 2>&1; then
   POST_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
   VER_NOW="$(cat "${SBOX}/etc/axonwall/version")"
-  LEFTOVER_RUN="$(find "${SBOX}/run" -mindepth 1 -maxdepth 1 2>/dev/null || true)"
+  LEFTOVER_RUN="$(find "${SBOX}/run" -mindepth 1 -maxdepth 1 ! -name 'axonwall-update.lock' ! -name 'axonwall-update.lock.d' 2>/dev/null || true)"
   if [ "$PRE_INODE" != "$POST_INODE" ] && [ "$VER_NOW" = "0.16.4" ] && \
      [ -z "$LEFTOVER_RUN" ] && \
      [ ! -e "${SBOX}/etc/axonwall/release-signing.d/retired.pub" ] && \

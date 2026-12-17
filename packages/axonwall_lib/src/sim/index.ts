@@ -44,6 +44,33 @@ export function simulatePacket(query: PacketTracerQuery, state: DesiredState): S
 
   // 1. Ingress Interface Validation
   const inIface = state.interfaces.find((i) => i.name === query.inInterface || i.device === query.inInterface);
+  // Hunt #2 S5-1: model the container-bridge trust opt-in. When (and only
+  // when) containerBridgeTrust.enabled is set, the nft compiler accepts
+  // docker0/br-* input+forward before user rules (minus Axonwall-managed
+  // bridges); the tracer must say so instead of reporting DROP.
+  if (
+    state.containerBridgeTrust?.enabled === true &&
+    (query.inInterface === 'docker0' || query.inInterface.startsWith('br-'))
+  ) {
+    const excluded = new Set<string>(['br-wan', 'br-lan']);
+    const addIfBridge = (name: string | undefined) => {
+      const dev = (name || '').trim();
+      if (dev.startsWith('br-')) excluded.add(dev);
+    };
+    addIfBridge(state.hostedEdge?.wan?.bridgeName);
+    addIfBridge(state.hostedEdge?.lan?.bridgeName);
+    for (const br of state.bridges ?? []) addIfBridge(br.name);
+    for (const iface of state.interfaces ?? []) addIfBridge(iface.device);
+    if (!excluded.has(query.inInterface)) {
+      steps.push({
+        stage: 'filter',
+        description: `Container-bridge trust opt-in matched on ${query.inInterface} (docker0/br-* accept before user rules)`,
+        matched: true,
+        action: 'ACCEPT',
+      });
+      return { allowed: true, verdict: 'ALLOW', steps };
+    }
+  }
   if (!inIface || !inIface.enabled) {
     steps.push({
       stage: 'interface',
@@ -161,6 +188,14 @@ export function simulatePacket(query: PacketTracerQuery, state: DesiredState): S
 
   for (const rule of applicableRules) {
     if (!matchProtocol(rule.protocol, query.protocol)) continue;
+    // Hunt #2 S5-2/S5-3: mirror the compiler -- port-less protocol with
+    // ports is dropped, and scheduled rules only match inside their
+    // HH:MM-HH:MM window (query.timeOfDay or current local time).
+    const ruleHasPorts =
+      (rule.sourcePort && rule.sourcePort !== 'any') ||
+      (rule.destinationPort && rule.destinationPort !== 'any');
+    if (ruleHasPorts && !['any', 'tcp', 'udp', 'tcp_udp'].includes(rule.protocol)) continue;
+    if (rule.schedule && !isWithinSchedule(rule.schedule, query.timeOfDay)) continue;
     if (!matchesEndpointWithInvert(rule.source, query.srcIp, Boolean(rule.invertSource), state.aliases, state.interfaces, localHostIps)) continue;
     if (!matchesEndpointWithInvert(rule.destination, currentDstIp, Boolean(rule.invertDestination), state.aliases, state.interfaces, localHostIps)) continue;
     if (!matchPort(rule.sourcePort, query.srcPort, state.aliases)) continue;
@@ -249,6 +284,19 @@ export function simulatePacket(query: PacketTracerQuery, state: DesiredState): S
     nat: natResult,
     steps,
   };
+}
+
+function isWithinSchedule(schedule: string, timeOfDay?: string): boolean {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(schedule.trim());
+  if (!m) return false;
+  const start = `${m[1]}:${m[2]}`;
+  const end = `${m[3]}:${m[4]}`;
+  if (start === end) return true;
+  const now = new Date();
+  const t =
+    timeOfDay ??
+    `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return start < end ? t >= start && t < end : t >= start || t < end;
 }
 
 function matchProtocol(ruleProto: string, packetProto: string): boolean {

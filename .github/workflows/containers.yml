@@ -6,12 +6,24 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Hunt S6-16: serialize runs per ref so a tag push and a manual
+# dispatch cannot race image/chart pushes.
+concurrency:
+  group: containers-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
   containers:
     name: Build & Push ${{ matrix.component }} (amd64/arm64)
+    # Hunt S6-3: workflow_dispatch from an arbitrary branch must not
+    # get the release signing identity (packages:write + cosign
+    # keyless). Dispatch is allowed only from main or a v* tag; tag
+    # pushes are unaffected. Branch dispatches skip both jobs.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 60
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -28,11 +40,20 @@ jobs:
             dockerfile: deploy/docker/Dockerfile.ui
           - component: axonwall-controller
             dockerfile: deploy/docker/Dockerfile.controller
+          # Hunt S6-6: decknexus is deliberately NOT in this matrix.
+          # Its source lives outside this repo (see
+          # Dockerfile.decknexus), so building it here would fail or
+          # publish the wrong tree. The image must be built, signed
+          # and SBOM-attested in the DeckNexus repo's own pipeline;
+          # until then the chart requires an operator-pinned digest.
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          # Hunt S6-12: keep the packages:write token out of
+          # .git/config while build tooling executes.
+          persist-credentials: false
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -86,32 +107,67 @@ jobs:
 
   helm-charts:
     name: Package & Push Helm Charts (OCI)
+    # Hunt S6-3: same dispatch restriction as the containers job.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 30
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+      # Hunt S6-3: keyless cosign signing of the pushed OCI charts.
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          # Hunt S6-12: keep the packages:write token out of
+          # .git/config while build tooling executes.
+          persist-credentials: false
 
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          # Hunt S6-3: pin the Helm tool itself; without this the
+          # action installs whatever is latest at publish time.
+          helm-version: v3.17.3
 
       # Audit M-07: the charts fail rendering when an Axonwall image digest is empty, so these smoke tests only pass --set allowUnpinnedImages=true.
       - name: Lint and template Axonwall Helm charts
         run: |
+          set -euo pipefail
           helm lint deploy/k8s/helm/axonwall --set allowUnpinnedImages=true
           helm template test-axonwall deploy/k8s/helm/axonwall --set allowUnpinnedImages=true >/dev/null
-          helm lint deploy/k8s/helm/axonwall-analytics --set allowUnpinnedImages=true
-          helm lint deploy/k8s/helm/decknexus
-          helm template test-decknexus deploy/k8s/helm/decknexus >/dev/null
-          helm template test-homelab deploy/k8s/helm/axonwall-analytics -f deploy/k8s/helm/axonwall-analytics/values-homelab.yaml --set allowUnpinnedImages=true >/dev/null
-          helm template test-standard deploy/k8s/helm/axonwall-analytics -f deploy/k8s/helm/axonwall-analytics/values-standard.yaml --set allowUnpinnedImages=true >/dev/null
-          helm template test-enterprise deploy/k8s/helm/axonwall-analytics -f deploy/k8s/helm/axonwall-analytics/values-enterprise.yaml --set allowUnpinnedImages=true >/dev/null
+          helm lint deploy/k8s/helm/axonwall-analytics --set allowUnpinnedImages=true --set auth.existingSecret=ci-dummy
+          helm template test-analytics deploy/k8s/helm/axonwall-analytics --set allowUnpinnedImages=true --set auth.existingSecret=ci-dummy >/dev/null
+          helm lint deploy/k8s/helm/decknexus --set allowUnpinnedImages=true --set secret.existingSecret=ci-dummy
+          helm template test-decknexus deploy/k8s/helm/decknexus --set allowUnpinnedImages=true --set secret.existingSecret=ci-dummy >/dev/null
+          helm template test-homelab deploy/k8s/helm/axonwall-analytics -f deploy/k8s/helm/axonwall-analytics/values-homelab.yaml --set allowUnpinnedImages=true --set auth.existingSecret=ci-dummy >/dev/null
+          helm template test-standard deploy/k8s/helm/axonwall-analytics -f deploy/k8s/helm/axonwall-analytics/values-standard.yaml --set allowUnpinnedImages=true --set auth.existingSecret=ci-dummy >/dev/null
+          helm template test-enterprise deploy/k8s/helm/axonwall-analytics -f deploy/k8s/helm/axonwall-analytics/values-enterprise.yaml --set allowUnpinnedImages=true --set auth.existingSecret=ci-dummy >/dev/null
+          # Hunt S6-14: exercise the fail-closed path itself. Rendering
+          # without allowUnpinnedImages (empty digests) and with a
+          # malformed digest must FAIL for every chart.
+          for chart in axonwall axonwall-analytics decknexus; do
+            if helm template "neg-$chart" "deploy/k8s/helm/$chart" --set secret.existingSecret=ci-dummy --set auth.existingSecret=ci-dummy >/dev/null 2>&1; then
+              echo "::error::$chart rendered with empty image digests; digest guard is not fail-closed."
+              exit 1
+            fi
+          done
+          if helm template neg-bad-digest deploy/k8s/helm/axonwall \
+              --set image.digest=sha256:not-a-real-digest \
+              --set nodeFirewall.image.digest=sha256:not-a-real-digest >/dev/null 2>&1; then
+            echo "::error::axonwall rendered with a malformed digest; format validation missing."
+            exit 1
+          fi
 
-      - name: Login and push Helm charts to GHCR OCI
+      - name: Install cosign
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Login, push and sign Helm charts to GHCR OCI
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           HELM_REGISTRY_USER: ${{ github.actor }}
@@ -123,9 +179,33 @@ jobs:
           trap 'rm -rf "${HELM_DIST}"' EXIT
           OWNER_LOWER="${REPO_OWNER,,}"
           printf '%s\n' "${HELM_REGISTRY_TOKEN}" | helm registry login ghcr.io --username "${HELM_REGISTRY_USER}" --password-stdin
-          helm package deploy/k8s/helm/axonwall --destination "${HELM_DIST}"
-          helm package deploy/k8s/helm/axonwall-analytics --destination "${HELM_DIST}"
-          helm package deploy/k8s/helm/decknexus --destination "${HELM_DIST}"
+          # Hunt S6-3: chart versions must not be mutable. Tag pushes
+          # package axonwall/analytics at the release version; main
+          # dispatches get a unique prerelease version per commit, so
+          # re-running can never overwrite a published chart tag with
+          # different content. (decknexus versions independently; its
+          # Chart.yaml version must be bumped for content changes.)
+          if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            CHART_VERSION="${GITHUB_REF#refs/tags/v}"
+            helm package deploy/k8s/helm/axonwall --version "$CHART_VERSION" --app-version "$CHART_VERSION" --destination "${HELM_DIST}"
+            helm package deploy/k8s/helm/axonwall-analytics --version "$CHART_VERSION" --app-version "$CHART_VERSION" --destination "${HELM_DIST}"
+            helm package deploy/k8s/helm/decknexus --destination "${HELM_DIST}"
+          else
+            CHART_VERSION="0.0.0-main-${GITHUB_SHA::7}"
+            helm package deploy/k8s/helm/axonwall --version "$CHART_VERSION" --destination "${HELM_DIST}"
+            helm package deploy/k8s/helm/axonwall-analytics --version "$CHART_VERSION" --destination "${HELM_DIST}"
+            helm package deploy/k8s/helm/decknexus --version "$CHART_VERSION" --destination "${HELM_DIST}"
+          fi
           for pkg in "${HELM_DIST}"/*.tgz; do
-            helm push "$pkg" "oci://ghcr.io/${OWNER_LOWER}/charts"
+            push_out="$(helm push "$pkg" "oci://ghcr.io/${OWNER_LOWER}/charts" 2>&1)"
+            echo "$push_out"
+            chart_ref="$(printf '%s\n' "$push_out" | awk '/^Pushed:/{print $2}')"
+            chart_digest="$(printf '%s\n' "$push_out" | awk '/^Digest:/{print $2}')"
+            if [ -z "$chart_ref" ] || [ -z "$chart_digest" ]; then
+              echo "::error::Could not parse pushed chart ref/digest for $pkg; refusing to leave it unsigned."
+              exit 1
+            fi
+            # Hunt S6-3/S6-15: sign the exact pushed chart digest
+            # (keyless, same identity as the container images).
+            cosign sign --yes "${chart_ref%:*}@${chart_digest}"
           done

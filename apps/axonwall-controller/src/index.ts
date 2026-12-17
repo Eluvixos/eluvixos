@@ -611,6 +611,32 @@ export function secureTokenEquals(presented: unknown, expected: unknown): boolea
   return crypto.timingSafeEqual(presentedBuf, expectedBuf);
 }
 
+// Hunt2 S2-3: UKI/kexec image hashes are computed by streaming
+// (never a synchronous whole-image read+hash on the event loop)
+// and cached by path+size+mtime, so repeated downloads/listings
+// do not re-hash multi-hundred-MB images per request.
+const imageHashCache = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
+
+export function hashImageFileStreaming(filePath: string): Promise<string> {
+  const st = fs.lstatSync(filePath);
+  const cached = imageHashCache.get(filePath);
+  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) {
+    return Promise.resolve(cached.sha256);
+  }
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk as Buffer));
+    stream.on('error', reject);
+    stream.on('end', () => {
+      const sha256 = hash.digest('hex');
+      if (imageHashCache.size > 64) imageHashCache.clear();
+      imageHashCache.set(filePath, { size: st.size, mtimeMs: st.mtimeMs, sha256 });
+      resolve(sha256);
+    });
+  });
+}
+
 // ========================================================================
 // Audit Slice B helpers (B1/B31/B35/B36). Small, exported for tests.
 // ========================================================================
@@ -806,7 +832,10 @@ export type FleetBlockTargetValidation =
 // cannot drift apart. Extracted verbatim from the old inline
 // /fleet/block validation: a MAC must match the MAC regex, an IP
 // must be a valid IP/CIDR, so no nft syntax can be injected.
-export function validateFleetBlockTarget(payload: any): FleetBlockTargetValidation {
+export function validateFleetBlockTarget(
+  payload: any,
+  opts?: { allowBroadPrefix?: boolean }
+): FleetBlockTargetValidation {
   const rawTarget = typeof payload?.target === 'string' ? payload.target.trim() : '';
   const isMac = Boolean(payload?.isMac);
 
@@ -841,6 +870,15 @@ export function validateFleetBlockTarget(payload: any): FleetBlockTargetValidati
       if (prefixNum < 0 || prefixNum > maxPrefix) {
         return { ok: false, status: 400, error: 'Invalid CIDR prefix length' };
       }
+      // Hunt2 S2-13: a /0 fleet block blackholes the entire
+      // internet on every satellite. Reject it for block (unblock
+      // passes allowBroadPrefix so a pre-existing /0 can still be
+      // removed). Protected gateway/appliance targets still rely
+      // on fleet-admin auth — no protected-target registry exists
+      // at this layer.
+      if (prefixNum === 0 && !opts?.allowBroadPrefix) {
+        return { ok: false, status: 400, error: 'Refusing fleet block of a /0 prefix (entire address space)' };
+      }
     }
   }
   return { ok: true, target, isMac };
@@ -857,7 +895,10 @@ export function parseFleetBlockTtl(payload: any): number {
   if (raw === undefined || raw === null || raw === '') return 0;
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.min(Math.floor(n), 604800);
+  // Hunt2 S2-13: enforce the stated 10 s floor (1-9 s used to
+  // pass through unclamped). Negative/non-finite TTLs are
+  // rejected at the route (a typo like -1 used to mean permanent).
+  return Math.min(Math.max(Math.floor(n), 10), 604800);
 }
 
 // B-H2b residual: the last-promoted HA edge, persisted. The id
@@ -879,9 +920,8 @@ export interface PersistedHaState {
 }
 
 export function loadPersistedHaState(): PersistedHaState | null {
-  const paths = process.env.AXONWALL_HA_STATE_PATH
-    ? [process.env.AXONWALL_HA_STATE_PATH]
-    : resolveControllerDirs().haStatePaths;
+  // Hunt2 S2-12: AXONWALL_HA_STATE_PATH is validated in dev-paths.
+  const paths = resolveControllerDirs().haStatePaths;
   for (const p of paths) {
     try {
       if (fs.existsSync(p)) {
@@ -909,9 +949,8 @@ export function persistHaState(state: PersistedHaState): void {
   // writeFileSync that a torn write could corrupt. A failed persist
   // is now loud; the in-memory record stays authoritative for this
   // process lifetime.
-  const paths = process.env.AXONWALL_HA_STATE_PATH
-    ? [process.env.AXONWALL_HA_STATE_PATH]
-    : resolveControllerDirs().haStatePaths;
+  // Hunt2 S2-12: AXONWALL_HA_STATE_PATH is validated in dev-paths.
+  const paths = resolveControllerDirs().haStatePaths;
   const payload = JSON.stringify(state, null, 2);
   try {
     writeCanonicalConfig({
@@ -1004,9 +1043,8 @@ export function loadPersistedSyncedRoutes(): PersistedSyncedRoutes | null {
   // from the canonical path only (first path: env override, else
   // <varDir>/synced-routes.json), adopting the newest mirror only
   // when the canonical file is missing entirely.
-  const paths = process.env.AXONWALL_SYNCED_ROUTES_PATH
-    ? [process.env.AXONWALL_SYNCED_ROUTES_PATH]
-    : resolveControllerDirs().syncedRoutesStatePaths;
+  // Hunt2 S2-12: AXONWALL_SYNCED_ROUTES_PATH is validated in dev-paths.
+  const paths = resolveControllerDirs().syncedRoutesStatePaths;
   const canonicalPath = paths[0]!;
   return readCanonicalConfig({
     canonicalPath,
@@ -1047,9 +1085,8 @@ export function persistSyncedRoutes(routes: PersistedSyncedRoutes): boolean {
   // canonical write is now atomic and its failure is returned (and
   // logged loudly); mirrors are best-effort after it. Callers must
   // check the return value.
-  const paths = process.env.AXONWALL_SYNCED_ROUTES_PATH
-    ? [process.env.AXONWALL_SYNCED_ROUTES_PATH]
-    : resolveControllerDirs().syncedRoutesStatePaths;
+  // Hunt2 S2-12: AXONWALL_SYNCED_ROUTES_PATH is validated in dev-paths.
+  const paths = resolveControllerDirs().syncedRoutesStatePaths;
   const payload = JSON.stringify(routes, null, 2);
   try {
     // Mirror failures are already logged loudly inside
@@ -1849,6 +1886,14 @@ export function refreshControllerTlsContext(
     }
 
     let caBuf: Buffer | undefined;
+    // Hunt2 suspected: deleting ca.crt + reload used to silently
+    // downgrade to ZTP-only enrollment / token-only fleet auth.
+    // If a fleet CA was active, its disappearance is not a reload
+    // we honour — keep the previous context and warn loudly.
+    if (state.hasFleetMtlsCa && !fs.existsSync(caPath)) {
+      console.warn('[Axonwall Controller] Skipping runtime TLS reload: ca.crt disappeared while a fleet mTLS CA was active; keeping the previous TLS context (refusing silent downgrade to token-only auth)');
+      return { reloaded: false, hasFleetMtlsCa: state.hasFleetMtlsCa };
+    }
     if (fs.existsSync(caPath)) {
       const candidateCa = fs.readFileSync(caPath);
       if (candidateCa.length === 0 || !isValidPemCaBundle(candidateCa)) {
@@ -1858,11 +1903,17 @@ export function refreshControllerTlsContext(
       caBuf = candidateCa;
     }
 
+    // Hunt2 suspected: restate requestCert/rejectUnauthorized so
+    // a reload cannot drop client-cert requesting on Node
+    // versions where setSecureContext resets unspecified options.
+    // (Not in the SecureContextOptions type, hence the cast.)
     httpsServer.setSecureContext({
       cert: certBuf,
       key: keyBuf,
       ca: caBuf,
-    });
+      requestCert: true,
+      rejectUnauthorized: false,
+    } as Parameters<typeof httpsServer.setSecureContext>[0]);
     state.lastSignature = nextSig;
     state.hasFleetMtlsCa = Boolean(caBuf);
     console.log(`[Axonwall Controller] Reloaded TLS SecureContext from disk (mTLS CA active: ${state.hasFleetMtlsCa})`);
@@ -2042,6 +2093,22 @@ export async function startControllerServer(opts?: {
   // revision check survives a controller restart.
   const persistedSyncRevisions: PersistedSyncRevisions = loadPersistedSyncRevisions() ?? {};
   const lastAppliedSyncRevision = new Map<string, number>(Object.entries(persistedSyncRevisions));
+  // Hunt2 S2-5(a): highest revision SENT per satellite, latched at
+  // dispatch. The applied revision only latches on ack, so two
+  // syncs before an ack (rev 10, then replayed rev 9) both used
+  // to pass and apply in send order — stale won. In-memory only:
+  // a failed apply must stay retryable at the same revision after
+  // a controller restart (#218), so sent is never persisted.
+  const highestSentSyncRevision = new Map<string, number>();
+  // Hunt2 S2-10: satIds with an upgrade in flight (reserved at
+  // upgrade, released when the connection registers or closes).
+  const pendingSatelliteUpgrades = new Map<string, symbol>();
+  // Hunt2 S2-3: concurrent UKI/kexec image downloads cap.
+  let inFlightImageDownloads = 0;
+  const MAX_CONCURRENT_IMAGE_DOWNLOADS = 2;
+  // Hunt2 S2-17: live MCP SSE connections per key.
+  const mcpSseConnectionsByKey = new Map<string, number>();
+  const MAX_MCP_SSE_PER_KEY = 4;
 
   // B-H2b residual: one send path for HA transitions, shared by
   // the /fleet/ha-transition endpoint and the reconnect re-assert
@@ -2145,7 +2212,9 @@ export async function startControllerServer(opts?: {
     if (!sat.ws || sat.ws.readyState !== WebSocket.OPEN) return false;
 
     const localState = desiredState !== undefined && desiredState !== null ? desiredState : loadLocalDesiredState();
-    const fleetNode = localState?.fleet?.nodes?.find((n) => n.id === sat.id);
+    // Hunt2 S2-10: satIds are normalized to lowercase at
+    // enrollment; fleet-node lookup must not be case-sensitive.
+    const fleetNode = localState?.fleet?.nodes?.find((n) => n.id.toLowerCase() === sat.id);
     const hostedEdge = localState?.hostedEdge;
     const hostedEdgePlan = localState ? buildHostedEdgeSyncPlan(localState, { hostname: os.hostname() }) : null;
     const isHostedSubordinate = isHostedEdgeSubordinateForState(sat.id, localState, sat.metrics?.pid1Mode);
@@ -2191,6 +2260,12 @@ export async function startControllerServer(opts?: {
     // (and optional revision) so the satellite's COMMAND_ACK correlates to this send.
     const nftSent =
       sendToSatellite(sat, 'SYNC_NFTABLES', { script: nftScript }, { revision }) !== null;
+    if (nftSent && revision !== undefined) {
+      const prevSent = highestSentSyncRevision.get(sat.id);
+      if (prevSent === undefined || revision > prevSent) {
+        highestSentSyncRevision.set(sat.id, revision);
+      }
+    }
 
     if (isEdge && localState === null) {
       console.warn(`[fleet] No DesiredState on disk for satellite ${sat.id}; skipping SYNC_INTERFACES/SYNC_ROUTES (nftables sync still sent)`);
@@ -2295,7 +2370,9 @@ export async function startControllerServer(opts?: {
         }
       }
 
-      sendToSatellite(sat, 'SYNC_INTERFACES', { interfaces });
+      // Hunt2 S2-5(c): interfaces/routes carry the revision too,
+      // so the satellite can reject a stale replay of either.
+      sendToSatellite(sat, 'SYNC_INTERFACES', { interfaces }, { revision });
 
       if (fleetNode?.vrrp) {
         sendToSatellite(
@@ -2316,7 +2393,7 @@ export async function startControllerServer(opts?: {
       }
 
       const routesToDelete = computeRoutesToDelete(sat.lastSyncedRoutes ?? [], enabledRoutes);
-      if (sendToSatellite(sat, 'SYNC_ROUTES', { routes: enabledRoutes, routesToDelete }) !== null) {
+      if (sendToSatellite(sat, 'SYNC_ROUTES', { routes: enabledRoutes, routesToDelete }, { revision }) !== null) {
         sat.lastSyncedRoutes = enabledRoutes;
         persistedSyncedRoutes[sat.id] = enabledRoutes;
         if (!persistSyncedRoutes(persistedSyncedRoutes)) {
@@ -2424,7 +2501,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
   let mainServer: https.Server | http.Server;
   let reloadTlsContext = (): boolean => false;
   let tlsRefreshTimer: NodeJS.Timeout | null = null;
-  const requestHandler = (req: any, res: any) => {
+  const requestHandlerInner = async (req: any, res: any) => {
     let pathname: string;
     try {
       pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
@@ -2464,7 +2541,12 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           return false;
         }
       }
-      const token = (req.headers['x-axonwall-ztp-token'] || req.headers['authorization']?.replace(/^Bearer\s+/i, '')) as string;
+      // Hunt2 S2-16: the fleet-admin token is accepted ONLY as a
+      // Bearer credential. It used to also be accepted in the
+      // x-axonwall-ztp-token header, conflating the enrollment
+      // credential channel with fleet-admin (and that header is
+      // now stripped before the UI proxy, below).
+      const token = req.headers['authorization']?.replace(/^Bearer\s+/i, '') as string;
       // Audit B1: fleet-admin routes use AXONWALL_FLEET_ADMIN_TOKEN,
       // a separate credential from the AXONWALL_ZTP_TOKEN
       // satellite-enrollment token. Operators must provision the
@@ -2504,6 +2586,70 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       }
       return true;
     };
+
+    // Hunt2 S2-9: fleet-admin HTTP actions wrote no audit entries
+    // at all. Record a pre-action intent entry (same HMAC chain
+    // as MCP) and fail closed (503) when it cannot be recorded.
+    const auditFleetAdminAction = (
+      req: any,
+      res: any,
+      action: string,
+      paramsSummary: Record<string, unknown>
+    ): boolean => {
+      const clientIp = (req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/i, '');
+      let recorded = false;
+      try {
+        recorded = recordMcpAuditEntry({
+          keyId: 'fleet-admin',
+          keyName: 'fleet-admin',
+          agentType: 'fleet-admin-http',
+          clientIp,
+          toolName: action,
+          requiredScope: 'fleet:admin',
+          decision: 'allowed',
+          paramsSummary: { _intent: true, ...paramsSummary },
+        }).recorded;
+      } catch {
+        recorded = false;
+      }
+      if (!recorded) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Audit recording failed: fleet-admin action denied because it could not be recorded' }));
+        return false;
+      }
+      return true;
+    };
+
+    // Hunt2 S2-3: an mTLS client cert alone used to authorize
+    // image downloads with no identity binding. A cert now counts
+    // only when its identity matches a known satellite (enrolled
+    // registry or configured fleet node).
+    const certMatchesKnownSatellite = (req: any): boolean => {
+      const tlsSocket = req.socket as any;
+      if (!tlsState.hasFleetMtlsCa || tlsSocket?.authorized !== true) return false;
+      let peerCert: any = null;
+      try {
+        peerCert = tlsSocket.getPeerCertificate?.();
+      } catch {
+        return false;
+      }
+      if (!peerCert) return false;
+      const knownIds = new Set<string>(Array.from(activeSatellites.keys()));
+      for (const node of loadLocalDesiredState()?.fleet?.nodes ?? []) {
+        if (node.id) knownIds.add(node.id.toLowerCase());
+      }
+      for (const satId of knownIds) {
+        if (verifySatellitePeerCertIdentity(peerCert, satId)) return true;
+      }
+      return false;
+    };
+
+    // Hunt2 S2-12: AXONWALL_EDGE_IMAGES_DIR is validated (the
+    // packaged default /usr/lib/axonwall/edge stays allowed).
+    const resolveEdgeImagesDir = (): string =>
+      validateEnvPath('AXONWALL_EDGE_IMAGES_DIR', process.env.AXONWALL_EDGE_IMAGES_DIR, 'dir', [
+        '/usr/lib/axonwall',
+      ]) ?? '/usr/lib/axonwall/edge';
 
     const isMcpPluginPermitted = (): { enabled: boolean; reason?: string } => {
       const status = getMcpServerStatus();
@@ -2592,6 +2738,19 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
             return res.end(JSON.stringify({ error: validation.error }));
           }
           const { target, isMac } = validation;
+          // Hunt2 S2-13: a negative/non-finite ttlSeconds is a
+          // client error, never a permanent block. Explicit 0 (or
+          // absent) remains the only permanent form.
+          if (
+            payload?.ttlSeconds !== undefined &&
+            payload?.ttlSeconds !== null &&
+            payload?.ttlSeconds !== '' &&
+            (!Number.isFinite(Number(payload.ttlSeconds)) || Number(payload.ttlSeconds) < 0)
+          ) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'ttlSeconds must be a non-negative number (0 = permanent)' }));
+          }
+          if (!auditFleetAdminAction(req, res, 'fleet:block', { target, isMac, ttlSeconds: payload?.ttlSeconds ?? 0 })) return;
           // B-H1 (round 3): the TTL travels in the BLOCK_TARGET
           // envelope so the satellite expires its block on the same
           // boundary as the hub lease. 0 means no expiry (explicit
@@ -2654,13 +2813,14 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         if (aborted) return;
         try {
           const payload = JSON.parse(body);
-          const validation = validateFleetBlockTarget(payload);
+          const validation = validateFleetBlockTarget(payload, { allowBroadPrefix: true });
           if (!validation.ok) {
             res.writeHead(validation.status, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ error: validation.error }));
           }
           const { target, isMac } = validation;
 
+          if (!auditFleetAdminAction(req, res, 'fleet:unblock', { target, isMac })) return;
           console.log(`[Fleet Manager] AI Copilot requested global unblock for: ${target} (isMac: ${isMac})`);
 
           let count = 0;
@@ -2729,6 +2889,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           const sharedWanMac = validation.sharedWanMac;
           const lanVip = validation.lanVip;
           const targetId = validation.satelliteId || '';
+          if (!auditFleetAdminAction(req, res, 'fleet:ha-transition', { transition: msgType, role: normalizedRole, satelliteId: targetId || null })) return;
 
           // B-M6: a named target that matches no connected satellite
           // must not report success with zero notified.
@@ -2782,8 +2943,16 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
     }
 
     if (pathname === '/api/v1/fleet/kexec/image' && req.method === 'GET') {
-      const mTLSAuthorized = Boolean((req.socket as any)?.authorized);
-      if (!mTLSAuthorized && !verifyFleetAuth(req, res)) return;
+      // Hunt2 S2-3: any authorized cert used to bypass fleet-admin
+      // AND the fleet-plugin check. Now: plugin check always, and
+      // either a cert bound to a known satellite or fleet-admin.
+      if (!requireFleetPluginEnabled(res)) return;
+      if (!certMatchesKnownSatellite(req) && !verifyFleetAuth(req, res)) return;
+      if (inFlightImageDownloads >= MAX_CONCURRENT_IMAGE_DOWNLOADS) {
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '5' });
+        res.end(JSON.stringify({ error: 'Too many concurrent image downloads' }));
+        return;
+      }
       const reqUrl = new URL(req.url || '/', 'https://localhost');
       const sha256 = (reqUrl.searchParams.get('sha256') || '').toLowerCase();
       if (!/^[a-f0-9]{64}$/.test(sha256)) {
@@ -2792,12 +2961,19 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         return;
       }
       const cachePath = path.join('/var/lib/axonwall/kexec-cache', `${sha256}.efi`);
-      if (!fs.existsSync(cachePath)) {
+      let stat: fs.Stats;
+      try {
+        // Hunt2 S2-3: lstat + regular-file check — symlinks in the
+        // cache dir used to be followed to arbitrary files.
+        stat = fs.lstatSync(cachePath);
+        if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('not a regular file');
+      } catch {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Cached kexec image not found' }));
         return;
       }
-      const stat = fs.statSync(cachePath);
+      inFlightImageDownloads++;
+      res.on('close', () => { inFlightImageDownloads--; });
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': stat.size,
@@ -2842,6 +3018,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
             );
             return;
           }
+          if (!auditFleetAdminAction(req, res, 'fleet:kexec', { satelliteId: validation.satelliteId, sha256: validation.sha256, dryRun: validation.dryRun })) return;
           const commandId = sendToSatellite(target, 'KEXEC_UPDATE', {
             imageUrl: validation.imageUrl,
             sha256: validation.sha256,
@@ -2875,76 +3052,118 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
 
     if (pathname === '/api/v1/fleet/uki-images' && req.method === 'GET') {
       if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
-      const edgeBaseDir = process.env.AXONWALL_EDGE_IMAGES_DIR || '/usr/lib/axonwall/edge';
-      const images: Array<{ relPath: string; slot?: string; filename: string; sizeBytes: number; sha256: string }> = [];
-      for (const sub of ['', 'slot-A', 'slot-B']) {
-        const dirPath = sub ? path.join(edgeBaseDir, sub) : edgeBaseDir;
-        try {
-          if (!fs.existsSync(dirPath)) continue;
-          for (const entry of fs.readdirSync(dirPath)) {
+      const edgeBaseDir = resolveEdgeImagesDir();
+      // Hunt2 S2-3: hashes are streamed + cached
+      // (hashImageFileStreaming), never a synchronous whole-image
+      // read+hash of every image per list request.
+      void (async () => {
+        const images: Array<{ relPath: string; slot?: string; filename: string; sizeBytes: number; sha256: string }> = [];
+        for (const sub of ['', 'slot-A', 'slot-B']) {
+          const dirPath = sub ? path.join(edgeBaseDir, sub) : edgeBaseDir;
+          let entries: string[] = [];
+          try {
+            if (!fs.existsSync(dirPath)) continue;
+            entries = fs.readdirSync(dirPath);
+          } catch {
+            continue;
+          }
+          for (const entry of entries) {
             if (!/^axonwall-edge-[a-zA-Z0-9._-]+\.efi$/.test(entry)) continue;
             const fullPath = path.join(dirPath, entry);
-            const st = fs.lstatSync(fullPath);
-            if (!st.isFile() || st.isSymbolicLink()) continue;
-            const buf = fs.readFileSync(fullPath);
-            const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-            images.push({
-              relPath: sub ? `${sub}/${entry}` : entry,
-              ...(sub ? { slot: sub.replace('slot-', '') } : {}),
-              filename: entry,
-              sizeBytes: st.size,
-              sha256,
-            });
+            try {
+              const st = fs.lstatSync(fullPath);
+              if (!st.isFile() || st.isSymbolicLink()) continue;
+              const sha256 = await hashImageFileStreaming(fullPath);
+              images.push({
+                relPath: sub ? `${sub}/${entry}` : entry,
+                ...(sub ? { slot: sub.replace('slot-', '') } : {}),
+                filename: entry,
+                sizeBytes: st.size,
+                sha256,
+              });
+            } catch {}
           }
-        } catch {}
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, images }));
+        }
+        if (!res.writableEnded) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, images }));
+        }
+      })();
       return;
     }
 
     if (pathname.startsWith('/api/v1/fleet/uki-images/') && req.method === 'GET') {
       if (!requireFleetPluginEnabled(res)) return;
-      const tlsSocket = req.socket as any;
-      const hasMtlsClient = Boolean(tlsState.hasFleetMtlsCa && tlsSocket?.authorized === true);
+      // Hunt2 S2-3: a client cert counts only when bound to a
+      // known satellite identity (not any fleet-CA cert). The
+      // shared ZTP token path remains for pre-enrollment
+      // provisioning (operator provisioning #173) but is now
+      // concurrency-capped and streamed below.
+      const hasBoundMtlsClient = certMatchesKnownSatellite(req);
       const presentedZtp = (req.headers['x-axonwall-ztp-token'] as string) || '';
       const expectedZtp = process.env.AXONWALL_ZTP_TOKEN || '';
       const hasValidZtp = Boolean(expectedZtp && presentedZtp && secureTokenEquals(presentedZtp, expectedZtp));
-      if (!hasMtlsClient && !hasValidZtp) {
+      if (!hasBoundMtlsClient && !hasValidZtp) {
         if (!verifyFleetAuth(req, res)) return;
       }
-      const relRaw = decodeURIComponent(pathname.slice('/api/v1/fleet/uki-images/'.length));
+      if (inFlightImageDownloads >= MAX_CONCURRENT_IMAGE_DOWNLOADS) {
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '5' });
+        res.end(JSON.stringify({ error: 'Too many concurrent image downloads' }));
+        return;
+      }
+      // Hunt2 S2-4: malformed percent-encoding threw URIError
+      // uncaught and crashed the controller.
+      let relRaw: string;
+      try {
+        relRaw = decodeURIComponent(pathname.slice('/api/v1/fleet/uki-images/'.length));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid UKI image filename encoding' }));
+        return;
+      }
       if (!/^(?:slot-[AB]\/)?axonwall-edge-[a-zA-Z0-9._-]+\.efi$/.test(relRaw)) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Invalid UKI image filename' }));
         return;
       }
-      const edgeBaseDir = path.resolve(process.env.AXONWALL_EDGE_IMAGES_DIR || '/usr/lib/axonwall/edge');
+      const edgeBaseDir = path.resolve(resolveEdgeImagesDir());
       const targetFile = path.resolve(edgeBaseDir, relRaw);
       if (!targetFile.startsWith(edgeBaseDir + path.sep)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Forbidden path' }));
         return;
       }
+      let st: fs.Stats;
       try {
-        const st = fs.lstatSync(targetFile);
-        if (!st.isFile() || st.isSymbolicLink()) {
-          res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'UKI image not found' }));
-          return;
-        }
-        const buf = fs.readFileSync(targetFile);
-        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-        res.writeHead(200, {
-          'Content-Type': 'application/octet-stream',
-          'Content-Length': String(buf.length),
-          'X-Axonwall-Sha256': sha256,
-        });
-        res.end(buf);
+        st = fs.lstatSync(targetFile);
+        if (!st.isFile() || st.isSymbolicLink()) throw new Error('not a regular file');
       } catch {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'UKI image not found' }));
+        return;
       }
+      // Hunt2 S2-3: stream the image; hash via the streaming
+      // cache. No synchronous whole-image buffer on the event loop.
+      inFlightImageDownloads++;
+      res.on('close', () => { inFlightImageDownloads--; });
+      void hashImageFileStreaming(targetFile)
+        .then((sha256) => {
+          if (res.writableEnded) return;
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(st.size),
+            'X-Axonwall-Sha256': sha256,
+          });
+          fs.createReadStream(targetFile).pipe(res);
+        })
+        .catch(() => {
+          if (!res.headersSent && !res.writableEnded) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'UKI image not found' }));
+          } else {
+            res.destroy();
+          }
+        });
       return;
     }
 
@@ -3044,8 +3263,9 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           return;
         }
 
+        if (!auditFleetAdminAction(req, res, 'fleet:subordinate-repair', { satelliteId: target.id })) return;
         const localState = loadLocalDesiredState();
-        const fleetNode = localState?.fleet?.nodes?.find((n) => n.id === target.id);
+        const fleetNode = localState?.fleet?.nodes?.find((n) => n.id.toLowerCase() === target.id);
         const hostedEdge = localState?.hostedEdge;
         const plan = localState ? buildHostedEdgeSyncPlan(localState, { hostname: os.hostname() }) : null;
         const wanDev = fleetNode?.wanInterface || target.wanInterface || 'eth0';
@@ -3154,6 +3374,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           res.end(JSON.stringify({ success: false, error: 'No DesiredState on disk (/etc/axonwall/state.json) and none was supplied in the request; refusing to sync defaults' }));
           return;
         }
+        if (!auditFleetAdminAction(req, res, 'fleet:sync', { revision: revision ?? null })) return;
         let synced = 0;
         let rejectedStale = 0;
         for (const sat of activeSatellites.values()) {
@@ -3162,12 +3383,16 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           // - Empty-body disk re-sync (revision === undefined): do NOT silently
           //   overwrite a satellite that already applied an explicit higher revision.
           const applied = lastAppliedSyncRevision.get(sat.id);
+          const sent = highestSentSyncRevision.get(sat.id);
+          const highestKnown = Math.max(applied ?? -1, sent ?? -1);
           if (revision !== undefined) {
-            if (applied !== undefined && revision <= applied) {
+            // Hunt2 S2-5(a): reject against the highest SENT
+            // revision too, not only the acked/applied one.
+            if (highestKnown >= 0 && revision <= highestKnown) {
               rejectedStale++;
               continue;
             }
-          } else if (applied !== undefined) {
+          } else if (applied !== undefined || sent !== undefined) {
             rejectedStale++;
             continue;
           }
@@ -3276,6 +3501,32 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       const authenticatedKey = authRes.key;
 
       if (req.method === 'GET') {
+        // Hunt2 S2-17: cap SSE connections per key, audit the
+        // connect, and re-check the key still exists/is enabled/
+        // unexpired on each ping (revocation used to never reach
+        // an established SSE stream).
+        const sseCount = mcpSseConnectionsByKey.get(authenticatedKey.id) ?? 0;
+        if (sseCount >= MAX_MCP_SSE_PER_KEY) {
+          res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Too many concurrent MCP SSE connections for this key' } }));
+          return;
+        }
+        const sseAudit = recordMcpAuditEntry({
+          keyId: authenticatedKey.id,
+          keyName: authenticatedKey.name,
+          agentType: authenticatedKey.agentType,
+          clientIp,
+          toolName: 'http:GET:/api/v1/mcp/sse',
+          requiredScope: 'mcp:auth',
+          decision: 'allowed',
+          paramsSummary: { pathname },
+        });
+        if (!sseAudit.recorded) {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Audit recording failed: SSE connection denied' } }));
+          return;
+        }
+        mcpSseConnectionsByKey.set(authenticatedKey.id, sseCount + 1);
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
@@ -3283,11 +3534,31 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         });
         res.write(`event: endpoint\ndata: /api/v1/mcp\n\n`);
         const keepAlive = setInterval(() => {
-          if (!res.writableEnded) {
-            res.write(`: ping ${Date.now()}\n\n`);
+          if (res.writableEnded) return;
+          let stillValid = false;
+          try {
+            const current = listMcpApiKeys().find((k) => k.id === authenticatedKey.id);
+            stillValid = Boolean(
+              current &&
+                current.enabled &&
+                (!current.expiresAt || Date.parse(current.expiresAt) > Date.now())
+            );
+          } catch {
+            stillValid = false;
           }
+          if (!stillValid) {
+            clearInterval(keepAlive);
+            res.end();
+            return;
+          }
+          res.write(`: ping ${Date.now()}\n\n`);
         }, 15000);
-        req.on('close', () => clearInterval(keepAlive));
+        req.on('close', () => {
+          clearInterval(keepAlive);
+          const remaining = (mcpSseConnectionsByKey.get(authenticatedKey.id) ?? 1) - 1;
+          if (remaining <= 0) mcpSseConnectionsByKey.delete(authenticatedKey.id);
+          else mcpSseConnectionsByKey.set(authenticatedKey.id, remaining);
+        });
         return;
       }
 
@@ -3369,6 +3640,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
     // displays controller-verified entries and rotation checkpoints.
     if (pathname === '/api/v1/mcp/audit' && req.method === 'GET') {
       if (!verifyFleetAuth(req, res)) return;
+      if (!auditFleetAdminAction(req, res, 'fleet:audit-query', {})) return;
       const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
       const limitParam = Number(reqUrl.searchParams.get('limit') || '100');
       const limit = Number.isFinite(limitParam) ? Math.min(1000, Math.max(1, Math.floor(limitParam))) : 100;
@@ -3386,10 +3658,46 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
     // chunked/streaming body past the cap is aborted mid-stream
     // below. UI auth stays the second layer (the console
     // authenticates the proxied request itself).
-    const hasAuthCreds =
-      typeof req.headers.authorization === 'string' && /^Bearer\s+\S+/i.test(req.headers.authorization) ||
-      (typeof req.headers.cookie === 'string' && req.headers.cookie.includes('axonwall_session='));
-    const UI_PROXY_MAX_BODY_BYTES = hasAuthCreds ? 12 * 1024 * 1024 : 1_048_576;
+    // Hunt2 S2-16: any fake Bearer/cookie used to raise the cap
+    // to 12 MiB unauthenticated. The larger cap now requires a
+    // session token that actually verifies against the controller
+    // JWT secret (and is not revoked); anything else gets 1 MiB.
+    let UI_PROXY_MAX_BODY_BYTES = 1_048_576;
+    const presentedSessionToken = ((): string => {
+      const auth = req.headers.authorization;
+      if (typeof auth === 'string' && /^Bearer\s+\S+/i.test(auth)) {
+        return auth.replace(/^Bearer\s+/i, '').trim();
+      }
+      const cookie = typeof req.headers.cookie === 'string' ? req.headers.cookie : '';
+      for (const part of cookie.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq > 0 && part.slice(0, eq).trim() === 'axonwall_session') {
+          try {
+            return decodeURIComponent(part.slice(eq + 1).trim());
+          } catch {
+            return '';
+          }
+        }
+      }
+      return '';
+    })();
+    if (presentedSessionToken) {
+      const jwtSecret = loadControllerJwtSecret(controllerDirs);
+      if (jwtSecret) {
+        let session: Awaited<ReturnType<typeof verifyToken>> = null;
+        try {
+          session = await verifyToken(presentedSessionToken, jwtSecret);
+        } catch {
+          session = null;
+        }
+        if (
+          session &&
+          !isControllerSessionRevoked(controllerDirs, session.sessionEpoch ?? 0, session.jti)
+        ) {
+          UI_PROXY_MAX_BODY_BYTES = 12 * 1024 * 1024;
+        }
+      }
+    }
     let proxyBodyTooLarge = false;
     const declaredProxyBodyLength = Number(req.headers['content-length']);
     if (Number.isFinite(declaredProxyBodyLength) && declaredProxyBodyLength > UI_PROXY_MAX_BODY_BYTES) {
@@ -3406,13 +3714,19 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       try { uiReq.destroy(); } catch {}
       try { upstreamRes?.destroy(); } catch {}
     };
+    // Hunt2 S2-16: never forward fleet/MCP credentials to the UI
+    // upstream (header-log exposure there).
+    const proxiedHeaders: Record<string, string | string[] | undefined> = { ...req.headers };
+    delete proxiedHeaders['x-axonwall-ztp-token'];
+    delete proxiedHeaders['x-axonwall-mcp-token'];
+    delete proxiedHeaders['x-axonwall-fleet-admin-token'];
     const uiReq = http.request({
       hostname: '127.0.0.1',
       port: uiPort,
       path: req.url,
       method: req.method,
       headers: {
-        ...req.headers,
+        ...proxiedHeaders,
         'x-forwarded-proto': (req.socket as any)?.encrypted ? 'https' : ((req.headers['x-forwarded-proto'] as string) || 'http'),
         'x-forwarded-host': forwardedHost,
         'x-forwarded-for': req.socket?.remoteAddress || '127.0.0.1',
@@ -3498,6 +3812,38 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
     });
 
     req.pipe(uiReq);
+  };
+
+  // Hunt2 S2-4: handler-level guard. An uncaught throw in any
+  // route (e.g. the old decodeURIComponent URIError in the UKI
+  // route) used to crash the whole controller, satellite sockets
+  // included. Answer 500 and keep serving.
+  const requestHandler = (req: any, res: any) => {
+    try {
+      // Async handler: a rejected promise must not crash the
+      // controller either (Hunt2 S2-4).
+      void requestHandlerInner(req, res).catch((err) => {
+        console.error('[Axonwall Controller] Unhandled request handler error:', err);
+        try {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Internal Server Error' }));
+          } else {
+            res.destroy();
+          }
+        } catch {}
+      });
+    } catch (err) {
+      console.error('[Axonwall Controller] Unhandled request handler error:', err);
+      try {
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Internal Server Error' }));
+        } else {
+          res.destroy();
+        }
+      } catch {}
+    }
   };
 
   if (tlsConfig) {
@@ -3769,7 +4115,11 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
       // Basic ZTP token validation (Audit B1: AXONWALL_ZTP_TOKEN
       // is the satellite-enrollment credential only; it no longer
       // gates any fleet-admin HTTP route).
-      const satId = (request.headers['x-axonwall-satellite-id'] as string || '').trim();
+      // Hunt2 S2-10: normalize satId case at enrollment. Cert
+      // identity binding is case-insensitive but the registry was
+      // case-sensitive, so Edge-1/edge-1 with one cert were two
+      // distinct satellites.
+      const satId = (request.headers['x-axonwall-satellite-id'] as string || '').trim().toLowerCase();
       const token = request.headers['x-axonwall-ztp-token'] as string;
 
       // Audit B10: per-client-IP auth-failure limiter for satellite
@@ -3934,6 +4284,25 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
           return;
         }
       }
+
+      // Hunt2 S2-10: reserve the satId atomically at upgrade. The
+      // live-socket hijack check above and registration in
+      // wss.on('connection') used to be separated by the upgrade,
+      // so two concurrent upgrades for one satId both passed and
+      // the second terminated the first.
+      if (pendingSatelliteUpgrades.has(satId)) {
+        console.log(`[Fleet Manager] Rejected connection: satellite ID ${satId} already has an upgrade in flight`);
+        socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const upgradeReservation = Symbol(satId);
+      pendingSatelliteUpgrades.set(satId, upgradeReservation);
+      socket.once('close', () => {
+        if (pendingSatelliteUpgrades.get(satId) === upgradeReservation) {
+          pendingSatelliteUpgrades.delete(satId);
+        }
+      });
 
       console.log(`[Fleet Manager] Satellite authenticated successfully: ${satId}`);
 
@@ -4135,6 +4504,9 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
   heartbeatTimer.unref?.();
 
   wss.on('connection', async (ws: WebSocket, request: http.IncomingMessage, satId: string, mtlsVerified = false, mtlsCertFingerprint?: string) => {
+    // Hunt2 S2-10: registration begins — release the upgrade
+    // reservation (the registry entry below is now the guard).
+    pendingSatelliteUpgrades.delete(satId);
     const remoteIp = request.socket.remoteAddress || '127.0.0.1';
     console.log(`[Fleet Manager] Satellite Enrolled & Connected: ${satId} from ${remoteIp}`);
 
@@ -4630,8 +5002,23 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
     }
 
     // 2. Push initial compiled nftables ruleset (and SYNC_INTERFACES / SYNC_ROUTES for edge-ngfw)
+    // Hunt2 S2-5(b): the reconnect push used to send on-disk state
+    // with no revision, overwriting a higher explicit-revision
+    // sync the satellite had already applied. When an explicit
+    // revision is known for this satellite, skip the unversioned
+    // disk push (loudly) — the operator re-syncs with a higher
+    // revision. First enrollment (no revision known) still gets
+    // the disk state.
     if (ws.readyState === WebSocket.OPEN) {
-      syncSatelliteDesiredState(state);
+      if (lastAppliedSyncRevision.has(satId) || highestSentSyncRevision.has(satId)) {
+        console.warn(
+          `[Fleet Manager] Skipping unversioned reconnect DesiredState push for ${satId}: an explicit sync revision ` +
+            `(${Math.max(lastAppliedSyncRevision.get(satId) ?? -1, highestSentSyncRevision.get(satId) ?? -1)}) was already applied/sent; ` +
+            `re-sync via /fleet/sync with a higher revision if the satellite needs state`
+        );
+      } else {
+        syncSatelliteDesiredState(state);
+      }
     }
 
     // 2b. B-H2b residual: re-assert HA state on (re)connect. The

@@ -586,17 +586,34 @@ function isPlaceholderCredential(value: string | undefined): boolean {
  */
 export function assertNoPlaceholderCredentials(config: FullCloudInit): void {
   const offenders: string[] = [];
-  const check = (label: string, value: string | undefined) => {
-    if (isPlaceholderCredential(value)) offenders.push(`${label} (${value})`);
+  // Scan the whole parsed config recursively, not a hand-maintained field
+  // list: the redacted exporter plants CHANGE_ME_ON_DEPLOY throughout
+  // axonwall.desired_state, and k3s/k3s_storage join tokens, chpasswd
+  // entries ("user:CHANGE_ME_ON_DEPLOY") and admin_password_hash were all
+  // previously unchecked, so a redacted export re-parsed cleanly in
+  // strict mode and could deploy with known placeholder credentials.
+  const scan = (node: unknown, path: string, seen: Set<object>): void => {
+    if (typeof node === 'string') {
+      if (
+        isPlaceholderCredential(node) ||
+        node.includes(REDACTED_SECRET_PLACEHOLDER) ||
+        node.includes('__GENERATE_RANDOM_')
+      ) {
+        offenders.push(path);
+      }
+      return;
+    }
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => scan(item, `${path}[${i}]`, seen));
+      return;
+    }
+    for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+      scan(val, path ? `${path}.${key}` : key, seen);
+    }
   };
-  check('axonwall.auth.admin_password', config.axonwall?.auth?.admin_password);
-  check('axonwall.auth.ztp.enrollment_token', config.axonwall?.auth?.ztp?.enrollment_token);
-  check('axonwall.storage.encryption.passphrase', config.axonwall?.storage?.encryption?.passphrase);
-  check('password', config.password);
-  for (const user of config.users ?? []) {
-    check(`users[${user.name}].plain_text_passwd`, user.plain_text_passwd);
-    check(`users[${user.name}].passwd`, user.passwd);
-  }
+  scan(config, '', new Set());
   if (offenders.length > 0) {
     throw new Error(
       `Refusing cloud-init config with placeholder credential(s): ${offenders.join(', ')}. ` +
@@ -606,7 +623,10 @@ export function assertNoPlaceholderCredentials(config: FullCloudInit): void {
 }
 
 export function parseCloudInitYaml(yamlText: string, options?: ParseCloudInitOptions): FullCloudInit {
-  const raw = parseYaml(yamlText);
+  if (yamlText.length > 10 * 1024 * 1024) {
+    throw new Error('Refusing cloud-init YAML larger than 10 MiB.');
+  }
+  const raw = parseYaml(yamlText, { maxAliasCount: 100 });
   const config = FullCloudInitSchema.parse(raw);
   if (options?.rejectPlaceholderCredentials !== false) {
     assertNoPlaceholderCredentials(config);
@@ -662,7 +682,10 @@ export function parseCloudInitNetworkConfig(
   physicalNics: string[] = []
 ): ParsedCloudInitNetworkConfig | null {
   try {
-    const raw = parseYaml(networkYaml) as any;
+    if (networkYaml.length > 1024 * 1024) {
+      throw new Error('Refusing cloud-init network YAML larger than 1 MiB.');
+    }
+    const raw = parseYaml(networkYaml, { maxAliasCount: 100 }) as any;
     if (!raw || typeof raw !== 'object') return null;
 
     const rawIfaces: Array<{
@@ -1155,11 +1178,12 @@ const NON_SECRET_KEYS = new Set([
   'v3AuthLevel',
   'v3CryptoAlgo',
   'lastShippedKey',
-  'accessKey',
+  // NOTE: 'accessKey' is deliberately NOT here: S3 / threat-harvester
+  // access keys are credentials and must redact (hunt #2 S5-4).
 ]);
 
 const RECURSIVE_SECRET_KEY_PATTERN =
-  /(?:password|secret|token|salt|apiKey|presharedKey|privateKey|encryptionKey|hmacKey|secretKey|mtlsKey|serverKey|authPass|privPass|cryptoPass)(?:Base64)?$/i;
+  /(?:password|passphrase|secret|token|salt|apiKey|accessKey|presharedKey|privateKey|keyPem|encryptionKey|hmacKey|secretKey|mtlsKey|serverKey|signingKey|tlsKey|authPass|privPass|cryptoPass|community|credential|psk|key|pem)(?:Base64)?$/i;
 
 function isSecretKeyName(key: string): boolean {
   if (NON_SECRET_KEYS.has(key)) return false;
@@ -1243,14 +1267,35 @@ function redactUrlCredentials(raw: string, key: string): string {
   return out;
 }
 
-function redactSecretFieldsRecursively(node: unknown, seen = new Set<object>()): void {
+const PEM_PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/;
+
+function redactSecretFieldsRecursively(
+  node: unknown,
+  seen = new Set<object>(),
+  parentKey?: string,
+): void {
   if (!node || typeof node !== 'object') return;
   if (seen.has(node)) return;
   seen.add(node);
 
   if (Array.isArray(node)) {
-    for (const item of node) {
-      redactSecretFieldsRecursively(item, seen);
+    // String arrays under a secret-named key are secrets too; the parent
+    // key name must not be lost when descending into the array.
+    const parentIsSecret = parentKey !== undefined && isSecretKeyName(parentKey);
+    for (let i = 0; i < node.length; i++) {
+      const item = node[i];
+      if (typeof item === 'string') {
+        if (
+          item.length > 0 &&
+          item !== REDACTED_SECRET_PLACEHOLDER &&
+          item !== REDACTED_KEY32_PLACEHOLDER &&
+          (parentIsSecret || PEM_PRIVATE_KEY_RE.test(item))
+        ) {
+          node[i] = REDACTED_SECRET_PLACEHOLDER;
+        }
+      } else {
+        redactSecretFieldsRecursively(item, seen, parentKey);
+      }
     }
     return;
   }
@@ -1262,14 +1307,16 @@ function redactSecretFieldsRecursively(node: unknown, seen = new Set<object>()):
         val.length > 0 &&
         val !== REDACTED_SECRET_PLACEHOLDER &&
         val !== REDACTED_KEY32_PLACEHOLDER &&
-        isSecretKeyName(key)
+        // Value-based catch: a PEM private key redacts under ANY key name
+        // (e.g. ImportedTlsCertificate.keyPem, plugin config records).
+        (isSecretKeyName(key) || PEM_PRIVATE_KEY_RE.test(val))
       ) {
         record[key] = REDACTED_SECRET_PLACEHOLDER;
       } else if (val.length > 0 && isUrlOrEndpointKey(key)) {
         record[key] = redactUrlCredentials(val, key);
       }
     } else if (val && typeof val === 'object') {
-      redactSecretFieldsRecursively(val, seen);
+      redactSecretFieldsRecursively(val, seen, key);
     }
   }
 }

@@ -240,7 +240,7 @@ HEADSCALE_VERSION="0.29.4"
 HEADSCALE_SHA256="212ed0a884c0d3541e094c4bebbe94397df6f4e01bd3d7f059c520cb55e0d757"
 if [[ ! -f "${WORK_DIR}/usr/sbin/headscale" ]]; then
   echo "[+] Downloading Headscale v${HEADSCALE_VERSION} binary..."
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${WORK_DIR}/usr/sbin/headscale" "https://github.com/juanfont/headscale/releases/download/v${HEADSCALE_VERSION}/headscale_${HEADSCALE_VERSION}_linux_amd64"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/usr/sbin/headscale" "https://github.com/juanfont/headscale/releases/download/v${HEADSCALE_VERSION}/headscale_${HEADSCALE_VERSION}_linux_amd64"
   echo "${HEADSCALE_SHA256}  ${WORK_DIR}/usr/sbin/headscale" | sha256sum -c -
   chmod 755 "${WORK_DIR}/usr/sbin/headscale"
 fi
@@ -259,7 +259,7 @@ LITESTREAM_SHA256="eb75a3de5cab03875cdae9f5f539e6aedadd66607003d9b1e7a9077948818
 if [[ ! -f "${WORK_DIR}/usr/sbin/litestream" ]]; then
   echo "[+] Downloading Litestream v${LITESTREAM_VERSION} binary..."
   LITE_TAR="$(mktemp -t litestream-XXXXXX.tar.gz)"
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${LITE_TAR}" "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${LITE_TAR}" "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-amd64.tar.gz"
   echo "${LITESTREAM_SHA256}  ${LITE_TAR}" | sha256sum -c -
   tar -xzf "${LITE_TAR}" -C "${WORK_DIR}/usr/sbin/" litestream
   chmod 755 "${WORK_DIR}/usr/sbin/litestream"
@@ -278,7 +278,7 @@ HELM_SHA256="c91e3d7293849eff3b4dc4ea7994c338bcc92f914864d38b5789bab18a1d775d"
 if [[ ! -f "${WORK_DIR}/usr/local/bin/helm" ]]; then
   echo "[+] Downloading Helm v${HELM_VERSION} binary..."
   HELM_TAR="$(mktemp -t helm-XXXXXX.tar.gz)"
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${HELM_TAR}" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${HELM_TAR}" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
   echo "${HELM_SHA256}  ${HELM_TAR}" | sha256sum -c -
   tar -xzf "${HELM_TAR}" -C "${WORK_DIR}/usr/local/bin/" --strip-components=1 linux-amd64/helm
   chmod 755 "${WORK_DIR}/usr/local/bin/helm"
@@ -290,7 +290,7 @@ KUBECTL_VERSION="1.32.3"
 KUBECTL_SHA256="ab209d0c5134b61486a0486585604a616a5bb2fc07df46d304b3c95817b2d79f"
 if [[ ! -f "${WORK_DIR}/usr/local/bin/kubectl" ]]; then
   echo "[+] Downloading kubectl v${KUBECTL_VERSION} binary..."
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${WORK_DIR}/usr/local/bin/kubectl" "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/usr/local/bin/kubectl" "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
   echo "${KUBECTL_SHA256}  ${WORK_DIR}/usr/local/bin/kubectl" | sha256sum -c -
   chmod 755 "${WORK_DIR}/usr/local/bin/kubectl"
 fi
@@ -370,7 +370,7 @@ K3S_URL_VERSION="v1.32.3%2Bk3s1"
 K3S_SHA256="b19216803650b567bf980888dec39035edaf664339c55bc4462f7a003edbef83"
 if [[ ! -f "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" ]]; then
   echo "[+] Downloading K3s ${K3S_VERSION} binary..."
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" "https://github.com/k3s-io/k3s/releases/download/${K3S_URL_VERSION}/k3s"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" "https://github.com/k3s-io/k3s/releases/download/${K3S_URL_VERSION}/k3s"
   echo "${K3S_SHA256}  ${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" | sha256sum -c -
   chmod 755 "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s"
 fi
@@ -391,7 +391,7 @@ WEED_SHA256="4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
 if [[ ! -f "${WORK_DIR}/usr/sbin/weed" ]]; then
   echo "[+] Downloading SeaweedFS v${WEED_VERSION} binary..."
   WEED_TAR="$(mktemp -t seaweedfs-XXXXXX.tar.gz)"
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
   echo "${WEED_SHA256}  ${WEED_TAR}" | sha256sum -c -
   tar -xzf "${WEED_TAR}" -C "${WORK_DIR}/usr/sbin/" weed
   chmod 755 "${WORK_DIR}/usr/sbin/weed"
@@ -407,7 +407,7 @@ K9S_SHA256="c3752ad51a5a4015a113819c4eeb6e55a4d0e4b8e652494797532f6fc8161dd7"
 if [[ ! -f "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k9s" ]]; then
   echo "[+] Downloading K9s v${K9S_VERSION} binary..."
   K9S_TAR="$(mktemp -t k9s-XXXXXX.tar.gz)"
-  curl -fsSL --proto '=https' --tlsv1.2 -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
   echo "${K9S_SHA256}  ${K9S_TAR}" | sha256sum -c -
   tar -xzf "${K9S_TAR}" -C "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/" k9s
   chmod 755 "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k9s"
@@ -586,21 +586,22 @@ fi
 # release signed by the OLD key delivers the NEW anchor (below), and
 # the following release can be signed by the new key. See
 # release-signing.d/README.md for the full procedure.
-if [[ -f "${CHROOT_SRC}/etc/axonwall/release-signing.pub" ]]; then
+if [[ -s "${CHROOT_SRC}/etc/axonwall/release-signing.pub" ]]; then
   cp "${CHROOT_SRC}/etc/axonwall/release-signing.pub" "${WORK_DIR}/etc/axonwall/release-signing.pub"
   chmod 0644 "${WORK_DIR}/etc/axonwall/release-signing.pub"
+elif [[ "${AXONWALL_ALLOW_ANCHORLESS_DEB:-0}" == "1" ]]; then
+  # Hunt S4-11: explicit dev-only escape hatch. An anchorless .deb
+  # leaves fresh installs unable to verify updates (refused unless
+  # --allow-unsigned), so it must never be produced by accident.
+  echo "[!] WARNING: AXONWALL_ALLOW_ANCHORLESS_DEB=1: building WITHOUT the release-signing trust anchor (dev only, do not publish)." >&2
 else
-  # Audit D6: no release signing key was supplied, so the .deb ships
-  # without the trust anchor and docs-bundle signature verification
-  # stays inert on .deb-maintained systems (axonwalld fails closed
-  # on downloads in that case). Warn loudly at build time; a real
+  # Hunt S4-11 (was audit D6 warning-only): fail the build. A real
   # key must be provisioned by the maintainer — see
   # packaging/debian/release-signing.pub.placeholder (never copy the
   # placeholder itself as a key).
-  echo "[!] WARNING: no release-signing.pub found in ${CHROOT_SRC}/etc/axonwall/ (Audit D6)." >&2
-  echo "    The .deb will ship without the release-signing trust anchor;" >&2
-  echo "    docs-bundle downloads will be refused unless the operator sets" >&2
-  echo "    AXONWALL_DOCS_ALLOW_UNSIGNED=1. Provision a real key to fix this." >&2
+  echo "[!] ERROR: no release-signing.pub found in ${CHROOT_SRC}/etc/axonwall/; refusing to build an anchorless .deb." >&2
+  echo "    Provision the release-signing public key, or set AXONWALL_ALLOW_ANCHORLESS_DEB=1 for a dev-only build." >&2
+  exit 1
 fi
 if [[ -d "${CHROOT_SRC}/etc/axonwall/release-signing.d" ]]; then
   mkdir -p "${WORK_DIR}/etc/axonwall/release-signing.d"
@@ -800,6 +801,12 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == 
 echo "[+] Bundling Next.js Web Console and Controller..."
 if [[ -d "${ROOT_DIR}/apps/axonwall/.next/standalone" ]]; then
   cp -r "${ROOT_DIR}/apps/axonwall/.next/standalone/"* "${WORK_DIR}/opt/axonwall/"
+  # Hunt S4 suspected: the standalone tree is copied wholesale, so a
+  # build-tree .env (or key material) in a subdirectory would ship
+  # in the .deb. Prune env/secret-shaped files from the staged copy.
+  find "${WORK_DIR}/opt/axonwall" \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' \) -type f -print -delete 2>/dev/null | while IFS= read -r _pruned; do
+    echo "[!] Pruned secret-shaped file from .next standalone copy: ${_pruned}" >&2
+  done
   mkdir -p "${WORK_DIR}/opt/axonwall/apps/axonwall/.next/"
   mkdir -p "${WORK_DIR}/opt/axonwall/.next/"
   if [[ -d "${ROOT_DIR}/apps/axonwall/.next/static" ]]; then

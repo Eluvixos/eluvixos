@@ -4094,20 +4094,13 @@ func syncPersistentYamlConfigs() {
 }
 
 func ensureStandardPath() {
+	// Hunt S3-17: PATH is set to the fixed standard list, not
+	// merged with the inherited environment. The root daemon
+	// execs bare names (nft, systemctl, ...) throughout; a
+	// poisoned service environment with a writable directory
+	// first in PATH previously planted the binary it ran.
 	required := []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}
-	current := filepath.SplitList(os.Getenv("PATH"))
-	seen := make(map[string]bool, len(current))
-	for _, p := range current {
-		if p != "" {
-			seen[p] = true
-		}
-	}
-	for _, req := range required {
-		if !seen[req] {
-			current = append(current, req)
-		}
-	}
-	_ = os.Setenv("PATH", strings.Join(current, string(os.PathListSeparator)))
+	_ = os.Setenv("PATH", strings.Join(required, string(os.PathListSeparator)))
 }
 
 const defaultMaxHTTPBodyBytes int64 = 4 << 20

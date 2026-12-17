@@ -353,6 +353,34 @@ static __always_inline struct harvester_ring_event *reserve_harvester_event(stru
 	return ev;
 }
 
+/* Hunt S3-8: global rate limit for low-priority ringbuf emission
+ * (feature payloads, sketches, exec tracepoints). Without it a
+ * DNS/RST/exec flood fills the 2MB ringbuf and drops the events
+ * that matter (dark-port, memfd). State lives in the suspicious-
+ * pids LRU map under key 0 (never a real pid): value packs
+ * window-second (32 bits) | feature/sketch count (16) | exec
+ * count (16). Updates race across CPUs; the limit is approximate
+ * by design. High-priority events never pass through here. */
+#define HARVESTER_LOWPRI_MAX_PER_SEC 2000U
+
+static __always_inline int harvester_lowpri_rate_ok(__u64 now_ns, int is_exec)
+{
+	__u32 key = 0;
+	__u64 *state = bpf_map_lookup_elem(&harvester_suspicious_pids, &key);
+	__u64 window_sec = now_ns / 1000000000ULL;
+	if (!state || (*state >> 32) != window_sec) {
+		__u64 init = (window_sec << 32) | (is_exec ? (1ULL << 16) : 1ULL);
+		bpf_map_update_elem(&harvester_suspicious_pids, &key, &init, BPF_ANY);
+		return 1;
+	}
+	__u32 count = is_exec ? ((__u32)(*state >> 16) & 0xFFFFU)
+			      : ((__u32)*state & 0xFFFFU);
+	if (count >= HARVESTER_LOWPRI_MAX_PER_SEC)
+		return 0;
+	*state += is_exec ? (1ULL << 16) : 1ULL;
+	return 1;
+}
+
 /* Parse SYN TCP options into the flow's JA4T state: MSS, window
  * scale, and the option-kind order (NOPs included, EOL excluded)
  * that the JA4T fingerprint is defined over. Writes go to map-value
@@ -425,7 +453,13 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 	__u16 h_proto = bpf_ntohs(eth.h_proto);
 	__u32 l3_off = sizeof(eth);
 
-	if (h_proto == ETH_P_8021Q || h_proto == ETH_P_8021AD) {
+	/* Hunt S3-12: peel up to two VLAN tags (QinQ). The old code
+	 * peeled one, so double-tagged IPv4 evaded the harvester
+	 * entirely while flow_tracker handled it. */
+#pragma unroll
+	for (int tag = 0; tag < 2; tag++) {
+		if (h_proto != ETH_P_8021Q && h_proto != ETH_P_8021AD)
+			break;
 		struct harvester_vlan_hdr vh = {};
 		if (bpf_skb_load_bytes(skb, l3_off, &vh, sizeof(vh)) != 0)
 			return TC_ACT_OK;
@@ -434,7 +468,10 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 	}
 
 	if (h_proto != ETH_P_IP) {
-		/* Fast path handles IPv4 completely; IPv6/non-IP pass cleanly */
+		/* IPv6/non-IP pass cleanly. IPv6 harvesting needs an
+		 * ABI change (ring event/flow key carry IPv4 only);
+		 * the gap is surfaced in SnapshotStatus coverage
+		 * notes instead of being silent (Hunt S3-12). */
 		return TC_ACT_OK;
 	}
 
@@ -563,6 +600,7 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 
 	fval->pkt_count += 1;
 	fval->byte_count += skb->len;
+	__u8 new_tcp_flags = tcp_flags & ~fval->tcp_flags_seen;
 	fval->tcp_flags_seen |= tcp_flags;
 	/* JA4T from the client SYN only (SYN set, ACK clear), first
 	 * SYN wins. The previous capture took the window from the
@@ -584,8 +622,16 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 		fval->tier1_escalated = 1;
 	}
 
-	/* Dark-port / honeypot trigger check (skip non-initial IPv4 fragments to avoid spoofed ports) */
-	if (!(cfg->pad0 & HARVESTER_OPT_SKIP_DARK_PORTS) && !is_noninitial_frag4 && dst_port != 0) {
+	/* Dark-port / honeypot trigger check (skip non-initial IPv4
+	 * fragments to avoid spoofed ports). Hunt S3-9: ingress only —
+	 * an egress packet to a canary port is an internal client
+	 * connecting out (e.g. to a real Redis), not a probe. And the
+	 * source is watchlisted only on an established interaction
+	 * (ACK + payload, i.e. a completed handshake with a honeypot
+	 * listener): a bare spoofed SYN previously watchlisted the
+	 * victim's address for Tier-1 payload capture. */
+	if (!(cfg->pad0 & HARVESTER_OPT_SKIP_DARK_PORTS) && !is_noninitial_frag4 &&
+	    direction == HARVESTER_DIR_INGRESS && dst_port != 0) {
 		__u8 *is_dark = bpf_map_lookup_elem(&harvester_dark_ports, &dst_port);
 		if (is_dark) {
 			anom |= HARVESTER_ANOM_DARK_PORT;
@@ -593,10 +639,13 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 			if (cnt)
 				cnt->dark_port_hits += 1;
 
-			struct harvester_watch_entry w = {};
-			w.expires_ns = now_ns + HARVESTER_WATCH_TTL_NS;
-			w.reason_code = 1;
-			bpf_map_update_elem(&harvester_watchlist_v4, &iph.saddr, &w, BPF_ANY);
+			__u32 dark_l7_avail = skb->len > l7_off ? (skb->len - l7_off) : 0;
+			if (iph.protocol == IPPROTO_TCP && (tcp_flags & 0x10) && dark_l7_avail > 0) {
+				struct harvester_watch_entry w = {};
+				w.expires_ns = now_ns + HARVESTER_WATCH_TTL_NS;
+				w.reason_code = 1;
+				bpf_map_update_elem(&harvester_watchlist_v4, &iph.saddr, &w, BPF_ANY);
+			}
 		}
 	}
 
@@ -692,12 +741,23 @@ static __always_inline int process_tc_packet(struct __sk_buff *skb, __u8 directi
 		anom |= HARVESTER_ANOM_FEATURE_PAYLOAD;
 
 	__u8 emit_sketch = 0;
-	if (fval->pkt_count == 1 || fval->pkt_count == 8 || fval->pkt_count == 16 || (tcp_flags & 0x05)) {
+	/* Hunt S3-8: FIN/RST sketches fire on the flag transition,
+	 * not on every FIN/RST packet of a flood. */
+	if (fval->pkt_count == 1 || fval->pkt_count == 8 || fval->pkt_count == 16 || (new_tcp_flags & 0x05)) {
 		emit_sketch = 1;
 	}
 
 	if (!emit_tier1 && !emit_feature && !emit_sketch)
 		return TC_ACT_OK;
+
+	/* Hunt S3-8: feature/sketch-only emission is rate-limited so
+	 * a DNS/RST flood cannot starve dark-port/memfd events out
+	 * of the ringbuf. Tier-1 (escalated) payloads are exempt. */
+	if (!emit_tier1 && !harvester_lowpri_rate_ok(now_ns, 0)) {
+		if (cnt)
+			cnt->ringbuf_drops += 1;
+		return TC_ACT_OK;
+	}
 
 	struct harvester_ring_event *ev = reserve_harvester_event(cnt);
 	if (!ev)
@@ -798,6 +858,14 @@ int tp_harvester_exec(void *ctx)
 		return 0;
 
 	struct harvester_counters_val *cnt = bpf_map_lookup_elem(&harvester_counters, &zero);
+	/* Hunt S3-8: exec events are low-priority context; rate-limit
+	 * them so an exec flood cannot fill the ringbuf. Memfd events
+	 * (separate tracepoint) are never limited. */
+	if (!harvester_lowpri_rate_ok(bpf_ktime_get_ns(), 1)) {
+		if (cnt)
+			cnt->ringbuf_drops += 1;
+		return 0;
+	}
 	struct harvester_ring_event *ev = reserve_harvester_event(cnt);
 	if (!ev)
 		return 0;

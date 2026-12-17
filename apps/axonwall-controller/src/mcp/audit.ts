@@ -19,6 +19,30 @@ interface AuditCheckpointMeta {
   checkpointEntryHash: string;
   rotatedTo: string;
   rotatedAt: string;
+  // Hunt2 S2-8: HMAC over the fields above. The meta used to be
+  // unsigned, so anyone who could write it could re-anchor a
+  // truncated/rolled-back chain. Absent on pre-fix metas (legacy,
+  // accepted once and re-signed on the next rotation).
+  metaHmac?: string;
+}
+
+function computeCheckpointMetaHmac(meta: Omit<AuditCheckpointMeta, 'metaHmac'>): string {
+  return crypto
+    .createHmac('sha256', loadAuditHmacKey())
+    .update(
+      JSON.stringify({
+        version: meta.version,
+        anchorHash: meta.anchorHash,
+        checkpointEntryHash: meta.checkpointEntryHash,
+        rotatedTo: meta.rotatedTo,
+        rotatedAt: meta.rotatedAt,
+      })
+    )
+    .digest('hex');
+}
+
+function signCheckpointMeta(meta: Omit<AuditCheckpointMeta, 'metaHmac'>): AuditCheckpointMeta {
+  return { ...meta, metaHmac: computeCheckpointMetaHmac(meta) };
 }
 
 function resolveAuditMaxBytes(): number {
@@ -183,7 +207,25 @@ function loadAuditHmacKey(): Buffer {
 // buildAuditEntry (below), before the entry is hashed. keyId /
 // keyName are identifiers, not secrets, and are never redacted.
 const SENSITIVE_AUDIT_KEY_RE =
-  /(?:token|secret|password|passwd|pwd|bearer|authorization|credential|cookie|private[-_]?key|client[-_]?secret|api[-_]?key|session)/i;
+  /(?:token|secret|password|passwd|passphrase|pwd|bearer|authorization|credential|cookie|private[-_]?key|client[-_]?secret|api[-_]?key|session|jwt|psk|key[-_]?material)/i;
+
+// Hunt2 S2-14: key-name matching alone stored value-embedded
+// secrets verbatim (args: ["--password", "x"], credential URLs,
+// free-text reasons). Scrub recognizable secret shapes out of
+// string values as defence in depth.
+export function scrubAuditString(value: string): string {
+  return value
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi, '$1[redacted]@')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\baxw_mcp_[0-9a-zA-Z-]+_[0-9a-zA-Z-]+\b/g, '[redacted]')
+    .replace(/\beyJ[0-9a-zA-Z_-]+\.[0-9a-zA-Z_-]+\.[0-9a-zA-Z_-]+\b/g, '[redacted]')
+    .replace(
+      /(--(?:password|passwd|passphrase|token|secret|psk|jwt|api[-_]?key)[=\s]+)\S+/gi,
+      '$1[redacted]'
+    );
+}
+
+const SENSITIVE_FLAG_RE = /^--(?:password|passwd|passphrase|token|secret|psk|jwt|api[-_]?key)$/i;
 
 function isSensitiveAuditKey(key: string): boolean {
   const lower = key.toLowerCase();
@@ -204,7 +246,16 @@ function isSensitiveAuditKey(key: string): boolean {
 // nested values may be replaced by the marker string.
 function redactSensitiveAuditValue<T>(value: T, depth = 0): T {
   if (depth > 10) return '[redacted]' as T;
-  if (Array.isArray(value)) return value.map((v) => redactSensitiveAuditValue(v, depth + 1)) as T;
+  if (typeof value === 'string') return scrubAuditString(value) as T;
+  if (Array.isArray(value)) {
+    // ["--password", "x"]: the value after a sensitive flag is a
+    // secret even though its own key name says nothing.
+    return value.map((v, i) =>
+      i > 0 && typeof value[i - 1] === 'string' && SENSITIVE_FLAG_RE.test(value[i - 1] as string)
+        ? '[redacted]'
+        : redactSensitiveAuditValue(v, depth + 1)
+    ) as T;
+  }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
@@ -370,8 +421,26 @@ function capField(val: string, maxLen: number): string {
   return `${val.slice(0, Math.max(0, maxLen - 14))}...[truncated]`;
 }
 
+const AUDIT_ENTRY_KNOWN_FIELDS = new Set([
+  'id', 'timestamp', 'keyId', 'keyName', 'agentType', 'clientIp',
+  'toolName', 'requiredScope', 'decision', 'denialReason',
+  'paramsSummary', 'auditMetadata', 'leaseId', 'prevHash', 'entryHash',
+]);
+
 function computeEntryHash(entryWithoutHash: Omit<McpAuditLogEntry, 'entryHash'>): string {
+  // Hunt2 S2-8: only the named fields used to be hashed, so extra
+  // fields injected into a stored entry verified as valid and were
+  // returned by query. Hash any extra fields too (sorted, under
+  // _extra). Entries without extras hash exactly as before, so
+  // existing chains still verify.
+  const extra: Record<string, unknown> = {};
+  for (const key of Object.keys(entryWithoutHash).sort()) {
+    if (!AUDIT_ENTRY_KNOWN_FIELDS.has(key)) {
+      extra[key] = (entryWithoutHash as Record<string, unknown>)[key];
+    }
+  }
   const canonical = JSON.stringify({
+    ...(Object.keys(extra).length > 0 ? { _extra: extra } : {}),
     id: entryWithoutHash.id,
     timestamp: entryWithoutHash.timestamp,
     keyId: entryWithoutHash.keyId,
@@ -497,14 +566,16 @@ function buildAuditPartial(input: RecordAuditInput, prevHash: string): Omit<McpA
     id: `mcp_aud_${crypto.randomBytes(6).toString('hex')}`,
     timestamp: new Date().toISOString(),
     keyId: capField(String(input.keyId || ''), MAX_FIELD_CHARS),
-    keyName: capField(String(input.keyName || ''), MAX_FIELD_CHARS),
+    keyName: capField(scrubAuditString(String(input.keyName || '')), MAX_FIELD_CHARS),
     agentType: capField(String(input.agentType || ''), MAX_FIELD_CHARS),
     clientIp: capField(String(input.clientIp || ''), MAX_FIELD_CHARS),
     toolName: capField(String(input.toolName || ''), MAX_FIELD_CHARS),
     requiredScope: capField(String(input.requiredScope || ''), MAX_FIELD_CHARS),
     decision: input.decision,
     denialReason:
-      input.denialReason !== undefined ? capField(String(input.denialReason), MAX_DENIAL_REASON_CHARS) : undefined,
+      input.denialReason !== undefined
+        ? capField(scrubAuditString(String(input.denialReason)), MAX_DENIAL_REASON_CHARS)
+        : undefined,
     paramsSummary: sanitizeAndCapParamsSummary(redactSensitiveAuditValue(input.paramsSummary)),
     auditMetadata:
       input.auditMetadata === undefined
@@ -559,7 +630,7 @@ export function assertMcpAuditWritable(): void {
   }
 }
 
-function writeFileAtomicSync(filePath: string, data: string, mode = 0o660): void {
+function writeFileAtomicSync(filePath: string, data: string, mode = 0o600): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o775 });
   const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomUUID()}`;
   try {
@@ -606,7 +677,7 @@ function rotateAuditLogIfNeeded(auditPath: string, maxBytes: number): string | n
   const firstArchive = `${auditPath}.1`;
   fs.renameSync(auditPath, firstArchive);
   try {
-    fs.chmodSync(firstArchive, 0o660);
+    fs.chmodSync(firstArchive, 0o600);
   } catch {}
 
   const rotatedAt = new Date().toISOString();
@@ -629,7 +700,7 @@ function rotateAuditLogIfNeeded(auditPath: string, maxBytes: number): string | n
     prevHeadHash
   );
 
-  writeFileAtomicSync(auditPath, JSON.stringify(checkpointEntry) + '\n', 0o660);
+  writeFileAtomicSync(auditPath, JSON.stringify(checkpointEntry) + '\n', 0o600);
   const meta: AuditCheckpointMeta = {
     version: 1,
     anchorHash: prevHeadHash,
@@ -637,7 +708,7 @@ function rotateAuditLogIfNeeded(auditPath: string, maxBytes: number): string | n
     rotatedTo: path.basename(firstArchive),
     rotatedAt,
   };
-  writeFileAtomicSync(checkpointFilePath(auditPath), JSON.stringify(meta, null, 2), 0o660);
+  writeFileAtomicSync(checkpointFilePath(auditPath), JSON.stringify(signCheckpointMeta(meta), null, 2), 0o600);
   return checkpointEntry.entryHash;
 }
 
@@ -700,18 +771,26 @@ export function recordMcpAuditEntry(input: RecordAuditInput): RecordedMcpAuditEn
       // fd (fstat) before writing. /dev/null passes appendFileSync
       // and reports recorded:true; here it is refused instead.
       assertAuditFileIsRegularOwned(auditPath);
-      const fd = fs.openSync(auditPath, 'a', 0o660);
+      const fd = fs.openSync(auditPath, 'a', 0o600);
       try {
         const fdStat = fs.fstatSync(fd);
         if (!fdStat.isFile()) {
           throw new Error(`Refusing non-regular MCP audit file ${auditPath}`);
         }
-        fs.writeSync(fd, JSON.stringify(fullEntry) + '\n');
+        // Hunt2 S2-8: write the whole line (writeSync may write
+        // partially) and fsync before reporting recorded:true — a
+        // torn/lost tail entry on crash used to be invisible.
+        const line = Buffer.from(JSON.stringify(fullEntry) + '\n', 'utf8');
+        let written = 0;
+        while (written < line.length) {
+          written += fs.writeSync(fd, line, written, line.length - written);
+        }
+        fs.fsyncSync(fd);
       } finally {
         fs.closeSync(fd);
       }
       try {
-        fs.chmodSync(auditPath, 0o660);
+        fs.chmodSync(auditPath, 0o600);
       } catch {}
     } catch (err) {
       // B2-L6: an append failure (disk full, perms) used to return
@@ -795,6 +874,16 @@ function readCheckpointMetaSafe(auditPath: string): { present: boolean; meta: Au
       typeof parsed.checkpointEntryHash === 'string' &&
       /^[a-f0-9]{64}$/.test(parsed.checkpointEntryHash)
     ) {
+      // Hunt2 S2-8: a signed meta must verify; an unsigned one is
+      // a pre-fix legacy meta (accepted, re-signed on rotation).
+      if (typeof parsed.metaHmac === 'string') {
+        const expected = computeCheckpointMetaHmac(parsed as AuditCheckpointMeta);
+        const a = Buffer.from(parsed.metaHmac);
+        const b = Buffer.from(expected);
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          return { present: true, meta: null };
+        }
+      }
       return { present: true, meta: parsed as AuditCheckpointMeta };
     }
   } catch {
@@ -902,10 +991,10 @@ function verifyAndCollectAuditEntries(collectLimit: number): {
         }
 
         const checkpoint = isCheckpointEntry(entry);
-        if (collectLimit > 0 && !checkpoint) {
-          ring.push(entry);
-          if (ring.length > collectLimit) ring.shift();
-        }
+        // Hunt2 S2-8: entries are collected into the query ring
+        // only AFTER they verify (below). The old code collected
+        // every parsed entry, so entries after the break point —
+        // forged or injected — were returned alongside valid:false.
 
         if (!firstBreak) {
           if (fIdx === 0 && firstInFile && checkpoint) {
@@ -967,6 +1056,10 @@ function verifyAndCollectAuditEntries(collectLimit: number): {
           }
 
           expectedPrev = entry.entryHash;
+          if (collectLimit > 0 && !checkpoint) {
+            ring.push(entry);
+            if (ring.length > collectLimit) ring.shift();
+          }
         }
         firstInFile = false;
       });
@@ -1083,6 +1176,12 @@ export function reanchorLegacySha256AuditLog(auditPathOverride?: string): Legacy
   }
   assertAuditFileIsRegularOwned(auditPath);
 
+  // Hunt2 suspected: hold the audit lock across read + verify +
+  // rename. Reading before taking the lock let concurrent appends
+  // land between the read and the rename and be archived
+  // uncounted (or lost from the anchored head).
+  const release = acquireMcpLockFile(`${auditPath}.lock`);
+  try {
   const rawLines = fs
     .readFileSync(auditPath, 'utf8')
     .split('\n')
@@ -1134,10 +1233,26 @@ export function reanchorLegacySha256AuditLog(auditPathOverride?: string): Legacy
     }
   }
 
+  // Hunt2 suspected: never anchor a legacy chain that does not
+  // verify — that laundered a forged legacy log into an
+  // HMAC-anchored valid:true chain. Refuse and leave the file
+  // untouched for operator investigation.
+  if (!legacyValid) {
+    return {
+      reanchored: false,
+      auditPath,
+      legacyEntryCount: rawLines.length,
+      legacyChainValid: false,
+      legacyHeadHash: lastValidHash,
+      reason:
+        'Legacy SHA-256 audit chain does NOT verify; refusing to re-anchor it. ' +
+        'Investigate the log (possible tampering) before any migration.',
+    };
+  }
+
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const archivedTo = path.join(path.dirname(auditPath), `mcp-audit.legacy-sha256.${stamp}.jsonl`);
-  const release = acquireMcpLockFile(`${auditPath}.lock`);
-  try {
+  {
     fs.renameSync(auditPath, archivedTo);
     try {
       fs.chmodSync(archivedTo, 0o600);
@@ -1165,7 +1280,7 @@ export function reanchorLegacySha256AuditLog(auditPathOverride?: string): Legacy
       },
       lastValidHash
     );
-    writeFileAtomicSync(auditPath, JSON.stringify(checkpointEntry) + '\n', 0o660);
+    writeFileAtomicSync(auditPath, JSON.stringify(checkpointEntry) + '\n', 0o600);
     const meta: AuditCheckpointMeta = {
       version: 1,
       anchorHash: lastValidHash,
@@ -1173,7 +1288,7 @@ export function reanchorLegacySha256AuditLog(auditPathOverride?: string): Legacy
       rotatedTo: path.basename(archivedTo),
       rotatedAt,
     };
-    writeFileAtomicSync(checkpointFilePath(auditPath), JSON.stringify(meta, null, 2), 0o660);
+    writeFileAtomicSync(checkpointFilePath(auditPath), JSON.stringify(signCheckpointMeta(meta), null, 2), 0o600);
 
     return {
       reanchored: true,
@@ -1184,6 +1299,7 @@ export function reanchorLegacySha256AuditLog(auditPathOverride?: string): Legacy
       legacyHeadHash: lastValidHash,
       checkpointEntryHash: checkpointEntry.entryHash,
     };
+  }
   } finally {
     release();
   }

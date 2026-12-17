@@ -46,15 +46,100 @@ type EnvelopeMessage struct {
 
 // checkMonotonicCommandSeq enforces strictly increasing per-connection command
 // sequence numbers when the hub includes a positive seq (Audit #218 / B18).
-// A legacy hub omitting seq (seq == 0) remains accepted for backward compatibility.
+// A legacy hub omitting seq (seq == 0) remains accepted only until the
+// first sequenced command arrives: after that, seq == 0 is a replay /
+// downgrade attempt and is rejected (Hunt S3-18). Requiring seq > 0
+// unconditionally needs a hub guarantee that every command carries
+// one; until then this keeps legacy hubs working without letting a
+// sequenced session be bypassed by omitting seq.
 func checkMonotonicCommandSeq(lastSeq *uint64, seq uint64) error {
-	if seq == 0 || lastSeq == nil {
+	if lastSeq == nil {
+		return nil
+	}
+	if seq == 0 {
+		if *lastSeq > 0 {
+			return fmt.Errorf("command without seq after seq %d was accepted; rejecting possible replay", *lastSeq)
+		}
 		return nil
 	}
 	if seq <= *lastSeq {
 		return fmt.Errorf("stale or replayed command seq %d <= last accepted seq %d", seq, *lastSeq)
 	}
 	*lastSeq = seq
+	return nil
+}
+
+// Hunt2 S2-5(c): fleet-sync revision enforcement satellite-side.
+// The hub stamps SYNC_NFTABLES/SYNC_INTERFACES/SYNC_ROUTES/SYNC_VRRP
+// with the DesiredState revision; the satellite used to ignore it
+// entirely (and seq resets per connection, seq=0 accepted), so a
+// replayed stale sync applied cleanly after reconnect. Now: sync
+// commands must carry seq > 0, a revision below the highest seen
+// is rejected, and the highest revision persists across reconnects
+// and restarts (best-effort file; equal revision is allowed so an
+// idempotent re-sync/retry at the same revision still applies).
+var lastSyncRevision atomic.Uint64
+
+func syncRevisionStatePath() string {
+	if dir := os.Getenv("AXONWALL_SATELLITE_STATE_DIR"); dir != "" {
+		return filepath.Join(dir, "last-sync-revision")
+	}
+	return "/var/lib/axonwall-satellite/last-sync-revision"
+}
+
+func loadLastSyncRevision() {
+	data, err := os.ReadFile(syncRevisionStatePath())
+	if err != nil {
+		return
+	}
+	if rev, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64); err == nil {
+		lastSyncRevision.Store(rev)
+	}
+}
+
+func persistLastSyncRevision(rev uint64) {
+	path := syncRevisionStatePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		slog.Warn("Could not persist last sync revision", "error", err)
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.FormatUint(rev, 10)+"\n"), 0o600); err != nil {
+		slog.Warn("Could not persist last sync revision", "error", err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		slog.Warn("Could not persist last sync revision", "error", err)
+	}
+}
+
+func checkSyncRevision(env EnvelopeMessage) error {
+	switch env.Type {
+	case "SYNC_NFTABLES", "SYNC_INTERFACES", "SYNC_ROUTES", "SYNC_VRRP":
+	default:
+		return nil
+	}
+	if env.Seq == 0 {
+		return fmt.Errorf("sync command %s without sequence number rejected", env.Type)
+	}
+	if env.Revision == 0 {
+		// Unversioned sync (first enrollment / disk state): only
+		// acceptable before any explicit revision was applied.
+		if last := lastSyncRevision.Load(); last > 0 {
+			return fmt.Errorf("unversioned %s rejected: explicit sync revision %d already applied", env.Type, last)
+		}
+		return nil
+	}
+	for {
+		last := lastSyncRevision.Load()
+		if env.Revision < last {
+			return fmt.Errorf("stale sync revision %d < last applied revision %d", env.Revision, last)
+		}
+		if env.Revision == last || lastSyncRevision.CompareAndSwap(last, env.Revision) {
+			break
+		}
+	}
+	persistLastSyncRevision(env.Revision)
 	return nil
 }
 
@@ -191,6 +276,7 @@ func exitOrHalt(code int) {
 
 func main() {
 	flag.Parse()
+	loadLastSyncRevision()
 
 	// As PID 1, returning from main panics the kernel ("Attempted to kill init!").
 	defer func() {
@@ -246,6 +332,23 @@ func main() {
 	}
 	if *token == "" && bootCfg.ZtpToken != "" {
 		*token = bootCfg.ZtpToken
+	}
+	// Hunt S4 suspected: -token is visible in ps and axonwall.token on
+	// the kernel cmdline is world-readable via /proc/cmdline. Prefer a
+	// root-only token file (AXONWALL_ZTP_TOKEN_FILE, default
+	// /etc/axonwall/ztp.token when present) so operators can provision
+	// the fleet token without exposing it in argv/cmdline. An explicit
+	// -token flag still wins for compatibility.
+	if *token == "" {
+		tokenFile := os.Getenv("AXONWALL_ZTP_TOKEN_FILE")
+		if tokenFile == "" {
+			tokenFile = "/etc/axonwall/ztp.token"
+		}
+		if raw, err := os.ReadFile(tokenFile); err == nil {
+			if tok := strings.TrimSpace(string(raw)); tok != "" {
+				*token = tok
+			}
+		}
 	}
 	if bootCfg.WatchdogSec > 0 && *watchdogTimeout == 60 {
 		*watchdogTimeout = bootCfg.WatchdogSec
@@ -320,12 +423,25 @@ func main() {
 	// the ZTP flow installs the client certificate automatically, so
 	// the old unconditional bootstrap mode was effectively permanent.
 	caCertPool, _ := x509.SystemCertPool()
-	if caCert, err := os.ReadFile("/etc/axonwall/certs/ca.crt"); err == nil && len(caCert) > 0 {
-		pool := x509.NewCertPool()
-		if pool.AppendCertsFromPEM(caCert) {
-			caCertPool = pool
-			slog.Info("Pinning hub TLS verification to the appliance CA", "path", "/etc/axonwall/certs/ca.crt")
+	// Hunt S4-7/S2-15: a provisioned-but-invalid CA must fail closed.
+	// The old code silently kept the system roots when ca.crt existed
+	// but did not parse, widening hub verification to public CAs.
+	if _, statErr := os.Stat("/etc/axonwall/certs/ca.crt"); statErr == nil {
+		caCert, err := os.ReadFile("/etc/axonwall/certs/ca.crt")
+		if err != nil || len(caCert) == 0 {
+			slog.Error("Provisioned appliance CA is unreadable or empty; refusing to fall back to system roots", "path", "/etc/axonwall/certs/ca.crt", "error", err)
+			exitOrHalt(1)
 		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caCert) {
+			slog.Error("Provisioned appliance CA is not valid PEM; refusing to fall back to system roots", "path", "/etc/axonwall/certs/ca.crt")
+			exitOrHalt(1)
+		}
+		caCertPool = pool
+		slog.Info("Pinning hub TLS verification to the appliance CA", "path", "/etc/axonwall/certs/ca.crt")
+	} else if !os.IsNotExist(statErr) {
+		slog.Error("Cannot stat provisioned appliance CA; refusing to guess trust roots", "path", "/etc/axonwall/certs/ca.crt", "error", statErr)
+		exitOrHalt(1)
 	}
 
 	tlsConfig := &tls.Config{RootCAs: caCertPool}
@@ -433,6 +549,12 @@ func main() {
 		// on every received message below.
 		readDeadline := time.Duration(2*(*watchdogTimeout)) * time.Second
 		_ = c.SetReadDeadline(time.Now().Add(readDeadline))
+		// Hunt S3-18: bound hub message size. ReadMessage had no
+		// limit, so a compromised/MITM hub (insecure-bootstrap)
+		// could OOM the satellite with one giant frame. 16MiB is
+		// far above any legitimate sync payload (nftables script
+		// included).
+		c.SetReadLimit(16 << 20)
 
 		c.SetPongHandler(func(appData string) error {
 			lastHeardUnix.Store(time.Now().Unix())
@@ -538,6 +660,11 @@ func main() {
 				if seqErr := checkMonotonicCommandSeq(&lastCommandSeq, env.Seq); seqErr != nil {
 					slog.Warn("Rejected out-of-order hub command", "type", env.Type, "commandId", env.CommandID, "error", seqErr)
 					sendAck(env.Type, env.CommandID, seqErr)
+					continue
+				}
+				if revErr := checkSyncRevision(env); revErr != nil {
+					slog.Warn("Rejected stale hub sync", "type", env.Type, "commandId", env.CommandID, "revision", env.Revision, "error", revErr)
+					sendAck(env.Type, env.CommandID, revErr)
 					continue
 				}
 

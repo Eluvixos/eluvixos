@@ -36,7 +36,8 @@ CapabilityBoundingSet=
 RestrictSUIDSGID=true
 LockPersonality=true
 ReadWritePaths=/var/lib/axonwall /etc/axonwall -/run/headscale -/run/axonwall
-InaccessiblePaths=-/var/lib/axonwall/secrets -/var/lib/axonwall/ldap -/var/lib/axonwall/headscale -/var/lib/axonwall/vault -/var/lib/axonwall/home
+ReadOnlyPaths=-/etc/axonwall/release-signing.pub -/etc/axonwall/release-signing.d -/etc/axonwall/version -/etc/axonwall/edition -/etc/axonwall/release-channel -/etc/axonwall/install-mode
+InaccessiblePaths=-/var/lib/axonwall/core-k3s -/var/lib/axonwall/secrets -/var/lib/axonwall/ldap -/var/lib/axonwall/headscale -/var/lib/axonwall/vault -/var/lib/axonwall/home
 
 [Install]
 WantedBy=multi-user.target

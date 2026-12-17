@@ -62,6 +62,12 @@ function loadRateLimitState(): RateLimitStateLoad {
   const statePath = resolveMcpRateLimitPath();
   try {
     if (!fs.existsSync(statePath)) return { status: 'missing', state: {} };
+    if (fs.statSync(statePath).size > MAX_RATE_LIMIT_STATE_BYTES) {
+      console.error(
+        `[MCP RateLimit] Rate-limit state file ${statePath} exceeds ${MAX_RATE_LIMIT_STATE_BYTES} bytes; refusing to treat it as an empty budget.`
+      );
+      return { status: 'corrupt', state: {} };
+    }
     const parsed = parseRateLimitState(fs.readFileSync(statePath, 'utf8'));
     if (parsed === null) {
       console.error(
@@ -86,16 +92,35 @@ function loadRateLimitState(): RateLimitStateLoad {
 // callers use its tri-state status instead of this wrapper, which
 // used to collapse corrupt/unreadable state into {}.
 
+// Hunt2 S2-11: caps so a bloated/hostile state file cannot make
+// every authentication parse and rewrite unbounded data.
+const MAX_RATE_LIMIT_KEYS = 1000;
+const MAX_RATE_LIMIT_STAMPS_PER_KEY = 10000;
+const MAX_RATE_LIMIT_STATE_BYTES = 1024 * 1024;
+
 function parseRateLimitState(raw: string): Record<string, number[]> | null {
   try {
+    if (Buffer.byteLength(raw, 'utf8') > MAX_RATE_LIMIT_STATE_BYTES) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entries = Object.entries(parsed as Record<string, unknown>);
+    if (entries.length > MAX_RATE_LIMIT_KEYS) return null;
+    const now = Date.now();
+    const windowStart = now - 60_000;
     const out: Record<string, number[]> = {};
-    for (const [keyId, stamps] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(stamps)) continue;
-      const valid = (stamps as unknown[]).filter(
-        (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts)
-      );
+    for (const [keyId, stamps] of entries) {
+      if (!Array.isArray(stamps)) return null;
+      // Hunt2 S2-11: future timestamps used to be kept forever
+      // (ts > windowStart with no upper bound), so one far-future
+      // stamp locked a key out indefinitely. Keep only stamps
+      // inside the current window; anything else is dropped, and
+      // a non-numeric stamp makes the file corrupt, not ignored.
+      const valid: number[] = [];
+      for (const ts of stamps as unknown[]) {
+        if (typeof ts !== 'number' || !Number.isFinite(ts)) return null;
+        if (ts > windowStart && ts <= now) valid.push(ts);
+      }
+      if (valid.length > MAX_RATE_LIMIT_STAMPS_PER_KEY) return null;
       if (valid.length > 0) out[keyId] = valid;
     }
     return out;
@@ -110,7 +135,7 @@ function persistRateLimitState(): boolean {
   const windowStart = now - 60_000;
   const snapshot: Record<string, number[]> = {};
   for (const [keyId, stamps] of rateLimitBuckets.entries()) {
-    const kept = stamps.filter((ts) => ts > windowStart);
+    const kept = stamps.filter((ts) => ts > windowStart && ts <= now);
     if (kept.length > 0) snapshot[keyId] = kept;
   }
   // Audit B13: never persist an (empty) snapshot over a corrupt
@@ -192,11 +217,21 @@ function parseMcpKeysFile(raw: string): McpApiKey[] | null {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
     const valid: McpApiKey[] = [];
+    const seenIds = new Set<string>();
+    const seenPrefixes = new Set<string>();
     for (const item of parsed) {
       const res = McpApiKeySchema.safeParse(item);
-      if (res.success) {
-        valid.push(res.data);
-      }
+      // Hunt2 S2-11: a schema-invalid entry used to be silently
+      // dropped while the file still reported 'ok', and the next
+      // create/revoke rewrite permanently deleted the dropped
+      // key. Fail closed (corrupt) on ANY invalid entry instead.
+      if (!res.success) return null;
+      // Duplicate ids/prefixes (32-bit shortId) make ownership,
+      // rate-limit buckets and prefix lookup ambiguous.
+      if (seenIds.has(res.data.id) || seenPrefixes.has(res.data.keyPrefix)) return null;
+      seenIds.add(res.data.id);
+      seenPrefixes.add(res.data.keyPrefix);
+      valid.push(res.data);
     }
     return valid;
   } catch {
@@ -501,6 +536,11 @@ export function createMcpApiKeyRecord(input: CreateMcpApiKeyInput): CreatedMcpAp
 
   withMcpKeysLock(() => {
     const existing = loadMcpKeysInternal();
+    // Hunt2 S2-11: never persist a duplicate id/prefix (32-bit
+    // shortId collision); the caller retries creation.
+    if (existing.some((k) => k.id === record.id || k.keyPrefix === record.keyPrefix)) {
+      throw new Error(`MCP API key id collision for ${record.id}; retry key creation`);
+    }
     existing.unshift(record);
     saveMcpKeysInternal(existing);
     verifyMcpKeysMutation(
@@ -627,7 +667,7 @@ function checkSlidingWindowRateLimit(keyId: string, limitPerMinute: number): boo
     const disk = diskState;
     const pruned: Record<string, number[]> = {};
     for (const [k, stamps] of Object.entries(disk)) {
-      const kept = stamps.filter((ts) => typeof ts === 'number' && ts > windowStart);
+      const kept = stamps.filter((ts) => typeof ts === 'number' && ts > windowStart && ts <= now);
       if (kept.length > 0) pruned[k] = kept;
     }
     const existing = pruned[keyId] ?? [];
@@ -645,7 +685,11 @@ function checkSlidingWindowRateLimit(keyId: string, limitPerMinute: number): boo
       } catch {}
       rateLimitDiskLoaded = true;
     } catch (err: any) {
-      console.warn(`[MCP RateLimit] Failed to persist rate-limit state to ${statePath} (${err?.message || err}).`);
+      // Hunt2 S2-11 (B33 residual): a persist failure used to
+      // still return true, so the budget reset on restart/stdio
+      // respawn whenever the disk write failed. Fail closed.
+      console.error(`[MCP RateLimit] Failed to persist rate-limit state to ${statePath} (${err?.message || err}); denying the request rather than granting on an unpersisted budget.`);
+      return false;
     }
     return true;
   } finally {
@@ -701,9 +745,30 @@ export function authenticateMcpToken(
     };
   }
 
+  // Hunt2 S2-2: look the key up by its public prefix/id first and
+  // run at most one scrypt verification. The old loop scrypt-
+  // verified the presented token against EVERY stored key
+  // synchronously, so one unauthenticated request blocked the
+  // controller event loop (fleet WS, HA, UI proxy) for
+  // O(key-count) scrypt runs, and the per-IP failure limiter was
+  // only recorded after that work. An unknown/malformed prefix
+  // still pays one dummy scrypt so prefix validity is not a
+  // timing oracle.
+  const presented = rawToken.trim();
+  const prefixMatch = /^axw_mcp_([0-9a-zA-Z-]+)_[0-9a-zA-Z-]+$/.exec(presented);
+  const candidates = prefixMatch
+    ? keys.filter(
+        (k) => k.keyPrefix === `axw_mcp_${prefixMatch[1]}` || k.id === `mcp_key_${prefixMatch[1]}`
+      )
+    : [];
   let matchedKey: McpApiKey | undefined;
   let matchedNeedsMigration = false;
-  for (const k of keys) {
+  if (candidates.length === 0) {
+    try {
+      crypto.scryptSync(presented, 'axonwall-mcp-dummy-salt', MCP_TOKEN_SCRYPT_KEYLEN);
+    } catch {}
+  }
+  for (const k of candidates) {
     // Audit 2026-12-14 L-03: scrypt verify, with legacy unsalted
     // SHA-256 accepted for migration (see verifyMcpTokenHash).
     if (verifyMcpTokenHash(rawToken, k.secretHashSha256)) {

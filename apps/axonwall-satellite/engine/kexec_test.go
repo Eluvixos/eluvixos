@@ -205,6 +205,16 @@ func TestKexecEngineStageValidationAndSigning(t *testing.T) {
 		t.Fatalf("expected missing signature rejection, got %v", err)
 	}
 
+	// Hunt S4-8: missing trust anchor + no signature must fail closed,
+	// not fall back to hub-supplied URL+sha256 only.
+	keNoAnchor := makeEngine(false)
+	if _, err := keNoAnchor.StageUpdate(context.Background(), KexecUpdatePayload{
+		ImageURL: srv.URL + "/uki.efi",
+		Sha256:   hexSum,
+	}); err == nil || !strings.Contains(err.Error(), "refusing unsigned kexec update") {
+		t.Fatalf("expected missing-anchor rejection, got %v", err)
+	}
+
 	// Bad RSA signature rejected
 	if _, err := keSigned.StageUpdate(context.Background(), KexecUpdatePayload{
 		ImageURL:        srv.URL + "/uki.efi",

@@ -29,6 +29,9 @@ env:
 jobs:
   build-iso:
     name: Build Debian 13 & Alpine Linux Appliance ISOs
+    # Hunt S6-16: bound every job so a hung build cannot burn a
+    # runner for the 6h default.
+    timeout-minutes: 90
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -44,6 +47,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          # Hunt S6-12: do not leave the GITHUB_TOKEN in .git/config
+          # while pnpm/Go dependency code and repo scripts execute.
+          persist-credentials: false
 
       # D-H1: the GRUB A/B slot script ships in two places (live image
       # and installer) and they must stay byte-identical. Fail fast,
@@ -79,9 +85,10 @@ jobs:
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.pnpm-store
-            node_modules/.pnpm
+          # Hunt S6-S5: cache only the pnpm store, never
+          # node_modules/.pnpm (executable code restored verbatim
+          # before install runs).
+          path: ~/.pnpm-store
           key: ${{ runner.os }}-pnpm-${{ steps.pnpm-lock-hash.outputs.hash }}
           # Audit D17: no restore-keys. A bare "${{ runner.os }}-pnpm-"
           # prefix can restore a stale/poisoned cache on a lockfile
@@ -253,23 +260,31 @@ jobs:
           sudo dpkg -i /tmp/live-build.deb
           rm -f /tmp/live-build.deb
 
+      # Hunt S6-1 (incl. S4-9): the UKI Secure Boot signing KEY must
+      # never enter this job — it has already executed pnpm/Go
+      # dependency code and repo scripts, so a compromised install
+      # could leave a watcher for the key file. Only the public
+      # certificate is passed here (it must be embedded at kernel
+      # build time via CONFIG_SYSTEM_TRUSTED_KEYS for signed
+      # kexec_file_load); PE-signing happens in the isolated
+      # `sign-uki` job below, mirroring the release-key isolation.
+      # Fail closed: on main/tags a missing certificate fails the
+      # build instead of silently publishing an unsigned UKI.
       - name: Build Super-Slim Edge NGFW UKI (sku-vm-virtio)
         env:
           AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
-          AXONWALL_UKI_SIGNING_KEY: ${{ secrets.AXONWALL_UKI_SIGNING_KEY }}
         run: |
           kexec_args=()
-          if [ -n "${AXONWALL_UKI_SIGNING_CERT:-}" ] && [ -n "${AXONWALL_UKI_SIGNING_KEY:-}" ]; then
-            if ! command -v sbsign >/dev/null 2>&1; then
-              sudo apt-get update -qq && sudo apt-get install -y -qq sbsigntool
-            fi
+          if [ -n "${AXONWALL_UKI_SIGNING_CERT:-}" ]; then
             uki_cert="$(mktemp /tmp/uki-sign-cert.XXXXXX.pem)"
-            uki_key="$(mktemp /tmp/uki-sign-key.XXXXXX.pem)"
-            chmod 600 "$uki_key"
             printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
-            printf '%s\n' "$AXONWALL_UKI_SIGNING_KEY" > "$uki_key"
-            trap 'rm -f "$uki_cert" "$uki_key"' EXIT
-            kexec_args=(--kexec-sign-cert "$uki_cert" --kexec-sign-key "$uki_key")
+            trap 'rm -f "$uki_cert"' EXIT
+            kexec_args=(--kexec-sign-cert "$uki_cert")
+          elif [ "$GITHUB_REF" = "refs/heads/main" ] || [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            echo "::error::AXONWALL_UKI_SIGNING_CERT secret is missing or empty; refusing to build an unsigned UKI for a publishable ref ($GITHUB_REF)."
+            exit 1
+          else
+            echo "::warning::AXONWALL_UKI_SIGNING_CERT not set; building an UNSIGNED UKI (non-publishable ref $GITHUB_REF only)."
           fi
           ./packaging/edge-uki/build-edge-uki.sh --sku sku-vm-virtio --mode full-uki "${kexec_args[@]}"
 
@@ -460,12 +475,99 @@ jobs:
             packaging/cloud-image/output/*.qcow2.sha256
           retention-days: 1
 
+  # Hunt S6-1: isolated UKI PE-signing job. No checkout, no dependency
+  # execution — it only downloads the unsigned UKI artifact, signs it
+  # with the Secure Boot key under `environment: release`, verifies the
+  # signature, and re-uploads it as axonwall-edge-uki-signed. The
+  # publish jobs below consume ONLY the signed artifact, so a missing
+  # key fails the pipeline instead of shipping an unsigned .efi.
+  sign-uki:
+    name: Sign Edge UKI (Secure Boot)
+    needs: build-iso
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    steps:
+      - name: Download Unsigned Edge UKI Artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: axonwall-edge-uki
+          path: packaging/edge-uki/output
+
+      - name: Install sbsigntool (pinned Ubuntu snapshot)
+        run: |
+          set -euo pipefail
+          # Same snapshot regime as the ISO build dependencies
+          # (D17): install from the pinned snapshot archive, never
+          # from the floating live mirrors.
+          SNAP_TS="20261207T000000Z"
+          SNAP_SOURCES="$(mktemp /tmp/noble-snapshot.XXXXXX.list)"
+          trap 'rm -f "$SNAP_SOURCES"' EXIT
+          printf '%s\n' \
+            "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/${SNAP_TS} noble main restricted universe multiverse" \
+            "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/${SNAP_TS} noble-updates main restricted universe multiverse" \
+            "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/${SNAP_TS} noble-security main restricted universe multiverse" \
+            > "$SNAP_SOURCES"
+          sudo apt-get -o Dir::Etc::sourcelist="$SNAP_SOURCES" -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get \
+            -o Dir::Etc::sourcelist="$SNAP_SOURCES" \
+            -o Dir::Etc::sourceparts=- \
+            install -y --no-install-recommends sbsigntool
+
+      - name: PE-Sign Edge UKI & Verify Signature
+        env:
+          AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
+          AXONWALL_UKI_SIGNING_KEY: ${{ secrets.AXONWALL_UKI_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AXONWALL_UKI_SIGNING_CERT:-}" ] || [ -z "${AXONWALL_UKI_SIGNING_KEY:-}" ]; then
+            echo "::error::AXONWALL_UKI_SIGNING_CERT/KEY secret is missing or empty; refusing to publish an unsigned UKI."
+            exit 1
+          fi
+          umask 077
+          uki_cert="$(mktemp /tmp/uki-sign-cert.XXXXXX.pem)"
+          uki_key="$(mktemp /tmp/uki-sign-key.XXXXXX.pem)"
+          trap 'rm -f "$uki_cert" "$uki_key"' EXIT
+          printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
+          printf '%s\n' "$AXONWALL_UKI_SIGNING_KEY" > "$uki_key"
+          chmod 600 "$uki_key"
+          cd packaging/edge-uki/output
+          test -s axonwall-edge-sku-vm-virtio.efi
+          # The initramfs is not PE-signed; verify its build checksum
+          # before it is re-published alongside the signed UKI.
+          sha256sum -c axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256
+          sbsign --key "$uki_key" --cert "$uki_cert" \
+            --output axonwall-edge-sku-vm-virtio.efi.signed \
+            axonwall-edge-sku-vm-virtio.efi
+          sbverify --cert "$uki_cert" axonwall-edge-sku-vm-virtio.efi.signed
+          mv -f axonwall-edge-sku-vm-virtio.efi.signed axonwall-edge-sku-vm-virtio.efi
+          sha256sum axonwall-edge-sku-vm-virtio.efi > axonwall-edge-sku-vm-virtio.efi.sha256
+          sha256sum -c axonwall-edge-sku-vm-virtio.efi.sha256
+
+      - name: Upload Signed Edge UKI Artifact (release handoff)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: axonwall-edge-uki-signed
+          path: |
+            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi
+            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256
+            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz
+            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256
+          retention-days: 7
+
 
   sign-and-release:
     name: Sign & Publish Release Artifacts
-    needs: build-iso
+    needs: [build-iso, sign-uki]
     if: startsWith(github.ref, 'refs/tags/v')
     environment: release
+    timeout-minutes: 30
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -506,10 +608,11 @@ jobs:
             exit 1
           fi
 
-      - name: Download Super-Slim Edge NGFW UKI Artifact
+      # Hunt S6-1: consume only the PE-signed UKI from sign-uki.
+      - name: Download Signed Super-Slim Edge NGFW UKI Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-edge-uki
+          name: axonwall-edge-uki-signed
           path: packaging/edge-uki/output
 
       - name: Download Debian ISO Artifact
@@ -577,6 +680,19 @@ jobs:
           (
             cd release-assets
             for sha in *.sha256; do
+              # Hunt S6-S3: checksum files are build-supplied and get
+              # signed as-is below, so require exactly one entry of
+              # the form "<64-hex>  <this-file's-asset-basename>".
+              # Anything else (paths outside release-assets, extra or
+              # duplicate entries) fails closed before signing.
+              asset="${sha%.sha256}"
+              entry_name="$(awk 'NR==1{print $2}' "$sha")"
+              case "$entry_name" in \*) entry_name="${entry_name#\*}" ;; esac
+              if [ "$(wc -l < "$sha")" -ne 1 ] || ! grep -qE '^[0-9a-f]{64} ' "$sha" || [ "$entry_name" != "$asset" ]; then
+                echo "::error::Malformed checksum manifest $sha; refusing to sign it."
+                exit 1
+              fi
+              test -s "$asset" || { echo "::error::Checksum manifest $sha has no matching asset $asset."; exit 1; }
               sha256sum -c "$sha"
             done
           )
@@ -607,8 +723,27 @@ jobs:
             echo "::error::Could not locate axonwall_*.deb in release-assets/ to verify shipped release-signing.pub."
             exit 1
           fi
-          dpkg-deb --fsys-tarfile "$main_deb" | tar -C "$keyring_dir" -xf - \
-            --wildcards './etc/axonwall/release-signing.pub' './etc/axonwall/release-signing.d/*.pub' 2>/dev/null || true
+          # Hunt S6-S2: do not extract build-supplied tar members in
+          # the job holding the release key (a crafted .deb could use
+          # symlink/hardlink members to write outside keyring_dir).
+          # List members, allowlist exact keyring paths, and stream
+          # each file's bytes to a path WE choose via tar -xO.
+          mkdir -p "$keyring_dir/etc/axonwall/release-signing.d"
+          dpkg-deb --fsys-tarfile "$main_deb" | tar -tf - > "$keyring_dir/members.txt" || true
+          while IFS= read -r member; do
+            case "$member" in
+              ./etc/axonwall/release-signing.pub)
+                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
+                  > "$keyring_dir/etc/axonwall/release-signing.pub" || true
+                ;;
+              ./etc/axonwall/release-signing.d/*.pub)
+                base="$(basename "$member")"
+                case "$base" in *[!A-Za-z0-9._-]*|'') continue ;; esac
+                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
+                  > "$keyring_dir/etc/axonwall/release-signing.d/$base" || true
+                ;;
+            esac
+          done < "$keyring_dir/members.txt"
           matched_pub=""
           for ship_pub in "$keyring_dir"/etc/axonwall/release-signing.pub "$keyring_dir"/etc/axonwall/release-signing.d/*.pub; do
             [ -s "$ship_pub" ] || continue
@@ -705,7 +840,7 @@ jobs:
 
   release-rolling:
     name: Publish Rolling Latest Pre-Release (main)
-    needs: build-iso
+    needs: [build-iso, sign-uki]
     if: github.ref == 'refs/heads/main'
     # Audit C3: rolling releases are signed with the same release key as
     # tagged releases, so this job needs the same `environment: release`
@@ -714,6 +849,7 @@ jobs:
     # is the intended fail-closed behaviour; use a separate rolling-only
     # environment/key if unattended rolling publishes are wanted instead.
     environment: release
+    timeout-minutes: 30
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -754,10 +890,11 @@ jobs:
             exit 1
           fi
 
-      - name: Download Super-Slim Edge NGFW UKI Artifact
+      # Hunt S6-1: consume only the PE-signed UKI from sign-uki.
+      - name: Download Signed Super-Slim Edge NGFW UKI Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-edge-uki
+          name: axonwall-edge-uki-signed
           path: packaging/edge-uki/output
 
       - name: Download Debian ISO Artifact
@@ -825,6 +962,19 @@ jobs:
           (
             cd release-assets
             for sha in *.sha256; do
+              # Hunt S6-S3: checksum files are build-supplied and get
+              # signed as-is below, so require exactly one entry of
+              # the form "<64-hex>  <this-file's-asset-basename>".
+              # Anything else (paths outside release-assets, extra or
+              # duplicate entries) fails closed before signing.
+              asset="${sha%.sha256}"
+              entry_name="$(awk 'NR==1{print $2}' "$sha")"
+              case "$entry_name" in \*) entry_name="${entry_name#\*}" ;; esac
+              if [ "$(wc -l < "$sha")" -ne 1 ] || ! grep -qE '^[0-9a-f]{64} ' "$sha" || [ "$entry_name" != "$asset" ]; then
+                echo "::error::Malformed checksum manifest $sha; refusing to sign it."
+                exit 1
+              fi
+              test -s "$asset" || { echo "::error::Checksum manifest $sha has no matching asset $asset."; exit 1; }
               sha256sum -c "$sha"
             done
           )
@@ -856,8 +1006,27 @@ jobs:
             echo "::error::Could not locate axonwall_*.deb in release-assets/ to verify shipped release-signing.pub."
             exit 1
           fi
-          dpkg-deb --fsys-tarfile "$main_deb" | tar -C "$keyring_dir" -xf - \
-            --wildcards './etc/axonwall/release-signing.pub' './etc/axonwall/release-signing.d/*.pub' 2>/dev/null || true
+          # Hunt S6-S2: do not extract build-supplied tar members in
+          # the job holding the release key (a crafted .deb could use
+          # symlink/hardlink members to write outside keyring_dir).
+          # List members, allowlist exact keyring paths, and stream
+          # each file's bytes to a path WE choose via tar -xO.
+          mkdir -p "$keyring_dir/etc/axonwall/release-signing.d"
+          dpkg-deb --fsys-tarfile "$main_deb" | tar -tf - > "$keyring_dir/members.txt" || true
+          while IFS= read -r member; do
+            case "$member" in
+              ./etc/axonwall/release-signing.pub)
+                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
+                  > "$keyring_dir/etc/axonwall/release-signing.pub" || true
+                ;;
+              ./etc/axonwall/release-signing.d/*.pub)
+                base="$(basename "$member")"
+                case "$base" in *[!A-Za-z0-9._-]*|'') continue ;; esac
+                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
+                  > "$keyring_dir/etc/axonwall/release-signing.d/$base" || true
+                ;;
+            esac
+          done < "$keyring_dir/members.txt"
           matched_pub=""
           for ship_pub in "$keyring_dir"/etc/axonwall/release-signing.pub "$keyring_dir"/etc/axonwall/release-signing.d/*.pub; do
             [ -s "$ship_pub" ] || continue
