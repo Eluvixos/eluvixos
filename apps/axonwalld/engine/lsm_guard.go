@@ -737,7 +737,7 @@ func (m *LsmGuardManager) Start(cfg LsmGuardPolicyConfig) error {
 		len(attachedHooks), attachedHooks, len(allowEntries))
 
 	go m.pollEvents(rb, doneCh)
-	go m.watchK3sRuncAllowlist(watchStopCh)
+	go m.watchTrustedAllowlist(watchStopCh)
 	return nil
 }
 
@@ -832,6 +832,101 @@ func populateLsmAllowlist(cfg LsmGuardPolicyConfig, putFn func(ebpf.LsmGuardLsmE
 	return allowEntries
 }
 
+// trustedAllowlistPaths returns every path whose (dev,ino) belongs in the
+// allowlist: configured BPF loaders, dynamically discovered K3s data-dir
+// binaries, and AF_ALG paths, each paired with its required flag.
+func trustedAllowlistPaths(cfg LsmGuardPolicyConfig) []struct {
+	path string
+	flag uint8
+} {
+	seen := make(map[string]uint8)
+	var out []struct {
+		path string
+		flag uint8
+	}
+	add := func(p string, flag uint8) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		if prev, ok := seen[p]; ok {
+			if prev&flag == flag {
+				return
+			}
+			seen[p] = prev | flag
+			for i := range out {
+				if out[i].path == p {
+					out[i].flag |= flag
+				}
+			}
+			return
+		}
+		seen[p] = flag
+		out = append(out, struct {
+			path string
+			flag uint8
+		}{p, flag})
+	}
+	for _, p := range discoverDynamicBpfLoaderPaths(cfg.TrustedBpfLoaderPaths, defaultK3sRuncDataGlob) {
+		add(p, AllowFlagBpfLoad)
+	}
+	for _, p := range cfg.TrustedAfAlgPaths {
+		add(p, AllowFlagAfAlgAead)
+	}
+	return out
+}
+
+// missingTrustedAllowlistPaths returns trusted paths that currently exist on
+// disk but whose resolved (dev,ino) IDs are not fully covered (with the
+// required flag) by allowlisted. This catches binaries installed or replaced
+// after daemon start — e.g. Docker's /usr/bin/runc installed for a Kasm
+// agent — which populate-at-start alone would deny until axonwalld restart.
+// Paths that do not exist yet are skipped; they are picked up once they appear.
+func missingTrustedAllowlistPaths(cfg LsmGuardPolicyConfig, allowlisted []BpfLsmAllowlistEntry) []string {
+	flagsByID := make(map[ebpf.LsmGuardLsmExeId]uint8, len(allowlisted))
+	for _, e := range allowlisted {
+		flagsByID[ebpf.LsmGuardLsmExeId{Dev: e.Dev, Ino: e.Ino}] |= e.Flags
+	}
+	var missing []string
+	for _, tp := range trustedAllowlistPaths(cfg) {
+		ids, err := ResolveExecutableIDs(tp.path)
+		if err != nil || len(ids) == 0 {
+			continue
+		}
+		for _, id := range ids {
+			if flagsByID[id]&tp.flag != tp.flag {
+				missing = append(missing, tp.path)
+				break
+			}
+		}
+	}
+	return missing
+}
+
+// staleAllowlistIDs returns IDs present in old but absent from new, so a
+// refresh can evict replaced/removed binaries from the kernel map instead of
+// leaving a trusted (dev,ino) that a later unrelated file could reuse.
+func staleAllowlistIDs(old, new []BpfLsmAllowlistEntry) []ebpf.LsmGuardLsmExeId {
+	keep := make(map[ebpf.LsmGuardLsmExeId]struct{}, len(new))
+	for _, e := range new {
+		keep[ebpf.LsmGuardLsmExeId{Dev: e.Dev, Ino: e.Ino}] = struct{}{}
+	}
+	var stale []ebpf.LsmGuardLsmExeId
+	seen := make(map[ebpf.LsmGuardLsmExeId]struct{})
+	for _, e := range old {
+		id := ebpf.LsmGuardLsmExeId{Dev: e.Dev, Ino: e.Ino}
+		if _, ok := keep[id]; ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		stale = append(stale, id)
+	}
+	return stale
+}
+
 // RefreshAllowlist re-resolves trusted BPF loader paths (including unpacked K3s
 // data/<hash>/bin/runc binaries) and updates the live kernel allowlist map.
 func (m *LsmGuardManager) RefreshAllowlist() int {
@@ -841,6 +936,7 @@ func (m *LsmGuardManager) RefreshAllowlist() int {
 	m.mu.RLock()
 	attached := m.attached
 	cfg := m.policyCfg
+	prevEntries := append([]BpfLsmAllowlistEntry(nil), m.allowlisted...)
 	m.mu.RUnlock()
 	if !attached {
 		return 0
@@ -857,6 +953,9 @@ func (m *LsmGuardManager) RefreshAllowlist() int {
 	allowEntries := populateLsmAllowlist(cfg, func(id ebpf.LsmGuardLsmExeId, flags uint8) error {
 		return m.objs.Allowlist.Put(id, flags)
 	})
+	for _, staleID := range staleAllowlistIDs(prevEntries, allowEntries) {
+		_ = m.objs.Allowlist.Delete(staleID)
+	}
 	m.objsMu.RUnlock()
 
 	m.mu.Lock()
@@ -950,7 +1049,13 @@ func (m *LsmGuardManager) Stop() {
 	})
 }
 
-func (m *LsmGuardManager) watchK3sRuncAllowlist(stopCh <-chan struct{}) {
+// watchTrustedAllowlist periodically rescans every trusted path (not just
+// K3s runc) and refreshes the kernel allowlist when a trusted binary appears
+// or is replaced after daemon start. Without this, installing Docker (whose
+// /usr/bin/runc is trusted in DefaultLsmGuardPolicyConfig) on a running host
+// left runc denied BPF_PROG_LOAD until axonwalld was restarted (Kasm agent
+// bring-up, 2026-12-17).
+func (m *LsmGuardManager) watchTrustedAllowlist(stopCh <-chan struct{}) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -958,30 +1063,19 @@ func (m *LsmGuardManager) watchK3sRuncAllowlist(stopCh <-chan struct{}) {
 		case <-stopCh:
 			return
 		case <-ticker.C:
-			runcIDs, err := ResolveExecutableIDs("/var/lib/rancher/k3s/data/current/bin/runc")
-			if err != nil || len(runcIDs) == 0 {
+			m.mu.RLock()
+			cfg := m.policyCfg
+			allowlisted := append([]BpfLsmAllowlistEntry(nil), m.allowlisted...)
+			m.mu.RUnlock()
+			if len(cfg.TrustedBpfLoaderPaths) == 0 {
+				cfg = DefaultLsmGuardPolicyConfig()
+			}
+			missing := missingTrustedAllowlistPaths(cfg, allowlisted)
+			if len(missing) == 0 {
 				continue
 			}
-			m.mu.RLock()
-			allAllowlisted := true
-			for _, runcID := range runcIDs {
-				foundID := false
-				for _, e := range m.allowlisted {
-					if e.Dev == runcID.Dev && e.Ino == runcID.Ino {
-						foundID = true
-						break
-					}
-				}
-				if !foundID {
-					allAllowlisted = false
-					break
-				}
-			}
-			m.mu.RUnlock()
-			if !allAllowlisted {
-				if count := m.RefreshAllowlist(); count > 0 {
-					log.Printf("[BPF-LSM] Dynamically allowlisted newly unpacked K3s runc binary (dev=%d ino=%d, total=%d)", runcIDs[len(runcIDs)-1].Dev, runcIDs[len(runcIDs)-1].Ino, count)
-				}
+			if count := m.RefreshAllowlist(); count > 0 {
+				log.Printf("[BPF-LSM] Dynamically allowlisted trusted binaries installed/changed after daemon start: %v (total=%d)", missing, count)
 			}
 		}
 	}

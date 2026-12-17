@@ -202,3 +202,81 @@ func TestResolveExecutableIDs_DeduplicatesAndIncludesMountinfo(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+// Docker installed after daemon start (Kasm agent, 2026-12-17): /usr/bin/runc
+// is trusted in code but did not exist when the allowlist was populated, and
+// the old watcher only rescanned K3s runc, so runc stayed denied
+// BPF_PROG_LOAD until axonwalld restart. The generalized rescan must flag
+// any trusted path that appears or is replaced after start.
+func TestMissingTrustedAllowlistPathsDetectsLateInstallAndReplacement(t *testing.T) {
+	tmpDir := t.TempDir()
+	runcPath := filepath.Join(tmpDir, "runc")
+	cfg := LsmGuardPolicyConfig{
+		TrustedBpfLoaderPaths: []string{runcPath, filepath.Join(tmpDir, "never-installed")},
+	}
+
+	// Not installed yet: nothing to allowlist, no spurious refresh.
+	if missing := missingTrustedAllowlistPaths(cfg, nil); len(missing) != 0 {
+		t.Fatalf("expected no missing paths before install, got %v", missing)
+	}
+
+	// Installed after daemon start: must be flagged for refresh.
+	if err := os.WriteFile(runcPath, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if missing := missingTrustedAllowlistPaths(cfg, nil); !slices.Equal(missing, []string{runcPath}) {
+		t.Fatalf("expected [%s] missing after late install, got %v", runcPath, missing)
+	}
+
+	// Covered with the required flag: no longer missing.
+	ids, err := ResolveExecutableIDs(runcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allowlisted []BpfLsmAllowlistEntry
+	for _, id := range ids {
+		allowlisted = append(allowlisted, BpfLsmAllowlistEntry{Path: runcPath, Dev: id.Dev, Ino: id.Ino, Flags: AllowFlagBpfLoad})
+	}
+	if missing := missingTrustedAllowlistPaths(cfg, allowlisted); len(missing) != 0 {
+		t.Fatalf("expected no missing paths once allowlisted, got %v", missing)
+	}
+
+	// Covered ID but without the BPF-load flag: still missing.
+	for i := range allowlisted {
+		allowlisted[i].Flags = AllowFlagAfAlgAead
+	}
+	if missing := missingTrustedAllowlistPaths(cfg, allowlisted); !slices.Equal(missing, []string{runcPath}) {
+		t.Fatalf("expected [%s] missing when flag absent, got %v", runcPath, missing)
+	}
+	for i := range allowlisted {
+		allowlisted[i].Flags = AllowFlagBpfLoad
+	}
+
+	// Package upgrade replaces the binary (new inode): flagged again, and
+	// the old ID is stale so refresh evicts it from the kernel map.
+	replacement := filepath.Join(tmpDir, "runc.new")
+	if err := os.WriteFile(replacement, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, runcPath); err != nil {
+		t.Fatal(err)
+	}
+	if missing := missingTrustedAllowlistPaths(cfg, allowlisted); !slices.Equal(missing, []string{runcPath}) {
+		t.Fatalf("expected [%s] missing after replacement, got %v", runcPath, missing)
+	}
+	newIDs, err := ResolveExecutableIDs(runcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refreshed []BpfLsmAllowlistEntry
+	for _, id := range newIDs {
+		refreshed = append(refreshed, BpfLsmAllowlistEntry{Path: runcPath, Dev: id.Dev, Ino: id.Ino, Flags: AllowFlagBpfLoad})
+	}
+	stale := staleAllowlistIDs(allowlisted, refreshed)
+	if len(stale) != len(allowlisted) {
+		t.Fatalf("expected all %d old IDs stale after replacement, got %v", len(allowlisted), stale)
+	}
+	if stale := staleAllowlistIDs(refreshed, refreshed); len(stale) != 0 {
+		t.Fatalf("expected no stale IDs for identical entry sets, got %v", stale)
+	}
+}
