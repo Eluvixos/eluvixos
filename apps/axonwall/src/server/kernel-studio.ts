@@ -416,6 +416,8 @@ export async function triggerCustomKernelBuild(rawSpec: unknown, configOnly = fa
       enforceModuleSig: spec.enforceModuleSig,
       enableProcKcore: spec.enableProcKcore,
       enableSignedKexec: spec.enableSignedKexec,
+      extraDriverSymbols: spec.extraDriverSymbols,
+      kernelSha256: spec.kernelSha256,
       hardwareFragment: compiled.kconfigFragment,
     },
     30000
@@ -437,7 +439,7 @@ export async function installBuiltKernelArtifact(artifactName: string) {
   assertActionPermitted(session, 'admin');
   await assertPluginEnabled('custom-kernel-studio');
 
-  if (!artifactName || !/^linux-image-[a-zA-Z0-9._+-]+\.deb$/.test(artifactName.trim())) {
+  if (!artifactName || !/^linux-(image-[a-zA-Z0-9._+-]+\.deb|[a-zA-Z0-9._+-]+\.pkg\.tar\.(zst|xz))$/.test(artifactName.trim())) {
     return { success: false, message: 'Invalid kernel package filename.' };
   }
 

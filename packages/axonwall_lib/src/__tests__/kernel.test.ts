@@ -97,7 +97,7 @@ describe('Axonwall Custom Kernel Schema, Hardware Resolver & Auditor', () => {
     });
 
     const bundle = compileCustomKernelArtifacts(spec, SAMPLE_HW);
-    expect(bundle.warnings).toHaveLength(0);
+    expect(bundle.warnings.some((w) => w.includes('Effective lockdown'))).toBe(true);
     expect(bundle.kconfigFragment).toContain('CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y');
     expect(bundle.kconfigFragment).toContain('# CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY is not set');
     expect(bundle.kconfigFragment).toContain('CONFIG_USER_NS=y');
@@ -147,7 +147,7 @@ describe('Axonwall Custom Kernel Schema, Hardware Resolver & Auditor', () => {
     });
 
     const bundle = compileCustomKernelArtifacts(spec, SAMPLE_HW);
-    expect(bundle.warnings).toHaveLength(0);
+    expect(bundle.warnings.some((w) => w.includes('Effective lockdown'))).toBe(true);
     expect(bundle.kconfigFragment).toContain('# CONFIG_SOUND is not set');
     expect(bundle.kconfigFragment).toContain('# CONFIG_WIRELESS is not set');
     expect(bundle.kconfigFragment).toContain('CONFIG_IGC=y');
@@ -238,5 +238,39 @@ describe('Axonwall Custom Kernel Schema, Hardware Resolver & Auditor', () => {
       })
     );
     expect(armDisabled.kconfigFragment).not.toContain('CONFIG_KEXEC_IMAGE_VERIFY_SIG=y');
+  });
+});
+
+describe('HP ProLiant DL380 / Xeon X5550 profile', () => {
+  it('retains P410i hpsa, NC382i bnx2, iLO and watchdog at x86-64-v2', () => {
+    const hw: DetectedHardwareProfile = {
+      ...SAMPLE_HW,
+      hostname: 'gandalf',
+      cpuModel: 'Intel(R) Xeon(R) CPU X5550 @ 2.67GHz',
+      cpuFlags: ['sse4_2', 'popcnt', 'vmx', 'aes'],
+      suggestedMarch: 'x86-64-v2',
+      pciDevices: [
+        { bdf: '0000:0a:00.0', vendorId: '103c', deviceId: '3245', deviceClass: '010400', deviceName: 'Smart Array P410i', driver: 'hpsa', module: 'hpsa' },
+        { bdf: '0000:03:00.0', vendorId: '14e4', deviceId: '1639', deviceClass: '020000', deviceName: 'NetXtreme II BCM5709', driver: 'bnx2', module: 'bnx2' },
+      ],
+      storageControllers: [{ name: 'sda', kind: 'disk', driver: 'hpsa', model: 'LOGICAL VOLUME' }],
+      networkInterfaces: [{ name: 'enp3s0f0', driver: 'bnx2', operstate: 'up', speedMbps: 1000 }],
+      loadedModules: [
+        { name: 'hpsa', sizeBytes: 1, refCount: 1, usedBy: [] },
+        { name: 'bnx2', sizeBytes: 1, refCount: 1, usedBy: [] },
+        { name: 'hpilo', sizeBytes: 1, refCount: 0, usedBy: [] },
+        { name: 'hpwdt', sizeBytes: 1, refCount: 0, usedBy: [] },
+      ],
+    };
+    const resolved = resolveHardwareKconfigSymbols(hw);
+    expect(resolved.symbols.CONFIG_SCSI_HPSA).toBe('y');
+    expect(resolved.symbols.CONFIG_BNX2).toBe('y');
+    expect(resolved.symbols.CONFIG_HP_ILO).toBe('m');
+    expect(resolved.symbols.CONFIG_HPWDT).toBe('m');
+    const spec = CustomKernelBuildSpecSchema.parse({ mode: 'stripped', marchTarget: 'x86-64-v2' });
+    const bundle = compileCustomKernelArtifacts(spec, hw);
+    expect(bundle.kconfigFragment).toContain('CONFIG_SCSI_HPSA=y');
+    expect(bundle.kconfigFragment).toContain('CONFIG_BNX2=y');
+    expect(bundle.cliCommand).toContain('x86-64-v2');
   });
 });

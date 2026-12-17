@@ -135,6 +135,7 @@ type KernelBuildRequest struct {
 	EnforceModuleSig     bool     `json:"enforceModuleSig"`
 	EnableProcKcore      bool     `json:"enableProcKcore"`
 	EnableSignedKexec    *bool    `json:"enableSignedKexec,omitempty"`
+	ExtraDriverSymbols   []string `json:"extraDriverSymbols,omitempty"`
 	HardwareFragment     string   `json:"hardwareFragment"`
 	KernelSha256         string   `json:"kernelSha256,omitempty"`
 }
