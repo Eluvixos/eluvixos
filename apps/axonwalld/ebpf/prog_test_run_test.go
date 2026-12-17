@@ -388,3 +388,66 @@ func TestThreatHarvester_ProgTestRun_TcpOptionsFragmentsAndCgroup(t *testing.T) 
 		t.Fatalf("ingress cgroup correlation failed: got cgroup=0x%x cookie=0x%x", inVal.CgroupId, inVal.SocketCookie)
 	}
 }
+
+// JA4T inputs come from the client SYN only, with option-kind
+// order; a SYN-ACK must not stamp the server's fingerprint onto
+// the flow. (Skips unprivileged, like the other prog tests.)
+func TestThreatHarvester_ProgTestRun_Ja4tSynOnly(t *testing.T) {
+	var objs ThreatHarvesterObjects
+	if err := LoadThreatHarvesterObjects(&objs, nil); err != nil {
+		skipIfBpfUnprivileged(t, err)
+	}
+	defer objs.Close()
+
+	zero := uint32(0)
+	rtCfg := ThreatHarvesterHarvesterRuntimeCfg{
+		Enabled:             1,
+		MaxFlowPayloadBytes: 4096,
+		BenignSampleMod:     1,
+	}
+	if err := objs.HarvesterCfgMap.Put(&zero, &rtCfg); err != nil {
+		t.Fatalf("HarvesterCfgMap.Put: %v", err)
+	}
+	src4 := [4]byte{10, 99, 0, 11}
+	dst4 := [4]byte{198, 51, 100, 21}
+
+	// Client SYN with 20 option bytes: 13 NOPs, MSS, WScale.
+	syn := buildEthIPv4TCPSyn(src4, dst4, 41000, 443, 0x4000, 20, 0)
+	if _, _, err := objs.TcHarvesterEgress.Test(syn); err != nil {
+		t.Fatalf("TcHarvesterEgress.Test(syn): %v", err)
+	}
+	fkey := ThreatHarvesterHarvesterFlowKey{
+		SrcV4: ipv4ToLittleEndianUint32(src4), DstV4: ipv4ToLittleEndianUint32(dst4),
+		SrcPort: 41000, DstPort: 443, Proto: 6, Family: 4,
+	}
+	var fval ThreatHarvesterHarvesterFlowVal
+	if err := objs.HarvesterFlowState.Lookup(&fkey, &fval); err != nil {
+		t.Fatalf("Lookup syn flow: %v", err)
+	}
+	// SYN_SEEN|MSS_PRESENT|WSCALE_PRESENT = 0b111.
+	if fval.Ja4tFlags != 0x7 || fval.Ja4tWindow != 29200 || fval.Ja4tMss != 1460 || fval.Ja4tWscale != 7 {
+		t.Fatalf("JA4T state flags=%#x win=%d mss=%d ws=%d", fval.Ja4tFlags, fval.Ja4tWindow, fval.Ja4tMss, fval.Ja4tWscale)
+	}
+	if fval.Ja4tOptionsLen != 15 || fval.Ja4tOptions[13] != 2 || fval.Ja4tOptions[14] != 3 {
+		t.Fatalf("JA4T options len=%d opts=%v", fval.Ja4tOptionsLen, fval.Ja4tOptions[:fval.Ja4tOptionsLen])
+	}
+
+	// SYN-ACK on a fresh tuple: no JA4T state at all.
+	synAck := buildEthIPv4TCPSyn(dst4, src4, 443, 41001, 0x4000, 20, 0)
+	synAck[34+13] = 0x12 // SYN+ACK
+	if _, _, err := objs.TcHarvesterIngress.Test(synAck); err != nil {
+		t.Fatalf("TcHarvesterIngress.Test(syn-ack): %v", err)
+	}
+	rkey := ThreatHarvesterHarvesterFlowKey{
+		SrcV4: ipv4ToLittleEndianUint32(dst4), DstV4: ipv4ToLittleEndianUint32(src4),
+		SrcPort: 443, DstPort: 41001, Proto: 6, Family: 4,
+	}
+	var rval ThreatHarvesterHarvesterFlowVal
+	if err := objs.HarvesterFlowState.Lookup(&rkey, &rval); err != nil {
+		t.Fatalf("Lookup syn-ack flow: %v", err)
+	}
+	if rval.Ja4tFlags != 0 || rval.Ja4tWindow != 0 || rval.Ja4tOptionsLen != 0 {
+		t.Fatalf("SYN-ACK must not set JA4T: flags=%#x win=%d optsLen=%d",
+			rval.Ja4tFlags, rval.Ja4tWindow, rval.Ja4tOptionsLen)
+	}
+}
