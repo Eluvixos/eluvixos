@@ -77,6 +77,25 @@ describe('NetFlow / IPFIX / sFlow Collector Compiler & FQL', () => {
     expect(resolved.selfExport.targets.some((t) => t.host === '10.80.0.50' && t.port === 4739)).toBe(true);
   });
 
+
+  it('exports NetFlow v5 to an nfcapd collector (192.168.10.101:2055)', () => {
+    const state = DesiredStateSchema.parse({
+      observability: {
+        flowExport: {
+          enabled: true,
+          version: 'netflow5',
+          collectorHost: '192.168.10.101',
+          collectorPort: 2055,
+          interfaces: ['lan1'],
+        },
+      },
+    });
+    const resolved = resolveNetFlowConfig(state);
+    const target = resolved.selfExport.targets.find((t) => t.host === '192.168.10.101');
+    expect(target?.version).toBe('netflow5');
+    expect(target?.port).toBe(2055);
+  });
+
   it('validates FQL queries accurately and rejects invalid fields or unbalanced parens', () => {
     expect(validateFqlQuery('src=10.80.0.0/24 and (dst_port=443 or proto=tcp) and bytes>10MB')).toMatchObject({
       valid: true,

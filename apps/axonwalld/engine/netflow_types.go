@@ -41,7 +41,7 @@ type NetFlowSelfExportTargetPayload struct {
 	ID                  string                   `json:"id"`
 	Name                string                   `json:"name"`
 	Enabled             bool                     `json:"enabled"`
-	Version             string                   `json:"version"` // ipfix | netflow9
+	Version             string                   `json:"version"` // ipfix | netflow9 | netflow5
 	Host                string                   `json:"host"`
 	Port                int                      `json:"port"`
 	Transport           string                   `json:"transport"` // udp | tcp | tls
