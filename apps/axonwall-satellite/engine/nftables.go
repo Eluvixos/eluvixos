@@ -130,6 +130,13 @@ func (e *NftablesEngine) Apply(scriptContent string) error {
 	// never be escaped.
 	e.currentScript = scriptContent
 
+	// Hunt S3 suspected: restoring fleet blocks is part of Apply,
+	// not the caller's job. A full ruleset replacement wipes
+	// fleet-block set elements; the one hub caller restored them
+	// afterwards, but any other/future Apply caller silently lost
+	// TTL blocks. ReapplyBestKnown/Rollback already did this.
+	e.restoreFleetBlocksLocked()
+
 	return nil
 }
 

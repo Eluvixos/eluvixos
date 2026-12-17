@@ -2027,7 +2027,10 @@ export function isPluginAllowed(manifest: PluginManifest, grantedPrivileges: str
   }
   return manifest.privileges.every((priv) => {
     if (grantedPrivileges.includes(priv)) return true;
-    if (grantedPrivileges.some((g) => priv.startsWith(`${g}.`))) return true;
+    // Hunt #2 S5-S1: a granted parent prefix ('system', 'firewall')
+    // used to satisfy every child privilege. Grants must now be exact
+    // (or via the explicit alias table above); only system.superuser /
+    // '*' are wildcards.
     const mapped = PLUGIN_PRIVILEGE_ALIASES[priv];
     if (mapped && mapped.some((m) => grantedPrivileges.includes(m))) return true;
     return false;

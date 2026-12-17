@@ -1,11 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalPassThroughEnv": [
-    "AXONWALL_*",
-    "JWT_SECRET",
-    "LOCAL_ADMIN_*",
-    "AGENT_API_*",
-    "LDAP_*",
     "PORT",
     "HOST",
     "SUDO_UID",
@@ -30,7 +25,14 @@
     "dev": {
       "dependsOn": ["^build"],
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": [
+        "AXONWALL_*",
+        "JWT_SECRET",
+        "LOCAL_ADMIN_*",
+        "AGENT_API_*",
+        "LDAP_*"
+      ]
     },
     "clean": {
       "cache": false

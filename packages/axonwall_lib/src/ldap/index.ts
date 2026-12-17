@@ -16,6 +16,13 @@ export interface LdapConfig {
   groupMapping?: Record<string, string>;
   allowUnmappedReadonly?: boolean;
   startTls?: boolean;
+  /**
+   * Explicit opt-in to disable TLS certificate verification
+   * (Hunt #2 S5-S4). Without it, tlsOptions.rejectUnauthorized is
+   * forced true -- a config blob must not silently turn off
+   * verification.
+   */
+  allowInsecureTls?: boolean;
   tlsOptions?: tls.ConnectionOptions;
   timeoutMs?: number;
 }
@@ -140,14 +147,22 @@ export async function authenticateLdap(
 
   const isLdaps = config.url.trim().toLowerCase().startsWith('ldaps://');
   const useStartTls = !isLdaps && Boolean(config.startTls);
+  // Hunt #2 S5-S4: unparseable or non-LDAP URLs fail closed. Previously
+  // host===null skipped the plaintext check and proceeded to ldapts.
+  const parsedHost = ldapUrlHost(config.url);
+  const schemeOk = /^ldaps?:\/\//i.test(config.url.trim());
+  if (!schemeOk || !parsedHost) {
+    console.error('[ldap] Refusing LDAP authentication: url is not a valid ldap:// or ldaps:// URL');
+    return { success: false, error: 'Invalid username or password' };
+  }
   // Audit 2026-12-14 M-15: fail closed for plaintext ldap:// to a
   // non-loopback host without StartTLS — the service bind password
   // and user passwords would otherwise cross the network in
   // cleartext. Loopback plaintext is still permitted (local slapd);
   // ldaps:// and StartTLS are unaffected.
   if (!isLdaps && !useStartTls) {
-    const host = ldapUrlHost(config.url);
-    if (host !== null && !isLoopbackLdapHost(host)) {
+    const host = parsedHost;
+    if (!isLoopbackLdapHost(host)) {
       console.error(
         `[ldap] Refusing plaintext ldap:// authentication to non-loopback host ${host} without StartTLS; configure ldaps:// or startTls`
       );
@@ -164,7 +179,11 @@ export async function authenticateLdap(
   }
   const tlsOpts: tls.ConnectionOptions | undefined =
     isLdaps || useStartTls || config.tlsOptions
-      ? { rejectUnauthorized: true, ...(config.tlsOptions ?? {}) }
+      ? {
+          ...(config.tlsOptions ?? {}),
+          // Forced unless the operator explicitly opted in (S5-S4).
+          rejectUnauthorized: config.allowInsecureTls === true ? false : true,
+        }
       : undefined;
 
   const client = new Client(buildLdapClientConfig(config, isLdaps, tlsOpts));
@@ -270,7 +289,10 @@ export async function authenticateLdap(
     const roles = new Set<string>();
     for (const dn of groupDns) {
       const mapped = resolveRoleForGroupDn(dn, expectedGroupBaseDn, fullDnRoleMap, cnRoleMap);
-      if (mapped) {
+      // Hunt #2 S5-S4: a mapped-but-unknown role used to yield a
+      // successful zero-privilege session. Only known roles count;
+      // if none remain, the unmapped path below fails closed.
+      if (mapped && DEFAULT_ROLES[mapped]) {
         roles.add(mapped);
       }
     }
@@ -395,6 +417,8 @@ export async function mintSupabaseToken(
     },
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuer('axonwall')
+    .setAudience('axonwall-console')
     .setJti(crypto.randomUUID())
     .setIssuedAt()
     .setExpirationTime(session.exp)
@@ -414,6 +438,14 @@ export async function verifyToken(
     // jose already constrains octet keys to HS*, but an explicit
     // allowlist keeps that true by construction (audit suspect B-S7).
     const { payload } = await jwtVerify(token, secretKey, { algorithms: ['HS256'] });
+    // Hunt #2 S5-S4: tokens minted by mintSupabaseToken carry
+    // iss/aud; if present they must match. Absent iss/aud is accepted
+    // for legacy/Supabase-minted tokens (secret still required).
+    if (payload.iss !== undefined && payload.iss !== 'axonwall') return null;
+    if (payload.aud !== undefined) {
+      const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+      if (!auds.includes('axonwall-console')) return null;
+    }
 
     return {
       userId: payload.sub as string,

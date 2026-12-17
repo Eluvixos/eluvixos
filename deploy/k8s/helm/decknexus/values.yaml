@@ -1,9 +1,17 @@
 replicaCount: 1
 
+# Hunt S6-6: same digest-pinning regime as the other charts.
+# Rendering fails when image.digest is empty/malformed unless
+# allowUnpinnedImages=true (CI smoke tests / local dev only). The
+# DeckNexus image is built outside this repo, so pin the digest
+# published (and cosign-signed) by that pipeline.
+allowUnpinnedImages: false
+
 image:
   repository: ghcr.io/axonwall/decknexus
   pullPolicy: IfNotPresent
   tag: "0.1.0"
+  digest: ""
 
 imagePullSecrets: []
 nameOverride: ""
@@ -39,7 +47,10 @@ service:
   port: 3100
 
 ingress:
-  enabled: true
+  # Hunt S6-6: was enabled by default, exposing the portal on
+  # portal.axonwall.com with a named TLS secret on a plain
+  # `helm install`. Opt in explicitly.
+  enabled: false
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
@@ -119,7 +130,13 @@ readinessProbe:
   timeoutSeconds: 5
   failureThreshold: 3
 
-resources: {}
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
 
 nodeSelector: {}
 

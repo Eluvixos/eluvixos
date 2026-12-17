@@ -4,6 +4,8 @@ export interface CompiledGeoIp {
   nftSetDefinitions: string[];
   inputRules: string[];
   forwardRules: string[];
+  /** Non-fatal coverage gaps the operator must see (e.g. IPv6 in block mode). */
+  warnings?: string[];
 }
 
 /**
@@ -29,7 +31,7 @@ export const COUNTRY_CIDR_TABLE: Record<string, string[]> = {
     '195.208.0.0/15', '212.164.0.0/14', '213.87.0.0/16', '217.118.64.0/18',
   ],
   KP: [
-    '175.45.176.0/22', '210.52.109.0/24', '198.18.0.0/15',
+    '175.45.176.0/22', '210.52.109.0/24',
   ],
   IR: [
     '2.176.0.0/12', '5.160.0.0/12', '31.56.0.0/14', '37.114.0.0/15', '78.38.0.0/15',
@@ -73,7 +75,7 @@ export const COUNTRY_CIDR_TABLE: Record<string, string[]> = {
   ],
   AU: [
     '1.120.0.0/13', '101.160.0.0/11', '120.144.0.0/12', '139.130.0.0/16',
-    '144.130.0.0/15', '203.0.112.0/20',
+    '144.130.0.0/15',
   ],
   JP: [
     '114.144.0.0/12', '124.32.0.0/11', '126.0.0.0/9', '133.0.0.0/8', '210.128.0.0/10',
@@ -92,11 +94,20 @@ export function compileGeoIp(config?: GeoIpConfig): CompiledGeoIp {
     };
   }
 
-  // Aggregate CIDRs for all selected country codes
+  // Aggregate CIDRs for all selected country codes. Fail closed on an
+  // unknown code: silently treating it as "no prefixes" turned an
+  // allow-mode whitelist of unlisted countries into no rules at all
+  // (fail-open), and a block-mode typo into no blocking.
   const countryCidrs = new Set<string>();
   for (const cc of config.countries) {
     const code = cc.toUpperCase();
-    const cidrs = COUNTRY_CIDR_TABLE[code] || [];
+    const cidrs = COUNTRY_CIDR_TABLE[code];
+    if (!cidrs || cidrs.length === 0) {
+      throw new Error(
+        `GeoIP: unsupported country code "${cc}" (supported: ${Object.keys(COUNTRY_CIDR_TABLE).join(', ')}). ` +
+          'Refusing to compile a GeoIP ruleset that would silently not cover it.',
+      );
+    }
     for (const c of cidrs) {
       countryCidrs.add(c);
     }
@@ -108,7 +119,8 @@ export function compileGeoIp(config?: GeoIpConfig): CompiledGeoIp {
 
   const elements = Array.from(countryCidrs).join(', ');
   if (!elements) {
-    return { nftSetDefinitions: [], inputRules: [], forwardRules: [] };
+    // Unreachable after the unknown-code check above; fail closed anyway.
+    throw new Error('GeoIP: enabled with countries selected but no prefixes resolved; refusing to emit an empty ruleset.');
   }
 
   // 1. Primary GeoIP Country Interval Set
@@ -136,8 +148,15 @@ export function compileGeoIp(config?: GeoIpConfig): CompiledGeoIp {
 
   const logAction = config.log ? 'log prefix "axonwall-geoip: " ' : '';
 
+  const warnings: string[] = [];
+
   // 3. Rule Generation based on Mode and Direction
   if (config.mode === 'block') {
+    // The built-in table is IPv4-only, so block mode cannot cover IPv6
+    // sources/destinations. Surface that instead of implying coverage.
+    warnings.push(
+      'GeoIP block mode covers IPv4 only (built-in table has no IPv6 prefixes); IPv6 traffic is not GeoIP-blocked.',
+    );
     if (config.direction === 'in' || config.direction === 'both') {
       const inRule = `ip saddr != @set_geoip_excluded ip saddr @set_geoip_countries ${logAction}drop comment "geoip-inbound-block"`;
       inputRules.push(inRule);
@@ -153,10 +172,17 @@ export function compileGeoIp(config?: GeoIpConfig): CompiledGeoIp {
       const inRule = `ip saddr != @set_geoip_excluded ip saddr != @set_geoip_countries ${logAction}drop comment "geoip-inbound-whitelist-drop"`;
       inputRules.push(inRule);
       forwardRules.push(inRule);
+      // No IPv6 country data exists, so in whitelist mode non-local IPv6
+      // must drop too; otherwise IPv6 bypasses the whitelist entirely.
+      const inRule6 = `ip6 saddr != { ::1, fe80::/10, fc00::/7 } ${logAction}drop comment "geoip-inbound-whitelist-drop-v6"`;
+      inputRules.push(inRule6);
+      forwardRules.push(inRule6);
     }
     if (config.direction === 'out' || config.direction === 'both') {
       const outRule = `ip daddr != @set_geoip_excluded ip daddr != @set_geoip_countries ${logAction}drop comment "geoip-outbound-whitelist-drop"`;
       forwardRules.push(outRule);
+      const outRule6 = `ip6 daddr != { ::1, fe80::/10, fc00::/7 } ${logAction}drop comment "geoip-outbound-whitelist-drop-v6"`;
+      forwardRules.push(outRule6);
     }
   }
 
@@ -164,5 +190,6 @@ export function compileGeoIp(config?: GeoIpConfig): CompiledGeoIp {
     nftSetDefinitions: setDefs,
     inputRules,
     forwardRules,
+    warnings,
   };
 }

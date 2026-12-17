@@ -384,10 +384,27 @@ func (m *EBPFManager) syncRuntimeCfgLocked() {
 	}
 	m.activeCfgFlags.Store(flags)
 	if m.objs.XdpRuntimeCfgMap != nil {
-		_ = m.objs.XdpRuntimeCfgMap.Put(uint32(0), ebpf.FlowTrackerXdpRuntimeCfg{
-			Initialized: 1,
-			ActiveFlags: flags,
-		})
+		// Hunt S3 suspected: the Put error was ignored. After a
+		// first successful sync, a failed later Put left stale
+		// active_flags in-kernel, so a newly added block
+		// category was bypassed while AddXdpBlock reported
+		// success. Verify by readback; on any mismatch, fall
+		// back to initialized=0, which flow_tracker treats as
+		// LEGACY_ALL (every check on) — fail closed, never
+		// fail open with a stale subset.
+		want := ebpf.FlowTrackerXdpRuntimeCfg{Initialized: 1, ActiveFlags: flags}
+		putErr := m.objs.XdpRuntimeCfgMap.Put(uint32(0), want)
+		var got ebpf.FlowTrackerXdpRuntimeCfg
+		lookupErr := error(nil)
+		if putErr == nil {
+			lookupErr = m.objs.XdpRuntimeCfgMap.Lookup(uint32(0), &got)
+		}
+		if putErr != nil || lookupErr != nil || got != want {
+			log.Printf("[eBPF] WARNING: XDP runtime cfg sync failed (put=%v lookup=%v got=%+v want=%+v); forcing LEGACY_ALL checks", putErr, lookupErr, got, want)
+			if err := m.objs.XdpRuntimeCfgMap.Put(uint32(0), ebpf.FlowTrackerXdpRuntimeCfg{Initialized: 0, ActiveFlags: 0}); err != nil {
+				log.Printf("[eBPF] ERROR: XDP runtime cfg LEGACY_ALL fallback also failed: %v; in-kernel flags may be stale", err)
+			}
+		}
 	}
 }
 

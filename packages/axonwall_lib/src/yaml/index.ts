@@ -44,7 +44,7 @@ export const AXONWALL_YAML_DOMAINS: DomainYamlDefinition[] = [
     title: 'Axonwall Stateful Firewall, NAT & Traffic Shaper',
     description:
       'Controls firewall aliases (IP/Port/GeoIP/URL tables), stateful nftables filter rules, SNAT/DNAT/Masquerade/NPTv6 rules, and CAKE/FQ-CoDel QoS queues.',
-    keys: ['aliases', 'rules', 'nat', 'trafficShaper'],
+    keys: ['aliases', 'rules', 'nat', 'trafficShaper', 'containerBridgeTrust'],
   },
   {
     filename: 'routing.yaml',
@@ -263,7 +263,12 @@ function mergeRawYamlConfigFiles(
   for (const [filename, content] of sortedEntries) {
     if (!content || !content.trim()) continue;
     try {
-      const parsed = parseYaml(content);
+      // Hunt #2 S5-S5: cap input size and alias expansion (billion-
+      // laughs) on every domain file, matching the cloud-init caps.
+      if (content.length > 10 * 1024 * 1024) {
+        throw new Error(`YAML file ${filename} exceeds the 10 MiB limit`);
+      }
+      const parsed = parseYaml(content, { maxAliasCount: 100 });
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const rec = parsed as Record<string, unknown>;
         deepMergeConfig(mergedRaw, rec);

@@ -53,3 +53,27 @@ updates:
     directory: "/packaging/alpine"
     schedule:
       interval: "weekly"
+  # Hunt S6-7: Helm chart image pins (ClickHouse, VictoriaMetrics/
+  # Logs, LibreNMS, MariaDB, and the Axonwall images) previously had
+  # NO automated update path and aged silently (chart ClickHouse was
+  # two majors behind compose). The helm ecosystem updates image
+  # tags/digests in values.yaml. Cooldown delays non-security bumps
+  # so a compromised upstream release is not adopted immediately.
+  - package-ecosystem: "helm"
+    directory: "/deploy/k8s/helm/axonwall"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "helm"
+    directory: "/deploy/k8s/helm/axonwall-analytics"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "helm"
+    directory: "/deploy/k8s/helm/decknexus"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7

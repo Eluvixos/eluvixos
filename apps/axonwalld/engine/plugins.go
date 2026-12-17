@@ -2877,13 +2877,29 @@ func downloadVerified(rawURL, wantSHA256, tmpDir string) (string, error) {
 		return "", err
 	}
 	tmpPath := tmp.Name()
-	// Cap the download so a malicious or misconfigured upstream
-	// cannot fill the disk: bundled binaries are small artifacts.
+	// Hunt S3-19: cap the download at a size class the artifacts
+	// actually live in (docs bundle, headscale, bundled binaries
+	// are all far below this) and detect overflow explicitly.
+	// The old 1GiB LimitReader wrote a full gigabyte of
+	// unverified bytes to temp before the hash check rejected it,
+	// and silently truncated at exactly the cap.
+	const maxDownloadVerifiedBytes = 256 << 20
+	if resp.ContentLength > maxDownloadVerifiedBytes {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return "", fmt.Errorf("download %s: content length %d exceeds %d byte cap; refusing", rawURL, resp.ContentLength, maxDownloadVerifiedBytes)
+	}
 	h := sha256.New()
-	if _, err := io.Copy(tmp, io.TeeReader(io.LimitReader(resp.Body, 1<<30), h)); err != nil {
+	written, err := io.Copy(tmp, io.TeeReader(io.LimitReader(resp.Body, maxDownloadVerifiedBytes+1), h))
+	if err != nil {
 		tmp.Close()
 		os.Remove(tmpPath)
 		return "", fmt.Errorf("download %s: %w", rawURL, err)
+	}
+	if written > maxDownloadVerifiedBytes {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return "", fmt.Errorf("download %s: exceeds %d byte cap; refusing unverified bytes", rawURL, maxDownloadVerifiedBytes)
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpPath)

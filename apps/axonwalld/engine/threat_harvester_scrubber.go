@@ -8,24 +8,24 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 var (
-	// R5-B-L1: the scheme group is a separate alternative from the
-	// schemeless token, so a short token after a scheme can no
-	// longer be missed while the scheme word itself is redacted
-	// as "the token". Scheme form takes any non-empty token
-	// (e.g. `Bearer abc`); schemeless form still needs >=6 chars
-	// so a bare short word is not treated as a credential.
-	// Groups: 1 = "Authorization: " prefix, 2 = scheme word,
-	// 3 = token after a scheme, 4 = schemeless token.
-	reAuthHeader = regexp.MustCompile(`(?i)(Authorization:\s*)(?:(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]+)|([A-Za-z0-9._~+/=-]{6,}))`)
+	// Hunt S3-10: any auth scheme (Digest, Negotiate, NTLM,
+	// AWS4-HMAC-SHA256, ...) carries credentials in the header
+	// value — Digest's response=/username= params survived the
+	// old Bearer/Basic/Token-only pattern. Redact the whole
+	// value, preserving only a recognised scheme word.
+	// Groups: 1 = "Authorization: " prefix, 2 = scheme word.
+	reAuthHeader = regexp.MustCompile(`(?im)(Authorization:[ \t]*)(?:(Bearer|Basic|Token|Digest|Negotiate|NTLM|HOBA|Mutual|VAPID|AWS4-HMAC-SHA256)[ \t]+)?[^\r\n]+`)
 	reJwtToken   = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b`)
 	reApiKey     = regexp.MustCompile(`\b(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})\b`)
 	// R4-A-M6: `sessionid` and `session` are secret keys too — the
@@ -36,12 +36,20 @@ var (
 	// R5-B-M1: `api-key` (hyphen) matches neither `api_key` nor
 	// `apikey`, so a generic opaque key under that name leaked.
 	// `api[-_]?key` covers all three spellings.
-	reSecretKV = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|api_key|apikey|api-key|access_token|refresh_token|sessionid|session|session_id|sid)(\s*[=:]\s*)([^\s&"';,}{<>]+)`)
+	// Hunt S3-10: JSON-quoted keys ("password": "..."), compound
+	// keys (client_secret, aws_secret_access_key — the underscore
+	// defeated the old \b anchor), and token/auth/private_key
+	// shapes leaked. The key may be quoted; the value may be
+	// quoted. Longer alternatives precede their prefixes.
+	// Groups: 1 = opening quote, 2 = key, 3 = closing quote,
+	// 4 = separator, 5 = value (quoted or bare).
+	reSecretKV = regexp.MustCompile(`(?i)(["']?)(aws_secret_access_key|client_secret|private_key|access_token|refresh_token|id_token|auth_token|api[-_]?key|password|passwd|pwd|secret|token|auth|sessionid|session_id|session|sid)(["']?)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s&"';,}{<>]+)`)
 	// R4-A-M6: Cookie / Set-Cookie header values are redacted as a
 	// whole — a session cookie is a credential regardless of the
 	// key name inside it.
 	reCookieHeader    = regexp.MustCompile(`(?im)^(Cookie:[ \t]*)[^\r\n]*`)
 	reSetCookieHeader = regexp.MustCompile(`(?im)^(Set-Cookie:[ \t]*)[^\r\n]*`)
+	reSecretHeader    = regexp.MustCompile(`(?im)^((?:X-Auth-Token|X-Access-Token|X-Session-Token|Api-Key|X-ApiKey):[ \t]*)[^\r\n]*`)
 	// R5-B-M1: the `X-Api-Key` header name itself is a credential
 	// marker regardless of the key's format — the known-prefix
 	// rule (reApiKey) only redacts keys it recognises, so a
@@ -95,13 +103,10 @@ func ScrubThreatPayload(raw string) (string, int) {
 
 	out = reAuthHeader.ReplaceAllStringFunc(out, func(m string) string {
 		sub := reAuthHeader.FindStringSubmatch(m)
-		if len(sub) < 5 {
+		if len(sub) < 3 {
 			return m
 		}
 		count++
-		// R5-B-L1: preserve the scheme word when one was present;
-		// the token is group 3 (after a scheme) or group 4
-		// (schemeless). Either way the whole token is gone.
 		if sub[2] != "" {
 			return sub[1] + sub[2] + " <REDACTED:AUTH_TOKEN>"
 		}
@@ -148,6 +153,15 @@ func ScrubThreatPayload(raw string) (string, int) {
 		return sub[1] + "<REDACTED:API_KEY>"
 	})
 
+	out = reSecretHeader.ReplaceAllStringFunc(out, func(m string) string {
+		sub := reSecretHeader.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		count++
+		return sub[1] + "<REDACTED:API_KEY>"
+	})
+
 	out = reApiKey.ReplaceAllStringFunc(out, func(_ string) string {
 		count++
 		return "<REDACTED:API_KEY>"
@@ -155,14 +169,14 @@ func ScrubThreatPayload(raw string) (string, int) {
 
 	out = reSecretKV.ReplaceAllStringFunc(out, func(m string) string {
 		sub := reSecretKV.FindStringSubmatch(m)
-		if len(sub) < 4 {
+		if len(sub) < 6 {
 			return m
 		}
-		if strings.HasPrefix(sub[3], "<REDACTED:") {
+		if strings.HasPrefix(sub[5], "<REDACTED:") || strings.HasPrefix(sub[5], `"<REDACTED:`) {
 			return m
 		}
 		count++
-		return sub[1] + sub[2] + "<REDACTED:SECRET_PARAM>"
+		return sub[1] + sub[2] + sub[3] + sub[4] + "<REDACTED:SECRET_PARAM>"
 	})
 
 	out = reEmailAddr.ReplaceAllStringFunc(out, func(_ string) string {
@@ -205,20 +219,51 @@ type CryptoPanAnonymizer struct {
 func NewCryptoPanAnonymizer(salt string, fallbackSaltFile string) (*CryptoPanAnonymizer, error) {
 	effectiveSalt := strings.TrimSpace(salt)
 	if effectiveSalt == "" && fallbackSaltFile != "" {
-		if b, err := os.ReadFile(fallbackSaltFile); err == nil {
+		// Hunt S3 suspected: a planted/symlinked .anon_salt was
+		// trusted as-is, and rand.Read/write errors were ignored
+		// (predictable or silently-rotating salt). Fail closed:
+		// the salt file must be a regular, owner-only file owned
+		// by root or this process, and generation/persistence
+		// errors are returned.
+		if fi, err := os.Lstat(fallbackSaltFile); err == nil {
+			if !fi.Mode().IsRegular() {
+				return nil, fmt.Errorf("anonymizer salt file %s is not a regular file", fallbackSaltFile)
+			}
+			if fi.Mode().Perm()&0o077 != 0 {
+				return nil, fmt.Errorf("anonymizer salt file %s has mode %o, want owner-only", fallbackSaltFile, fi.Mode().Perm())
+			}
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
+				if int(st.Uid) != 0 && int(st.Uid) != os.Geteuid() {
+					return nil, fmt.Errorf("anonymizer salt file %s is owned by uid %d, not root or the daemon", fallbackSaltFile, st.Uid)
+				}
+			}
+			b, err := os.ReadFile(fallbackSaltFile)
+			if err != nil {
+				return nil, fmt.Errorf("reading anonymizer salt file: %w", err)
+			}
 			effectiveSalt = strings.TrimSpace(string(b))
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("stat anonymizer salt file: %w", err)
 		}
 		if effectiveSalt == "" {
 			rnd := make([]byte, 32)
-			_, _ = rand.Read(rnd)
+			if _, err := rand.Read(rnd); err != nil {
+				return nil, fmt.Errorf("generating anonymizer salt: %w", err)
+			}
 			effectiveSalt = hex.EncodeToString(rnd)
-			_ = os.MkdirAll(filepath.Dir(fallbackSaltFile), 0700)
-			_ = writeSecretFile(fallbackSaltFile, []byte(effectiveSalt+"\n"), 0600)
+			if err := os.MkdirAll(filepath.Dir(fallbackSaltFile), 0700); err != nil {
+				return nil, fmt.Errorf("creating anonymizer salt dir: %w", err)
+			}
+			if err := writeSecretFile(fallbackSaltFile, []byte(effectiveSalt+"\n"), 0600); err != nil {
+				return nil, fmt.Errorf("persisting anonymizer salt: %w", err)
+			}
 		}
 	}
 	if effectiveSalt == "" {
 		rnd := make([]byte, 32)
-		_, _ = rand.Read(rnd)
+		if _, err := rand.Read(rnd); err != nil {
+			return nil, fmt.Errorf("generating anonymizer salt: %w", err)
+		}
 		effectiveSalt = hex.EncodeToString(rnd)
 	}
 

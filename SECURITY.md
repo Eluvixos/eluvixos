@@ -44,3 +44,24 @@ We will not take legal action against anyone who reports a vulnerability
 in good faith, follows this policy, does not access, modify or delete data
 belonging to others, and does not disrupt Axonwall services or users while
 investigating.
+
+## Verifying container images and Helm charts
+
+Release images (`ghcr.io/axonwall/axonwalld`, `axonwall-ui`,
+`axonwall-controller`) and OCI Helm charts
+(`ghcr.io/axonwall/charts/*`) are signed keylessly with cosign in
+GitHub Actions and carry SBOM/provenance attestations. Signing is
+only a control if you verify before deploying — pin the digest you
+verified, never deploy a bare tag:
+
+```sh
+scripts/verify-container-images.sh v0.23.5
+```
+
+The script verifies each image/chart signature against the
+`containers.yml` workflow identity for the release tag (or `main`
+for dispatch builds) and prints the `repository:tag@sha256:...`
+references to pin in Helm values / manifests. For cluster-side
+enforcement, pair this with an admission policy (e.g. Kyverno or
+Sigstore policy-controller) requiring the same certificate identity;
+that policy is operator-installed and not shipped by the charts.

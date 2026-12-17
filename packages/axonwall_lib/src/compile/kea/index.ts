@@ -5,7 +5,7 @@ import {
   type Interface,
   inferInterfaceRole,
 } from '../../schemas/index.js';
-import { isValidCIDR, isValidDevice } from '../../util/index.js';
+import { isValidCIDR, isValidDevice, isValidIPv4, isValidIPv6 } from '../../util/index.js';
 
 export interface KeaCompileOptions {
   logLeases?: boolean;
@@ -228,20 +228,24 @@ export function compileKeaDhcp4(
       'subnet4': activeSubnets.map((sub, idx) => {
         const optionData: Array<{ name: string; data: string }> = [];
 
-        if (sub.routers.length > 0) {
+        // Hunt #2 S5-16: only real IPv4 addresses reach Kea option-data;
+        // bogus routers/DNS are dropped here and rejected in schema.
+        const validRouters = sub.routers.filter((r) => isValidIPv4(r.trim()));
+        if (validRouters.length > 0) {
           optionData.push({
             name: 'routers',
-            data: sub.routers.join(', '),
+            data: validRouters.join(', '),
           });
         }
         const matchedIface = ifaceByName.get(sub.interface);
         const ifaceIp = matchedIface?.ipv4Address ? matchedIface.ipv4Address.split('/')[0].trim() : '';
+        const validDnsServers = sub.dnsServers.filter((d) => isValidIPv4(d.trim()));
         const effectiveDnsServers =
-          sub.dnsServers.length > 0
-            ? sub.dnsServers
-            : ifaceIp
+          validDnsServers.length > 0
+            ? validDnsServers
+            : ifaceIp && isValidIPv4(ifaceIp)
               ? [ifaceIp]
-              : sub.routers.slice(0, 1);
+              : validRouters.slice(0, 1);
         if (effectiveDnsServers.length > 0) {
           optionData.push({
             name: 'domain-name-servers',
@@ -346,10 +350,11 @@ export function compileKeaDhcp6AndRadvd(
         'rebind-timer': 2000,
         subnet6: dhcp6Subnets.map((sub, idx) => {
           const optionData: Array<{ name: string; data: string }> = [];
-          if (sub.dnsServers.length > 0) {
+          const validDns6 = sub.dnsServers.filter((d) => isValidIPv6(d.trim()));
+          if (validDns6.length > 0) {
             optionData.push({
               name: 'dns-servers',
-              data: sub.dnsServers.join(', '),
+              data: validDns6.join(', '),
             });
           }
           if (sub.domainSearchList.length > 0) {
@@ -418,7 +423,7 @@ export function compileKeaDhcp6AndRadvd(
       lines.push('    AdvRouterAddr on;');
       lines.push('  };');
       if (sub.dnsServers.length > 0) {
-        const safeDns = sub.dnsServers.map((d) => d.replace(/[^0-9a-fA-F:]/g, '')).filter(Boolean);
+        const safeDns = sub.dnsServers.filter((d) => isValidIPv6(d.trim()));
         if (safeDns.length > 0) {
           lines.push(`  RDNSS ${safeDns.join(' ')} {`);
           lines.push('    AdvRDNSSLifetime 3600;');

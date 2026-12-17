@@ -175,6 +175,10 @@
       "types": "./dist/ldap/index.d.ts",
       "default": "./dist/ldap/index.js"
     },
+    "./ldap/shape": {
+      "types": "./dist/ldap/shape.d.ts",
+      "default": "./dist/ldap/shape.js"
+    },
     "./util": {
       "types": "./dist/util/index.d.ts",
       "default": "./dist/util/index.js"

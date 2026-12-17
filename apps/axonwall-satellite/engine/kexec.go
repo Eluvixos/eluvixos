@@ -342,7 +342,7 @@ func (ke *KexecEngine) StageUpdate(ctx context.Context, p KexecUpdatePayload) (s
 		return "", fmt.Errorf("sha256 mismatch: expected %s, got %s", expectedSha, actualSha)
 	}
 
-	if err := ke.verifyOptionalRSASignature(digest, p.SignatureBase64); err != nil {
+	if err := ke.verifyRequiredRSASignature(digest, p.SignatureBase64); err != nil {
 		return "", err
 	}
 	_ = f.Close()
@@ -390,17 +390,20 @@ func (ke *KexecEngine) StageUpdate(ctx context.Context, p KexecUpdatePayload) (s
 	return cmdline, nil
 }
 
-func (ke *KexecEngine) verifyOptionalRSASignature(digest []byte, sigB64 string) error {
+// verifyRequiredRSASignature is fail-closed (hunt S4-8): the release
+// signature is what bounds a compromised hub, which otherwise supplies
+// both the image URL and its sha256. A missing trust anchor or a
+// missing signature refuses the kexec update; there is no unsigned
+// path. (Anti-rollback version binding still needs the hub signer to
+// sign a version field — see hunt report follow-up.)
+func (ke *KexecEngine) verifyRequiredRSASignature(digest []byte, sigB64 string) error {
 	pubBytes, pubErr := os.ReadFile(ke.releasePubKeyPath)
 	sigTrim := strings.TrimSpace(sigB64)
 	if pubErr != nil {
-		if os.IsNotExist(pubErr) && sigTrim == "" {
-			return nil
-		}
-		if os.IsNotExist(pubErr) {
-			return fmt.Errorf("signature provided but release public key %s not present", ke.releasePubKeyPath)
-		}
-		return fmt.Errorf("read release public key %s: %w", ke.releasePubKeyPath, pubErr)
+		return fmt.Errorf("release public key %s unavailable, refusing unsigned kexec update: %w", ke.releasePubKeyPath, pubErr)
+	}
+	if len(pubBytes) == 0 {
+		return fmt.Errorf("release public key %s is empty, refusing unsigned kexec update", ke.releasePubKeyPath)
 	}
 
 	if sigTrim == "" {

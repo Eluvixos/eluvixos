@@ -1309,10 +1309,19 @@ func isProtectedIMDSCertPath(cleanRel string) bool {
 // *.key / *.pem file. Audit C1/C8: IMDS may never write these paths, and
 // no cloud-init seed may leave them world-readable.
 func isCredentialPath(cleanRel string) bool {
-	if strings.HasPrefix(cleanRel, "/etc/axonwall/certs/") || strings.HasPrefix(cleanRel, "/etc/wireguard/") {
+	if strings.HasPrefix(cleanRel, "/etc/axonwall/certs/") || strings.HasPrefix(cleanRel, "/etc/wireguard/") ||
+		strings.HasPrefix(cleanRel, "/etc/axonwall/release-signing.d/") {
 		return true
 	}
-	return strings.HasSuffix(cleanRel, ".key") || strings.HasSuffix(cleanRel, ".pem")
+	switch cleanRel {
+	case "/etc/axonwall/agent.token", "/etc/axonwall/release-signing.pub",
+		"/etc/axonwall/version", "/etc/axonwall/edition",
+		"/etc/axonwall/release-channel", "/etc/axonwall/install-mode":
+		return true
+	}
+	return strings.HasSuffix(cleanRel, ".key") || strings.HasSuffix(cleanRel, ".pem") ||
+		strings.HasSuffix(cleanRel, ".token") || strings.HasSuffix(cleanRel, ".pub") ||
+		strings.HasSuffix(cleanRel, ".env")
 }
 
 func writeCloudInitFileWithOpts(cfg *EdgeBootConfig, wf CloudInitWriteFile, rootDir string, fromIMDS bool) error {
@@ -1345,14 +1354,17 @@ func writeCloudInitFileWithOpts(cfg *EdgeBootConfig, wf CloudInitWriteFile, root
 	if !allowed {
 		return fmt.Errorf("path %q outside allowed /etc/axonwall scope", cleanRel)
 	}
-	if fromIMDS && (cleanRel == "/etc/nftables.conf" || cleanRel == "/etc/hosts" || cleanRel == "/etc/resolv.conf") {
-		return fmt.Errorf("refusing IMDS write to protected network/policy path %q", cleanRel)
-	}
-	// Audit C1: IMDS may never plant credentials — no CA/client certs and
-	// no WireGuard keys, even on a fresh boot where the file does not exist
-	// yet (the old guard only refused to overwrite an existing cert).
-	if fromIMDS && isCredentialPath(cleanRel) {
-		return fmt.Errorf("refusing IMDS write to credential path %q", cleanRel)
+	// Hunt S4-1/S3-1: IMDS is unauthenticated (GCP/Azure are header-only
+	// here and a fake AWS IMDSv2 responder issues its own token), so it
+	// may set hostname / network configuration only — never files. The
+	// old denylist blocked certs/WireGuard/*.key/*.pem but still let an
+	// IMDS payload write /etc/axonwall/agent.token,
+	// release-signing.pub, release-signing.d/*.pub, version, edition,
+	// release-channel and install-mode, planting a release trust anchor
+	// and defeating downgrade/flavor checks. Deny IMDS write_files
+	// outright; trusted (non-IMDS) seeds keep the allowlist below.
+	if fromIMDS {
+		return fmt.Errorf("refusing IMDS write_files entry %q: IMDS may set hostname/network configuration only", cleanRel)
 	}
 
 	rawBytes := []byte(wf.Content)

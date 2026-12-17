@@ -328,6 +328,31 @@ export class NftPluginHookRegistry {
   }
 
   register(hook: NftPluginHook<unknown>): void {
+    // Hunt #2 S5-10: a hook's claimed source must be one of this
+    // registry's roots. Previously register() never checked
+    // hook.source, so any code could register a hook claiming
+    // official provenance (or a repo that was never configured).
+    if (!/^[a-z0-9-]+$/.test(hook.pluginId)) {
+      throw new Error(`Invalid nft plugin hook id '${hook.pluginId}'`);
+    }
+    const sourceKnown = this.sources.some(
+      // Repo + official flag must match a root. Ref is not compared:
+      // a moved plugin's hook may carry its authoring-time ref, which
+      // legitimately differs from the submodule pin in the root.
+      (root) =>
+        root.repo === hook.source.repo &&
+        Boolean(root.official) === Boolean(hook.source.official),
+    );
+    if (!sourceKnown && hook.source.official) {
+      throw new Error(
+        `Refusing nft plugin hook '${hook.pluginId}': it claims official provenance from '${hook.source.repo}', which is not a registered root of this registry`,
+      );
+    }
+    if (!sourceKnown) {
+      console.warn(
+        `[plugin-hooks] Hook '${hook.pluginId}' registered from unconfigured source '${hook.source.repo}'; first-registration-wins still protects built-in ids.`,
+      );
+    }
     if (!this.hooks.has(hook.pluginId)) {
       this.hooks.set(hook.pluginId, hook);
       return;
@@ -1600,9 +1625,11 @@ const captiveHook: NftPluginHook = {
       allowPorts.push({ dev, port, safeZoneName });
     }
     if (resolvedZones.length === 0) return EMPTY_NFT;
+    const compiled = compileCaptivePortal({ ...state.captivePortal, zones: resolvedZones });
+    if (ctx?.warnings) ctx.warnings.push(...compiled.warnings);
     return {
       sets: [],
-      rules: compileCaptivePortal({ ...state.captivePortal, zones: resolvedZones }).nftRules,
+      rules: compiled.nftRules,
       allowPorts,
     };
   },

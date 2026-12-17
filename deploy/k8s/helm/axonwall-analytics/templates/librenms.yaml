@@ -95,8 +95,13 @@ spec:
           resources:
             {{- toYaml .Values.librenms.db.resources | nindent 12 }}
           volumeMounts:
-            - name: db-data
+            # Hunt S6-9: MariaDB data was on emptyDir, so the DB was
+            # re-initialized (and LibreNMS state lost) on every pod
+            # restart despite persistence.enabled. Share the PVC
+            # with a dedicated subPath.
+            - name: data
               mountPath: /var/lib/mysql
+              subPath: mysql
         {{- end }}
         - name: librenms
           image: "{{ .Values.librenms.image.repository }}:{{ .Values.librenms.image.tag }}{{- if .Values.librenms.image.digest }}@{{ .Values.librenms.image.digest }}{{- end }}"
@@ -144,6 +149,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+              # Hunt S6-9: subPath so /data and the MariaDB datadir
+              # (subPath mysql, same PVC) do not overlap. Existing
+              # installs: move PVC root contents into librenms/ once.
+              subPath: librenms
       volumes:
         - name: data
           {{- if .Values.librenms.persistence.enabled }}
@@ -152,10 +161,6 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
-        {{- if $useEmbeddedDb }}
-        - name: db-data
-          emptyDir: {}
-        {{- end }}
 ---
 apiVersion: v1
 kind: Service

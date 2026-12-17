@@ -20,6 +20,9 @@ export function isValidIPv4(ip: string): boolean {
 }
 
 export function isValidIPv6(ip: string): boolean {
+  // Zone ids (fe80::1%eth0) are not valid in nft ip6 clauses or alias
+  // sets, so reject them here rather than letting them flow downstream.
+  if (ip.includes('%')) return false;
   // Basic IPv6 regex pattern
   const ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]+|::(ffff(:0{1,4})?:)?((25[0-5]|(2[0-4]|1?[0-9])?[0-9])\.){3}(25[0-5]|(2[0-4]|1?[0-9])?[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1?[0-9])?[0-9])\.){3}(25[0-5]|(2[0-4]|1?[0-9])?[0-9]))$/;
   return ipv6Regex.test(ip);
@@ -46,7 +49,7 @@ export function isValidCIDR(cidr: string): boolean {
 export function isValidPort(port: number | string): boolean {
   if (typeof port === 'string' && !/^\d+$/.test(port.trim())) return false;
   const p = typeof port === 'string' ? Number.parseInt(port.trim(), 10) : port;
-  return !Number.isNaN(p) && p >= 1 && p <= 65535;
+  return Number.isInteger(p) && p >= 1 && p <= 65535;
 }
 
 export function isValidPortRange(range: string): boolean {
@@ -83,5 +86,8 @@ export function isValidDevice(dev?: string | null): boolean {
   if (d === '' || d === 'none' || d === 'null' || d === 'disabled' || d === 'unassigned') {
     return false;
   }
-  return /^[a-zA-Z0-9_.:-]{1,15}$/.test(dev);
+  // Must start alphanumeric: a leading '-'/'.'/':' is option-injection
+  // shaped when the name reaches shell-ish command builders (tc dev -x).
+  // Test the trimmed value so surrounding whitespace cannot sneak past.
+  return trimmed === dev && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,14}$/.test(trimmed);
 }

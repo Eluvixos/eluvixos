@@ -2,7 +2,9 @@
 FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
-RUN npm install -g pnpm@12.9.1
+# Hunt S6-11: exact version; --ignore-scripts so the install
+# cannot execute package lifecycle scripts as root in the builder.
+RUN npm install -g --ignore-scripts pnpm@12.9.1
 
 FROM base AS builder
 WORKDIR /app

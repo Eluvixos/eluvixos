@@ -25,8 +25,10 @@ func TestCheckMonotonicCommandSeq(t *testing.T) {
 		}
 	}
 
-	// Replayed (5) or out-of-order (3) sequence must be rejected
-	for _, bad := range []uint64{5, 3, 1} {
+	// Replayed (5), out-of-order (3), or seq-less (0, Hunt S3-18:
+	// omitting seq after sequenced commands is a replay/downgrade)
+	// sequences must be rejected
+	for _, bad := range []uint64{5, 3, 1, 0} {
 		if err := checkMonotonicCommandSeq(&last, bad); err == nil {
 			t.Fatalf("expected seq=%d <= last=%d to be rejected", bad, last)
 		}

@@ -1,4 +1,5 @@
 import type { DnsConfig, HeadscaleConfig } from '../../schemas/index.js';
+import { isValidCIDR, isValidIPv4, isValidIPv6 } from '../../util/index.js';
 export * from './sinkhole.js';
 
 export interface UnboundCompileResult {
@@ -14,6 +15,12 @@ export interface UnboundConvergedRecord {
 export interface UnboundCompileOptions {
   logQueries?: boolean;
   allowedSubnets?: string[];
+  /**
+   * Addresses to bind (Hunt #2 S5-13). Defaults to loopback only --
+   * never all interfaces. Callers pass loopback + non-WAN interface
+   * addresses.
+   */
+  bindAddresses?: string[];
   /**
    * dns-authority zones (slice 1.5): internal authoritative zones
    * served by BIND9 on its side port. Unbound stays the
@@ -37,23 +44,36 @@ export function compileUnbound(
   lines.push('');
   lines.push('server:');
   lines.push(`  port: ${dns.listenPort}`);
-  lines.push('  interface: 0.0.0.0');
-  lines.push('  interface: ::0');
-  lines.push('  interface-automatic: yes');
+  // Hunt #2 S5-13: bind only to explicit addresses (loopback by
+  // default), never 0.0.0.0/::0, and allow recursion only from
+  // loopback + validated caller-supplied subnets -- not all of
+  // RFC1918/ULA/link-local regardless of configured interfaces.
+  const bindAddresses = Array.from(
+    new Set(
+      (options?.bindAddresses ?? ['127.0.0.1', '::1'])
+        .map((a) => a.trim())
+        .filter((a) => isValidIPv4(a) || isValidIPv6(a)),
+    ),
+  );
+  for (const addr of bindAddresses.length > 0 ? bindAddresses : ['127.0.0.1']) {
+    lines.push(`  interface: ${addr}`);
+  }
+  lines.push('  interface-automatic: no');
   lines.push('  access-control: 127.0.0.0/8 allow');
-  lines.push('  access-control: 10.0.0.0/8 allow');
-  lines.push('  access-control: 172.16.0.0/12 allow');
-  lines.push('  access-control: 192.168.0.0/16 allow');
-  lines.push('  access-control: fc00::/7 allow');
-  lines.push('  access-control: fe80::/10 allow');
+  lines.push('  access-control: ::1/128 allow');
   const extraAccess = new Set<string>();
   if (headscale?.enabled) {
     extraAccess.add('100.64.0.0/10');
     extraAccess.add('fd7a:115c:a1e0::/48');
   }
   for (const rawCidr of options?.allowedSubnets ?? []) {
-    const clean = rawCidr.replace(/[^0-9a-fA-F.:/]/g, '').trim();
-    if (clean.includes('/')) extraAccess.add(clean);
+    const clean = rawCidr.trim();
+    // Validate as a real CIDR and refuse default routes: a
+    // misconfigured 0.0.0.0/0 must not become an open resolver.
+    if (!isValidCIDR(clean)) continue;
+    const prefix = Number.parseInt(clean.split('/')[1] ?? '', 10);
+    if (!Number.isInteger(prefix) || prefix <= 0) continue;
+    extraAccess.add(clean);
   }
   for (const cidr of extraAccess) {
     lines.push(`  access-control: ${cidr} allow`);
@@ -137,7 +157,7 @@ export function compileUnbound(
     lines.push('  name: "."');
     lines.push('  forward-tls-upstream: yes');
     for (const upstream of dns.dotUpstreams) {
-      const safeUpstream = upstream.split(/[\r\n]/)[0].trim().replace(/[\r\n\s"';]/g, '');
+      const safeUpstream = validateDotUpstream(upstream);
       if (safeUpstream) {
         lines.push(`  forward-addr: ${safeUpstream}`);
       }
@@ -146,7 +166,8 @@ export function compileUnbound(
     lines.push('forward-zone:');
     lines.push('  name: "."');
     for (const upstream of dns.dotUpstreams) {
-      const plain = upstream.split(/[\r\n]/)[0].split('@')[0].trim().replace(/[\r\n\s"';]/g, '');
+      const validated = validateDotUpstream(upstream);
+      const plain = validated ? validated.split('@')[0] : '';
       if (plain) {
         lines.push(`  forward-addr: ${plain}`);
       }
@@ -204,4 +225,23 @@ export function compileUnbound(
   return {
     unboundConfig: lines.join('\n') + '\n',
   };
+}
+
+/**
+ * Hunt #2 S5-13: a DoT upstream must be `IP[@port][#authname]` with a
+ * real IP, a valid port and a hostname authname. Anything else (incl.
+ * `#` comment-truncation shapes) is dropped, not character-stripped
+ * into a different resolver.
+ */
+function validateDotUpstream(raw: string): string {
+  const trimmed = raw.trim();
+  const m = /^([^@#\s]+)(?:@(\d{1,5}))?(?:#([A-Za-z0-9.-]+))?$/.exec(trimmed);
+  if (!m) return '';
+  const ip = m[1]!;
+  if (!isValidIPv4(ip) && !isValidIPv6(ip)) return '';
+  if (m[2] !== undefined) {
+    const port = Number.parseInt(m[2], 10);
+    if (port < 1 || port > 65535) return '';
+  }
+  return trimmed;
 }

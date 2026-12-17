@@ -20,11 +20,27 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+      # Hunt S6-5: was `operator: Exists` (tolerates EVERY taint,
+      # including control-plane and any future NoExecute taint).
+      # Scope to the taints a node firewall actually needs, matching
+      # the Helm chart.
       tolerations:
-        - operator: Exists
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: CriticalAddonsOnly
+          operator: Exists
+          effect: NoExecute
       containers:
         - name: axonwalld
-          image: ghcr.io/axonwall/axonwalld:v0.23.5
+          # Hunt S6-5: FAIL-CLOSED digest placeholder. Replace the
+          # all-zero digest with the cosign-verified digest for the
+          # release being deployed (scripts/verify-container-images.sh)
+          # before applying; tag-only references let a retagged image
+          # run hostNetwork on every node. The zero digest cannot be
+          # pulled, so forgetting this fails safe, not silently.
+          image: ghcr.io/axonwall/axonwalld:v0.23.5@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
           env:
             - name: AXONWALL_SOCKET_GROUP
               value: "1001"
@@ -34,6 +50,11 @@ spec:
                   name: axonwall-auth-secret
                   key: agent-token
           securityContext:
+            # Hunt S6-5: pin the user (image USER is uid 1001);
+            # privilege must not depend on the mutable image.
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

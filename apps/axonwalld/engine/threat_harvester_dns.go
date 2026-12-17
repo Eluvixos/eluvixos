@@ -69,6 +69,7 @@ var knownPublicResolvers = map[string]bool{
 }
 
 type dnsMessageEvidence struct {
+	txID        uint16
 	qname       string
 	qtype       uint16
 	isResponse  bool
@@ -114,11 +115,25 @@ func parseDnsMessage(payload []byte, proto uint8) (dnsMessageEvidence, bool) {
 		if len(payload) < 2 {
 			return ev, false
 		}
+		// Hunt S3 suspected: validate the TCP length prefix. A
+		// declared length below a DNS header is not a message;
+		// bytes past the declared message are the next message,
+		// not part of this one. A declared length beyond the
+		// captured slice is a segmented message — the question
+		// section may still be complete, so parse what we have.
+		declared := int(binary.BigEndian.Uint16(payload[0:2]))
+		if declared < 12 {
+			return ev, false
+		}
 		payload = payload[2:]
+		if declared < len(payload) {
+			payload = payload[:declared]
+		}
 	}
 	if len(payload) < 12 {
 		return ev, false
 	}
+	ev.txID = binary.BigEndian.Uint16(payload[0:2])
 	flags := binary.BigEndian.Uint16(payload[2:4])
 	ev.isResponse = flags&0x8000 != 0
 	qdCount := binary.BigEndian.Uint16(payload[4:6])
@@ -192,6 +207,15 @@ func (rec *pendingFlowRecord) observeDnsPayload(payload []byte) {
 	if ev.isResponse || rec.key.DstPort != dnsPort {
 		return
 	}
+	// Hunt S3 suspected: an exact retransmit (same txid, qname,
+	// qtype as the last counted query) is one query, not volume
+	// toward the tunneling oracle.
+	if ev.txID == rec.dnsLastTxID && ev.qname == rec.dnsLastQName && ev.qtype == rec.dnsLastQType && rec.dnsQueries > 0 {
+		return
+	}
+	rec.dnsLastTxID = ev.txID
+	rec.dnsLastQName = ev.qname
+	rec.dnsLastQType = ev.qtype
 	rec.dnsQueries++
 	if ev.qtype == dnsQTypeTXT || ev.qtype == dnsQTypeNULL {
 		rec.dnsTxtNullQueries++
@@ -297,6 +321,20 @@ func harvesterContainmentTargetSafe(ipStr string) bool {
 // instead; anything else gets an explicit operator-review "none"
 // rather than a self-harmful target.
 func harvesterRecommendedTool(rec *pendingFlowRecord, srcIP, mitreTag string, oracles []string) string {
+	// Hunt S3-9: a canary dark-port hit alone is spoofable
+	// wire-only evidence; recommending blackhole_traffic against
+	// its source lets an attacker aim containment at a victim.
+	// Require at least one corroborating oracle.
+	corroborated := false
+	for _, oracle := range oracles {
+		if oracle != "canary_dark_port" {
+			corroborated = true
+			break
+		}
+	}
+	if !corroborated {
+		return "none (unverified wire-only dark-port source; operator review required before containment)"
+	}
 	if harvesterContainmentTargetSafe(srcIP) {
 		return fmt.Sprintf(`blackhole_traffic({"target":%q,"mode":"nft_drop","direction":"inbound","ttlSeconds":3600,"reason":"Autonomous Blackbox threat correlation (%s)"})`, srcIP, mitreTag)
 	}
@@ -322,6 +360,40 @@ var harvesterToolIPv4Regex = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 
 func sanitizeRecommendedMcpTool(tool string) string {
 	unsafe := "none (teacher-recommended target is internal, protected, or a known resolver; operator review required)"
+	trimmed := strings.TrimSpace(tool)
+	// Hunt S3 suspected: the teacher output is a training label,
+	// so only known containment tools may pass — an arbitrary
+	// tool name, a hostname blackhole target, or a sinkhole of an
+	// internal domain must not be taught as ground truth.
+	toolName := trimmed
+	if idx := strings.IndexAny(toolName, "({ \t"); idx >= 0 {
+		toolName = toolName[:idx]
+	}
+	switch toolName {
+	case "blackhole_traffic", "shape_traffic", "sinkhole_dns", "none":
+	default:
+		return unsafe
+	}
+	if toolName == "blackhole_traffic" || toolName == "shape_traffic" {
+		if target, ok := extractToolStringArg(trimmed, "target"); ok {
+			ip := net.ParseIP(strings.Split(target, "/")[0])
+			if ip == nil || !harvesterContainmentTargetSafe(ip.String()) {
+				return unsafe
+			}
+		}
+	}
+	if toolName == "sinkhole_dns" {
+		if domain, ok := extractToolStringArg(trimmed, "domain"); ok {
+			d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+			if d == "" || d == "localhost" || strings.HasSuffix(d, ".localhost") ||
+				strings.HasSuffix(d, ".local") || strings.HasSuffix(d, ".internal") ||
+				strings.HasSuffix(d, ".lan") || strings.HasSuffix(d, ".home") ||
+				strings.HasSuffix(d, ".corp") || strings.HasSuffix(d, ".intranet") ||
+				net.ParseIP(d) != nil {
+				return unsafe
+			}
+		}
+	}
 	for _, match := range harvesterToolIPv4Regex.FindAllString(tool, -1) {
 		if ip := net.ParseIP(match); ip != nil && !harvesterContainmentTargetSafe(ip.String()) {
 			return unsafe
@@ -344,4 +416,28 @@ func sanitizeRecommendedMcpTool(tool string) string {
 		}
 	}
 	return tool
+}
+
+// extractToolStringArg pulls a "key":"value" string argument out of
+// a recommended-tool call without trusting it as JSON.
+func extractToolStringArg(tool, key string) (string, bool) {
+	needle := `"` + key + `"`
+	idx := strings.Index(tool, needle)
+	if idx < 0 {
+		return "", false
+	}
+	rest := tool[idx+len(needle):]
+	colon := strings.Index(rest, ":")
+	if colon < 0 {
+		return "", false
+	}
+	rest = strings.TrimSpace(rest[colon+1:])
+	if len(rest) < 2 || rest[0] != '"' {
+		return "", false
+	}
+	end := strings.Index(rest[1:], `"`)
+	if end < 0 {
+		return "", false
+	}
+	return rest[1 : 1+end], true
 }

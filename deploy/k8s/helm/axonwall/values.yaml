@@ -32,25 +32,40 @@ auth:
 
 nodeFirewall:
   enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
   image:
     repository: ghcr.io/axonwall/axonwalld
     tag: "v0.23.5"
     # Pin immutable sha256:... digest in production deployments
     digest: ""
 
+# Hunt S6-8: this chart renders ONLY the nodeFirewall DaemonSet, the
+# UI Deployment and its Service. There are no embedded database, LDAP,
+# controller, VictoriaMetrics or VictoriaLogs templates — those are
+# external dependencies (see deploy/docker/compose.yaml for the full
+# stack, and the axonwall-analytics chart for metrics/logs). Setting
+# any embedded/enabled flag below to true fails rendering instead of
+# silently deploying a UI wired to nonexistent services.
 database:
-  embedded: true
+  embedded: false
   host: "axonwall-supabase"
   port: 5432
 
 ldap:
-  embedded: true
+  embedded: false
   host: "axonwall-ldap"
   baseDn: "dc=axonwall,dc=internal"
-  port: 636
+  # v2 OpenLDAP LDAPS listener is 6360, not 636 (compose D8).
+  port: 6360
 
 observability:
   victoriaMetrics:
-    enabled: true
+    enabled: false
   victoriaLogs:
-    enabled: true
+    enabled: false

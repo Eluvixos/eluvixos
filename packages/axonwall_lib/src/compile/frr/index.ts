@@ -1,4 +1,25 @@
 import type { FrrConfig, Interface } from '../../schemas/index.js';
+import { isValidCIDR, isValidDevice, isValidIPv4, isValidIPv6 } from '../../util/index.js';
+
+function requireNetwork(net: string, label: string): string {
+  const clean = net.trim();
+  if (!isValidCIDR(clean)) {
+    throw new Error(`Invalid FRR ${label} '${net}' (expected a CIDR)`);
+  }
+  const prefix = Number.parseInt(clean.split('/')[1] ?? '', 10);
+  if (prefix <= 0) {
+    throw new Error(`Refusing FRR ${label} '${net}': announcing a default route must be explicit, not a network statement`);
+  }
+  return clean;
+}
+
+function requireRouterId(id: string, label: string): string {
+  const clean = id.trim();
+  if (!isValidIPv4(clean)) {
+    throw new Error(`Invalid FRR ${label} router-id '${id}'`);
+  }
+  return clean;
+}
 
 export interface CompiledFrr {
   frrConf: string;
@@ -39,15 +60,20 @@ export function compileFrr(config?: FrrConfig, interfaces: Interface[] = []): Co
   // BGP Section
   if (config.bgp && config.bgp.enabled) {
     daemons.bgpd = true;
+    if (!Number.isInteger(config.bgp.asNumber) || config.bgp.asNumber < 1 || config.bgp.asNumber > 4294967295) {
+      throw new Error(`Invalid FRR BGP asNumber '${config.bgp.asNumber}'`);
+    }
     lines.push(`router bgp ${config.bgp.asNumber}`);
-    lines.push(` bgp router-id ${config.bgp.routerId.replace(/[\r\n\s]+/g, '')}`);
-    lines.push(' no bgp ebgp-requires-policy');
+    lines.push(` bgp router-id ${requireRouterId(config.bgp.routerId, 'BGP')}`);
+    // Hunt #2 S5-16: ebgp-requires-policy stays at its secure default.
+    // The old 'no bgp ebgp-requires-policy' accepted/announced eBGP
+    // routes with no route filters at all.
 
     const v4Nets: string[] = [];
     const v6Nets: string[] = [];
     for (const net of config.bgp.networks) {
-      const cleanNet = net.replace(/[\r\n\s]+/g, '');
-      if (!cleanNet) continue;
+      if (!net.trim()) continue;
+      const cleanNet = requireNetwork(net, 'BGP network');
       if (cleanNet.includes(':')) v6Nets.push(cleanNet);
       else v4Nets.push(cleanNet);
     }
@@ -57,7 +83,13 @@ export function compileFrr(config?: FrrConfig, interfaces: Interface[] = []): Co
 
     const v6Neighbors: typeof config.bgp.neighbors = [];
     for (const neighbor of config.bgp.neighbors) {
-      const safePeerIp = neighbor.peerIp.replace(/[\r\n\s]+/g, '');
+      const safePeerIp = neighbor.peerIp.trim();
+      if (!isValidIPv4(safePeerIp) && !isValidIPv6(safePeerIp)) {
+        throw new Error(`Invalid FRR BGP neighbor peerIp '${neighbor.peerIp}'`);
+      }
+      if (!Number.isInteger(neighbor.remoteAs) || neighbor.remoteAs < 1 || neighbor.remoteAs > 4294967295) {
+        throw new Error(`Invalid FRR BGP neighbor remoteAs '${neighbor.remoteAs}'`);
+      }
       const isV6 = safePeerIp.includes(':');
       lines.push(` neighbor ${safePeerIp} remote-as ${neighbor.remoteAs}`);
       if (neighbor.description) {
@@ -65,8 +97,12 @@ export function compileFrr(config?: FrrConfig, interfaces: Interface[] = []): Co
         lines.push(` neighbor ${safePeerIp} description ${safeDesc}`);
       }
       if (neighbor.password) {
-        const safePass = neighbor.password.replace(/[\r\n\s]+/g, '');
-        lines.push(` neighbor ${safePeerIp} password ${safePass}`);
+        // Hunt #2 S5-16: silently stripping spaces changed the
+        // credential. FRR passwords cannot contain whitespace; reject.
+        if (/\s/.test(neighbor.password)) {
+          throw new Error('FRR BGP neighbor password must not contain whitespace');
+        }
+        lines.push(` neighbor ${safePeerIp} password ${neighbor.password}`);
       }
       if (neighbor.bfd) {
         daemons.bfdd = true;
@@ -92,7 +128,7 @@ export function compileFrr(config?: FrrConfig, interfaces: Interface[] = []): Co
         lines.push(`  network ${net}`);
       }
       for (const neighbor of v6Neighbors) {
-        const safePeerIp = neighbor.peerIp.replace(/[\r\n\s]+/g, '');
+        const safePeerIp = neighbor.peerIp.trim();
         lines.push(`  neighbor ${safePeerIp} activate`);
         if (neighbor.nextHopSelf) {
           lines.push(`  neighbor ${safePeerIp} next-hop-self`);
@@ -117,20 +153,28 @@ export function compileFrr(config?: FrrConfig, interfaces: Interface[] = []): Co
         ifDeviceMap.set(iface.name, iface.device);
       }
     }
+    const requireAreaId = (areaId: string): string => {
+      const clean = areaId.trim();
+      if (!isValidIPv4(clean) && !/^\d{1,10}$/.test(clean)) {
+        throw new Error(`Invalid FRR OSPF areaId '${areaId}'`);
+      }
+      return clean;
+    };
     for (const area of config.ospf.areas) {
-      const safeAreaId = area.areaId.replace(/[^a-zA-Z0-9.:_-]/g, '');
+      const safeAreaId = requireAreaId(area.areaId);
       for (const iface of area.interfaces) {
         const resolvedIf = ifDeviceMap.get(iface) || iface;
-        const safeIf = resolvedIf.replace(/[^a-zA-Z0-9_.:-]/g, '');
-        if (!safeIf) continue;
-        lines.push(`interface ${safeIf}`);
+        if (!isValidDevice(resolvedIf)) {
+          throw new Error(`Invalid FRR OSPF interface '${iface}'`);
+        }
+        lines.push(`interface ${resolvedIf}`);
         lines.push(` ip ospf area ${safeAreaId}`);
         lines.push('!');
       }
     }
 
     lines.push('router ospf');
-    lines.push(` ospf router-id ${config.ospf.routerId.replace(/[\r\n\s]+/g, '')}`);
+    lines.push(` ospf router-id ${requireRouterId(config.ospf.routerId, 'OSPF')}`);
 
     if (config.ospf.redistributeConnected) {
       lines.push(' redistribute connected');
@@ -140,9 +184,9 @@ export function compileFrr(config?: FrrConfig, interfaces: Interface[] = []): Co
     }
 
     for (const area of config.ospf.areas) {
-      const safeAreaId = area.areaId.replace(/[^a-zA-Z0-9.:_-]/g, '');
+      const safeAreaId = requireAreaId(area.areaId);
       for (const net of area.networks ?? []) {
-        lines.push(` network ${net.replace(/[\r\n\s]+/g, '')} area ${safeAreaId}`);
+        lines.push(` network ${requireNetwork(net, 'OSPF network')} area ${safeAreaId}`);
       }
     }
     lines.push('!');

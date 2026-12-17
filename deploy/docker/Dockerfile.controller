@@ -6,7 +6,9 @@ ENV PNPM_HOME="/pnpm"
 
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN npm install -g pnpm@12.9.1
+# Hunt S6-11: exact version; --ignore-scripts so the install
+# cannot execute package lifecycle scripts as root in the builder.
+RUN npm install -g --ignore-scripts pnpm@12.9.1
 
 
 FROM base AS builder
@@ -64,6 +66,17 @@ COPY --from=builder /app/packages/axonwall_lib/package.json ./packages/axonwall_
 COPY --from=builder /app/packages/axonwall_lib/dist ./packages/axonwall_lib/dist
 
 COPY --from=builder /app/apps/axonwall-controller/package.json ./apps/axonwall-controller/package.json
+
+# Hunt S6-S4: pnpm workspace dependencies are symlinked from each
+# package's own node_modules into the root .pnpm store; copying only
+# the root node_modules left the controller's direct deps (ws, ink,
+# prom-client, @axonwall/lib, nastymap, ...) and the lib's deps
+# (zod, jose, ldapts, ...) unresolvable at runtime. Copy the
+# per-package node_modules and the nastymap workspace package the
+# controller symlinks to.
+COPY --from=builder /app/apps/axonwall-controller/node_modules ./apps/axonwall-controller/node_modules
+COPY --from=builder /app/packages/axonwall_lib/node_modules ./packages/axonwall_lib/node_modules
+COPY --from=builder /app/packages/nastymap ./packages/nastymap
 
 COPY --from=builder --chown=1001:1001 /app/apps/axonwall-controller/dist ./apps/axonwall-controller/dist
 

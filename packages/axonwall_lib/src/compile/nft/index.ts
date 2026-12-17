@@ -79,9 +79,15 @@ function appendHostedEdgeBridgeForwardRules(lines: string[], state: DesiredState
 // for K3s. The br-* pattern must never swallow Axonwall-managed bridges
 // (hosted-edge br-wan/br-lan, configured bridges, explicit interfaces),
 // whose traffic has to stay under firewall policy -- hence the exclusion
-// set. Without these accepts the forward/input policy drop silently breaks
-// container egress and container-to-host traffic, and a runtime nft shim
-// is wiped by the next daemon apply (Kasm bring-up, 2026-12-17).
+// set.
+// Hunt #2 S5-1: these accepts used to be unconditional, in both host and
+// firewall mode, placed before the per-interface dispatcher -- any
+// docker0/br-* device (any container network, anything that can create a
+// br-* interface) got full host input and unrestricted forwarding,
+// bypassing every user rule. They are now emitted ONLY when the operator
+// explicitly opts in via containerBridgeTrust.enabled (default OFF).
+// Container egress then needs explicit rules (or the opt-in, accepting
+// the old Kasm bring-up behaviour knowingly).
 function dockerBridgeExclusions(state: DesiredState): string[] {
   const excluded = new Set<string>(['br-wan', 'br-lan']);
   const addIfBridge = (name: string | undefined) => {
@@ -96,6 +102,7 @@ function dockerBridgeExclusions(state: DesiredState): string[] {
 }
 
 function dockerBridgeAcceptRule(state: DesiredState, dir: 'iifname' | 'oifname', comment: string): string[] {
+  if (state.containerBridgeTrust?.enabled !== true) return [];
   const excluded = dockerBridgeExclusions(state)
     .map((dev) => `"${dev}"`)
     .join(', ');
@@ -103,6 +110,20 @@ function dockerBridgeAcceptRule(state: DesiredState, dir: 'iifname' | 'oifname',
     `    ${dir} "docker0" accept comment "${comment}"`,
     `    ${dir} "br-*" ${dir} != { ${excluded} } accept comment "${comment}"`,
   ];
+}
+
+// Hunt #2 S5-3: quick/schedule semantics. The simulator evaluates rules
+// in sortOrder, remembers the last match, and stops at the first matching
+// quick rule -- so the verdict is: first matching quick rule if any, else
+// the LAST matching non-quick rule. nft chains are first-match terminal,
+// which is equivalent if we emit quick rules first (original order) and
+// non-quick rules after them in REVERSE order (first emitted match = last
+// in original order). Direction subsets preserve this ordering.
+export function compareRulesForQuickSemantics(a: FirewallRule, b: FirewallRule): number {
+  const aQuick = a.quick !== false;
+  const bQuick = b.quick !== false;
+  if (aQuick !== bQuick) return aQuick ? -1 : 1;
+  return aQuick ? a.sortOrder - b.sortOrder : b.sortOrder - a.sortOrder;
 }
 
 function appendDockerBridgeForwardRules(lines: string[], state: DesiredState): void {
@@ -1030,19 +1051,28 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   );
   if (capabilities.firewallEnabled && state.dns?.enabled) {
     const convergedRecords = synthesizeConvergedDnsRecords(state);
+    // Hunt #2 S5-13: only non-WAN interface subnets may query the
+    // resolver, and it binds only to loopback + non-WAN addresses.
+    // (Previously every interface subnet -- WAN included -- was allowed
+    // and Unbound bound all interfaces with all-private-space access.)
     const allowedSubnets: string[] = [];
+    const bindAddresses: string[] = ['127.0.0.1', '::1'];
     for (const iface of state.interfaces) {
       if (!iface.enabled) continue;
+      if (inferInterfaceRole(iface) === 'wan') continue;
       if (iface.ipv4Address && iface.ipv4Address.includes('/')) {
         allowedSubnets.push(ipv4ToNetworkCidr(iface.ipv4Address));
+        bindAddresses.push(iface.ipv4Address.split('/')[0]!.trim());
       }
       if (iface.ipv6Address && iface.ipv6Address.includes('/')) {
         allowedSubnets.push(iface.ipv6Address.trim());
+        bindAddresses.push(iface.ipv6Address.split('/')[0]!.trim());
       }
     }
     const unbound = compileUnbound(state.dns, state.headscale, convergedRecords, {
       logQueries: logUnboundQueries,
       allowedSubnets,
+      bindAddresses,
       ...(dnsAuthorityActive
         ? {
             authorityZones: [
@@ -1637,6 +1667,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     ifDeviceMap,
   }) ?? { sets: [], rules: [] };
   const geoipCompiled = compileGeoIp(state.geoip);
+  // S5-9 remainder: surface GeoIP coverage warnings (e.g. IPv6 in
+  // block mode) in CompileResult.warnings.
+  if (geoipCompiled.warnings) warnings.push(...geoipCompiled.warnings);
 
   const hostedEdgeWanBridge =
     state.hostedEdge?.enabled && isValidDevice(state.hostedEdge.wan?.bridgeName || 'br-wan')
@@ -1714,8 +1747,33 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   if (state.aliases.length > 0) {
     lines.push('  # Aliases & Dynamic Sets');
     for (const alias of state.aliases) {
-      if (!alias.enabled || alias.entries.length === 0) continue;
+      if (!alias.enabled || alias.entries.length === 0) {
+        // Hunt #2 S5-8: a disabled/empty alias silently dropped every
+        // referencing rule (a dropped block fails open). Warn loudly.
+        const referenced = state.rules.some(
+          (r) =>
+            r.enabled &&
+            (r.source === `$${alias.name}` ||
+              r.destination === `$${alias.name}` ||
+              r.sourcePort === `$${alias.name}` ||
+              r.destinationPort === `$${alias.name}`),
+        );
+        if (referenced) {
+          warnings.push(
+            `Alias '${alias.name}' is ${alias.enabled ? 'empty' : 'disabled'} but referenced by enabled rules; those rules were dropped.`,
+          );
+        }
+        continue;
+      }
       const setName = `set_${sanitizeIdentifier(alias.name)}`;
+      // Hunt #2 S5-7: sanitized-name collision (Foo/foo) must not emit a
+      // duplicate set definition or shadow the first alias's elements.
+      if (emittedSets.has(setName) || emittedSets.has(`${setName}_v6`)) {
+        warnings.push(
+          `Alias '${alias.name}' collides with an earlier alias after sanitization ('${setName}'); skipped. Rename one alias.`,
+        );
+        continue;
+      }
 
       // Expand geoip country codes before validating set elements
       const rawExpanded: string[] = [];
@@ -1726,6 +1784,30 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
           rawExpanded.push(...COUNTRY_CIDR_TABLE[trimmed.toUpperCase()]);
         } else {
           rawExpanded.push(trimmed);
+        }
+      }
+
+      // Hunt #2 S5-8: fqdn/urltable/asn aliases are not resolved by the
+      // nft compiler; entries that are not literal IPs vanish. Warn
+      // instead of silently producing an empty/partial set.
+      if (alias.type === 'fqdn' || alias.type === 'urltable' || alias.type === 'asn') {
+        const literal = rawExpanded.filter(
+          (e) => isValidIPv4(e) || isValidIPv6(e) || isValidCIDR(e),
+        );
+        if (literal.length < rawExpanded.length) {
+          warnings.push(
+            `Alias '${alias.name}' (${alias.type}): ${rawExpanded.length - literal.length} entr${rawExpanded.length - literal.length === 1 ? 'y is' : 'ies are'} not literal IPs and cannot be resolved by the nft compiler; only ${literal.length} literal entr${literal.length === 1 ? 'y was' : 'ies were'} emitted. Resolve the alias to IPs before compiling.`,
+          );
+        }
+      }
+      if (alias.type === 'geoip') {
+        const unknown = rawExpanded.filter(
+          (e) => !COUNTRY_CIDR_TABLE[e.toUpperCase()] && !isValidIPv4(e) && !isValidCIDR(e),
+        );
+        if (unknown.length > 0) {
+          warnings.push(
+            `Alias '${alias.name}' (geoip): unknown country code(s) ${unknown.join(', ')} produced no prefixes.`,
+          );
         }
       }
 
@@ -1751,6 +1833,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
 
       if (alias.type === 'port') {
         const validPorts = Array.from(new Set(rawExpanded.filter((e) => isValidPortRange(e))));
+        if (validPorts.length < new Set(rawExpanded).size) {
+          warnings.push(`Alias '${alias.name}' (port): invalid port entries were dropped (${validPorts.length}/${new Set(rawExpanded).size} kept).`);
+        }
         if (validPorts.length === 0) continue;
         emitSetBlock(setName, 'inet_service', validPorts);
         emittedSets.set(setName, { setType: 'inet_service', isV6: false });
@@ -1759,6 +1844,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
         const validMacs = Array.from(
           new Set(rawExpanded.filter((e) => isValidMAC(e)).map((e) => e.replace(/-/g, ':').toLowerCase())),
         );
+        if (validMacs.length < new Set(rawExpanded).size) {
+          warnings.push(`Alias '${alias.name}' (mac): invalid MAC entries were dropped (${validMacs.length}/${new Set(rawExpanded).size} kept).`);
+        }
         if (validMacs.length === 0) continue;
         emitSetBlock(setName, 'ether_addr', validMacs);
         emittedSets.set(setName, { setType: 'ether_addr', isV6: false });
@@ -1769,6 +1857,17 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
         const v6Entries = Array.from(
           new Set(rawExpanded.filter((e) => e.includes(':') && (isValidIPv6(e) || isValidCIDR(e)))),
         );
+        if (
+          alias.type !== 'fqdn' && alias.type !== 'urltable' && alias.type !== 'asn' && alias.type !== 'geoip' &&
+          v4Entries.length + v6Entries.length < new Set(rawExpanded).size
+        ) {
+          warnings.push(
+            `Alias '${alias.name}' (${alias.type}): invalid entries were dropped (${v4Entries.length + v6Entries.length}/${new Set(rawExpanded).size} kept).`,
+          );
+        }
+        if (v4Entries.length === 0 && v6Entries.length === 0) {
+          warnings.push(`Alias '${alias.name}' (${alias.type}) produced no valid entries; referencing rules were dropped.`);
+        }
         if (v4Entries.length > 0 && v6Entries.length > 0) {
           emitSetBlock(setName, 'ipv4_addr', v4Entries);
           emitSetBlock(`${setName}_v6`, 'ipv6_addr', v6Entries);
@@ -2246,15 +2345,46 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
         const expr6 = list6.length === 1 ? list6[0]! : `{ ${list6.join(', ')} }`;
         lines.push(`    ip6 saddr ${expr6} tcp dport 179 accept comment "frr-bgp6"`);
       }
+      // Hunt #2 S5-6: no valid neighbors => BGP listener stays closed.
+      // The old fallback opened tcp/179 to the world.
       if (bgpPeers4.size === 0 && bgpPeers6.size === 0) {
-        lines.push('    tcp dport 179 accept comment "frr-bgp"');
+        warnings.push(
+          'FRR BGP is enabled but has no valid neighbor IPs; tcp/179 was NOT opened (fail-closed). Configure a neighbor to peer.',
+        );
       }
+      // BFD is scoped to the configured neighbor addresses, not anyone.
       if ((state.frr.bgp.neighbors ?? []).some((n) => n.bfd)) {
-        lines.push('    udp dport { 3784, 4784 } accept comment "frr-bfd"');
+        if (bgpPeers4.size > 0) {
+          const list4 = Array.from(bgpPeers4);
+          const expr4 = list4.length === 1 ? list4[0]! : `{ ${list4.join(', ')} }`;
+          lines.push(`    ip saddr ${expr4} udp dport { 3784, 4784 } accept comment "frr-bfd"`);
+        }
+        if (bgpPeers6.size > 0) {
+          const list6 = Array.from(bgpPeers6);
+          const expr6 = list6.length === 1 ? list6[0]! : `{ ${list6.join(', ')} }`;
+          lines.push(`    ip6 saddr ${expr6} udp dport { 3784, 4784 } accept comment "frr-bfd6"`);
+        }
       }
     }
     if (state.frr.ospf?.enabled) {
-      lines.push('    meta l4proto 89 accept comment "frr-ospf"');
+      // OSPF is link-local multicast/unicast on configured interfaces
+      // only; never accept protocol 89 from anywhere (WAN included).
+      const ospfDevs = Array.from(
+        new Set(
+          (state.frr.ospf.areas ?? [])
+            .flatMap((a) => a.interfaces ?? [])
+            .map((name) => ifDeviceMap.get(name) || name)
+            .filter((dev) => isValidDevice(dev)),
+        ),
+      );
+      if (ospfDevs.length > 0) {
+        const expr = ospfDevs.length === 1 ? `"${ospfDevs[0]}"` : `{ ${ospfDevs.map((d) => `"${d}"`).join(', ')} }`;
+        lines.push(`    iifname ${expr} meta l4proto 89 accept comment "frr-ospf"`);
+      } else {
+        warnings.push(
+          'FRR OSPF is enabled but no area interfaces are configured; protocol 89 was NOT opened (fail-closed).',
+        );
+      }
     }
   }
   if (isPluginEnabled('mail-gateway', state) && state.mailGateway?.enabled) {
@@ -2356,6 +2486,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     (hasExplicitTsInboundRules && state.rules.some((r) => r.enabled && r.direction === 'out' && isFloating(r.interface)));
 
   const nflogOptions: RuleFormatOptions = {
+    warnings,
     nflogEnabled: Boolean(
       state.observability?.offload?.enabled &&
       state.observability?.offload?.logs?.enabled !== false &&
@@ -2903,12 +3034,12 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     // Floating ('any' / 'floating') rules apply to forwarded transit traffic, but do not open local host input on WAN.
     const inputRules = state.rules
       .filter((r) => r.enabled && (matchesInterfaceRule(r, iface) || (!isWan && isFloating(r.interface))))
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+      .sort(compareRulesForQuickSemantics);
 
     // Forward chain evaluates interface-specific and floating transit rules
     const forwardRules = state.rules
       .filter((r) => r.enabled && (matchesInterfaceRule(r, iface) || isFloating(r.interface)))
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+      .sort(compareRulesForQuickSemantics);
 
     const outboundRules = forwardRules.filter((r) => r.direction === 'out');
 
@@ -3003,7 +3134,17 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       } else {
         parts.push(`meta l4proto ${sgRule.protocol}`);
       }
+    } else if (sgRule.protocol === 'any' && hasPort) {
+      // Hunt #2 S5-2 pattern: narrow to tcp+udp instead of dropping the port.
+      parts.push('meta l4proto { tcp, udp }');
+      parts.push(`th dport ${formatPort(sgRule.port)}`);
     } else if (sgRule.protocol !== 'any') {
+      if (hasPort) {
+        warnings.push(
+          `Security-group rule (${sgRule.action} ${sgRule.protocol} ${sgRule.cidr}) specifies a port for a port-less protocol; rule dropped instead of widened.`,
+        );
+        return '';
+      }
       parts.push(`meta l4proto ${sgRule.protocol}`);
     }
     parts.push(sgRule.action);
@@ -3063,7 +3204,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   if (state.headscale?.enabled && !hasExplicitTs0Interface && (hasExplicitTsInboundRules || hasExplicitTsOutboundRules)) {
     const tsRules = state.rules
       .filter((r) => r.enabled && (r.interface === 'tailscale0' || r.interface === 'tailscale' || isFloating(r.interface)))
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+      .sort(compareRulesForQuickSemantics);
 
     if (hasExplicitTsInboundRules) {
       lines.push(`  chain input_tailscale {`);
@@ -3115,7 +3256,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   for (const inst of unboundExtraWgInstances) {
     const instRules = state.rules
       .filter((r) => r.enabled && r.interface === inst.name)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+      .sort(compareRulesForQuickSemantics);
     if (instRules.some((r) => r.direction !== 'out')) {
       lines.push(`  chain input_${inst.name} {`);
       for (const rule of instRules) {
@@ -3166,7 +3307,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   if (hasAnyUnboundServerWgInterface && (hasSharedWgInboundRules || hasSharedWgOutboundRules)) {
     const wgRules = state.rules
       .filter((r) => r.enabled && (r.interface === 'wg0' || r.interface === 'wireguard' || isFloating(r.interface)))
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+      .sort(compareRulesForQuickSemantics);
 
     if (hasSharedWgInboundRules) {
       lines.push(`  chain input_wireguard {`);
@@ -3331,7 +3472,10 @@ export function compileSatelliteNftables(node: any): CompileResult {
   );
   lines.push(`# Node: ${safeNodeId} | Role: ${isEdgeNgfw ? 'edge-ngfw' : 'satellite'} | SKU: ${safeSkuProfile} | Generated: ${new Date().toISOString()}`);
   lines.push('');
-  lines.push('flush ruleset');
+  // Hunt #2 S5-5: never `flush ruleset` -- it wipes every other table
+  // (Docker, etc.). Replace only our own table, like the main compiler.
+  lines.push('table inet axonwall {}');
+  lines.push('flush table inet axonwall');
   lines.push('table inet axonwall {');
   lines.push('  set blocked_ips {');
   lines.push('    type ipv4_addr;');
@@ -3396,8 +3540,12 @@ export function compileSatelliteNftables(node: any): CompileResult {
   lines.push('    iif "lo" accept');
 
   if (!isEdgeNgfw) {
-    lines.push('    # Allow management protocols');
-    lines.push('    tcp dport 22 accept comment "allow-ssh"');
+    // Hunt #2 S5-5: SSH only from the LAN/management side, never WAN.
+    lines.push('    # Allow management protocols (LAN side only)');
+    lines.push(`    iifname "${lanDev}" tcp dport 22 accept comment "allow-ssh"`);
+    if (syncDev) {
+      lines.push(`    iifname "${syncDev}" tcp dport 22 accept comment "allow-ssh-sync"`);
+    }
   } else {
     lines.push('    # Zero-Shell Edge NGFW UKI: no SSH daemon; permit RFC 4890 ICMPv6, DHCPv6 client & LAN control-plane');
     lines.push('    meta l4proto icmp accept comment "allow-icmpv4-diag"');
@@ -3426,9 +3574,14 @@ export function compileSatelliteNftables(node: any): CompileResult {
     lines.push('    iifname "wg-axon0" accept comment "allow-wg-mesh-traffic"');
   }
 
-  // Headscale listener (WireGuard hole punching)
-  lines.push('    udp dport 41641 accept comment "headscale-mesh"');
-  lines.push('    iifname "tailscale0" accept comment "allow-tailscale-mesh-traffic"');
+  // Headscale listener (WireGuard hole punching). Hunt #2 S5-5: only
+  // when the node actually runs headscale/tailscale (explicit opt-in
+  // flags), not unconditionally on every satellite.
+  const headscaleEnabled = Boolean(node?.headscale?.enabled ?? node?.tailscale?.enabled ?? node?.headscaleEnabled);
+  if (headscaleEnabled) {
+    lines.push('    udp dport 41641 accept comment "headscale-mesh"');
+    lines.push('    iifname "tailscale0" accept comment "allow-tailscale-mesh-traffic"');
+  }
 
   if (isEdgeNgfw) {
     // Must be the LAST input rule: a terminal drop placed earlier would shadow the
@@ -3512,18 +3665,28 @@ export function compileSatelliteNftables(node: any): CompileResult {
       const safeComment = rule.comment
         ? rule.comment.replace(/[\r\n]+/g, ' ').replace(/[\\"]/g, "'").trim()
         : 'ipv6-pinhole';
+      // Hunt #2 S5-5: pinholes are WAN-ingress only, and tcp/udp
+      // pinholes must name a port -- no all-ports opens.
       if (rule.proto === 'ipv6-icmp') {
-        lines.push(`    ip6 daddr ${rule.dstIp6} meta l4proto ipv6-icmp accept comment "${safeComment}"`);
-      } else if ((rule.proto === 'tcp' || rule.proto === 'udp') && rule.dstPort !== undefined) {
-        if (!Number.isInteger(rule.dstPort) || rule.dstPort < 1 || rule.dstPort > 65535) continue;
-        lines.push(`    ip6 daddr ${rule.dstIp6} ${rule.proto} dport ${rule.dstPort} accept comment "${safeComment}"`);
+        lines.push(`    iifname "${wanDev}" ip6 daddr ${rule.dstIp6} meta l4proto ipv6-icmp accept comment "${safeComment}"`);
       } else if (rule.proto === 'tcp' || rule.proto === 'udp') {
-        lines.push(`    ip6 daddr ${rule.dstIp6} meta l4proto ${rule.proto} accept comment "${safeComment}"`);
+        if (!Number.isInteger(rule.dstPort) || (rule.dstPort as number) < 1 || (rule.dstPort as number) > 65535) {
+          warnings.push(
+            `Satellite ipv6Allow ${rule.proto} pinhole to ${rule.dstIp6} has no valid dstPort; skipped instead of opening all ports.`,
+          );
+          continue;
+        }
+        lines.push(`    iifname "${wanDev}" ip6 daddr ${rule.dstIp6} ${rule.proto} dport ${rule.dstPort} accept comment "${safeComment}"`);
       }
     }
   }
-  lines.push('    iifname "wg-axon0" accept');
-  lines.push('    iifname "tailscale0" accept');
+  // Hunt #2 S5-5: mesh forward accepts only when that mesh is configured.
+  if (wgTunnelIp) {
+    lines.push('    iifname "wg-axon0" accept');
+  }
+  if (headscaleEnabled) {
+    lines.push('    iifname "tailscale0" accept');
+  }
   lines.push('  }');
   lines.push('');
 
@@ -3654,6 +3817,16 @@ interface RuleFormatOptions {
   nflogEnabled?: boolean;
   nflogGroup?: number;
   nflogRateLimitPerSec?: number;
+  // Hunt #2 S5-8: dropped rules must surface in CompileResult.warnings
+  // (a silently dropped block rule fails open).
+  warnings?: string[];
+}
+
+function warnRuleDropped(options: RuleFormatOptions | undefined, rule: FirewallRule, reason: string): void {
+  if (!options?.warnings) return;
+  const label = rule.description || rule.id || `sortOrder ${rule.sortOrder}`;
+  const msg = `Firewall rule '${label}' (${rule.action} ${rule.protocol} ${rule.source} -> ${rule.destination}) was dropped: ${reason}.`;
+  if (!options.warnings.includes(msg)) options.warnings.push(msg);
 }
 
 function formatRuleStatements(
@@ -3695,17 +3868,24 @@ function formatSingleRuleStatements(
     (rule.sourcePort && rule.sourcePort !== 'any' && !isValidPortSpec(rule.sourcePort)) ||
     (rule.destinationPort && rule.destinationPort !== 'any' && !isValidPortSpec(rule.destinationPort))
   ) {
+    warnRuleDropped(options, rule, 'invalid endpoint or port specification');
     return [];
   }
 
   // Verify port aliases exist as inet_service sets before emitting rule
   if (rule.sourcePort?.startsWith('$')) {
     const setName = `set_${sanitizeIdentifier(rule.sourcePort.slice(1))}`;
-    if (emittedSets && emittedSets.get(setName)?.setType !== 'inet_service') return [];
+    if (emittedSets && emittedSets.get(setName)?.setType !== 'inet_service') {
+      warnRuleDropped(options, rule, `source port alias '${rule.sourcePort}' is unknown, disabled, empty or not a port alias`);
+      return [];
+    }
   }
   if (rule.destinationPort?.startsWith('$')) {
     const setName = `set_${sanitizeIdentifier(rule.destinationPort.slice(1))}`;
-    if (emittedSets && emittedSets.get(setName)?.setType !== 'inet_service') return [];
+    if (emittedSets && emittedSets.get(setName)?.setType !== 'inet_service') {
+      warnRuleDropped(options, rule, `destination port alias '${rule.destinationPort}' is unknown, disabled, empty or not a port alias`);
+      return [];
+    }
   }
 
   // Source Address
@@ -3723,7 +3903,10 @@ function formatSingleRuleStatements(
       Boolean(rule.invertSource),
       srcUseV6,
     );
-    if (srcClause === null) return [];
+    if (srcClause === null) {
+      warnRuleDropped(options, rule, `source '${rule.source}' could not be resolved (unknown/disabled/empty alias or invalid endpoint)`);
+      return [];
+    }
     if (srcClause) matchParts.push(srcClause);
   }
 
@@ -3742,7 +3925,10 @@ function formatSingleRuleStatements(
       Boolean(rule.invertDestination),
       dstUseV6,
     );
-    if (dstClause === null) return [];
+    if (dstClause === null) {
+      warnRuleDropped(options, rule, `destination '${rule.destination}' could not be resolved (unknown/disabled/empty alias or invalid endpoint)`);
+      return [];
+    }
     if (dstClause) matchParts.push(dstClause);
   }
 
@@ -3750,35 +3936,90 @@ function formatSingleRuleStatements(
   const hasIp4Clause = matchParts.some((p) => p.startsWith('ip '));
   const hasIp6Clause = matchParts.some((p) => p.startsWith('ip6 '));
   if (hasIp4Clause && hasIp6Clause) {
+    warnRuleDropped(options, rule, 'mixed IPv4 and IPv6 endpoints cannot be expressed in one nft rule; split it into two rules');
     return [];
   }
 
-  // DSCP / DiffServ matching
+  // DSCP / DiffServ matching. Hunt #2 S5-2 (related): a DSCP clause used
+  // to force `ip dscp` (IPv4-only) unless an IPv6 clause existed, so a
+  // dual-stack DSCP rule silently did not match IPv6. When neither family
+  // is pinned by an endpoint clause, emit BOTH families as two statement
+  // variants (handled via matchVariants below).
+  const matchVariants: string[][] = [matchParts];
   if (rule.dscp !== undefined && SAFE_DSCP_REGEX.test(String(rule.dscp).trim())) {
     const dscpToken = String(rule.dscp).trim().toLowerCase();
-    const dscpFamily = hasIp6Clause || rule.protocol === 'ipv6-icmp' ? 'ip6' : 'ip';
-    matchParts.push(`${dscpFamily} dscp ${dscpToken}`);
+    if (hasIp6Clause || rule.protocol === 'ipv6-icmp') {
+      matchParts.push(`ip6 dscp ${dscpToken}`);
+    } else if (hasIp4Clause || rule.protocol === 'icmp') {
+      matchParts.push(`ip dscp ${dscpToken}`);
+    } else {
+      matchVariants.push([...matchParts, `ip6 dscp ${dscpToken}`]);
+      matchParts.push(`ip dscp ${dscpToken}`);
+    }
   }
 
-  // Protocol & Ports
+  // Protocol & Ports. Hunt #2 S5-2: ports used to be silently dropped
+  // for protocol any/icmp/esp/..., widening a narrow pass to accept-all
+  // (or a narrow block to block-all). Now: 'any' + ports narrows to
+  // tcp+udp with the ports applied (matching simulator port semantics);
+  // a port-less protocol + ports drops the rule with a loud warning
+  // (schema also rejects it) -- never silently widen.
   const hasSport = Boolean(rule.sourcePort && rule.sourcePort !== 'any');
   const hasDport = Boolean(rule.destinationPort && rule.destinationPort !== 'any');
+  const hasPorts = hasSport || hasDport;
 
+  const protoParts: string[] = [];
   if (rule.protocol === 'tcp' || rule.protocol === 'udp') {
-    if (hasSport || hasDport) {
-      if (hasSport) matchParts.push(`${rule.protocol} sport ${formatPort(rule.sourcePort!)}`);
-      if (hasDport) matchParts.push(`${rule.protocol} dport ${formatPort(rule.destinationPort!)}`);
+    if (hasPorts) {
+      if (hasSport) protoParts.push(`${rule.protocol} sport ${formatPort(rule.sourcePort!)}`);
+      if (hasDport) protoParts.push(`${rule.protocol} dport ${formatPort(rule.destinationPort!)}`);
     } else {
-      matchParts.push(`meta l4proto ${rule.protocol}`);
+      protoParts.push(`meta l4proto ${rule.protocol}`);
     }
-  } else if (rule.protocol === 'tcp_udp') {
-    matchParts.push('meta l4proto { tcp, udp }');
-    if (hasSport) matchParts.push(`th sport ${formatPort(rule.sourcePort!)}`);
-    if (hasDport) matchParts.push(`th dport ${formatPort(rule.destinationPort!)}`);
+  } else if (rule.protocol === 'tcp_udp' || (rule.protocol === 'any' && hasPorts)) {
+    protoParts.push('meta l4proto { tcp, udp }');
+    if (hasSport) protoParts.push(`th sport ${formatPort(rule.sourcePort!)}`);
+    if (hasDport) protoParts.push(`th dport ${formatPort(rule.destinationPort!)}`);
   } else if (rule.protocol === 'ipv6-icmp') {
-    matchParts.push('meta l4proto ipv6-icmp');
+    protoParts.push('meta l4proto ipv6-icmp');
   } else if (rule.protocol !== 'any') {
-    matchParts.push(`meta l4proto ${rule.protocol}`);
+    protoParts.push(`meta l4proto ${rule.protocol}`);
+  }
+  if (hasPorts && !['any', 'tcp', 'udp', 'tcp_udp'].includes(rule.protocol)) {
+    warnRuleDropped(
+      options,
+      rule,
+      `protocol '${rule.protocol}' has no ports; refusing to widen the rule by dropping the port restriction`,
+    );
+    return [];
+  }
+  for (const variant of matchVariants) variant.push(...protoParts);
+
+  // Hunt #2 S5-3: schedule window HH:MM-HH:MM enforced via meta hour
+  // (local time on the appliance). A wrapping window (22:00-06:00)
+  // becomes two variants. An unparseable schedule (schema rejects it,
+  // but compile must not trust that) drops the rule with a warning
+  // rather than applying it 24x7.
+  if (rule.schedule) {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(rule.schedule.trim());
+    if (!m) {
+      warnRuleDropped(options, rule, `schedule '${rule.schedule}' is not a valid HH:MM-HH:MM window; refusing to apply the rule unscheduled`);
+      return [];
+    }
+    const start = `${m[1]}:${m[2]}`;
+    const end = `${m[3]}:${m[4]}`;
+    if (start !== end) {
+      const baseVariants = matchVariants.map((v) => [...v]);
+      matchVariants.length = 0;
+      for (const base of baseVariants) {
+        if (start < end) {
+          matchVariants.push([...base, `meta hour >= "${start}"`, `meta hour < "${end}"`]);
+        } else {
+          matchVariants.push([...base, `meta hour >= "${start}"`]);
+          matchVariants.push([...base, `meta hour < "${end}"`]);
+        }
+      }
+    }
   }
 
   // Per-rule PPS Rate Limiting (applied strictly to the verdict statement)
@@ -3818,6 +4059,8 @@ function formatSingleRuleStatements(
   }
 
   // Logging: when rate-limited, emit a non-terminating log statement BEFORE the verdict rule so packets above rateLimit still execute the verdict
+  const statements: string[] = [];
+  for (const variantParts of matchVariants) {
   if (rule.log) {
     const safeRuleId = (rule.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'log';
     const nflogGroup =
@@ -3835,23 +4078,25 @@ function formatSingleRuleStatements(
         : 50;
 
     if (rateLimit > 0) {
-      const logLine = [...matchParts, `limit rate ${rateLimit}/second`, logStmt].filter(Boolean).join(' ');
-      const verdictLine = [...matchParts, rateLimitPpsClause, markClause, actionStr, commentClause]
+      const logLine = [...variantParts, `limit rate ${rateLimit}/second`, logStmt].filter(Boolean).join(' ');
+      const verdictLine = [...variantParts, rateLimitPpsClause, markClause, actionStr, commentClause]
         .filter(Boolean)
         .join(' ');
-      return [logLine, verdictLine];
+      statements.push(logLine, verdictLine);
+    } else {
+      const singleLine = [...variantParts, rateLimitPpsClause, logStmt, markClause, actionStr, commentClause]
+        .filter(Boolean)
+        .join(' ');
+      statements.push(singleLine);
     }
-
-    const singleLine = [...matchParts, rateLimitPpsClause, logStmt, markClause, actionStr, commentClause]
+  } else {
+    const verdictLine = [...variantParts, rateLimitPpsClause, markClause, actionStr, commentClause]
       .filter(Boolean)
       .join(' ');
-    return [singleLine];
+    statements.push(verdictLine);
   }
-
-  const verdictLine = [...matchParts, rateLimitPpsClause, markClause, actionStr, commentClause]
-    .filter(Boolean)
-    .join(' ');
-  return [verdictLine];
+  }
+  return statements;
 }
 
 function hashStringToInt(str: string, min: number, max: number): number {

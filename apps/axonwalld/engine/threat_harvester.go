@@ -56,6 +56,13 @@ const (
 
 	maxPendingHarvesterFlows         = 8192
 	maxInMemoryEpisodes              = 2000
+	// Hunt S3-2: pinned episodes are exempt from quota eviction, so
+	// the pinned set itself needs a hard bound. Wire-only dark-port
+	// hits no longer pin at all (see FlushReadyFlows); this cap is
+	// the backstop for corroborated gold / operator pins.
+	maxPinnedEpisodes            = 1000
+	maxRecentProcCgs             = 4096
+	maxHarvesterIndexLen         = 64 << 20
 	defaultHarvesterSpoolDir         = "/var/lib/axonwall/threat-corpus"
 	threatHarvesterMaskedPlaceholder = "********"
 	harvesterDefaultSftSystem        = "You are Axonwall Blackbox, an autonomous NGFW and Ring-0 eBPF threat reasoning model. Analyze the chronological telemetry episode, identify the MITRE ATT&CK technique and malicious/benign verdict, and emit the exact Axonwall MCP containment tool call when warranted."
@@ -68,6 +75,15 @@ const (
 // failure stays visible via SnapshotStatus.BpfLoadError — while real
 // attach/detach failures on a capable host are returned (R4-A-M3).
 var errHarvesterBpfUnavailable = errors.New("unprivileged or dev mode without AXONWALL_DEV_EBPF=1; Ring-0 eBPF attach skipped (pipeline & simulator active)")
+
+// Hunt S3-14: process-wide episode sequence so IDs are unique even
+// for flows first seen in the same millisecond with identical ports.
+var harvesterEpisodeSeq atomic.Uint64
+
+func nextHarvesterEpisodeID(firstSeen time.Time) string {
+	seq := harvesterEpisodeSeq.Add(1)
+	return fmt.Sprintf("ep-%d-%08x", firstSeen.UnixNano()/1e6, uint32(seq*2654435761))
+}
 
 // Hardcoded control-plane daemons that MUST NEVER have TLS uprobes attached.
 var excludedUprobeBinaries = map[string]bool{
@@ -282,7 +298,8 @@ func IsBinaryAllowedForTlsUprobe(exePath, comm string, allowlist []string, isHon
 	rawExe, resolvedExe := canonicalizeUprobeCandidatePath(exePath)
 	normComm := strings.ToLower(strings.TrimSpace(comm))
 
-	if rawExe == "" && normComm == "" {
+	if rawExe == "" {
+		// Hunt S3-11: comm alone never authorizes capture.
 		return false
 	}
 	for excluded := range excludedUprobeBinaries {
@@ -297,36 +314,22 @@ func IsBinaryAllowedForTlsUprobe(exePath, comm string, allowlist []string, isHon
 		return true
 	}
 
-	lowerRawExe := strings.ToLower(rawExe)
-	lowerResExe := strings.ToLower(resolvedExe)
-	baseRawExe := strings.ToLower(filepath.Base(rawExe))
-	baseResExe := strings.ToLower(filepath.Base(resolvedExe))
-	if baseRawExe == "." || baseRawExe == "/" {
-		baseRawExe = ""
-	}
-	if baseResExe == "." || baseResExe == "/" {
-		baseResExe = ""
-	}
-
+	// Hunt S3-11: allowlist entries match the exact resolved
+	// executable path only. Basename/comm matching let any binary
+	// that happened to share a name with an allowlisted entry
+	// (e.g. /tmp/client vs /opt/app/client) receive plaintext
+	// SSL_write capture. Bare names are not paths and never match.
 	for _, entry := range allowlist {
 		clean := strings.TrimSpace(entry)
-		if clean == "" || clean == "*" {
-			continue // Never honor dangerous wildcards
+		if clean == "" || clean == "*" || !filepath.IsAbs(clean) {
+			continue // Never honor dangerous wildcards or bare names
 		}
 		rawEntry, resolvedEntry := canonicalizeUprobeCandidatePath(clean)
 		if isExcludedUprobePath(rawEntry) || isExcludedUprobePath(resolvedEntry) {
 			continue
 		}
-		lowerRawEntry := strings.ToLower(rawEntry)
-		lowerResEntry := strings.ToLower(resolvedEntry)
-		baseRawEntry := strings.ToLower(filepath.Base(rawEntry))
-		baseResEntry := strings.ToLower(filepath.Base(resolvedEntry))
-
-		if (lowerRawExe != "" && (lowerRawExe == lowerRawEntry || lowerRawExe == lowerResEntry)) ||
-			(lowerResExe != "" && (lowerResExe == lowerRawEntry || lowerResExe == lowerResEntry)) ||
-			(baseRawExe != "" && (baseRawExe == baseRawEntry || baseRawExe == baseResEntry)) ||
-			(baseResExe != "" && (baseResExe == baseRawEntry || baseResExe == baseResEntry)) ||
-			(normComm != "" && (normComm == baseRawEntry || normComm == baseResEntry)) {
+		if (rawExe != "" && (rawExe == rawEntry || rawExe == resolvedEntry)) ||
+			(resolvedExe != "" && (resolvedExe == rawEntry || resolvedExe == resolvedEntry)) {
 			return true
 		}
 	}
@@ -411,7 +414,9 @@ type ThreatHarvesterStatusSnapshot struct {
 	// ThreatHarvesterManager.attachErrors). Empty means the initial
 	// attach was complete.
 	AttachErrors []string             `json:"attachErrors,omitempty"`
-	Stats        ThreatHarvesterStats `json:"stats"`
+	// Hunt S3-12: known coverage gaps, surfaced instead of silent.
+	CoverageNotes []string             `json:"coverageNotes,omitempty"`
+	Stats         ThreatHarvesterStats `json:"stats"`
 	Timestamp    string               `json:"timestamp"`
 }
 
@@ -439,6 +444,10 @@ type pendingFlowRecord struct {
 	// Userspace-verified DNS evidence parsed from captured payloads.
 	dnsQueries        int
 	dnsTxtNullQueries int
+	// Last counted DNS query identity, for retransmit dedupe.
+	dnsLastTxID       uint16
+	dnsLastQName      string
+	dnsLastQType      uint16
 	dnsEntropy        float64
 	dnsMaxLabelLen    int
 	dnsQName          string
@@ -446,8 +455,10 @@ type pendingFlowRecord struct {
 	tlsCleartext      bool
 	// ClientHello reassembly for SNI extraction; dropped once
 	// the SNI is known or the stream is ruled out.
-	tlsHelloBuf  []byte
-	tlsHelloDone bool
+	tlsHelloBuf       []byte
+	tlsHelloDone      bool
+	// Last appended ClientHello chunk, for retransmit dedupe.
+	tlsHelloLastChunk []byte
 	redactions   int
 	payloadBuf   bytes.Buffer
 	timeline     []string
@@ -637,14 +648,46 @@ func validThreatEpisodeID(id string) bool {
 
 func (m *ThreatHarvesterManager) loadIndexLocked() {
 	idxPath := m.indexFilePathLocked()
+	fi, err := os.Stat(idxPath)
+	if err != nil || fi.Size() == 0 {
+		return
+	}
+	// Hunt S3-15: a poisoned/oversized index must not OOM the
+	// daemon or smuggle episode IDs that escape the spool on the
+	// evict/quota delete paths. Cap size and count, drop entries
+	// whose ID is not a server-generated shape, and dedupe IDs.
+	if fi.Size() > maxHarvesterIndexLen {
+		log.Printf("[ThreatHarvester] spool index %s is %d bytes (cap %d); refusing to load it", idxPath, fi.Size(), maxHarvesterIndexLen)
+		return
+	}
 	b, err := os.ReadFile(idxPath)
 	if err != nil || len(b) == 0 {
 		return
 	}
 	var loaded []ThreatEpisode
-	if err := json.Unmarshal(b, &loaded); err == nil {
-		m.episodes = loaded
+	if err := json.Unmarshal(b, &loaded); err != nil {
+		log.Printf("[ThreatHarvester] spool index %s is corrupt (%v); starting with an empty episode list", idxPath, err)
+		return
 	}
+	seen := make(map[string]bool, len(loaded))
+	kept := make([]ThreatEpisode, 0, len(loaded))
+	dropped := 0
+	for _, ep := range loaded {
+		if !validThreatEpisodeID(ep.ID) || seen[ep.ID] {
+			dropped++
+			continue
+		}
+		seen[ep.ID] = true
+		kept = append(kept, ep)
+	}
+	if len(kept) > maxInMemoryEpisodes {
+		dropped += len(kept) - maxInMemoryEpisodes
+		kept = kept[len(kept)-maxInMemoryEpisodes:]
+	}
+	if dropped > 0 {
+		log.Printf("[ThreatHarvester] dropped %d invalid/duplicate/over-cap episode(s) from spool index %s", dropped, idxPath)
+	}
+	m.episodes = kept
 }
 
 func (m *ThreatHarvesterManager) saveIndexLocked() error {
@@ -1520,17 +1563,24 @@ func (m *ThreatHarvesterManager) ingestRingEvent(ev *axebpf.ThreatHarvesterHarve
 			memfd:     memfd,
 			updatedAt: now,
 		}
-		if len(m.recentProcCgs) > 4096 {
+		// Hunt S3-16: hard cap. The old prune only removed
+		// entries older than 2 minutes, so an exec flood with
+		// distinct cgroup IDs grew the map without bound inside
+		// that window. Prune expired first, then evict arbitrary
+		// entries (map iteration order) until under the cap.
+		if len(m.recentProcCgs) > maxRecentProcCgs {
 			for k, v := range m.recentProcCgs {
 				if now.Sub(v.updatedAt) > 2*time.Minute {
 					delete(m.recentProcCgs, k)
 				}
 			}
+			for k := range m.recentProcCgs {
+				if len(m.recentProcCgs) <= maxRecentProcCgs {
+					break
+				}
+				delete(m.recentProcCgs, k)
+			}
 		}
-		return
-	}
-
-	if len(m.pendingFlows) >= maxPendingHarvesterFlows {
 		return
 	}
 
@@ -1539,6 +1589,12 @@ func (m *ThreatHarvesterManager) ingestRingEvent(ev *axebpf.ThreatHarvesterHarve
 		key = fmt.Sprintf("uprobe:%d:%d:%d", ev.Pid, ev.Tid, ev.CgroupId)
 	}
 	rec, ok := m.pendingFlows[key]
+	// Hunt S3-8: the pending-flow cap applies to NEW flows only.
+	// Checking it before the key lookup dropped updates to flows
+	// already being tracked whenever the table was full.
+	if !ok && len(m.pendingFlows) >= maxPendingHarvesterFlows {
+		return
+	}
 	if !ok {
 		rec = &pendingFlowRecord{
 			key: axebpf.ThreatHarvesterHarvesterFlowKey{
@@ -1754,7 +1810,14 @@ func (m *ThreatHarvesterManager) FlushReadyFlows(forceAll bool) (created, failed
 		silver := false
 
 		if rec.darkPortHit {
-			gold = true
+			// Hunt S3-2/S3-9: a dark-port hit is wire-only
+			// evidence with a spoofable source. It earns silver,
+			// never gold (and therefore never a pin): spoofed
+			// SYNs to canary ports previously minted pinned
+			// gold episodes that quota eviction could not
+			// reclaim, filling the spool. Gold requires host /
+			// honeypot corroboration below.
+			silver = true
 			oracles = append(oracles, "canary_dark_port")
 			mitre = append(mitre, "T1046")
 		}
@@ -1823,7 +1886,10 @@ func (m *ThreatHarvesterManager) FlushReadyFlows(forceAll bool) (created, failed
 		}
 
 		ep := buildEpisodeFromFlow(rec, srcIP, dstIP, labelTier, score, oracles, mitre, cfg.PinGoldEpisodes)
-		if err := m.RecordEpisode(ep); err != nil {
+		// Hunt S3-2: batch mode defers the O(episodes) index
+		// rewrite and spool walk to once per flush; per-episode
+		// rewrites made a spoofed-flow flood quadratic in IO.
+		if err := m.recordEpisode(ep, true); err != nil {
 			failed++
 			if firstErr == nil {
 				firstErr = err
@@ -1831,6 +1897,14 @@ func (m *ThreatHarvesterManager) FlushReadyFlows(forceAll bool) (created, failed
 		} else {
 			created++
 		}
+	}
+	if created > 0 {
+		m.mu.Lock()
+		m.enforceSpoolQuotaLocked()
+		if err := m.saveIndexLocked(); err != nil {
+			log.Printf("[ThreatHarvester] FlushReadyFlows: saving spool index after batch failed: %v", err)
+		}
+		m.mu.Unlock()
 	}
 	if failed > 0 {
 		m.recordFailures.Add(uint64(failed))
@@ -1872,11 +1946,11 @@ func formatSequencePreview(sizes []int16, iats []uint32) string {
 }
 
 func buildEpisodeFromFlow(rec *pendingFlowRecord, srcIP, dstIP, labelTier string, score float64, oracles, mitre []string, pinGold bool) ThreatEpisode {
-	suffix := (rec.key.SrcPort ^ rec.key.DstPort) & 0xFFFF
-	if rec.tlsCleartext && suffix == 0 {
-		suffix = uint16((rec.procPid*31)^rec.procTid^uint32(rec.cgroupID)) & 0xFFFF
-	}
-	id := fmt.Sprintf("ep-%d-%04x", rec.firstSeen.UnixNano()/1e6, suffix)
+	// Hunt S3-14: the old ID was firstSeen-ms + 16-bit port XOR;
+	// two flows in the same millisecond with the same XOR (both
+	// attacker-controlled) collided and overwrote each other's
+	// shards. The sequence suffix makes IDs unique per process.
+	id := nextHarvesterEpisodeID(rec.firstSeen)
 	pktSizes := rec.pktSizes[:]
 	iats := rec.iatUs[:]
 	durMs := rec.lastSeen.Sub(rec.firstSeen).Seconds() * 1000.0
@@ -2025,6 +2099,14 @@ func (m *ThreatHarvesterManager) readRecentSuricataAlerts() map[string]string {
 // RecordEpisode scrubs, writes compressed SFT JSONL + Parquet feature shards to disk,
 // appends to index, and enforces spool quota while preserving pinned Gold episodes.
 func (m *ThreatHarvesterManager) RecordEpisode(ep ThreatEpisode) error {
+	return m.recordEpisode(ep, false)
+}
+
+// recordEpisode is RecordEpisode with an optional batch mode that
+// defers quota enforcement and the index rewrite to the caller
+// (FlushReadyFlows), so a flush of N flows pays them once, not N
+// times (Hunt S3-2).
+func (m *ThreatHarvesterManager) recordEpisode(ep ThreatEpisode, batch bool) error {
 	// Ensure always-on redaction before writing a single byte to disk
 	if ep.ScrubbedPayload != "" {
 		cleaned, n := ScrubThreatPayload(ep.ScrubbedPayload)
@@ -2037,7 +2119,11 @@ func (m *ThreatHarvesterManager) RecordEpisode(ep ThreatEpisode) error {
 		ep.RedactionCount += n
 	}
 	if ep.ID == "" {
-		ep.ID = fmt.Sprintf("ep-%d", time.Now().UnixNano())
+		ep.ID = nextHarvesterEpisodeID(time.Now().UTC())
+	} else if !validThreatEpisodeID(ep.ID) {
+		// Hunt S3-15: never let a caller-supplied ID reach shard
+		// paths unchecked.
+		return fmt.Errorf("invalid episode id %q", ep.ID)
 	}
 	if ep.CreatedAt == "" {
 		ep.CreatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -2049,6 +2135,16 @@ func (m *ThreatHarvesterManager) RecordEpisode(ep ThreatEpisode) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// Hunt S3-14: a duplicate ID (e.g. two simulated episodes in
+	// the same millisecond) must not overwrite the first one's
+	// shards; mint a fresh ID instead.
+	for _, existing := range m.episodes {
+		if existing.ID == ep.ID {
+			ep.ID = nextHarvesterEpisodeID(time.Now().UTC())
+			break
+		}
+	}
+
 	epDir := filepath.Join(m.cfg.SpoolDir, "episodes")
 	if err := os.MkdirAll(epDir, 0750); err != nil {
 		return err
@@ -2058,29 +2154,88 @@ func (m *ThreatHarvesterManager) RecordEpisode(ep ThreatEpisode) error {
 		return err
 	}
 	m.episodes = append(m.episodes, ep)
+	m.enforcePinnedCapLocked()
 	if len(m.episodes) > maxInMemoryEpisodes {
-		m.evictOldestUnpinnedCountLocked(len(m.episodes) - maxInMemoryEpisodes)
+		// Hunt S3-2: the total is a hard cap. Evict oldest
+		// unpinned first, then oldest pinned — the old code
+		// skipped pinned forever, so an all-pinned spool grew
+		// without bound past the cap.
+		over := len(m.episodes) - maxInMemoryEpisodes
+		over -= m.evictOldestCountLocked(over, false)
+		if over > 0 {
+			m.evictOldestCountLocked(over, true)
+		}
+	}
+	if batch {
+		return nil
 	}
 	m.enforceSpoolQuotaLocked()
 	return m.saveIndexLocked()
 }
 
-func (m *ThreatHarvesterManager) evictOldestUnpinnedCountLocked(toRemove int) {
+// enforcePinnedCapLocked bounds the pinned set (Hunt S3-2): when it
+// exceeds maxPinnedEpisodes the oldest auto-pinned (pinned_gold)
+// episodes are unpinned so quota/count eviction can reclaim them.
+// Operator-reviewed pins (approved_malicious / marked_benign) are
+// unpinned only if no auto-pinned episode remains.
+func (m *ThreatHarvesterManager) enforcePinnedCapLocked() {
+	pinned := 0
+	for _, ep := range m.episodes {
+		if ep.Pinned {
+			pinned++
+		}
+	}
+	for pinned > maxPinnedEpisodes {
+		idx := -1
+		for i, ep := range m.episodes {
+			if ep.Pinned && ep.ReviewStatus == "pinned_gold" {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			for i, ep := range m.episodes {
+				if ep.Pinned {
+					idx = i
+					break
+				}
+			}
+		}
+		if idx < 0 {
+			return
+		}
+		m.episodes[idx].Pinned = false
+		if m.episodes[idx].ReviewStatus == "pinned_gold" {
+			m.episodes[idx].ReviewStatus = "pending"
+		}
+		pinned--
+	}
+}
+
+// evictOldestCountLocked removes up to toRemove oldest episodes.
+// With allowPinned=false only unpinned episodes go; with true,
+// pinned episodes are eligible too (the hard total cap, Hunt S3-2).
+// Returns how many were removed.
+func (m *ThreatHarvesterManager) evictOldestCountLocked(toRemove int, allowPinned bool) int {
 	if toRemove <= 0 {
-		return
+		return 0
 	}
 	kept := make([]ThreatEpisode, 0, len(m.episodes))
 	removed := 0
 	for _, ep := range m.episodes {
-		if removed < toRemove && !ep.Pinned {
-			_ = os.Remove(m.episodeZstPathLocked(ep.ID))
-			_ = os.Remove(m.episodeParquetPathLocked(ep.ID))
+		if removed < toRemove && (allowPinned || !ep.Pinned) {
+			// Hunt S3-15: only server-shaped IDs reach shard paths.
+			if validThreatEpisodeID(ep.ID) {
+				_ = os.Remove(m.episodeZstPathLocked(ep.ID))
+				_ = os.Remove(m.episodeParquetPathLocked(ep.ID))
+			}
 			removed++
 			continue
 		}
 		kept = append(kept, ep)
 	}
 	m.episodes = kept
+	return removed
 }
 
 // EnforceSpoolQuota removes oldest unpinned episodes whenever SpoolDir exceeds
@@ -2108,7 +2263,7 @@ func (m *ThreatHarvesterManager) enforceSpoolQuotaLocked() int {
 	evicted := 0
 	kept := make([]ThreatEpisode, 0, len(m.episodes))
 	for _, ep := range m.episodes {
-		if used > limit && !ep.Pinned {
+		if used > limit && !ep.Pinned && validThreatEpisodeID(ep.ID) {
 			zPath := m.episodeZstPathLocked(ep.ID)
 			pPath := m.episodeParquetPathLocked(ep.ID)
 			if st, err := os.Stat(zPath); err == nil {
@@ -2158,6 +2313,11 @@ func extractSubnetPrefix(ipStr string) string {
 }
 
 func (m *ThreatHarvesterManager) writeEpisodeShardLocked(ep *ThreatEpisode) error {
+	// Hunt S3-15: shard paths are built from the episode ID; refuse
+	// anything that is not a server-generated shape.
+	if !validThreatEpisodeID(ep.ID) {
+		return fmt.Errorf("invalid episode id %q", ep.ID)
+	}
 	epDir := filepath.Join(m.cfg.SpoolDir, "episodes")
 	if err := os.MkdirAll(epDir, 0750); err != nil {
 		return err
@@ -3168,6 +3328,7 @@ func (m *ThreatHarvesterManager) SnapshotStatus() ThreatHarvesterStatusSnapshot 
 		ExcludedUprobeDaemons: excludedList,
 		BpfLoadError:          m.bpfLoadErr,
 		AttachErrors:          append([]string{}, m.attachErrors...),
+		CoverageNotes:         []string{"IPv6 traffic is not harvested (IPv4 only): IPv6 DNS/TLS/dark-port activity evades harvester detection until the ring-event ABI carries IPv6 addresses"},
 		Stats:                 stats,
 		Timestamp:             time.Now().UTC().Format(time.RFC3339),
 	}

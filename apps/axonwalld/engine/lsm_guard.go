@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	cebpf "github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"golang.org/x/sys/unix"
@@ -26,6 +27,12 @@ import (
 const (
 	AllowFlagBpfLoad   uint8 = 1 << 0
 	AllowFlagAfAlgAead uint8 = 1 << 1
+	// Hunt S3-5: exemption applies regardless of uid. Granted
+	// only to axonwalld's own executable (which may run non-root
+	// with capabilities); every other allowlisted binary must be
+	// invoked by uid 0, so an unprivileged user running a
+	// world-executable tc/bpftool inherits nothing.
+	AllowFlagAnyUid uint8 = 1 << 2
 
 	HookIDSocketBindAead    uint32 = 1
 	HookIDBpfProgLoad       uint32 = 2
@@ -41,6 +48,14 @@ const (
 	PolicyIdxAuditBpfTokens     uint32 = 4
 	PolicyIdxTokenSafeProgsLo   uint32 = 5
 	PolicyIdxTokenSafeProgsHi   uint32 = 6
+	// Hunt S3-3/S3-4: written last, after every other policy
+	// value is verified in-kernel. Until it is set the C side
+	// enforces fail-closed defaults (enforce on, tokens off,
+	// default safe-prog mask), so a failed Put can no longer
+	// silently leave enforcement audit-only, and an explicit
+	// SafeTokenProgMask of 0 means "no delegated prog types"
+	// instead of falling back to the full default mask.
+	PolicyIdxConfigured uint32 = 7
 
 	// DefaultSafeTokenProgMask matches DEFAULT_SAFE_TOKEN_PROG_MASK in lsm_guard.c
 	// and kernelSafeBpfProgBits in bpf_token.go.
@@ -208,6 +223,45 @@ func statResolvedExecutable(path string) (string, os.FileInfo, *syscall.Stat_t, 
 		return "", nil, nil, fmt.Errorf("unable to extract syscall.Stat_t for %s", resolved)
 	}
 	return resolved, fi, st, nil
+}
+
+// validateTrustedExecutable reports whether path may be trusted as
+// an allowlisted loader (Hunt S3-5): a regular, executable file
+// owned by root or the daemon's own uid, not group/world-writable,
+// in a parent directory with the same ownership/writability
+// properties. Mere appearance at a trusted path (the old check was
+// existence only) no longer earns the BPF_PROG_LOAD exemption.
+func validateTrustedExecutable(path string) error {
+	resolved, fi, st, err := statResolvedExecutable(path)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", resolved)
+	}
+	if fi.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", resolved)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is group/world-writable (mode %o)", resolved, fi.Mode().Perm())
+	}
+	if int(st.Uid) != 0 && int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%s is owned by uid %d, not root or the daemon", resolved, st.Uid)
+	}
+	parent := filepath.Dir(resolved)
+	pfi, err := os.Stat(parent)
+	if err != nil {
+		return err
+	}
+	if pfi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("parent directory %s of %s is group/world-writable (mode %o)", parent, resolved, pfi.Mode().Perm())
+	}
+	if pst, ok := pfi.Sys().(*syscall.Stat_t); ok && pst != nil {
+		if int(pst.Uid) != 0 && int(pst.Uid) != os.Geteuid() {
+			return fmt.Errorf("parent directory %s of %s is owned by uid %d, not root or the daemon", parent, resolved, pst.Uid)
+		}
+	}
+	return nil
 }
 
 func unescapeMountinfoPath(s string) string {
@@ -596,7 +650,13 @@ func (m *LsmGuardManager) Start(cfg LsmGuardPolicyConfig) error {
 		return assignErr
 	}
 
-	// 1. Configure enforcement policy array before attaching hooks
+	// 1. Configure enforcement policy array before attaching hooks.
+	// Hunt S3-3: every Put is checked and read back; any failure
+	// aborts Start before hooks attach. The old code ignored Put
+	// errors, and because the ARRAY map zero-initializes, a failed
+	// write left enforce_* = 0 (audit-only) while status reported
+	// attached/not-degraded. PolicyIdxConfigured is written last:
+	// until then the C side enforces fail-closed defaults.
 	safeProgMask := cfg.SafeTokenProgMask & DefaultSafeTokenProgMask
 	policies := map[uint32]uint32{
 		PolicyIdxEnforceBpfLoad:     boolToUint32(cfg.EnforceBpfLoad),
@@ -607,19 +667,49 @@ func (m *LsmGuardManager) Start(cfg LsmGuardPolicyConfig) error {
 		PolicyIdxTokenSafeProgsLo:   uint32(safeProgMask & 0xffffffff),
 		PolicyIdxTokenSafeProgsHi:   uint32(safeProgMask >> 32),
 	}
+	failStart := func(err error) error {
+		_ = m.objs.Close()
+		m.objs = ebpf.LsmGuardObjects{}
+		m.objsMu.Unlock()
+		m.mu.Lock()
+		m.recordDegradedLocked(err, false)
+		m.mu.Unlock()
+		return err
+	}
+	if m.objs.PolicyConfig == nil || m.objs.Allowlist == nil {
+		return failStart(errors.New("BPF-LSM policy/allowlist maps are not loaded; refusing to attach hooks without enforcement policy"))
+	}
 	for idx, val := range policies {
-		if m.objs.PolicyConfig != nil {
-			_ = m.objs.PolicyConfig.Put(idx, val)
+		if err := m.objs.PolicyConfig.Put(idx, val); err != nil {
+			return failStart(fmt.Errorf("writing BPF-LSM policy %d: %w", idx, err))
+		}
+		var got uint32
+		if err := m.objs.PolicyConfig.Lookup(idx, &got); err != nil {
+			return failStart(fmt.Errorf("reading back BPF-LSM policy %d: %w", idx, err))
+		}
+		if got != val {
+			return failStart(fmt.Errorf("BPF-LSM policy %d readback mismatch: wrote %d, read %d", idx, val, got))
 		}
 	}
 
-	// 2. Populate unspoofable (s_dev, i_ino) allowlist before attaching hooks
+	// 2. Populate unspoofable (s_dev, i_ino) allowlist before attaching hooks.
+	// A failed allowlist Put is fatal too: attaching with a partial
+	// allowlist would deny legitimate loaders unpredictably, and
+	// the old nil-map path silently reported success.
+	var allowlistErr error
 	allowEntries := populateLsmAllowlist(cfg, func(id ebpf.LsmGuardLsmExeId, flags uint8) error {
-		if m.objs.Allowlist == nil {
-			return nil
+		if err := m.objs.Allowlist.Put(id, flags); err != nil {
+			allowlistErr = err
+			return err
 		}
-		return m.objs.Allowlist.Put(id, flags)
+		return nil
 	})
+	if allowlistErr != nil {
+		return failStart(fmt.Errorf("populating BPF-LSM allowlist: %w", allowlistErr))
+	}
+	if err := m.objs.PolicyConfig.Put(PolicyIdxConfigured, uint32(1)); err != nil {
+		return failStart(fmt.Errorf("marking BPF-LSM policy configured: %w", err))
+	}
 
 	// 3. Attach BPF-LSM hooks (3 universal + 2 Linux 6.9+ BPF_TOKEN hooks)
 	type hookSpec struct {
@@ -738,21 +828,48 @@ func (m *LsmGuardManager) Start(cfg LsmGuardPolicyConfig) error {
 
 	go m.pollEvents(rb, doneCh)
 	go m.watchTrustedAllowlist(watchStopCh)
+	if len(hookErrs) > 0 {
+		// Hunt S3-3: partial attach is not success. The hooks
+		// that did attach stay up (fail-closed for those
+		// surfaces) and degraded state is recorded above, but
+		// the caller must see the failure.
+		return fmt.Errorf("partial BPF-LSM hook attach failure: %s", strings.Join(hookErrs, "; "))
+	}
 	return nil
 }
 
 // SetBpfTokenPolicy updates live BPF-LSM BPF_TOKEN_CREATE policy flags in-kernel without detaching hooks.
-func (m *LsmGuardManager) SetBpfTokenPolicy(allowDelegated bool, auditDelegated bool) {
+// Hunt S3-3: write failures are returned (and recorded degraded) —
+// disabling delegated tokens must never silently fail.
+func (m *LsmGuardManager) SetBpfTokenPolicy(allowDelegated bool, auditDelegated bool) error {
 	if m == nil {
-		return
+		return errors.New("BPF-LSM guard manager is nil")
 	}
 	m.objsMu.RLock()
 	defer m.objsMu.RUnlock()
 	if m.objs.PolicyConfig == nil {
-		return
+		return errors.New("BPF-LSM policy map is not loaded")
 	}
-	_ = m.objs.PolicyConfig.Put(PolicyIdxAllowBpfTokens, boolToUint32(allowDelegated))
-	_ = m.objs.PolicyConfig.Put(PolicyIdxAuditBpfTokens, boolToUint32(auditDelegated))
+	for idx, val := range map[uint32]uint32{
+		PolicyIdxAllowBpfTokens: boolToUint32(allowDelegated),
+		PolicyIdxAuditBpfTokens: boolToUint32(auditDelegated),
+	} {
+		if err := m.objs.PolicyConfig.Put(idx, val); err != nil {
+			m.mu.Lock()
+			m.recordDegradedLocked(fmt.Errorf("updating BPF token policy %d: %w", idx, err), m.attached)
+			m.mu.Unlock()
+			return fmt.Errorf("updating BPF token policy %d: %w", idx, err)
+		}
+		var got uint32
+		if err := m.objs.PolicyConfig.Lookup(idx, &got); err != nil || got != val {
+			err := fmt.Errorf("BPF token policy %d readback mismatch: wrote %d, read %d (err=%v)", idx, val, got, err)
+			m.mu.Lock()
+			m.recordDegradedLocked(err, m.attached)
+			m.mu.Unlock()
+			return err
+		}
+	}
+	return nil
 }
 
 const defaultK3sRuncDataGlob = "/var/lib/rancher/k3s/data/*/bin/runc"
@@ -792,6 +909,13 @@ func populateLsmAllowlist(cfg LsmGuardPolicyConfig, putFn func(ebpf.LsmGuardLsmE
 	pathByID := make(map[ebpf.LsmGuardLsmExeId]string)
 
 	addPathFlag := func(p string, flag uint8) {
+		// Hunt S3-5: existence at a trusted path is not trust.
+		if err := validateTrustedExecutable(p); err != nil {
+			if _, statErr := os.Stat(p); statErr == nil {
+				log.Printf("[BPF-LSM] Warning: refusing to allowlist untrusted executable %s: %v", p, err)
+			}
+			return
+		}
 		ids, err := ResolveExecutableIDs(p)
 		if err != nil {
 			return
@@ -805,7 +929,9 @@ func populateLsmAllowlist(cfg LsmGuardPolicyConfig, putFn func(ebpf.LsmGuardLsmE
 	}
 
 	if selfExe, err := os.Executable(); err == nil && selfExe != "" {
-		addPathFlag(selfExe, AllowFlagBpfLoad)
+		// The daemon itself may run non-root with capabilities;
+		// it is the only any-uid exemption (Hunt S3-5).
+		addPathFlag(selfExe, AllowFlagBpfLoad|AllowFlagAnyUid)
 	}
 	for _, p := range discoverDynamicBpfLoaderPaths(cfg.TrustedBpfLoaderPaths, defaultK3sRuncDataGlob) {
 		addPathFlag(p, AllowFlagBpfLoad)
@@ -891,6 +1017,27 @@ func missingTrustedAllowlistPaths(cfg LsmGuardPolicyConfig, allowlisted []BpfLsm
 	for _, tp := range trustedAllowlistPaths(cfg) {
 		ids, err := ResolveExecutableIDs(tp.path)
 		if err != nil || len(ids) == 0 {
+			// Hunt S3-6: a trusted path that vanished while its
+			// (dev,ino) is still allowlisted needs a refresh so
+			// the stale entry is evicted before inode reuse.
+			for _, e := range allowlisted {
+				if e.Path == tp.path {
+					missing = append(missing, tp.path)
+					break
+				}
+			}
+			continue
+		}
+		if err := validateTrustedExecutable(tp.path); err != nil {
+			// Became untrusted (replaced/chmodded/chowned):
+			// refresh evicts it. Never-yet-trusted paths are
+			// simply not allowlisted, no refresh needed.
+			for _, e := range allowlisted {
+				if e.Path == tp.path {
+					missing = append(missing, tp.path)
+					break
+				}
+			}
 			continue
 		}
 		for _, id := range ids {
@@ -953,10 +1100,22 @@ func (m *LsmGuardManager) RefreshAllowlist() int {
 	allowEntries := populateLsmAllowlist(cfg, func(id ebpf.LsmGuardLsmExeId, flags uint8) error {
 		return m.objs.Allowlist.Put(id, flags)
 	})
+	// Hunt S3-6: stale-entry deletes are verified. A failed
+	// delete leaves a (dev,ino) exemption a reused inode could
+	// inherit, so it is logged and recorded degraded, not ignored.
+	var refreshErr error
 	for _, staleID := range staleAllowlistIDs(prevEntries, allowEntries) {
-		_ = m.objs.Allowlist.Delete(staleID)
+		if err := m.objs.Allowlist.Delete(staleID); err != nil && !errors.Is(err, cebpf.ErrKeyNotExist) {
+			refreshErr = fmt.Errorf("evicting stale BPF-LSM allowlist entry (dev=%d ino=%d): %w", staleID.Dev, staleID.Ino, err)
+			log.Printf("[BPF-LSM] Warning: %v", refreshErr)
+		}
 	}
 	m.objsMu.RUnlock()
+	if refreshErr != nil {
+		m.mu.Lock()
+		m.recordDegradedLocked(refreshErr, m.attached)
+		m.mu.Unlock()
+	}
 
 	m.mu.Lock()
 	m.allowlisted = allowEntries
@@ -1063,6 +1222,13 @@ func (m *LsmGuardManager) watchTrustedAllowlist(stopCh <-chan struct{}) {
 		case <-stopCh:
 			return
 		case <-ticker.C:
+			// Hunt S3-6: refresh unconditionally every tick.
+			// The old watcher only refreshed when a trusted
+			// path was missing from the allowlist, so deleting
+			// an allowlisted binary left its (dev,ino) exempt
+			// indefinitely for inode reuse. Refresh re-resolves
+			// every path and evicts stale IDs; it is a handful
+			// of stats and map writes per 15s.
 			m.mu.RLock()
 			cfg := m.policyCfg
 			allowlisted := append([]BpfLsmAllowlistEntry(nil), m.allowlisted...)
@@ -1071,10 +1237,7 @@ func (m *LsmGuardManager) watchTrustedAllowlist(stopCh <-chan struct{}) {
 				cfg = DefaultLsmGuardPolicyConfig()
 			}
 			missing := missingTrustedAllowlistPaths(cfg, allowlisted)
-			if len(missing) == 0 {
-				continue
-			}
-			if count := m.RefreshAllowlist(); count > 0 {
+			if count := m.RefreshAllowlist(); count > 0 && len(missing) > 0 {
 				log.Printf("[BPF-LSM] Dynamically allowlisted trusted binaries installed/changed after daemon start: %v (total=%d)", missing, count)
 			}
 		}

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/axonwall/axonwall/apps/axonwalld/engine"
 	"google.golang.org/grpc"
@@ -115,6 +116,46 @@ func resolveAgentTokenPath() string {
 	return defaultAgentToken
 }
 
+// minAgentTokenLen is the shortest file-backed token accepted.
+// Generated tokens are 64 hex chars; anything shorter found on
+// disk is a weak pre-planted token, not a provisioned one.
+const minAgentTokenLen = 32
+
+// readAgentTokenFile loads a persisted token only if the file is a
+// regular, non-symlink file owned by root or the daemon, with no
+// group-write or world access, holding a token of sane length
+// (Hunt S3-13). Anything else is rejected and the caller
+// regenerates, so a pre-planted weak token in the group-writable
+// config tree never becomes the daemon credential.
+func readAgentTokenFile(path string) (string, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	if fi.Mode().Perm()&0o027 != 0 {
+		log.Printf("[Agent] WARNING: agent token file %s has mode %o (group-writable or world-accessible); ignoring it and regenerating", path, fi.Mode().Perm())
+		return "", false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
+		if int(st.Uid) != 0 && int(st.Uid) != os.Geteuid() {
+			log.Printf("[Agent] WARNING: agent token file %s is owned by uid %d, not root or the daemon; ignoring it and regenerating", path, st.Uid)
+			return "", false
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	tok := strings.TrimSpace(string(data))
+	if len(tok) < minAgentTokenLen {
+		if tok != "" {
+			log.Printf("[Agent] WARNING: agent token file %s holds a %d-char token (minimum %d); ignoring it and regenerating", path, len(tok), minAgentTokenLen)
+		}
+		return "", false
+	}
+	return tok, true
+}
+
 // resolveAgentToken returns the daemon's agent API token and a short
 // description of where it came from.
 func resolveAgentToken() (string, string) {
@@ -123,10 +164,8 @@ func resolveAgentToken() (string, string) {
 	}
 
 	path := resolveAgentTokenPath()
-	if data, err := os.ReadFile(path); err == nil {
-		if tok := strings.TrimSpace(string(data)); tok != "" {
-			return tok, "file " + path
-		}
+	if tok, ok := readAgentTokenFile(path); ok {
+		return tok, "file " + path
 	}
 
 	buf := make([]byte, 32)
@@ -141,8 +180,16 @@ func resolveAgentToken() (string, string) {
 	return tok, "generated file " + path
 }
 
+// persistAgentToken writes the token via a fresh O_EXCL temp file in
+// the same directory, tightens mode/ownership on the temp file, and
+// renames it over the target (Hunt S3-13). The old os.WriteFile
+// followed symlinks, briefly held the token in a pre-existing
+// world-readable file, and ignored chmod/chown failures. Rename
+// replaces a planted symlink itself instead of following it, and
+// every failure is propagated.
 func persistAgentToken(path, token string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0750); err != nil {
 		return err
 	}
 	perm := os.FileMode(0600)
@@ -150,14 +197,34 @@ func persistAgentToken(path, token string) error {
 	if gid >= 0 {
 		perm = 0640
 	}
-	if err := os.WriteFile(path, []byte(token+"\n"), perm); err != nil {
+	tmp, err := os.CreateTemp(dir, ".agent-token-*")
+	if err != nil {
 		return err
 	}
-	_ = os.Chmod(path, perm)
-	if gid >= 0 {
-		_ = os.Chown(path, -1, gid)
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
 	}
-	return nil
+	if gid >= 0 {
+		if err := tmp.Chown(-1, gid); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+	}
+	if _, err := tmp.WriteString(token + "\n"); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 func writeRuntimeTokenCopy(sockDir, token string) {

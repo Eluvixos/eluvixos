@@ -95,18 +95,29 @@ data:
         return;
       }
 
+      // Hunt S6-2: the ingest token must be INGEST-ONLY. Previously
+      // any method/path under /vm/ and /vl/ was forwarded except a
+      // denylist, which exposed VictoriaMetrics query/export and
+      // VictoriaLogs select/query — a fleet-wide read credential for
+      // anyone holding the edge ingest token. Now only POST to the
+      // write endpoints is forwarded; everything else is 403.
+      //   VM: /vm/api/v1/import[/prometheus|/csv|/native],
+      //       /vm/api/v1/write (remote-write), /vm/write (influx)
+      //   VL: /vl/insert/... (jsonline, elasticsearch, loki, native)
+      const vmIngest = /^\/vm\/(?:api\/v1\/(?:import(?:\/(?:prometheus|csv|native))?|write)|write)$/;
+      const vlIngest = /^\/vl\/insert\/(?!.*\.\.)[A-Za-z0-9._~/-]+$/;
       let upstream = null;
       if (normPath === '/vm' || normPath.startsWith('/vm/')) {
-        if (/^\/vm\/(?:admin(?:\/|$)|-\/|.*delete_series(?:\/|$))/i.test(normPath)) {
+        if (req.method !== 'POST' || !vmIngest.test(normPath)) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Administrative VictoriaMetrics endpoints are blocked via proxy' }));
+          res.end(JSON.stringify({ error: 'Only POST ingest endpoints are allowed via proxy' }));
           return;
         }
         upstream = vmTarget;
       } else if (normPath === '/vl' || normPath.startsWith('/vl/')) {
-        if (/^\/vl\/(?:admin(?:\/|$)|-\/|select\/delete(?:\/|$))/i.test(normPath)) {
+        if (req.method !== 'POST' || !vlIngest.test(normPath)) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Administrative VictoriaLogs endpoints are blocked via proxy' }));
+          res.end(JSON.stringify({ error: 'Only POST ingest endpoints are allowed via proxy' }));
           return;
         }
         upstream = vlTarget;

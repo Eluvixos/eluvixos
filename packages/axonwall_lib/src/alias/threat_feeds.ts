@@ -1,4 +1,4 @@
-import { isValidCIDR, isValidIPv4 } from '../util/index.js';
+import { isValidCIDR, isValidIPv4, isValidIPv6 } from '../util/index.js';
 
 export interface ThreatFeedSource {
   id: string;
@@ -190,6 +190,16 @@ export function compileThreatFeedNft(
 
   const { minimized, totalInput, prunedCount } = minimizeThreatCidrs(cidrs);
 
+  // Hunt #2 S5-15: IPv6 feed entries used to be dropped silently.
+  // Emit them into a sibling ipv6_addr set (<setName>6).
+  const v6Entries = Array.from(
+    new Set(
+      cidrs
+        .map((c) => c.trim())
+        .filter((c) => c.includes(':') && (isValidIPv6(c) || isValidCIDR(c))),
+    ),
+  );
+
   const nftCommands: string[] = [];
   // Ensure the set exists with interval flags
   nftCommands.push(
@@ -206,11 +216,25 @@ export function compileThreatFeedNft(
     }
   }
 
+  if (v6Entries.length > 0) {
+    nftCommands.push(
+      `add set inet ${tableName} ${setName}6 { type ipv6_addr; flags interval; auto-merge; comment "Axonwall Dynamic Threat Feeds (IPv6)"; }`
+    );
+    for (let i = 0; i < v6Entries.length; i += safeChunkSize) {
+      const chunk = v6Entries.slice(i, i + safeChunkSize);
+      if (chunk.length > 0) {
+        nftCommands.push(
+          `add element inet ${tableName} ${setName}6 { ${chunk.join(', ')} }`
+        );
+      }
+    }
+  }
+
   return {
     totalInputEntries: totalInput,
-    uniqueEntries: minimized.length,
+    uniqueEntries: minimized.length + v6Entries.length,
     prunedEnclosedEntries: prunedCount,
-    finalCidrs: minimized,
+    finalCidrs: [...minimized, ...v6Entries],
     nftCommands,
   };
 }

@@ -404,8 +404,13 @@ func compileSymbolMask(
 	fieldName string,
 ) (uint64, error) {
 	trimmed := strings.TrimSpace(colonList)
-	if trimmed == "" || trimmed == "none" {
-		return 0, nil
+	// Hunt S3 suspected: ""/"none" used to compile to mask 0 and
+	// render as delegate_*=none in the mount preview, with
+	// unverified kernel semantics, while every other empty mask
+	// was rejected. A delegation profile must delegate something
+	// explicit in each category or not exist.
+	if trimmed == "" || strings.EqualFold(trimmed, "none") {
+		return 0, fmt.Errorf("%s must name at least one symbol (empty/none delegation is not a profile)", fieldName)
 	}
 	if strings.EqualFold(trimmed, "any") || strings.Contains(trimmed, "*") {
 		return 0, fmt.Errorf("%s wildcard %q is prohibited: explicit least-privilege bitmasks are required for BPF_TOKEN delegation", fieldName, trimmed)
@@ -737,9 +742,21 @@ func RenderK3sUserNsPodManifest(profile BpfTokenDelegationProfile, workloadName,
 
 	safeName := sanitizeK8s(workloadName, "ebpf-tenant-agent")
 	safeNs := sanitizeK8s(namespace, "default")
-	safeImg := strings.NewReplacer("\r", "", "\n", "", "\"", "").Replace(strings.TrimSpace(image))
+	// Hunt S3 suspected: the image lands in a double-quoted YAML
+	// scalar; stripping quotes/newlines but not backslashes let a
+	// trailing backslash escape the closing quote and inject
+	// manifest fields. Validate the reference charset instead of
+	// sanitizing: anything outside it is an error.
+	safeImg := strings.TrimSpace(image)
 	if safeImg == "" {
 		safeImg = "ghcr.io/cilium/cilium:v1.16.4"
+	}
+	for _, r := range safeImg {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune("._-/:@+", r)
+		if !ok {
+			return "", fmt.Errorf("invalid container image reference %q", image)
+		}
 	}
 	if kind != "DaemonSet" {
 		kind = "Pod"

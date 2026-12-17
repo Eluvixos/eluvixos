@@ -20,12 +20,19 @@ services:
     security_opt:
       - no-new-privileges:true
     read_only: true
+    # Hunt S6-4: /run must NOT be a private tmpfs here — the agent
+    # socket lives in /run/axonwalld, which UI/controller mount from
+    # the shared axonwall_run volume below. A tmpfs /run shadowed
+    # that mount, so the socket was unreachable from the other
+    # containers. (The old "path:path" tmpfs entries were also
+    # parsed by Compose as path:options, not bind mounts.)
     tmpfs:
       - /tmp
-      - /run
       - /etc/axonwall
-      - /var/lib/axonwall:/var/lib/axonwall
-      - /etc/nftables.d:/etc/nftables.d
+      - /var/lib/axonwall
+      - /etc/nftables.d
+    volumes:
+      - axonwall_run:/run/axonwalld
     healthcheck:
       # Audit D16: the daemon exposes no HTTP endpoint; liveness is the
       # agent socket it serves on.
@@ -77,7 +84,9 @@ services:
       - CONTROLLER_URL=https://axonwall-controller:2966
       - NODE_EXTRA_CA_CERTS=/etc/axonwall/certs/ca.crt
     volumes:
-      - /run/axonwalld:/run/axonwalld
+      # Hunt S6-4: shared socket volume (see axonwalld above),
+      # not a host bind-mount the daemon never wrote to.
+      - axonwall_run:/run/axonwalld
       - axonwall_certs:/etc/axonwall/certs:ro
     healthcheck:
       # Audit D16: no curl exists in this image; use Node's fetch.
@@ -88,6 +97,9 @@ services:
       retries: 3
       start_period: 30s
     depends_on:
+      # Hunt S6-4: the UI talks to the daemon socket; wait for it.
+      axonwalld:
+        condition: service_healthy
       # Audit D16: wait for healthy dependencies; victoriametrics and
       # victorialogs are scratch images with no shell/curl, so they
       # cannot carry an in-container healthcheck (see PR plan).
@@ -135,7 +147,9 @@ services:
       - AXONWALL_ZTP_TOKEN=${AXONWALL_ZTP_TOKEN:?AXONWALL_ZTP_TOKEN must be set}
       - AXONWALL_FLEET_ADMIN_TOKEN=${AXONWALL_FLEET_ADMIN_TOKEN:?AXONWALL_FLEET_ADMIN_TOKEN must be set}
     volumes:
-      - /run/axonwalld:/run/axonwalld
+      # Hunt S6-4: shared socket volume (see axonwalld above),
+      # not a host bind-mount the daemon never wrote to.
+      - axonwall_run:/run/axonwalld
       - axonwall_certs:/etc/axonwall/certs
     healthcheck:
       # Audit D16: TCP-only check — every controller HTTP endpoint
@@ -147,8 +161,12 @@ services:
       retries: 3
       start_period: 15s
     depends_on:
-      - victoriametrics
-      - victorialogs
+      axonwalld:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_started
+      victorialogs:
+        condition: service_started
 
   openldap:
     # Audit D8: osixia/openldap v2 (image 2.6.15) configuration. The v1
@@ -271,6 +289,8 @@ services:
       - vl_data:/vl-data
 
 volumes:
+  # Hunt S6-4: shared /run/axonwalld socket directory.
+  axonwall_run:
   axonwall_certs:
   openldap_data:
   openldap_config:

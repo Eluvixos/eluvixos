@@ -1,4 +1,14 @@
 import type { Interface, TrafficShaperConfig, TrafficShaperInterface } from '../../schemas/index.js';
+import { isValidDevice } from '../../util/index.js';
+
+// Hunt #2 S5-16: bandwidth values are interpolated into a shell script;
+// validate range/shape instead of interpolating floats/huge values.
+function requireBandwidthMbps(value: number, label: string): number {
+  if (!Number.isFinite(value) || value < 0 || value > 100000) {
+    throw new Error(`Invalid traffic-shaper ${label} '${value}' (expected 0-100000 Mbps)`);
+  }
+  return Math.round(value * 1000) / 1000;
+}
 
 export interface CompiledTrafficShaper {
   commands: string[];
@@ -68,8 +78,15 @@ function compileInterfaceShaper(
   ifDeviceMap: Map<string, string>,
 ) {
   const resolved = ifDeviceMap.get(iface.interface) || iface.interface;
-  const dev = resolved.replace(/[^a-zA-Z0-9_.:-]/g, '');
-  if (!dev) return;
+  if (!isValidDevice(resolved)) {
+    throw new Error(`Invalid traffic-shaper interface '${iface.interface}'`);
+  }
+  const dev = resolved;
+  iface = {
+    ...iface,
+    uploadBandwidthMbps: requireBandwidthMbps(iface.uploadBandwidthMbps, 'uploadBandwidthMbps'),
+    downloadBandwidthMbps: requireBandwidthMbps(iface.downloadBandwidthMbps, 'downloadBandwidthMbps'),
+  };
   const ifbDev = buildIfbDeviceName(dev);
 
   commands.push(`### Traffic Shaper for Interface: ${dev} ###`);
@@ -100,14 +117,25 @@ function compileInterfaceShaper(
 
       if (iface.queues && iface.queues.length > 0) {
         let classIndex = 10;
+        for (const q of iface.queues) {
+          if (!Number.isFinite(q.bandwidthPercent) || q.bandwidthPercent < 0 || q.bandwidthPercent > 100) {
+            throw new Error(`Invalid HTB queue bandwidthPercent '${q.bandwidthPercent}'`);
+          }
+        }
         const usedPct = iface.queues.reduce((sum, q) => sum + (Number(q.bandwidthPercent) || 0), 0);
+        if (usedPct > 100) {
+          throw new Error(`HTB queue bandwidthPercent values sum to ${usedPct}% (>100%) on ${dev}`);
+        }
         const defaultPct = Math.max(10, 100 - usedPct);
         const defaultRateMbps = Math.max(
           1,
           Math.min(iface.uploadBandwidthMbps, Math.round((iface.uploadBandwidthMbps * defaultPct) / 100)),
         );
         for (const q of iface.queues) {
-          const rateMbps = Math.max(1, Math.round((iface.uploadBandwidthMbps * q.bandwidthPercent) / 100));
+          const rateMbps = Math.min(
+            iface.uploadBandwidthMbps,
+            Math.max(1, Math.round((iface.uploadBandwidthMbps * q.bandwidthPercent) / 100)),
+          );
           const prio = Math.max(1, Math.min(7, Math.trunc(Number(q.priority) || 3)));
           commands.push(
             `tc class add dev ${dev} parent 1:1 classid 1:${classIndex} htb rate ${rateMbps}mbit ceil ${iface.uploadBandwidthMbps}mbit prio ${prio}`

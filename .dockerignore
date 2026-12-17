@@ -20,3 +20,17 @@ coverage
 .terraform
 test-tf
 .DS_Store
+# Hunt S6-13: same secret-adjacent patterns .gitignore carries
+# (D13) — local key/cert/token/state files must not be sent in the
+# build context to the builder.
+*.key
+*.pem
+*.axb
+certs/
+admin.env
+*.env
+!*.env.example
+service-tokens.json
+state.json
+*.tfstate
+*.tfstate.*

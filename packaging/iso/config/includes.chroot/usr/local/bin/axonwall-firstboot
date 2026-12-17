@@ -4,6 +4,28 @@
 # ==============================================================================
 set -euo pipefail
 
+# Hunt S4-10: write a file atomically without following symlinks.
+# /etc/axonwall is group-writable (1770 root:axonwall-api), so a
+# UI/controller process could pre-plant a symlink at an absent
+# secret/state path and a plain `>` redirect from root would
+# truncate/write through it (and the following chown/chmod would
+# hit the target). mktemp in the same directory + rename replaces
+# the symlink itself instead. Usage: atomic_write_file DEST MODE <<EOF
+atomic_write_file() {
+    _awf_dest="$1"
+    _awf_mode="$2"
+    _awf_dir="$(dirname "$_awf_dest")"
+    mkdir -p "$_awf_dir" || return 1
+    _awf_tmp="$(mktemp "${_awf_dir}/.axonwall-write.XXXXXX")" || return 1
+    if ! cat > "$_awf_tmp"; then
+        rm -f "$_awf_tmp"
+        return 1
+    fi
+    chmod "$_awf_mode" "$_awf_tmp" || { rm -f "$_awf_tmp"; return 1; }
+    mv -f "$_awf_tmp" "$_awf_dest" || { rm -f "$_awf_tmp"; return 1; }
+}
+
+
 MARKER="/etc/axonwall/.firstboot"
 
 if [[ ! -f "$MARKER" ]]; then
@@ -27,7 +49,7 @@ if [[ "$_edition_now" == "minimal" || -f /etc/axonwall/.minimal-edition ]]; then
   TARGET_EDITION="minimal"
 fi
 if [[ "$_edition_now" != "$TARGET_EDITION" ]]; then
-  printf '%s\n' "$TARGET_EDITION" > /etc/axonwall/edition
+  printf '%s\n' "$TARGET_EDITION" | atomic_write_file /etc/axonwall/edition 0644
   echo "[Axonwall Firstboot] edition file set to '${TARGET_EDITION}' (was '${_edition_now:-<missing>}')"
 fi
 
@@ -861,7 +883,7 @@ if [[ ! -s /etc/axonwall/axonwall.env ]]; then
 
   (
     umask 077
-    cat << ENV_EOF > /etc/axonwall/axonwall.env
+    atomic_write_file /etc/axonwall/axonwall.env 0600 << ENV_EOF
 JWT_SECRET=${JWT_SECRET}
 LOCAL_ADMIN_USER=${ADMIN_USER}
 LOCAL_ADMIN_PASSWORD=${ADMIN_PASS}
@@ -872,7 +894,7 @@ ENV_EOF
     chmod 0600 /etc/axonwall/axonwall.env
 
     if [[ ! -f /etc/axonwall/.password_changed && "$ADMIN_PASS" != scrypt\$* ]]; then
-      printf '%s\n' "$ADMIN_PASS" > /etc/axonwall/initial-admin-password
+      printf '%s\n' "$ADMIN_PASS" | atomic_write_file /etc/axonwall/initial-admin-password 0600
       chown root:root /etc/axonwall/initial-admin-password
       chmod 0600 /etc/axonwall/initial-admin-password
     else
@@ -884,7 +906,7 @@ fi
 if [[ ! -s /etc/axonwall/controller.env && -f /etc/axonwall/axonwall.env ]] && grep -q '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env 2>/dev/null; then
   (
     umask 077
-    grep '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env > /etc/axonwall/controller.env || true
+    grep '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env | atomic_write_file /etc/axonwall/controller.env 0640 || true
     chown root:axonwall-controller /etc/axonwall/controller.env 2>/dev/null || true
     chmod 0640 /etc/axonwall/controller.env 2>/dev/null || true
     sed -i '/^AXONWALL_ZTP_TOKEN=/d' /etc/axonwall/axonwall.env 2>/dev/null || true

@@ -5,7 +5,7 @@
   "license": "GPL-2.0-or-later",
   "packageManager": "pnpm@12.9.1",
   "engines": {
-    "node": ">=22"
+    "node": ">=22 <27"
   },
   "scripts": {
     "build": "turbo run build",
