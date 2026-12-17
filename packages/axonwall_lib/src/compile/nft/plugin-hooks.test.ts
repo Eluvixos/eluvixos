@@ -29,6 +29,7 @@ const EXPECTED_PLUGIN_IDS = [
   'gatus-ntfy',
   'alert-stack',
   'glitchtip',
+  'beaver-log-ingest',
   'haproxy',
   'freeradius',
   'snmp',

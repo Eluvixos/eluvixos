@@ -30,7 +30,7 @@ export const AXONWALL_YAML_DOMAINS: DomainYamlDefinition[] = [
     title: 'Axonwall System & Appliance Configuration',
     description:
       'Controls appliance hostname, DNS, management ports, hardware capabilities, plugins, AI copilot, Eluvix Sovereign AI Router, MCP guardrails, identity (including the FreeIPA enterprise tier), observability, SNMP, NUT UPS, ACME certificates, and mkcert quick certs.',
-    keys: ['version', 'capabilities', 'system', 'identity', 'freeipa', 'mcp', 'plugins', 'ai', 'eluvix', 'observability', 'gatusNtfy', 'alertStack', 'glitchtip', 'snmp', 'ups', 'acme', 'quickCerts'],
+    keys: ['version', 'capabilities', 'system', 'identity', 'freeipa', 'mcp', 'plugins', 'ai', 'eluvix', 'observability', 'gatusNtfy', 'alertStack', 'glitchtip', 'beaver', 'snmp', 'ups', 'acme', 'quickCerts'],
   },
   {
     filename: 'interfaces.yaml',

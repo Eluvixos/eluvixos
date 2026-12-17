@@ -3344,7 +3344,52 @@ export type IdentityBackend = z.infer<typeof IdentityBackendSchema>;
 export const IdentityTopologySchema = z.enum(['single', 'degraded-2-node', 'ha-3-node']);
 export type IdentityTopology = z.infer<typeof IdentityTopologySchema>;
 
+/**
+ * Identity isolation (HA master sync lockdown). Most machines take
+ * group-authorized users from the central LDAP replicated across HA
+ * masters ('central'). Vaults -- including Beaver log servers -- may
+ * instead run a completely separate LDAP ('separate', its own domain
+ * and a very small allowed-group list) or take no LDAP participation
+ * at all ('none', local break-glass users only). 'single' is the
+ * single-node unified deployment: one LDAP on this node serves
+ * everything including vaults (Beaver included) -- fully supported,
+ * no HA masters involved. Separate/none/single identity is
+ * host-local: HA sync scope excludes it, so a central master can
+ * never overwrite a vault's identity (or vice versa).
+ */
+export const IdentityIsolationModeSchema = z.enum(['central', 'separate', 'none', 'single']);
+export type IdentityIsolationMode = z.infer<typeof IdentityIsolationModeSchema>;
+
+const IdentityPrincipalNameSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
+
+export const IdentityIsolationSchema = z.object({
+  mode: IdentityIsolationModeSchema.default('central'),
+  // Groups authorized to log in. Central: central-LDAP groups (empty =
+  // legacy unrestricted central behavior). Separate: groups in the
+  // vault's own LDAP; required non-empty so a separate directory can
+  // never silently admit everyone in it. None: must be empty.
+  allowedGroups: z.array(IdentityPrincipalNameSchema).max(32).default([]),
+  // Local break-glass users (POSIX accounts on this host only, never
+  // synced). Required for separate/none so isolation cannot lock the
+  // operator out of the vault entirely.
+  breakGlassUsers: z.array(IdentityPrincipalNameSchema).max(16).default([]),
+  // Separate mode only: the vault directory's own identity domain.
+  // Must differ from the central/system domain.
+  separateDomain: z
+    .string()
+    .refine((v) => identityDomainProblem(v) === null, {
+      message: 'identity.isolation.separateDomain must be a real subdomain or home.arpa, never .local',
+    })
+    .optional(),
+});
+export type IdentityIsolation = z.infer<typeof IdentityIsolationSchema>;
+
 export const IdentityConfigSchema = z.object({
+  isolation: IdentityIsolationSchema.prefault({}),
   // Active directory backend (capability program slice 1.1). Defaults to
   // the lightweight host OpenLDAP so legacy documents parse unchanged;
   // 'freeipa' is the enterprise tier and is fenced by the DesiredState
@@ -4771,6 +4816,12 @@ interface CapabilityBackendState {
     topology?: string;
     superMode?: boolean;
     ldapEnabled?: boolean;
+    isolation?: {
+      mode?: string;
+      allowedGroups?: string[];
+      breakGlassUsers?: string[];
+      separateDomain?: string;
+    };
   };
   k3s?: { enabled?: boolean; haTopology?: string };
   ha?: {
@@ -4819,6 +4870,27 @@ interface CapabilityBackendState {
     dnsSecondary?: { enabled?: boolean; primaryServers?: string[] };
   };
   plugins?: Array<{ id: string; enabled?: boolean }>;
+  beaver?: {
+    enabled?: boolean;
+    profile?: string;
+    ingest?: {
+      tlsEnabled?: boolean;
+      tlsPort?: number;
+      tcpEnabled?: boolean;
+      tcpPort?: number;
+      udpEnabled?: boolean;
+      udpPort?: number;
+    };
+    loki?: { enabled?: boolean; storage?: string; retentionDays?: number };
+    archive?: {
+      enabled?: boolean;
+      endpoint?: string;
+      bucket?: string;
+      objectLockEnabled?: boolean;
+      objectLockMode?: string;
+      retentionDays?: number;
+    };
+  };
 }
 
 export function validateCapabilityBackends(
@@ -5367,6 +5439,155 @@ export function validateCapabilityBackends(
         'mailGateway.backend enterprise requires enterpriseMail.enabled: the selected backend must have its section declared, or mail is unbound',
     });
   }
+
+  // Identity isolation lockdown, fail-closed: a declared separate or
+  // none posture must never silently fall back to central LDAP.
+  const isolation = identity?.isolation;
+  const isolationMode = isolation?.mode ?? 'central';
+  if (isolationMode === 'none') {
+    if (identity?.ldapEnabled) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'ldapEnabled'],
+        message: 'identity.isolation.mode none forbids identity.ldapEnabled: no LDAP participation means no directory listener or client' });
+    }
+    if (backend === 'freeipa' || identity?.superMode) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'mode'],
+        message: 'identity.isolation.mode none forbids the FreeIPA backend and super mode: the vault takes local break-glass logins only' });
+    }
+    if (state.plugins?.some((p) => (p.id === 'directory-ldap' || p.id === 'freeipa') && p.enabled)) {
+      ctx.addIssue({ code: 'custom', path: ['plugins'],
+        message: 'identity.isolation.mode none forbids enabling directory-ldap/freeipa plugins on this host' });
+    }
+    if ((isolation?.allowedGroups?.length ?? 0) > 0) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'allowedGroups'],
+        message: 'identity.isolation.mode none takes no allowedGroups: there is no directory to authorize groups from' });
+    }
+    if ((isolation?.breakGlassUsers?.length ?? 0) === 0) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'breakGlassUsers'],
+        message: 'identity.isolation.mode none requires at least one local break-glass user, or the vault is unloginable' });
+    }
+  }
+  if (isolationMode === 'separate') {
+    if (!isolation?.separateDomain) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'separateDomain'],
+        message: 'identity.isolation.mode separate requires isolation.separateDomain: the vault directory needs its own identity domain' });
+    } else if (
+      isolation.separateDomain === (identity?.domain ?? state.system?.domain)
+    ) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'separateDomain'],
+        message: 'identity.isolation.separateDomain must differ from the central identity domain: same domain is central, not separate' });
+    }
+    if ((isolation?.allowedGroups?.length ?? 0) === 0) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'allowedGroups'],
+        message: 'identity.isolation.mode separate requires allowedGroups: name the very few vault-local groups that may log in' });
+    }
+    if ((isolation?.breakGlassUsers?.length ?? 0) === 0) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'breakGlassUsers'],
+        message: 'identity.isolation.mode separate requires at least one local break-glass user' });
+    }
+    if (identity?.superMode) {
+      ctx.addIssue({ code: 'custom', path: ['identity', 'superMode'],
+        message: 'super mode is the central HA identity tier; a separate vault directory cannot also be a super-mode master' });
+    }
+  }
+  if ((isolationMode === 'central' || isolationMode === 'single') && isolation?.separateDomain) {
+    ctx.addIssue({ code: 'custom', path: ['identity', 'isolation', 'separateDomain'],
+      message: 'identity.isolation.separateDomain is only meaningful with mode separate' });
+  }
+  if (isolationMode === 'single' && identity?.superMode) {
+    ctx.addIssue({ code: 'custom', path: ['identity', 'superMode'],
+      message: 'identity.isolation.mode single is one node with one LDAP; super mode is the multi-node HA tier (use central)' });
+  }
+
+  // Beaver log server: same capability on every network, defaults
+  // differ by profile. Home may run plaintext LAN ingest and local
+  // Loki storage; the SLA profile is the strict posture (TLS-only
+  // ingest, immutable S3 archive) and is fenced fail-closed so a
+  // declared SLA intent can never silently degrade to home defaults.
+  const beaver = state.beaver;
+  if (beaver?.enabled) {
+    const ingest = beaver.ingest ?? {};
+    const ports = [
+      ingest.tlsEnabled === false ? undefined : (ingest.tlsPort ?? 6514),
+      ingest.tcpEnabled === false ? undefined : (ingest.tcpPort ?? 514),
+      ingest.udpEnabled ? (ingest.udpPort ?? 514) : undefined,
+    ].filter((p): p is number => p !== undefined);
+    // TCP and UDP may share 514 (different transports); TLS must not
+    // collide with either plaintext listener.
+    if (ports.length > 1 && ports[0] !== undefined && ports.slice(1).includes(ports[0])) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['beaver', 'ingest', 'tlsPort'],
+        message: 'beaver.ingest.tlsPort must differ from the plaintext tcp/udp ingest ports',
+      });
+    }
+    if (beaver.loki?.enabled !== false && !k3sEnabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['beaver', 'loki', 'enabled'],
+        message:
+          'beaver.loki requires core-k3s enabled (Loki runs in k3s); disable beaver.loki for a rsyslog-only ingest node',
+      });
+    }
+    if (beaver.archive?.enabled) {
+      if (!beaver.archive.bucket) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['beaver', 'archive', 'bucket'],
+          message: 'beaver.archive.enabled requires archive.bucket (no default bucket exists)',
+        });
+      }
+      if (beaver.loki?.storage === 's3' && !beaver.archive.endpoint) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['beaver', 'archive', 'endpoint'],
+          message: 'beaver.loki.storage s3 requires archive.endpoint (the S3 API endpoint Loki writes chunks to)',
+        });
+      }
+    }
+    if (beaver.profile === 'sla') {
+      if (ingest.tlsEnabled === false) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['beaver', 'ingest', 'tlsEnabled'],
+          message: 'beaver profile sla requires TLS ingest (ingest.tlsEnabled): plaintext log transport is a home-profile default',
+        });
+      }
+      if (ingest.udpEnabled) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['beaver', 'ingest', 'udpEnabled'],
+          message: 'beaver profile sla forbids UDP ingest (unreliable and unauthenticated); use TLS or TCP',
+        });
+      }
+      if (!beaver.archive?.enabled || !beaver.archive.objectLockEnabled) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['beaver', 'archive', 'objectLockEnabled'],
+          message:
+            'beaver profile sla requires archive.enabled with objectLockEnabled: immutable retention is the SLA posture, not an option',
+        });
+      }
+      if (
+        beaver.archive?.retentionDays !== undefined &&
+        beaver.loki?.retentionDays !== undefined &&
+        beaver.archive.retentionDays < beaver.loki.retentionDays
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['beaver', 'archive', 'retentionDays'],
+          message: 'beaver.archive.retentionDays must be at least loki.retentionDays in the sla profile (archive outlives hot storage)',
+        });
+      }
+      if (isolationMode === 'central') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['identity', 'isolation', 'mode'],
+          message:
+            'beaver profile sla is a vault: identity.isolation.mode must be separate, none, or single-node unified, never central LDAP',
+        });
+      }
+    }
+  }
 }
 
 /**
@@ -5438,6 +5659,73 @@ export const GlitchTipConfigSchema = z.object({
   syncUnboundDns: z.boolean().default(true),
 });
 export type GlitchTipConfig = z.infer<typeof GlitchTipConfigSchema>;
+
+/**
+ * Beaver log server: centralized syslog ingest (rsyslog/syslog-ng,
+ * TLS-first) into Loki, with an immutable S3 archive (object lock)
+ * as the final destination alongside monitoring. Beaver is both an
+ * installer variant preset (like Vault) and mix-and-match plugins on
+ * full Axonwall; the profile only changes defaults/posture (home vs
+ * SLA), never capability. OpenSearch is deliberately not the lean
+ * default: Loki is label-indexed and S3-native, matching the
+ * immutable-chunk model.
+ */
+export const BeaverIngestConfigSchema = z.object({
+  engine: z.enum(['rsyslog', 'syslog-ng']).default('rsyslog'),
+  tlsEnabled: z.boolean().default(true),
+  tlsPort: z.number().int().min(1).max(65535).default(6514),
+  tcpEnabled: z.boolean().default(true),
+  tcpPort: z.number().int().min(1).max(65535).default(514),
+  udpEnabled: z.boolean().default(false),
+  udpPort: z.number().int().min(1).max(65535).default(514),
+  requireClientCert: z.boolean().default(false),
+  allowedSources: z.array(z.string().refine(isValidCIDR, { message: 'Invalid source CIDR' })).default([]),
+  certFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/axonwall/certs/hub.crt'),
+  keyFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/axonwall/certs/hub.key'),
+  caFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/axonwall/certs/ca.crt'),
+  spoolDir: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/var/lib/axonwall/beaver/spool'),
+  maxMessageSize: z.string().regex(/^[0-9]+[kKmMgG]?$/).default('64k'),
+});
+export type BeaverIngestConfig = z.infer<typeof BeaverIngestConfigSchema>;
+
+export const BeaverLokiConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  hostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('logs.axonwall.local'),
+  ingressEnabled: z.boolean().default(true),
+  tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
+  storage: z.enum(['filesystem', 's3']).default('filesystem'),
+  storageClass: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('axonwall-zfs-local'),
+  storageSize: z.string().regex(/^[0-9]+(Gi|Mi)$/).default('50Gi'),
+  retentionDays: z.number().int().min(1).max(3650).default(90),
+  image: z.string().min(1).max(256).regex(/^[^\s\r\n]+$/).default('grafana/loki:3.4.2'),
+});
+export type BeaverLokiConfig = z.infer<typeof BeaverLokiConfigSchema>;
+
+export const BeaverArchiveConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  endpoint: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  bucket: z.string().min(3).max(63).regex(/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/).optional(),
+  region: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('us-east-1'),
+  prefix: z.string().max(256).regex(/^[^\s\r\n]*$/).default('beaver/'),
+  objectLockEnabled: z.boolean().default(true),
+  objectLockMode: z.enum(['governance', 'compliance']).default('compliance'),
+  retentionDays: z.number().int().min(1).max(36500).default(365),
+  // Name of the secret holding S3 credentials; secret values never
+  // live in DesiredState.
+  credentialsSecretName: z.string().min(1).max(128).regex(/^[a-z0-9-]+$/).default('beaver-s3-credentials'),
+});
+export type BeaverArchiveConfig = z.infer<typeof BeaverArchiveConfigSchema>;
+
+export const BeaverConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  profile: z.enum(['home', 'sla']).default('home'),
+  namespace: z.string().min(1).max(63).regex(/^[a-z0-9-]+$/).default('monitoring'),
+  ingest: BeaverIngestConfigSchema.prefault({}),
+  loki: BeaverLokiConfigSchema.prefault({}),
+  archive: BeaverArchiveConfigSchema.prefault({}),
+  syncUnboundDns: z.boolean().default(true),
+});
+export type BeaverConfig = z.infer<typeof BeaverConfigSchema>;
 
 export const DesiredStateBaseSchema = z.object({
   version: z.number().int().default(1),
@@ -5513,6 +5801,7 @@ export const DesiredStateBaseSchema = z.object({
   gatusNtfy: GatusNtfyConfigSchema.optional(),
   alertStack: AlertStackConfigSchema.optional(),
   glitchtip: GlitchTipConfigSchema.optional(),
+  beaver: BeaverConfigSchema.optional(),
 });
 
 export const DesiredStateSchema =

@@ -393,6 +393,20 @@ function isMinimalEditionHost(): boolean {
   return false;
 }
 
+function isBeaverEditionHost(): boolean {
+  try {
+    const etcDir = getEtcConfigDir();
+    if (fs.existsSync(path.join(etcDir, '.beaver-edition'))) {
+      return true;
+    }
+    const edPath = path.join(etcDir, 'edition');
+    if (fs.existsSync(edPath)) {
+      return fs.readFileSync(edPath, 'utf8').trim() === 'beaver';
+    }
+  } catch {}
+  return false;
+}
+
 function readSystemHostname(fallback: string): string {
   try {
     if (fs.existsSync('/etc/hostname')) {
@@ -451,7 +465,12 @@ function buildBaselineState(): DesiredState {
   if (opt2Dev) antiLockoutIfaces.push('opt2');
 
   const isMinimal = isMinimalEditionHost();
-  const hostname = isMinimal ? readSystemHostname('axonwall-minimal') : 'axonwall-core';
+  const isBeaver = !isMinimal && isBeaverEditionHost();
+  const hostname = isMinimal
+    ? readSystemHostname('axonwall-minimal')
+    : isBeaver
+      ? readSystemHostname('axonwall-beaver')
+      : 'axonwall-core';
 
   return DesiredStateSchema.parse({
     version: 1,
@@ -473,6 +492,27 @@ function buildBaselineState(): DesiredState {
             { id: 'cli-workstation', enabled: false },
             { id: 'host-malware-rootkit', enabled: false },
             { id: 'coroot-ebpf-apm', enabled: false },
+          ],
+        }
+      : {}),
+    ...(isBeaver
+      ? {
+          // Beaver variant preset: full Axonwall plus the log-server
+          // pack seeded. Home profile defaults; flip beaver.profile
+          // to 'sla' for TLS-only ingest + immutable archive posture.
+          capabilities: {
+            firewallEnabled: true,
+            nasEnabled: false,
+            k3sEnabled: true,
+            virtEnabled: false,
+            vigilanteEnabled: false,
+          },
+          beaver: { enabled: true, profile: 'home' as const },
+          plugins: [
+            { id: 'core-k3s', enabled: true },
+            { id: 'beaver-log-ingest', enabled: true },
+            { id: 'beaver-loki', enabled: true },
+            { id: 'alert-stack', enabled: true },
           ],
         }
       : {}),

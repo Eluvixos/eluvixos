@@ -90,6 +90,24 @@ export const HOST_SCOPED_PLUGINS = [
   'cli-emacs-spacemacs',
 ] as const;
 
+/**
+ * Identity isolation lockdown: a vault running separate/no LDAP keeps
+ * its identity host-local. If either side declares separate/none, the
+ * identity section (and identity plugin records) never syncs -- a
+ * central HA master cannot overwrite vault identity, and a vault
+ * cannot push its identity onto central masters.
+ */
+export const IDENTITY_PLUGIN_IDS = ['directory-ldap', 'freeipa'] as const;
+
+export function identityIsolationMode(state: AnyObj | undefined | null): string {
+  const mode = state?.identity?.isolation?.mode;
+  return typeof mode === 'string' && mode ? mode : 'central';
+}
+
+export function identitySyncExcluded(local: AnyObj, incoming: AnyObj): boolean {
+  return identityIsolationMode(local) !== 'central' || identityIsolationMode(incoming) !== 'central';
+}
+
 export function scopeOfSection(section: string, syncSections?: Record<string, unknown> | null): SyncScope {
   if ((HOST_SCOPED_SECTIONS as readonly string[]).includes(section)) return 'host';
   if ((PHYSICAL_NETWORK_SECTIONS as readonly string[]).includes(section)) {
@@ -169,9 +187,10 @@ function mergeHa(localHa: AnyObj | undefined, incomingHa: AnyObj | undefined): A
 }
 
 /** state.plugins is an array of { id, enabled, config }. Host-scoped plugin records stay local. */
-function mergePlugins(localP: unknown, incomingP: unknown): unknown {
+function mergePlugins(localP: unknown, incomingP: unknown, identityExcluded = false): unknown {
   if (!Array.isArray(incomingP)) return clone(localP);
   const hostSet = new Set<string>(HOST_SCOPED_PLUGINS);
+  if (identityExcluded) for (const id of IDENTITY_PLUGIN_IDS) hostSet.add(id);
   const fromPeer = incomingP.filter((p: AnyObj) => isObj(p) && !hostSet.has(String(p.id)));
   const fromLocal = Array.isArray(localP)
     ? localP.filter((p: AnyObj) => isObj(p) && hostSet.has(String(p.id)))
@@ -198,8 +217,12 @@ export function mergeClusterState<T extends AnyObj>(local: T, incoming: AnyObj):
       out.ha = mergeHa(local.ha, incoming.ha);
       continue;
     }
+    if (key === 'identity' && identitySyncExcluded(local, incoming)) {
+      if (key in local) out[key] = clone(local[key]);
+      continue;
+    }
     if (key === 'plugins') {
-      out.plugins = mergePlugins(local.plugins, incoming.plugins);
+      out.plugins = mergePlugins(local.plugins, incoming.plugins, identitySyncExcluded(local, incoming));
       continue;
     }
     const scope = scopeOfSection(key, syncSections);

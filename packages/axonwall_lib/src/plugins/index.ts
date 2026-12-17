@@ -42,6 +42,7 @@ import {
   GatusNtfyConfigSchema,
   AlertStackConfigSchema,
   GlitchTipConfigSchema,
+  BeaverConfigSchema,
   type PluginManifest,
   type DesiredState,
   type CoreCapabilities,
@@ -1889,6 +1890,48 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       icon: 'BellRing',
     },
   },
+  {
+    id: 'beaver-log-ingest',
+    name: 'Beaver Log Ingest (rsyslog/syslog-ng, TLS)',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    provides: ['log-ingest'],
+    description:
+      'Centralized syslog consumption for the Beaver log server: TLS (6514) first, TCP/UDP 514 optional, per-host local archive plus disk-assisted forwarding to Loki. Runs on the host daemon, no k3s required, so a home network can ingest without the full stack.',
+    author: 'Axonwall Core',
+    systemdUnits: ['rsyslog.service'],
+    privileges: ['system.monitoring', 'system.config.write'],
+    packages: {
+      debian: ['rsyslog', 'rsyslog-gnutls', 'rsyslog-omhttp'],
+      alpine: ['rsyslog', 'rsyslog-tls'],
+      arch: ['rsyslog'],
+    },
+    menuEntry: {
+      title: 'Log Server',
+      path: '/reporting/logs',
+      icon: 'ScrollText',
+    },
+  },
+  {
+    id: 'beaver-loki',
+    name: 'Beaver Loki + Immutable S3 Archive',
+    version: '0.1.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-k3s', 'beaver-log-ingest'],
+    provides: ['log-archive'],
+    description:
+      'Grafana Loki in k3s (label-indexed, S3-native chunks) as the queryable log destination alongside monitoring, with an immutable S3 archive (object lock, deny-delete bucket policy) as the final destination. OpenSearch is deliberately not the lean default.',
+    author: 'Grafana Labs / Axonwall Core',
+    systemdUnits: [],
+    privileges: ['system.monitoring', 'system.config.write'],
+    menuEntry: {
+      title: 'Log Server',
+      path: '/reporting/logs',
+      icon: 'ScrollText',
+    },
+  },
 ];
 
 export function resolveCapabilities(state?: Partial<DesiredState>): CoreCapabilities {
@@ -2215,6 +2258,16 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
   if (pluginId === 'glitchtip') {
     return isServiceExtensionEnabled(state.glitchtip?.enabled, state.plugins, 'glitchtip');
   }
+  if (pluginId === 'beaver-log-ingest') {
+    return isServiceExtensionEnabled(state.beaver?.enabled, state.plugins, 'beaver-log-ingest');
+  }
+  if (pluginId === 'beaver-loki') {
+    return Boolean(
+      state.beaver?.enabled &&
+        state.beaver.loki?.enabled !== false &&
+        isServiceExtensionEnabled(true, state.plugins, 'beaver-loki'),
+    );
+  }
 
   // Generic extension plugin check
   return Boolean(state.plugins?.some((p) => p.id === pluginId && p.enabled));
@@ -2462,6 +2515,13 @@ export function enablePluginWithDependencies(
       next.glitchtip = next.glitchtip
         ? { ...next.glitchtip, enabled: true }
         : GlitchTipConfigSchema.parse({ enabled: true });
+    } else if (id === 'beaver-log-ingest') {
+      next.beaver = next.beaver
+        ? { ...next.beaver, enabled: true }
+        : BeaverConfigSchema.parse({ enabled: true });
+    } else if (id === 'beaver-loki') {
+      const beaver = next.beaver ?? BeaverConfigSchema.parse({ enabled: true });
+      next.beaver = { ...beaver, enabled: true, loki: { ...beaver.loki, enabled: true } };
     }
 
     const plugins = next.plugins || [];
@@ -2655,6 +2715,10 @@ export function disablePluginWithDependents(
       if (next.alertStack) next.alertStack.enabled = false;
     } else if (id === 'glitchtip') {
       if (next.glitchtip) next.glitchtip.enabled = false;
+    } else if (id === 'beaver-log-ingest') {
+      if (next.beaver) next.beaver.enabled = false;
+    } else if (id === 'beaver-loki') {
+      if (next.beaver) next.beaver.loki = { ...next.beaver.loki, enabled: false };
     }
 
     const plugins = next.plugins || [];

@@ -88,7 +88,7 @@ type DiskProbeInput struct {
 
 // InstallerConfig holds all user choices for the Next-Gen Appliance Installer.
 type InstallerConfig struct {
-	Edition        string   // "axonwall", "minimal", "vault", or "k3s-storage"
+	Edition        string   // "axonwall", "minimal", "vault", "k3s-storage", or "beaver"
 	OSFamily       string   // "debian" or "alpine"
 	InstallMode    string   // "ab", "zbm", "btrfs", "rolling"
 	SlotMB         int      // 2048, 4096, 8192, 16384
@@ -128,7 +128,7 @@ type InstallerConfig struct {
 	K3sPairBundlePath       string   // path to mode-0600 /run/axonwall/k3s-pair-*.json bundle
 	K3sPairSummary          string   // human-readable pairing summary for TUI display
 	ZfsArcMaxMB             int      // 0 = auto-tuned from host RAM
-	StarterPacks            []string // optional starter pack IDs seeded on first boot (axonwall edition only)
+	StarterPacks            []string // optional starter pack IDs seeded on first boot (axonwall + beaver editions)
 	UkiSku                  string   // hardware UKI SKU: sku-vm-virtio, sku-x86-intel-n100-i226, etc.
 	UkiSourceMode           string   // "network" or "local" (attached USB/block device or filesystem path)
 	UkiSourcePath           string   // local path or /dev/part:/rel/path.efi
@@ -151,6 +151,7 @@ var canonicalInstallerStarterPacks = []installerStarterPack{
 	{ID: "remote-access-vpn", Name: "Remote Access & PQ VPN Pack", Description: "OpenVPN 2.6 DCO + strongSwan IKEv2 IPsec + Headscale Mesh + Rosenpass Post-Quantum"},
 	{ID: "operator-diagnostics", Name: "Operator Workstation & Diagnostics Pack", Description: "ZSH/Neovim Workstation + Packet Capture/Tracer + Web Terminal + Etckeeper GitOps"},
 	{ID: "ai-observability", Name: "Sovereign AI & Observability Pack", Description: "AI Copilot + MCP Control + Coroot eBPF APM + NetFlow Collector + Topology Studio"},
+	{ID: "beaver-log-server", Name: "Beaver Log Server Pack", Description: "TLS Syslog Ingest (rsyslog/syslog-ng) + Grafana Loki + Immutable S3 Archive"},
 }
 
 func normalizeStarterPacks(packs []string) []string {
@@ -229,7 +230,7 @@ func readEditionFile() string {
 		return ""
 	}
 	switch strings.TrimSpace(string(data)) {
-	case "axonwall", "minimal", "vault", "k3s-storage":
+	case "axonwall", "minimal", "vault", "k3s-storage", "beaver":
 		return strings.TrimSpace(string(data))
 	default:
 		return ""
@@ -252,7 +253,7 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 	markerFound := false
 	if data, err := os.ReadFile(editionPath); err == nil {
 		switch strings.TrimSpace(string(data)) {
-		case "axonwall", "minimal", "vault", "k3s-storage", "edge-uki":
+		case "axonwall", "minimal", "vault", "k3s-storage", "beaver", "edge-uki":
 			edition = strings.TrimSpace(string(data))
 			editionFromFile = true
 		}
@@ -267,6 +268,9 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 		} else if _, err := os.Stat(filepath.Join(markerDir, ".minimal-edition")); err == nil {
 			edition = "minimal"
 			markerFound = true
+		} else if _, err := os.Stat(filepath.Join(markerDir, ".beaver-edition")); err == nil {
+			edition = "beaver"
+			markerFound = true
 		}
 	}
 	if data, err := os.ReadFile(cmdlinePath); err == nil {
@@ -280,6 +284,8 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 					edition = "vault"
 				case "axonwall_edition=minimal", "axonwall.edition=minimal":
 					edition = "minimal"
+				case "axonwall_edition=beaver", "axonwall.edition=beaver":
+					edition = "beaver"
 				case "axonwall_edition=edge-uki", "axonwall.edition=edge-uki":
 					edition = "edge-uki"
 				case "axonwall_edition=axonwall", "axonwall.edition=axonwall":
@@ -300,6 +306,8 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 		hostname = "axonwall-storage"
 	case "vault":
 		hostname = "axonwall-vault"
+	case "beaver":
+		hostname = "axonwall-beaver"
 	case "edge-uki":
 		hostname = "axonwall-edge"
 	}
@@ -346,7 +354,7 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 	}
 }
 
-// cycleEdition cycles cfg.Edition through "axonwall" -> "minimal" -> "vault" -> "k3s-storage" -> "edge-uki" -> "axonwall",
+// cycleEdition cycles cfg.Edition through "axonwall" -> "minimal" -> "vault" -> "beaver" -> "k3s-storage" -> "edge-uki" -> "axonwall",
 // updating cfg.Hostname when empty or matching one of the factory default hostnames.
 func cycleEdition(cfg *InstallerConfig) {
 	if cfg == nil {
@@ -356,6 +364,7 @@ func cycleEdition(cfg *InstallerConfig) {
 		cfg.Hostname == "axonwall" ||
 		cfg.Hostname == "axonwall-minimal" ||
 		cfg.Hostname == "axonwall-vault" ||
+		cfg.Hostname == "axonwall-beaver" ||
 		cfg.Hostname == "axonwall-storage" ||
 		cfg.Hostname == "axonwall-edge"
 	switch cfg.Edition {
@@ -365,6 +374,14 @@ func cycleEdition(cfg *InstallerConfig) {
 			cfg.Hostname = "axonwall-vault"
 		}
 	case "vault":
+		cfg.Edition = "beaver"
+		if isDefaultHostname {
+			cfg.Hostname = "axonwall-beaver"
+		}
+		// Beaver variant preset: seed its pack (mix-and-match stays
+		// available after install; this is a default, not a lock-in).
+		cfg.StarterPacks = []string{"beaver-log-server"}
+	case "beaver":
 		cfg.Edition = "k3s-storage"
 		if isDefaultHostname {
 			cfg.Hostname = "axonwall-storage"
@@ -400,7 +417,7 @@ func cycleEdition(cfg *InstallerConfig) {
 			cfg.Hostname = "axonwall-minimal"
 		}
 	}
-	if cfg.Edition != "axonwall" {
+	if cfg.Edition != "axonwall" && cfg.Edition != "beaver" {
 		cfg.StarterPacks = nil
 	}
 	if cfg.Edition != "edge-uki" && (cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp") {
@@ -2440,8 +2457,12 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 			}
 		}
 	}
-	if edition == "axonwall" {
-		if normalized := normalizeStarterPacks(cfg.StarterPacks); len(normalized) > 0 {
+	if edition == "axonwall" || edition == "beaver" {
+		packs := cfg.StarterPacks
+		if edition == "beaver" && len(normalizeStarterPacks(packs)) == 0 {
+			packs = []string{"beaver-log-server"}
+		}
+		if normalized := normalizeStarterPacks(packs); len(normalized) > 0 {
 			lines = append(lines, fmt.Sprintf("INSTALL_STARTER_PACKS=%s", shellQuote(strings.Join(normalized, ","))))
 		}
 	}
@@ -3223,6 +3244,10 @@ func renderInstallerBanner(cfg InstallerConfig, step int) {
 		title = "AXONWALL VAULT EDITION INSTALLER"
 		subtitle = "Hardened Immutable S3 Object-Lock Backup Appliance (SeaweedFS)"
 		accent = colorBrightCya
+	case "beaver":
+		title = "AXONWALL BEAVER LOG SERVER INSTALLER"
+		subtitle = "Centralized TLS Syslog Ingest + Loki + Immutable S3 Archive"
+		accent = colorBrightCya
 	case "k3s-storage":
 		title = "K3S + ZFS STORAGE HOST INSTALLER"
 		subtitle = "Barebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Host (NGFW/UI bloat stripped)"
@@ -3425,11 +3450,12 @@ func confirmTargetDiskOverwrite(disks []DiskDevice, cfg InstallerConfig, reader 
 	return strings.EqualFold(strings.TrimSpace(line), "yes")
 }
 
-// printInstallerEditionSelector renders the 5-edition radio row for Step 0 and Step 1.
+// printInstallerEditionSelector renders the 6-edition radio row for Step 0 and Step 1.
 func printInstallerEditionSelector(edition string, withDescription bool) {
 	ngfwBadge := colorDim + "( ) NGFW" + colorReset
 	minimalBadge := colorDim + "( ) Minimal" + colorReset
 	vaultBadge := colorDim + "( ) Vault" + colorReset
+	beaverBadge := colorDim + "( ) Beaver" + colorReset
 	k3sBadge := colorDim + "( ) K3s+ZFS" + colorReset
 	ukiBadge := colorDim + "( ) Edge-UKI" + colorReset
 	editionDesc := "Lean Router/NGFW Core (nftables, WireGuard, Kea DHCP, Unbound DNS) — opt-in plugins & starter packs"
@@ -3440,6 +3466,9 @@ func printInstallerEditionSelector(edition string, withDescription bool) {
 	case "vault":
 		vaultBadge = colorBrightCya + colorBold + "(●) Vault" + colorReset
 		editionDesc = "Immutable S3 Object-Lock Backup Appliance (SeaweedFS; firewall stack stripped)"
+	case "beaver":
+		beaverBadge = colorBrightCya + colorBold + "(●) Beaver" + colorReset
+		editionDesc = "Log Server: TLS syslog ingest + Loki + immutable S3 archive (full Axonwall, pack seeded)"
 	case "k3s-storage":
 		k3sBadge = colorCyan + colorBold + "(●) K3s+ZFS" + colorReset
 		editionDesc = "Barebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Host (NGFW/UI bloat stripped)"
@@ -3449,7 +3478,7 @@ func printInstallerEditionSelector(edition string, withDescription bool) {
 	default:
 		ngfwBadge = colorEmerald + colorBold + "(●) NGFW" + colorReset
 	}
-	fmt.Printf(" %s[E] Edition:%s %s  %s  %s  %s  %s\n", colorBold, colorReset, ngfwBadge, minimalBadge, vaultBadge, k3sBadge, ukiBadge)
+	fmt.Printf(" %s[E] Edition:%s %s  %s  %s  %s  %s  %s\n", colorBold, colorReset, ngfwBadge, minimalBadge, vaultBadge, beaverBadge, k3sBadge, ukiBadge)
 	if withDescription {
 		fmt.Printf("     %s%s%s\n", colorDim, editionDesc, colorReset)
 	}

@@ -60,6 +60,14 @@ export const PLUGIN_STARTER_PACKS: PluginStarterPack[] = [
       'Super-mode identity: FreeIPA (directory, Kerberos, integrated DNS, Dogtag CA) as a Helm chart in k3s, with the DNS-authority row for the identity zone. The setup wizard collects the permanent realm/domain and topology before first install; identity.backend flips at cutover, and directory-ldap is shadowed, not co-resident. Runtime is spike-gated until hardware verification.',
     pluginIds: ['freeipa', 'dns-authority'],
   },
+  {
+    id: 'beaver-log-server',
+    name: 'Beaver Log Server Pack',
+    tagline: 'TLS syslog ingest, Loki, immutable S3 archive',
+    description:
+      'Beaver eats logs: centralized rsyslog/syslog-ng consumption (TLS 6514 first) into Grafana Loki alongside monitoring, with an immutable S3 object-lock archive as the final destination. Same pack the beaver installer variant seeds; on full Axonwall the architect mixes it in per network (home defaults vs SLA posture via beaver.profile).',
+    pluginIds: ['beaver-log-ingest', 'beaver-loki', 'alert-stack'],
+  },
 ];
 
 export function findStarterPackById(id: string): PluginStarterPack | undefined {

@@ -2538,6 +2538,9 @@ func detectInstalledEdition() string {
 	if _, err := os.Stat("/etc/axonwall/.minimal-edition"); err == nil {
 		return "minimal"
 	}
+	if _, err := os.Stat("/etc/axonwall/.beaver-edition"); err == nil {
+		return "beaver"
+	}
 	return "axonwall"
 }
 
@@ -2554,7 +2557,7 @@ func isNastyMapMenuAvailable() bool {
 
 func isAxonwallFirewallMenuAvailable() bool {
 	ed := detectInstalledEdition()
-	return ed == "axonwall" || ed == "minimal" || isLiveMode()
+	return ed == "axonwall" || ed == "minimal" || ed == "beaver" || isLiveMode()
 }
 
 func isK3sAgentHost() bool {
@@ -2587,6 +2590,8 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 		loginTitle = "               Axonwall K3s + ZFS Storage Host Console Login                    "
 	case "vault":
 		loginTitle = "                  Axonwall Vault S3 Appliance Console Login                     "
+	case "beaver":
+		loginTitle = "                  Axonwall Beaver Log Server Console Login                     "
 	}
 
 	fmt.Printf("%s%s", colorCyan, colorBold)
@@ -2601,6 +2606,8 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 		fmt.Printf(" K3s API Endpoint (LAN): https://%s:6443  (SSH: port 22)\n", primaryIP)
 	case "vault":
 		fmt.Printf(" S3 Object-Lock Endpoint: https://%s:8333\n", primaryIP)
+	case "beaver":
+		fmt.Printf(" Log Ingest (TLS): %s:6514  Loki: https://logs.axonwall.local\n", primaryIP)
 	default:
 		fmt.Printf(" Web Management Console (LAN): https://%s:2966\n", primaryIP)
 		wanDev, wanIP := getWanIP()
@@ -2806,6 +2813,8 @@ func printHeader() {
 		fmt.Printf("       %sBarebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Storage Host%s\n\n", colorBold, colorReset)
 	case "vault":
 		fmt.Printf("        %sHardened Immutable S3 Object-Lock Backup Appliance (Vault)%s\n\n", colorBold, colorReset)
+	case "beaver":
+		fmt.Printf("        %sBeaver Log Server (TLS Syslog + Loki + Immutable Archive)%s\n\n", colorBold, colorReset)
 	default:
 		fmt.Printf("           %sEnterprise Linux Next-Generation Firewall%s\n\n", colorBold, colorReset)
 	}
@@ -2910,6 +2919,8 @@ func printHeader() {
 		fmt.Println("  8) Restart K3s & OpenZFS Storage Services")
 	case "vault":
 		fmt.Println("  8) Restart Vault S3 & Storage Services")
+	case "beaver":
+		fmt.Println("  8) Restart Beaver Log Ingest & Loki Services")
 	default:
 		fmt.Println("  8) Restart Axonwall Core Services")
 	}
@@ -4259,6 +4270,9 @@ func actionRestartServices(reader *bufio.Reader) {
 	case "vault":
 		fmt.Println("Restarting Axonwall Vault S3 Storage services...")
 		services = []string{"seaweedfs"}
+	case "beaver":
+		fmt.Println("Restarting Beaver log ingest (rsyslog) and k3s (Loki)...")
+		services = []string{"rsyslog", "k3s"}
 	default:
 		fmt.Println("Restarting axonwalld, axonwall-ui, and axonwall-controller...")
 		services = []string{"axonwalld", "axonwall-ui", "axonwall-controller", "nftables", "slapd", "sssd"}

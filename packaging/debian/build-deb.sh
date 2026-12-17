@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --help|-h)
-      echo "Usage: build-deb.sh [--edition axonwall|minimal|vault|k3s-storage]"
+      echo "Usage: build-deb.sh [--edition axonwall|minimal|vault|beaver|k3s-storage]"
       echo "  Edition may also come from AXONWALL_EDITION or AXONWALL_FLAVOR."
       exit 0
       ;;
@@ -47,9 +47,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "${EDITION}" in
-  axonwall|minimal|vault|k3s-storage) ;;
+  axonwall|minimal|vault|beaver|k3s-storage) ;;
   *)
-    echo "[!] ERROR: unknown edition '${EDITION}' (expected axonwall, minimal, vault, or k3s-storage)." >&2
+    echo "[!] ERROR: unknown edition '${EDITION}' (expected axonwall, minimal, vault, beaver, or k3s-storage)." >&2
     exit 1
     ;;
 esac
@@ -86,28 +86,37 @@ case "${EDITION}" in
   vault)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-k3s-storage"
+    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="Axonwall Vault Edition — Immutable S3 Backup Vault"
     PKG_DESC_LONG=$' SeaweedFS-backed immutable backup vault with S3 Object Lock.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   k3s-storage)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, iptables, bridge-utils, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault"
+    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault, axonwall-beaver"
     PKG_DESC="Axonwall K3s-Storage Edition — Barebones K3s + OpenZFS Storage Host"
     PKG_DESC_LONG=$' Lean K3s + OpenZFS + OpenEBS storage host.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   minimal)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-vault, axonwall-k3s-storage"
+    PKG_CONFLICTS="axonwall, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="Axonwall Minimal Edition — Zero-Role Control Plane Appliance"
     PKG_DESC_LONG=$' Hardened zero-role Axonwall host containing only the core control\n plane, Web UI, local POSIX auth, and base OS tooling.\n Roles and plugins can be installed on demand after deployment.'
+    ;;
+  beaver)
+    # Beaver = full Axonwall payload + rsyslog ingest; variant preset,
+    # not a stripped edition.
+    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, rsyslog, rsyslog-gnutls, rsyslog-omhttp"
+    PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
+    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage"
+    PKG_DESC="Axonwall Beaver Edition \u2014 Centralized Log Server"
+    PKG_DESC_LONG=$' Full Axonwall plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
     ;;
   *)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall-minimal, axonwall-vault, axonwall-k3s-storage"
+    PKG_CONFLICTS="axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="Modern Linux Router & Lean Next-Gen Firewall"
     PKG_DESC_LONG=$' Axonwall Lean Router/NGFW Core built on Linux nftables, Kea DHCP,\n Unbound DNS, WireGuard, Next.js Web Console, and a privileged Go\n daemon with commit-confirm transaction safety and on-demand plugins.'
     ;;
@@ -143,7 +152,7 @@ mkdir -p "${WORK_DIR}/etc/ssh/sshd_config.d"
 mkdir -p "${WORK_DIR}/usr/share/axonwall"
 mkdir -p "${WORK_DIR}/usr/lib/sysusers.d"
 mkdir -p "${WORK_DIR}/usr/lib/tmpfiles.d"
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   mkdir -p "${WORK_DIR}/etc/headscale"
   mkdir -p "${WORK_DIR}/usr/share/axonwall/satellites"
 fi
@@ -154,7 +163,7 @@ if [[ "${EDITION}" != "minimal" ]]; then
 fi
 # D-M9: the /opt/axonwall tree (web console + controller) ships in
 # axonwall and minimal only; vault and k3s-storage never ship it.
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   mkdir -p "${WORK_DIR}/opt/axonwall/apps/axonwall"
   mkdir -p "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist"
 fi
@@ -166,7 +175,7 @@ fi
 # start on the target. Optional payloads (satellite bin dir, edge EFI)
 # stay conditional below.
 # D-M9: the daemon ships in axonwall and minimal (vault and k3s-storage strip it).
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   if [[ -f "${ROOT_DIR}/apps/axonwalld/bin/axonwalld" ]]; then
     cp "${ROOT_DIR}/apps/axonwalld/bin/axonwalld" "${WORK_DIR}/usr/sbin/axonwalld"
     chmod 755 "${WORK_DIR}/usr/sbin/axonwalld"
@@ -187,7 +196,7 @@ fi
 # D-M9: the satellite binary is required for axonwall, shipped inert on
 # disk for k3s-storage (mirroring build-iso.sh — no service enabled),
 # and absent for vault (build-iso.sh does not ship it there at all).
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   if [[ -f "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
     cp "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" "${WORK_DIR}/usr/sbin/axonwall-satellite"
     chmod 755 "${WORK_DIR}/usr/sbin/axonwall-satellite"
@@ -209,7 +218,7 @@ chmod 755 "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 # D-M9: the satellites bin dir and the edge UKI are NGFW payload
 # (build-iso.sh ships them for the axonwall flavor only; the Alpine
 # builder removes the satellites dir for k3s-storage).
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   if [[ -d "${ROOT_DIR}/apps/axonwall-satellite/bin" ]]; then
     cp -r "${ROOT_DIR}/apps/axonwall-satellite/bin/"* "${WORK_DIR}/usr/share/axonwall/satellites/" 2>/dev/null || true
   fi
@@ -223,7 +232,7 @@ fi
 
 # D-M9: Headscale is NGFW-only (the flavor images strip the mesh
 # stack); the download runs for the axonwall edition only.
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
 # Fetch Headscale binary if absent
 HEADSCALE_VERSION="0.29.4"
 # Pinned SHA-256 of the upstream release binary (verified from the
@@ -239,7 +248,7 @@ fi
 
 # D-M9: Litestream is NGFW-only (distributed SQLite replication for
 # the daemon); the download runs for the axonwall edition only.
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
 # Fetch Litestream binary if absent
 LITESTREAM_VERSION="0.3.13"
 # Pinned SHA-256 of the upstream release tarball (verified from the
@@ -262,7 +271,7 @@ fi
 # firewall's K3s integration); the downloads run for the axonwall
 # edition only. The k3s-storage edition gets the k3s binary below, and
 # kubectl comes from apt on its ISO image.
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
 # Fetch Helm v3 binary if absent
 HELM_VERSION="3.17.4"
 HELM_SHA256="c91e3d7293849eff3b4dc4ea7994c338bcc92f914864d38b5789bab18a1d775d"
@@ -441,7 +450,7 @@ if [[ "${EDITION}" != "minimal" ]]; then
     audit_hidden_bpf_prog_idr.py
   )
 fi
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   BIN_SCRIPTS+=(
     axonwall-firstboot
     axonwallctl
@@ -449,7 +458,7 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
     axonwall-cloud-init
   )
 fi
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   BIN_SCRIPTS+=(
     axonwall-import
     axonwall-ha-notify
@@ -664,6 +673,10 @@ if [[ "${EDITION}" == "vault" ]]; then
   touch "${WORK_DIR}/etc/axonwall/.vault-edition"
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
   touch "${WORK_DIR}/etc/axonwall/.k3s-edition"
+elif [[ "${EDITION}" == "beaver" ]]; then
+  touch "${WORK_DIR}/etc/axonwall/.beaver-edition"
+  printf 'beaver-log-server\n' > "${WORK_DIR}/etc/axonwall/starter-packs.seed"
+  mkdir -p "${WORK_DIR}/var/log/axonwall-beaver" "${WORK_DIR}/var/lib/axonwall/beaver/spool"
 elif [[ "${EDITION}" == "minimal" ]]; then
   touch "${WORK_DIR}/etc/axonwall/.minimal-edition"
   printf 'disabled=true\n' > "${WORK_DIR}/etc/axonwall/workstation.disabled"
@@ -673,10 +686,10 @@ fi
 # 6. Copy Configurations, Rulesets, Systemd, Sysusers
 # D-M9: the NGFW baseline ruleset ships in axonwall and minimal; the
 # Headscale config is axonwall-only.
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   cp "${SCRIPT_DIR}/lockdown.nft" "${WORK_DIR}/usr/share/axonwall/lockdown.nft"
 fi
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/headscale-config.yaml" "${WORK_DIR}/etc/headscale/config.yaml"
   # The config can carry the OIDC client secret; postinst assigns it to
   # root:axonwall-api on install (all of its readers are group members).
@@ -689,12 +702,12 @@ fi
 cp "${SCRIPT_DIR}/axonwall-console.service" "${WORK_DIR}/lib/systemd/system/"
 cp "${SCRIPT_DIR}/axonwall-hub-cert-renew.service" "${WORK_DIR}/lib/systemd/system/"
 cp "${SCRIPT_DIR}/axonwall-hub-cert-renew.timer" "${WORK_DIR}/lib/systemd/system/"
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   cp "${SCRIPT_DIR}/axonwalld.service" "${WORK_DIR}/lib/systemd/system/"
   cp "${SCRIPT_DIR}/axonwall-ui.service" "${WORK_DIR}/lib/systemd/system/"
   cp "${SCRIPT_DIR}/axonwall-controller.service" "${WORK_DIR}/lib/systemd/system/"
 fi
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/headscale.service" "${WORK_DIR}/lib/systemd/system/"
   cp "${SCRIPT_DIR}/k3s.service" "${WORK_DIR}/lib/systemd/system/"
 elif [[ "${EDITION}" == "vault" ]]; then
@@ -730,7 +743,7 @@ for dropin_dir in plymouth-quit.service.d plymouth-quit-wait.service.d; do
   fi
 done
 
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   if [[ -f "${CHROOT_SRC}/usr/lib/sysusers.d/axonwall.conf" ]]; then
     if [[ "${EDITION}" == "minimal" ]]; then
       grep -v 'headscale' "${CHROOT_SRC}/usr/lib/sysusers.d/axonwall.conf" > "${WORK_DIR}/usr/lib/sysusers.d/axonwall.conf"
@@ -783,7 +796,7 @@ fi
 # 7. Bundle Next.js Web Console & Controller
 # D-M9: the web console and controller ship in axonwall and minimal;
 # vault and k3s-storage deliberately omit /opt/axonwall entirely.
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
 echo "[+] Bundling Next.js Web Console and Controller..."
 if [[ -d "${ROOT_DIR}/apps/axonwall/.next/standalone" ]]; then
   cp -r "${ROOT_DIR}/apps/axonwall/.next/standalone/"* "${WORK_DIR}/opt/axonwall/"
@@ -819,7 +832,7 @@ if [[ -f "${ROOT_DIR}/apps/axonwall-controller/dist/axonwall-tui.js" ]]; then
   cp "${ROOT_DIR}/apps/axonwall-controller/dist/axonwall-tui.js" "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist/"
 fi
 # Stage bundled Vigilante Helm charts locally so K3s HelmChart deployments never rely on external charts.vigilante.local DNS
-if [[ "${EDITION}" == "axonwall" ]]; then
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   for _vchart in "${ROOT_DIR}"/packages/vigilante_lib/src/modules/*/charts/*; do
     if [[ -d "${_vchart}" ]]; then
       _cname="$(basename "${_vchart}")"
@@ -839,7 +852,7 @@ fi # EDITION == axonwall|minimal: end of Next.js + controller bundle
 # (Main's fc576368 excludes the same two files; the grep -vE form below
 # is its equivalent implementation.)
 if [[ -d "${WORK_DIR}/etc" ]]; then
-  (cd "${WORK_DIR}" && find etc -type f | sed 's|^|/|' | grep -vE '^/etc/axonwall/(version|edition|\.(minimal|vault|k3s)-edition|workstation\.disabled|release-signing\.pub|release-signing\.d/.*)$' | LC_ALL=C sort) > "${WORK_DIR}/DEBIAN/conffiles"
+  (cd "${WORK_DIR}" && find etc -type f | sed 's|^|/|' | grep -vE '^/etc/axonwall/(version|edition|\.(minimal|vault|k3s|beaver)-edition|workstation\.disabled|release-signing\.pub|release-signing\.d/.*)$' | LC_ALL=C sort) > "${WORK_DIR}/DEBIAN/conffiles"
   chmod 0644 "${WORK_DIR}/DEBIAN/conffiles"
 fi
 

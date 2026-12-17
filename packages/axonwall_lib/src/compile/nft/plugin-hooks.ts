@@ -70,6 +70,7 @@ import { compileObservabilityBundle } from '../observability/index.js';
 import { compileGatusNtfyBundle } from '../monitoring/gatus-ntfy.js';
 import { compileAlertStackBundle } from '../monitoring/alert-stack.js';
 import { compileGlitchTipBundle } from '../monitoring/glitchtip.js';
+import { compileBeaverBundle } from '../beaver/index.js';
 import { compileHaProxy } from '../haproxy/index.js';
 import {
   compileFreeRadiusClients,
@@ -1693,6 +1694,109 @@ const glitchtipHook = buildMonitoringPluginHook(
   compileGlitchTipBundle,
 );
 
+const beaverHook: NftPluginHook = {
+  pluginId: 'beaver-log-ingest',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules(state, ctx) {
+    const requested =
+      isPluginEnabled('beaver-log-ingest', state) ||
+      isPluginEnabled('beaver-loki', state) ||
+      state.beaver?.enabled === true;
+    if (!requested) return EMPTY_NFT;
+    const { config } = compileBeaverBundle(state);
+    const ing = config.ingest;
+    const listeners: Array<{ proto: string; port: number; name: string }> = [];
+    if (ing.tlsEnabled) listeners.push({ proto: 'tcp', port: ing.tlsPort, name: 'tls' });
+    if (ing.tcpEnabled) listeners.push({ proto: 'tcp', port: ing.tcpPort, name: 'tcp' });
+    if (ing.udpEnabled) listeners.push({ proto: 'udp', port: ing.udpPort, name: 'udp' });
+    const v4 = ing.allowedSources.filter((c) => !c.includes(':'));
+    const v6 = ing.allowedSources.filter((c) => c.includes(':'));
+    const rules: string[] = [];
+    for (const l of listeners) {
+      if (ing.allowedSources.length === 0) {
+        // No source allowlist declared: trusted interfaces only when
+        // the compiler knows them, else plain accept (home default).
+        rules.push(
+          ctx?.lanExpr
+            ? `iifname ${ctx.lanExpr} ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`
+            : `${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`,
+        );
+      } else {
+        if (v4.length) rules.push(`ip saddr { ${v4.join(', ')} } ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`);
+        if (v6.length) rules.push(`ip6 saddr { ${v6.join(', ')} } ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`);
+      }
+    }
+    return { sets: [], rules };
+  },
+  compileFiles(state) {
+    const requested =
+      isPluginEnabled('beaver-log-ingest', state) ||
+      isPluginEnabled('beaver-loki', state) ||
+      state.beaver?.enabled === true;
+    if (!state.beaver && !requested) return EMPTY_FILES;
+    const compiled = compileBeaverBundle(
+      requested
+        ? state
+        : {
+            ...state,
+            beaver: state.beaver
+              ? { ...state.beaver, enabled: false, profile: state.beaver.profile ?? 'home' }
+              : undefined,
+          },
+    );
+    const files: CompileFile[] = [
+      {
+        path: '/etc/axonwall/managed/beaver_config.json',
+        content: JSON.stringify(compiled, null, 2),
+        fileMode: 0o600,
+      },
+    ];
+    if (compiled.enabled && compiled.rsyslogConf) {
+      files.push({
+        path: '/etc/rsyslog.d/50-axonwall-beaver.conf',
+        content: compiled.rsyslogConf,
+        fileMode: 0o644,
+      });
+    }
+    if (compiled.enabled && compiled.syslogNgConf) {
+      files.push({
+        path: '/etc/syslog-ng/conf.d/50-axonwall-beaver.conf',
+        content: compiled.syslogNgConf,
+        fileMode: 0o644,
+      });
+    }
+    if (compiled.enabled && compiled.k3sManifestYaml) {
+      files.push({
+        path: '/var/lib/rancher/k3s/server/manifests/axonwall-beaver-loki.yaml',
+        content: compiled.k3sManifestYaml,
+        fileMode: 0o644,
+      });
+    }
+    if (compiled.enabled && compiled.archivePolicyJson) {
+      files.push({
+        path: '/etc/axonwall/managed/beaver_archive_policy.json',
+        content: compiled.archivePolicyJson,
+        fileMode: 0o600,
+      });
+    }
+    const capabilities = resolveCapabilities(state);
+    if (
+      capabilities.firewallEnabled &&
+      state.dns?.enabled &&
+      compiled.enabled &&
+      state.beaver?.syncUnboundDns !== false &&
+      compiled.unboundConf
+    ) {
+      files.push({
+        path: '/etc/unbound/unbound.conf.d/beaver-loki.conf',
+        content: compiled.unboundConf,
+        fileMode: 0o644,
+      });
+    }
+    return { files };
+  },
+};
+
 /** Every built-in hook, in the order the nft compiler used to import them. */
 export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   suricataHook,
@@ -1712,6 +1816,7 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   gatusNtfyHook,
   alertStackHook,
   glitchtipHook,
+  beaverHook,
   haproxyHook,
   freeradiusHook,
   snmpHook,

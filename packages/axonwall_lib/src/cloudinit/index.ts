@@ -169,7 +169,7 @@ export type CloudInitAuth = z.infer<typeof CloudInitAuthSchema>;
 // 3. Top-Level Axonwall Cloud-Config Namespace
 // ==============================================================================
 
-export const ApplianceEditionSchema = z.enum(['axonwall', 'minimal', 'vault', 'k3s-storage']).default('axonwall');
+export const ApplianceEditionSchema = z.enum(['axonwall', 'minimal', 'vault', 'k3s-storage', 'beaver']).default('axonwall');
 export type ApplianceEdition = z.infer<typeof ApplianceEditionSchema>;
 
 const k3sPairServerField = z
@@ -330,7 +330,7 @@ export interface InstallerChoices {
   CUSTOM_MOUNTS_JSON: string;
   INSTALL_MODE?: 'ab' | 'rolling' | 'zbm';
   PARTITION_MODE?: 'ab' | 'rolling' | 'zbm' | 'wizard';
-  INSTALL_EDITION?: 'axonwall' | 'minimal' | 'vault' | 'k3s-storage';
+  INSTALL_EDITION?: 'axonwall' | 'minimal' | 'vault' | 'k3s-storage' | 'beaver';
   INSTALL_STARTER_PACKS?: string;
   K3S_ROLE?: 'server' | 'agent';
   K3S_SERVER_URL?: string;
@@ -378,7 +378,12 @@ export function cloudInitStorageToInstallerChoices(
   const luksPassphrase = storage.encryption?.passphrase || '';
 
   const installEdition = axonwallConfig?.edition ?? 'axonwall';
-  const starterPacksCsv = (axonwallConfig?.starter_packs || [])
+  const starterPacksCsv = (axonwallConfig?.starter_packs?.length
+    ? axonwallConfig.starter_packs
+    : installEdition === 'beaver'
+      ? ['beaver-log-server']
+      : []
+  )
     .map((p) => p.trim())
     .filter((p) => Boolean(p && findStarterPackById(p)))
     .join(',');
@@ -851,7 +856,7 @@ export interface CloudInitExportOptions {
 
 export interface HostIntrospectionData {
   desiredState: DesiredState;
-  edition?: 'axonwall' | 'minimal' | 'vault' | 'k3s-storage';
+  edition?: 'axonwall' | 'minimal' | 'vault' | 'k3s-storage' | 'beaver';
   hostname?: string;
   fqdn?: string;
   timezone?: string;

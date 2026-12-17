@@ -294,6 +294,10 @@
     "./compile/monitoring/glitchtip": {
       "types": "./dist/compile/monitoring/glitchtip.d.ts",
       "default": "./dist/compile/monitoring/glitchtip.js"
+    },
+    "./compile/beaver": {
+      "types": "./dist/compile/beaver/index.d.ts",
+      "default": "./dist/compile/beaver/index.js"
     }
   },
   "scripts": {
