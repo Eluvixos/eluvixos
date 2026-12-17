@@ -1873,7 +1873,7 @@ export const PluginManifestSchema = z.object({
   description: z.string().default(''),
   author: z.string().default('Axonwall Community'),
   systemdUnits: z
-    .array(z.string().regex(/^[A-Za-z0-9@_.-]+\.(service|socket|timer|mount|path|target)$/, 'systemdUnits entries must be plain unit names'))
+    .array(z.string().regex(/^[A-Za-z0-9@_-]+(\.[A-Za-z0-9@_-]+)*$/, 'systemdUnits entries must be plain unit names'))
     .default([]),
   privileges: z
     .array(z.string().regex(/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/, 'privileges must be dotted lowercase identifiers'))
