@@ -1559,6 +1559,75 @@ func EncodeIPFIXOptionsPacket(domainID uint32, seq uint32, nodeID, hostname stri
 }
 
 // EncodeNetFlowV9Packet builds a valid RFC 3954 NetFlow v9 datagram for target exporters requiring v9.
+
+// netflowExportStart anchors sysUptime for v5/v9 self-export so flow
+// first/last timestamps are consistent within and across datagrams.
+var netflowExportStart = time.Now()
+
+// EncodeNetFlowV5Packet encodes IPv4 flows as one NetFlow v5 datagram
+// (nfcapd-compatible, e.g. collector 192.168.10.101:2055). IPv6 flows
+// are skipped: v5 has no IPv6 fields -- use netflow9/ipfix for those.
+// At most 30 records per datagram; callers chunk.
+func EncodeNetFlowV5Packet(seq uint32, samplingRate uint32, flows []FlowRecord) []byte {
+	var v4 []FlowRecord
+	for _, f := range flows {
+		if net.ParseIP(f.SrcIP).To4() != nil && net.ParseIP(f.DstIP).To4() != nil {
+			v4 = append(v4, f)
+		}
+	}
+	if len(v4) > 30 {
+		v4 = v4[:30]
+	}
+	now := time.Now()
+	sysUptimeMs := uint32(now.Sub(netflowExportStart).Milliseconds())
+	const hdrLen = 24
+	const recLen = 48
+	buf := make([]byte, hdrLen+len(v4)*recLen)
+	binary.BigEndian.PutUint16(buf[0:2], 5)
+	binary.BigEndian.PutUint16(buf[2:4], uint16(len(v4)))
+	binary.BigEndian.PutUint32(buf[4:8], sysUptimeMs)
+	binary.BigEndian.PutUint32(buf[8:12], uint32(now.Unix()))
+	binary.BigEndian.PutUint32(buf[12:16], uint32(now.Nanosecond()))
+	binary.BigEndian.PutUint32(buf[16:20], seq)
+	// engineType/engineId zero; sampling: 2 bits mode + 14 bits interval.
+	if samplingRate > 0 && samplingRate <= 16383 {
+		binary.BigEndian.PutUint16(buf[22:24], uint16(samplingRate))
+	}
+	uptimeAt := func(ms int64) uint32 {
+		if ms <= 0 {
+			return sysUptimeMs
+		}
+		delta := now.UnixMilli() - ms
+		if delta < 0 {
+			delta = 0
+		}
+		if uint64(delta) > uint64(sysUptimeMs) {
+			return 0
+		}
+		return sysUptimeMs - uint32(delta)
+	}
+	for i, f := range v4 {
+		r := buf[hdrLen+i*recLen : hdrLen+(i+1)*recLen]
+		copy(r[0:4], net.ParseIP(f.SrcIP).To4())
+		copy(r[4:8], net.ParseIP(f.DstIP).To4())
+		// nexthop r[8:12] left zero (unknown)
+		binary.BigEndian.PutUint16(r[12:14], uint16(f.InIfIndex))
+		binary.BigEndian.PutUint16(r[14:16], uint16(f.OutIfIndex))
+		binary.BigEndian.PutUint32(r[16:20], uint32(f.Packets))
+		binary.BigEndian.PutUint32(r[20:24], uint32(f.Bytes))
+		binary.BigEndian.PutUint32(r[24:28], uptimeAt(f.FlowStartMs))
+		binary.BigEndian.PutUint32(r[28:32], uptimeAt(f.TimestampMs))
+		binary.BigEndian.PutUint16(r[32:34], f.SrcPort)
+		binary.BigEndian.PutUint16(r[34:36], f.DstPort)
+		r[37] = f.TCPFlags
+		r[38] = f.Protocol
+		r[39] = f.ToS
+		binary.BigEndian.PutUint16(r[40:42], uint16(f.SrcAsn))
+		binary.BigEndian.PutUint16(r[42:44], uint16(f.DstAsn))
+	}
+	return buf
+}
+
 func EncodeNetFlowV9Packet(sourceID uint32, seq uint32, includeTemplates bool, flows []FlowRecord) []byte {
 	const tmplID uint16 = 257
 	buf := make([]byte, 20, 1500)

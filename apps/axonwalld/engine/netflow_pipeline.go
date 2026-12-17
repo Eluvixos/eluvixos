@@ -1619,7 +1619,7 @@ func (m *NetFlowManager) selfExportLoop(stopCh chan struct{}) {
 				}
 
 				tmplSentOK := true
-				if includeTmpl && tgt.Version != "netflow9" {
+				if includeTmpl && tgt.Version != "netflow9" && tgt.Version != "netflow5" {
 					optSeq := m.selfSeq.Add(1)
 					optPkt := EncodeIPFIXOptionsPacket(domainID, optSeq, nodeID, bundle.LocalHostname, localIfaces)
 					if err := m.sendTargetDatagram(tgt, optPkt); err != nil {
@@ -1639,7 +1639,9 @@ func (m *NetFlowManager) selfExportLoop(stopCh chan struct{}) {
 					batchCount := uint32(len(batch))
 					seq := m.selfSeq.Add(batchCount) - batchCount + 1
 					var pkt []byte
-					if tgt.Version == "netflow9" {
+					if tgt.Version == "netflow5" {
+						pkt = EncodeNetFlowV5Packet(seq, uint32(tgt.SamplingRate), batch)
+					} else if tgt.Version == "netflow9" {
 						pkt = EncodeNetFlowV9Packet(domainID, seq, includeTmpl && start == 0, batch)
 					} else {
 						pkt = EncodeIPFIXPacket(domainID, seq, includeTmpl && start == 0, batch)

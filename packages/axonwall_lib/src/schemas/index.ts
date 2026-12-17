@@ -1063,7 +1063,7 @@ export const ObservabilityOffloadSchema = z.object({
   ipfix: z
     .object({
       enabled: z.boolean().default(true),
-      version: z.enum(['ipfix', 'netflow9']).default('ipfix'),
+      version: z.enum(['ipfix', 'netflow9', 'netflow5']).default('ipfix'),
       activeTimeoutSec: z.number().int().min(5).max(300).default(15),
       samplingRate: z.number().int().min(1).max(65535).default(1),
       interfaces: z.array(z.string()).default([]),
@@ -1149,7 +1149,7 @@ export const ObservabilityConfigSchema = z.object({
   }).default({ enabled: true, port: 9090, retentionDays: 30, scrapeIntervalSeconds: 10 }),
   flowExport: z.object({
     enabled: z.boolean().default(false),
-    version: z.enum(['ipfix', 'netflow9']).default('ipfix'),
+    version: z.enum(['ipfix', 'netflow9', 'netflow5']).default('ipfix'),
     collectorHost: z.string().optional(),
     collectorPort: z.number().int().default(2055),
     interfaces: z.array(z.string()).default([]),
@@ -3983,7 +3983,7 @@ export const NetFlowSelfExportTargetSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   enabled: z.boolean().default(true),
-  version: z.enum(['ipfix', 'netflow9']).default('ipfix'),
+  version: z.enum(['ipfix', 'netflow9', 'netflow5']).default('ipfix'),
   host: z.string().min(1).default('127.0.0.1'),
   port: z.number().int().min(1).max(65535).default(2055),
   transport: z.enum(['udp', 'tcp', 'tls']).default('udp'),
