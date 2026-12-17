@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@axonwall/lib": "workspace:*",
-    "@clickhouse/client": "^1.25.0",
+    "@clickhouse/client": "^1.26.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "@types/qrcode": "^1.5.6",
