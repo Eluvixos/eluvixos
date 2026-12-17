@@ -81,7 +81,7 @@ export type HostBuildToolchain = z.infer<typeof HostBuildToolchainSchema>;
 
 export const BuiltKernelArtifactSchema = z.object({
   name: z.string(),
-  kind: z.enum(['image-deb', 'headers-deb', 'config', 'manifest']),
+  kind: z.enum(['image-deb', 'headers-deb', 'image-pkg', 'headers-pkg', 'config', 'manifest']),
   sizeBytes: z.number().nonnegative(),
   sha256: z.string().optional(),
   createdAt: z.string(),
@@ -133,6 +133,20 @@ export const CustomKernelBuildSpecSchema = z.object({
   extraDriverSymbols: z
     .array(z.string().regex(/^CONFIG_[A-Z0-9_]{2,64}$/, 'Invalid Kconfig symbol'))
     .default([]),
+  kernelSha256: z.string().regex(/^[a-fA-F0-9]{64}$/, 'Kernel SHA-256 must be 64 hex chars').optional(),
+}).superRefine((spec, ctx) => {
+  if (spec.marchTarget === 'native') {
+    ctx.addIssue({ code: 'custom', path: ['marchTarget'], message: "-march=native is refused: use a named auditable baseline (e.g. x86-64-v2)" });
+  }
+  if (spec.arch === 'arm64' && spec.marchTarget !== 'armv8-a') {
+    ctx.addIssue({ code: 'custom', path: ['marchTarget'], message: 'arm64 requires marchTarget armv8-a' });
+  }
+  if (spec.arch === 'amd64' && spec.marchTarget === 'armv8-a') {
+    ctx.addIssue({ code: 'custom', path: ['marchTarget'], message: 'amd64 cannot use marchTarget armv8-a' });
+  }
+  if (spec.kernelVersion !== '6.12.15' && !spec.kernelSha256) {
+    ctx.addIssue({ code: 'custom', path: ['kernelSha256'], message: 'kernelSha256 is required for kernel versions other than the pinned 6.12.15' });
+  }
 });
 export type CustomKernelBuildSpec = z.infer<typeof CustomKernelBuildSpecSchema>;
 

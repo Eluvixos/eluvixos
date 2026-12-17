@@ -20,6 +20,8 @@ export const DRIVER_TO_KCONFIG_MAP: Record<string, DriverSymbolEntry> = {
   mpt3sas: { symbols: ['CONFIG_SCSI', 'CONFIG_BLK_DEV_SD', 'CONFIG_SCSI_MPT3SAS'], category: 'storage', description: 'Broadcom/LSI SAS 3 HBA (IT/JBOD mode)', builtInRecommended: true },
   megaraid_sas: { symbols: ['CONFIG_SCSI', 'CONFIG_BLK_DEV_SD', 'CONFIG_MEGARAID_SAS'], category: 'storage', description: 'Broadcom/LSI MegaRAID SAS controller', builtInRecommended: true },
   smartpqi: { symbols: ['CONFIG_SCSI', 'CONFIG_BLK_DEV_SD', 'CONFIG_SCSI_SMARTPQI'], category: 'storage', description: 'Microchip/HPE SmartRAID PQI HBA', builtInRecommended: true },
+  hpsa: { symbols: ['CONFIG_SCSI', 'CONFIG_BLK_DEV_SD', 'CONFIG_SCSI_HPSA'], category: 'storage', description: 'HPE Smart Array P410/P410i/P420 (ProLiant DL380)', builtInRecommended: true },
+  cciss: { symbols: ['CONFIG_SCSI', 'CONFIG_BLK_DEV_SD', 'CONFIG_CCISS'], category: 'storage', description: 'HPE Smart Array legacy CCISS (ProLiant G5/G6)', builtInRecommended: true },
 
   // Hypervisor / Cloud Paravirtualization Drivers
   virtio_pci: { symbols: ['CONFIG_VIRTIO', 'CONFIG_VIRTIO_PCI'], category: 'virt', description: 'VirtIO PCI bus transport', builtInRecommended: true },
@@ -51,6 +53,7 @@ export const DRIVER_TO_KCONFIG_MAP: Record<string, DriverSymbolEntry> = {
   r8169: { symbols: ['CONFIG_NET_VENDOR_REALTEK', 'CONFIG_R8169'], category: 'network', description: 'Realtek RTL8111/RTL8125 1/2.5GbE NIC', builtInRecommended: true },
   r8152: { symbols: ['CONFIG_USB_NET_DRIVERS', 'CONFIG_USB_RTL8152'], category: 'network', description: 'Realtek RTL8152/8156 USB Ethernet' },
   bnxt_en: { symbols: ['CONFIG_NET_VENDOR_BROADCOM', 'CONFIG_BNXT'], category: 'network', description: 'Broadcom NetXtreme-C/E 25/100GbE NIC', builtInRecommended: true },
+  bnx2: { symbols: ['CONFIG_NET_VENDOR_BROADCOM', 'CONFIG_BNX2'], category: 'network', description: 'Broadcom NetXtreme II 1GbE (HP NC382i, ProLiant DL380)', builtInRecommended: true },
   bnx2x: { symbols: ['CONFIG_NET_VENDOR_BROADCOM', 'CONFIG_BNX2X'], category: 'network', description: 'Broadcom NetXtreme II 10GbE NIC' },
   tg3: { symbols: ['CONFIG_NET_VENDOR_BROADCOM', 'CONFIG_TIGON3'], category: 'network', description: 'Broadcom Tigon3 Gigabit NIC' },
   atlantic: { symbols: ['CONFIG_NET_VENDOR_AQUANTIA', 'CONFIG_AQTION'], category: 'network', description: 'Marvell/Aquantia AQtion 10GbE NIC' },
@@ -67,6 +70,9 @@ export const DRIVER_TO_KCONFIG_MAP: Record<string, DriverSymbolEntry> = {
   iTCO_wdt: { symbols: ['CONFIG_WATCHDOG', 'CONFIG_WATCHDOG_CORE', 'CONFIG_ITCO_WDT'], category: 'platform', description: 'Intel iTCO hardware watchdog timer' },
   sp5100_tco: { symbols: ['CONFIG_WATCHDOG', 'CONFIG_WATCHDOG_CORE', 'CONFIG_SP5100_TCO'], category: 'platform', description: 'AMD SP5100 hardware watchdog timer' },
   softdog: { symbols: ['CONFIG_WATCHDOG', 'CONFIG_WATCHDOG_CORE', 'CONFIG_SOFT_WATCHDOG'], category: 'platform', description: 'Kernel software fallback watchdog' },
+  hpwdt: { symbols: ['CONFIG_WATCHDOG', 'CONFIG_WATCHDOG_CORE', 'CONFIG_HPWDT'], category: 'platform', description: 'HPE ProLiant hardware watchdog (iLO)' },
+  hpilo: { symbols: ['CONFIG_HP_ILO'], category: 'platform', description: 'HPE iLO management processor channel (ProLiant)' },
+  i2c_i801: { symbols: ['CONFIG_I2C', 'CONFIG_I2C_I801'], category: 'platform', description: 'Intel ICH SMBus (ProLiant sensors/IPMI)' },
   coretemp: { symbols: ['CONFIG_HWMON', 'CONFIG_SENSORS_CORETEMP'], category: 'telemetry', description: 'Intel CPU package/core temperature sensor' },
   k10temp: { symbols: ['CONFIG_HWMON', 'CONFIG_SENSORS_K10TEMP'], category: 'telemetry', description: 'AMD Ryzen/EPYC thermal sensor' },
   nct6775: { symbols: ['CONFIG_HWMON', 'CONFIG_SENSORS_NCT6775'], category: 'telemetry', description: 'Nuvoton Super-I/O fan & voltage sensor' },
@@ -663,6 +669,18 @@ export function compileCustomKernelArtifacts(
 ): CompiledKernelBundle {
   const spec = CustomKernelBuildSpecSchema.parse(rawSpec);
   const warnings: string[] = [];
+  if (hw && spec.mode === 'stripped') {
+    const known = new Set(Object.keys(DRIVER_TO_KCONFIG_MAP));
+    const unmapped = new Set<string>();
+    for (const d of [...hw.pciDevices.map((x) => x.driver), ...hw.storageControllers.map((x) => x.driver), ...hw.networkInterfaces.map((x) => x.driver)]) {
+      const k = d.trim().replace(/-/g, '_');
+      if (k && k !== 'none' && k !== 'virtual' && !known.has(k)) unmapped.add(d);
+    }
+    if (unmapped.size > 0) warnings.push(`Unmapped host drivers not retained by stripped profile (pin their CONFIG symbols or use universal): ${[...unmapped].sort().join(', ')}`);
+  }
+  if (spec.capabilities.includes('zfs') && !spec.enforceModuleSig && spec.lockdownTier !== 'confidentiality') {
+    warnings.push('Effective lockdown: with OpenZFS DKMS and module-signature enforcement off, the builder downgrades forced lockdown to runtime/none so unsigned ZFS modules load. Preview fragment shows the requested tier; enable Force Module Signature Verification (with signed ZFS) to keep forced integrity.');
+  }
   const symbols: Record<string, string> = {};
 
   // 1. Base / Hardware Symbols

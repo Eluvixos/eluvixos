@@ -97,6 +97,10 @@ const QUICK_PIN_DRIVERS: Array<{ symbol: string; label: string }> = [
   { symbol: 'CONFIG_VIRTIO_NET', label: 'VirtIO NIC' },
   { symbol: 'CONFIG_BLK_DEV_NVME', label: 'NVMe SSD' },
   { symbol: 'CONFIG_SCSI_MPT3SAS', label: 'LSI SAS3 HBA' },
+  { symbol: 'CONFIG_SCSI_HPSA', label: 'HPE Smart Array P410i (DL380)' },
+  { symbol: 'CONFIG_BNX2', label: 'Broadcom NC382i (DL380)' },
+  { symbol: 'CONFIG_HP_ILO', label: 'HPE iLO channel' },
+  { symbol: 'CONFIG_HPWDT', label: 'HPE ProLiant watchdog' },
 ];
 
 const PILLAR_LABELS: Record<KernelAuditPillar, string> = {
@@ -149,8 +153,22 @@ function CustomKernelStudioPageContent() {
         throw new Error(data.message || 'Failed to load Kernel Studio telemetry.');
       }
       setStudio(data.studio);
-      setSpec((prev) => prev || data.studio.defaultSpec);
+      setSpec((prev) => {
+        if (prev) return prev;
+        try {
+          const saved = window.localStorage.getItem('axonwall-kernel-studio-spec');
+          if (saved) return { ...data.studio.defaultSpec, ...JSON.parse(saved) };
+        } catch {}
+        return data.studio.defaultSpec;
+      });
       setCompiled(data.studio.compiled);
+      try {
+        const saved = window.localStorage.getItem('axonwall-kernel-studio-spec');
+        if (saved) {
+          const merged = { ...data.studio.defaultSpec, ...JSON.parse(saved) };
+          if (JSON.stringify(merged) !== JSON.stringify(data.studio.defaultSpec)) refreshPreview(merged);
+        }
+      } catch { try { window.localStorage.removeItem('axonwall-kernel-studio-spec'); } catch {} }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -164,6 +182,7 @@ function CustomKernelStudioPageContent() {
 
   const refreshPreview = async (nextSpec: CustomKernelBuildSpec) => {
     setSpec(nextSpec);
+    try { window.localStorage.setItem('axonwall-kernel-studio-spec', JSON.stringify(nextSpec)); } catch {}
     setPreviewing(true);
     try {
       const res = await fetch('/api/system/kernel', {
@@ -192,15 +211,21 @@ function CustomKernelStudioPageContent() {
         const res = await fetch(`/api/system/kernel?upid=${encodeURIComponent(activeUpid)}`, { cache: 'no-store' });
         const data = await res.json();
         if (cancelled || !res.ok) return;
-        if (data.taskProgress) {
-          setTaskProgress(data.taskProgress);
-          if (data.artifacts && studio) {
-            setStudio({ ...studio, artifacts: data.artifacts });
+        if (!data.taskProgress) {
+          setActiveUpid(null);
+          setError('Build task not found (expired UPID or daemon restarted). Re-probe to see artifacts.');
+          return;
+        }
+        setTaskProgress(data.taskProgress);
+        if (data.artifacts) setStudio((prev) => prev ? { ...prev, artifacts: data.artifacts } : prev);
+        if (data.taskProgress.task.status !== 'running') {
+          setActiveUpid(null);
+          if (data.taskProgress.task.exitStatus === 'OK' || data.taskProgress.task.status === 'stopped') {
+            setNotice(`Task ${data.taskProgress.task.upid} finished (${data.taskProgress.task.exitStatus}).`);
+          } else {
+            setError(`Task ${data.taskProgress.task.upid} ended: ${data.taskProgress.task.status} (${data.taskProgress.task.exitStatus}). See log tail.`);
           }
-          if (data.taskProgress.task.status !== 'running') {
-            setActiveUpid(null);
-            loadStudio();
-          }
+          loadStudio();
         }
       } catch {}
     };
@@ -240,6 +265,7 @@ function CustomKernelStudioPageContent() {
   };
 
   const handleInstallArtifact = async (artifactName: string) => {
+    if (!window.confirm(`Stage ${artifactName} as the next-boot kernel?\n\nThe running kernel stays untouched until reboot. Keep the previous kernel in the boot menu for rollback, and do not reboot until staging completes.`)) return;
     setInstallingArtifact(artifactName);
     setError(null);
     setNotice(null);
@@ -371,6 +397,14 @@ function CustomKernelStudioPageContent() {
             <ShieldCheck className="w-3.5 h-3.5" />
             Hardening Guide
           </PluginAwareLink>
+          <PluginAwareLink pluginId="fleet-controller" href="/fleet/uki-builder"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-400 text-xs font-medium border border-slate-700 transition">
+            UKI Builder
+          </PluginAwareLink>
+          <button type="button" onClick={() => { try{window.localStorage.removeItem('axonwall-kernel-studio-spec');}catch{} if(studio) refreshPreview(studio.defaultSpec); }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-700 cursor-pointer">
+            Reset Spec to Defaults
+          </button>
         </div>
       </div>
 
@@ -385,6 +419,13 @@ function CustomKernelStudioPageContent() {
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-4 py-3 text-xs sm:text-sm text-emerald-200 flex items-start gap-2.5">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <span>{notice}</span>
+        </div>
+      )}
+
+      {studio && !studio.daemonConnected && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs sm:text-sm text-amber-200 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>axonwalld unreachable — showing local fallback telemetry. Preview/export work; on-host build and install require the daemon.</span>
         </div>
       )}
 
@@ -641,6 +682,38 @@ function CustomKernelStudioPageContent() {
             </div>
           </div>
 
+          {spec && spec.extraDriverSymbols.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-400">Pinned:</span>
+              {spec.extraDriverSymbols.map((sym) => (
+                <button key={sym} type="button" onClick={() => removeExtraSymbol(sym)} title="Remove pin"
+                  className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono cursor-pointer">
+                  {sym} ✕
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-white">PCI Devices ({hw.pciDevices.length}) — host {hw.hostname}</h3>
+            <div className="max-h-64 overflow-y-auto border border-slate-800 rounded-lg">
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-slate-950 text-slate-400 sticky top-0"><tr><th className="px-3 py-2">BDF</th><th className="px-3 py-2">Device</th><th className="px-3 py-2">Vendor:Device</th><th className="px-3 py-2">Driver</th><th className="px-3 py-2">IOMMU</th></tr></thead>
+                <tbody className="divide-y divide-slate-800/80">
+                  {hw.pciDevices.map((d) => (
+                    <tr key={d.bdf} className="hover:bg-slate-800/30">
+                      <td className="px-3 py-1.5 font-mono text-slate-300">{d.bdf}</td>
+                      <td className="px-3 py-1.5 text-slate-300">{d.deviceName}</td>
+                      <td className="px-3 py-1.5 font-mono text-slate-400">{d.vendorId}:{d.deviceId}</td>
+                      <td className={`px-3 py-1.5 font-mono ${d.driver === 'none' ? 'text-amber-400' : 'text-emerald-300'}`}>{d.driver}</td>
+                      <td className="px-3 py-1.5 text-slate-400">{d.iommuGroup ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           {/* Mapped Retained Drivers + Loaded Modules Table */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
@@ -799,13 +872,38 @@ function CustomKernelStudioPageContent() {
           {/* Security & Compiler Fine-Tuning */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 grid grid-cols-1 md:grid-cols-3 gap-5">
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300">CPU Microarchitecture (`-march`)</label>
+              <button type="button"
+                onClick={() => refreshPreview({ ...spec, mode: 'stripped', arch: 'amd64', marchTarget: 'x86-64-v2',
+                  extraDriverSymbols: Array.from(new Set([...spec.extraDriverSymbols, 'CONFIG_SCSI_HPSA', 'CONFIG_BNX2', 'CONFIG_HP_ILO', 'CONFIG_HPWDT'])) })}
+                className="w-full px-3 py-2 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 text-xs font-semibold cursor-pointer">
+                Preset: HP ProLiant DL380 / Xeon X5550 (x86-64-v2, P410i + NC382i + iLO)
+              </button>
+              <label className="block text-xs font-semibold text-slate-300 pt-2">Kernel Version (6.x.y LTS)</label>
+              <input type="text" value={spec.kernelVersion} pattern="6\.\d+\.\d+"
+                onChange={(e) => setSpec({ ...spec, kernelVersion: e.target.value })}
+                onBlur={(e) => /^6\.\d+\.\d+$/.test(e.target.value) ? refreshPreview({ ...spec, kernelVersion: e.target.value }) : setError('Kernel version must match 6.x.y')}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono" />
+              {spec.kernelVersion !== '6.12.15' && (<>
+              <label className="block text-xs font-semibold text-slate-300 pt-2">Source Tarball SHA-256 (required ≠ 6.12.15)</label>
+              <input type="text" value={spec.kernelSha256 || ''} placeholder="64 hex chars"
+                onChange={(e) => setSpec({ ...spec, kernelSha256: e.target.value.trim() || undefined })}
+                onBlur={(e) => refreshPreview({ ...spec, kernelSha256: e.target.value.trim() || undefined })}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono" />
+              </>)}
+              <label className="block text-xs font-semibold text-slate-300 pt-2">Target Architecture</label>
+              <select value={spec.arch}
+                onChange={(e) => refreshPreview({ ...spec, arch: e.target.value as 'amd64' | 'arm64', marchTarget: e.target.value === 'arm64' ? 'armv8-a' : (spec.marchTarget === 'armv8-a' ? 'x86-64-v2' : spec.marchTarget) })}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono">
+                <option value="amd64">amd64 (x86_64)</option>
+                <option value="arm64">arm64 (aarch64)</option>
+              </select>
+              <label className="block text-xs font-semibold text-slate-300 pt-2">CPU Microarchitecture (`-march`)</label>
               <select
                 value={spec.marchTarget}
                 onChange={(e) => refreshPreview({ ...spec, marchTarget: e.target.value as CpuMicroarchTarget })}
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
               >
-                {(['x86-64', 'x86-64-v2', 'x86-64-v3', 'x86-64-v4', 'native', 'armv8-a'] as CpuMicroarchTarget[]).map((m) => (
+                {(['x86-64', 'x86-64-v2', 'x86-64-v3', 'x86-64-v4', 'armv8-a'] as CpuMicroarchTarget[]).map((m) => (
                   <option key={m} value={m}>
                     {m}
                     {hw?.suggestedMarch === m ? ' (Host Recommended)' : ''}
@@ -867,6 +965,16 @@ function CustomKernelStudioPageContent() {
               </label>
 
               <label className="flex items-start gap-2.5 cursor-pointer">
+                <input type="checkbox" checked={spec.enableProcKcore}
+                  onChange={(e) => refreshPreview({ ...spec, enableProcKcore: e.target.checked })}
+                  className="mt-0.5 accent-emerald-500" />
+                <span>
+                  <strong className="text-white block">Enable /proc/kcore (CONFIG_PROC_KCORE)</strong>
+                  <span className="text-slate-400">Needed by some eBPF/forensics tooling; disable for strict lockdown.</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={spec.enableSignedKexec}
@@ -907,6 +1015,12 @@ function CustomKernelStudioPageContent() {
       {/* TAB 4: Export, Compile & Safe Rollback Staging */}
       {activeTab === 'build' && studio && spec && compiled && (
         <div className="space-y-6">
+          {compiled.warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 p-4 space-y-1">
+              <div className="text-xs font-semibold text-amber-300">Guardrail Warnings (apply to this build)</div>
+              <ul className="list-disc pl-5 text-xs text-amber-200">{compiled.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>
+            </div>
+          )}
           {/* Host Toolchain & Build Actions */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
@@ -942,7 +1056,7 @@ function CustomKernelStudioPageContent() {
                   Build Target: Linux {spec.kernelVersion} LTS ({spec.mode}, {spec.marchTarget})
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Validate & export deterministic <code className="font-mono">config-only</code> bundles immediately, or compile signed Debian <code className="font-mono">.deb</code> packages on the host with A/B & ZBM rollback protection.
+                  Validate & export deterministic <code className="font-mono">config-only</code> bundles immediately, or compile Debian <code className="font-mono">.deb</code> packages on the host with install-mode rollback staging (ZBM/Snapper/rolling as detected).
                 </p>
               </div>
               <div className="flex flex-wrap gap-3">
@@ -957,7 +1071,7 @@ function CustomKernelStudioPageContent() {
                 </button>
                 <button
                   type="button"
-                  disabled={submittingBuild || !studio.toolchain.ready}
+                  disabled={submittingBuild || previewing || !studio.toolchain.ready || !studio.daemonConnected}
                   onClick={() => handleTriggerBuild(false)}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                 >
@@ -1076,6 +1190,7 @@ function CustomKernelStudioPageContent() {
                       <th className="px-3 py-2">Artifact</th>
                       <th className="px-3 py-2">Kind</th>
                       <th className="px-3 py-2">Size</th>
+                      <th className="px-3 py-2">Created</th>
                       <th className="px-3 py-2">SHA-256</th>
                       <th className="px-3 py-2 text-right">Action</th>
                     </tr>
@@ -1086,11 +1201,16 @@ function CustomKernelStudioPageContent() {
                         <td className="px-3 py-2 font-mono text-white">{art.name}</td>
                         <td className="px-3 py-2 font-mono text-slate-400">{art.kind}</td>
                         <td className="px-3 py-2 text-slate-400">{formatBytes(art.sizeBytes)}</td>
+                        <td className="px-3 py-2 text-slate-400">{art.createdAt ? new Date(art.createdAt).toLocaleString() : '—'}</td>
                         <td className="px-3 py-2 font-mono text-slate-500">
-                          {art.sha256 ? `${art.sha256.slice(0, 16)}…` : '—'}
+                          {art.sha256 ? (
+                            <button type="button" title={art.sha256} onClick={() => handleCopy(`sha-${art.name}`, art.sha256 || '')} className="cursor-pointer hover:text-slate-200">
+                              {copiedKey === `sha-${art.name}` ? 'Copied' : `${art.sha256.slice(0, 16)}…`}
+                            </button>
+                          ) : <span className="text-amber-400" title="No SHA-256 sidecar; rolling install cannot verify integrity">missing</span>}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          {art.kind === 'image-deb' ? (
+                          {(art.kind === 'image-deb' || art.kind === 'image-pkg') ? (
                             <button
                               type="button"
                               disabled={installingArtifact === art.name}
