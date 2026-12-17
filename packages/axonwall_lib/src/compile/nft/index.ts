@@ -73,6 +73,47 @@ function appendHostedEdgeBridgeForwardRules(lines: string[], state: DesiredState
   }
 }
 
+// Docker bridges (docker0 + per-network br-<id>) are created by Docker
+// outside Axonwall's desired state (e.g. a Kasm workspace agent), so the
+// compiler cannot enumerate them; match by name pattern like cni0/flannel*
+// for K3s. The br-* pattern must never swallow Axonwall-managed bridges
+// (hosted-edge br-wan/br-lan, configured bridges, explicit interfaces),
+// whose traffic has to stay under firewall policy -- hence the exclusion
+// set. Without these accepts the forward/input policy drop silently breaks
+// container egress and container-to-host traffic, and a runtime nft shim
+// is wiped by the next daemon apply (Kasm bring-up, 2026-12-17).
+function dockerBridgeExclusions(state: DesiredState): string[] {
+  const excluded = new Set<string>(['br-wan', 'br-lan']);
+  const addIfBridge = (name: string | undefined) => {
+    const dev = (name || '').trim();
+    if (dev.startsWith('br-') && isValidDevice(dev)) excluded.add(dev);
+  };
+  addIfBridge(state.hostedEdge?.wan?.bridgeName);
+  addIfBridge(state.hostedEdge?.lan?.bridgeName);
+  for (const br of state.bridges ?? []) addIfBridge(br.name);
+  for (const iface of state.interfaces ?? []) addIfBridge(iface.device);
+  return [...excluded].sort();
+}
+
+function dockerBridgeAcceptRule(state: DesiredState, dir: 'iifname' | 'oifname', comment: string): string[] {
+  const excluded = dockerBridgeExclusions(state)
+    .map((dev) => `"${dev}"`)
+    .join(', ');
+  return [
+    `    ${dir} "docker0" accept comment "${comment}"`,
+    `    ${dir} "br-*" ${dir} != { ${excluded} } accept comment "${comment}"`,
+  ];
+}
+
+function appendDockerBridgeForwardRules(lines: string[], state: DesiredState): void {
+  lines.push(...dockerBridgeAcceptRule(state, 'iifname', 'docker-bridge-forward'));
+  lines.push(...dockerBridgeAcceptRule(state, 'oifname', 'docker-bridge-forward'));
+}
+
+function dockerBridgeInputRules(state: DesiredState): string[] {
+  return dockerBridgeAcceptRule(state, 'iifname', 'docker-bridge-input');
+}
+
 export interface CompileResult {
   nftScript: string;
   files: CompileFile[];
@@ -1482,6 +1523,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     }
 
     lines.push(...buildNasAndK3sInputRules(state, ifDeviceMap, capabilities.nasEnabled, capabilities.k3sEnabled, false));
+    lines.push(...dockerBridgeInputRules(state));
 
     // WireGuard listener & tunnel input in Host Mode
     if (state.wireguard?.enabled) {
@@ -1539,6 +1581,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       lines.push('    iifname "flannel*" accept comment "k3s-flannel-forward"');
       lines.push('    oifname "flannel*" accept comment "k3s-flannel-forward"');
     }
+    appendDockerBridgeForwardRules(lines, state);
     if (capabilities.virtEnabled) {
       lines.push('    iifname "vmbr*" accept comment "virt-bridge-forward"');
       lines.push('    oifname "vmbr*" accept comment "virt-bridge-forward"');
@@ -2100,6 +2143,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
 
   // NAS & K3s Core Role Listeners (when enabled alongside Firewall)
   lines.push(...buildNasAndK3sInputRules(state, ifDeviceMap, capabilities.nasEnabled, capabilities.k3sEnabled));
+  lines.push(...dockerBridgeInputRules(state));
 
   // Captive Portal local web listener allow rules (for redirected HTTP/HTTPS guest traffic)
   const seenCaptiveAllows = new Set<string>();
@@ -2497,6 +2541,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       lines.push('    oifname "lxc*" accept comment "k3s-cilium-pod-forward"');
     }
   }
+  appendDockerBridgeForwardRules(lines, state);
   if (capabilities.virtEnabled) {
     lines.push('    iifname "vmbr*" accept comment "virt-bridge-forward"');
     lines.push('    oifname "vmbr*" accept comment "virt-bridge-forward"');

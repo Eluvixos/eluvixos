@@ -877,3 +877,65 @@ describe('Axonwall nftables Compiler — Device Validation and Flowtable Handlin
   });
 });
 
+
+describe('Axonwall nftables Compiler — Docker bridge accepts (Kasm agent)', () => {
+  // Docker installed for a Kasm workspace agent creates docker0/br-<id>
+  // bridges outside desired state; the forward/input policy drop broke
+  // container egress until a runtime nft shim was inserted (wiped by the
+  // next daemon apply). The generated ruleset must carry the accepts.
+  const forwardRules = [
+    'iifname "docker0" accept comment "docker-bridge-forward"',
+    'oifname "docker0" accept comment "docker-bridge-forward"',
+    'iifname "br-*" iifname != { "br-lan", "br-wan" } accept comment "docker-bridge-forward"',
+    'oifname "br-*" oifname != { "br-lan", "br-wan" } accept comment "docker-bridge-forward"',
+  ];
+  const inputRules = [
+    'iifname "docker0" accept comment "docker-bridge-input"',
+    'iifname "br-*" iifname != { "br-lan", "br-wan" } accept comment "docker-bridge-input"',
+  ];
+
+  it('emits docker bridge forward/input accepts in firewall mode', () => {
+    const res = compileNftables(sampleState);
+    for (const rule of [...forwardRules, ...inputRules]) {
+      expect(res.nftScript).toContain(rule);
+    }
+    // Forward accepts live in the policy-drop forward chain, after the
+    // blocklist drops so AI micro-segmentation still applies.
+    const fwdBody = res.nftScript.split('  chain forward {')[1]!.split('\n  }')[0]!;
+    expect(fwdBody).toContain('policy drop');
+    expect(fwdBody.indexOf('docker-bridge-forward')).toBeGreaterThan(fwdBody.indexOf('ai-micro-segmentation'));
+  });
+
+  it('emits docker bridge forward/input accepts in host mode (core-firewall disabled)', () => {
+    const hostModeState = DesiredStateSchema.parse({
+      plugins: [{ id: 'core-firewall', enabled: false }],
+      interfaces: [{ name: 'lan', role: 'lan', device: 'enp2s0', type: 'static', ipv4Address: '10.80.0.202/24', enabled: true }],
+    });
+    const res = compileNftables(hostModeState);
+    for (const rule of [...forwardRules, ...inputRules]) {
+      expect(res.nftScript).toContain(rule);
+    }
+  });
+
+  it('excludes Axonwall-managed br-* bridges from the docker wildcard', () => {
+    const state = DesiredStateSchema.parse({
+      interfaces: [
+        { name: 'wan', device: 'eth0', type: 'dhcp', enabled: true },
+        { name: 'lan', device: 'br-custom', type: 'static', ipv4Address: '192.168.100.1/24', enabled: true },
+      ],
+      bridges: [{ name: 'br-guests', members: [] }],
+      hostedEdge: {
+        enabled: true,
+        wan: { bridgeName: 'br-edgewan' },
+        lan: { bridgeName: 'br-edgelan' },
+      },
+    });
+    const res = compileNftables(state);
+    expect(res.nftScript).toContain(
+      'iifname "br-*" iifname != { "br-custom", "br-edgelan", "br-edgewan", "br-guests", "br-lan", "br-wan" } accept comment "docker-bridge-forward"',
+    );
+    // No unguarded br-* blanket accept anywhere.
+    expect(res.nftScript).not.toContain('iifname "br-*" accept');
+    expect(res.nftScript).not.toContain('oifname "br-*" accept');
+  });
+});
