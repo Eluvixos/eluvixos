@@ -330,13 +330,12 @@ detect_channel() {
       esac
     fi
   fi
-  # Hunt S4-6: a missing/empty channel file used to brick every
-  # update for a value that was then never used. Default to the
-  # most restrictive channel (stable) with a loud warning instead;
-  # check_channel_version below enforces it against the target.
-  echo "[!] WARNING: release channel file ${_ch_file} is missing or empty; defaulting to stable. Create it containing stable, beta, or nightly to record the channel." >&2
-  echo "stable"
-  return 0
+  # Hunt S4-6: the channel is now enforced against the target
+  # version (check_channel_version), so a missing/empty channel
+  # file fails closed rather than guessing. The message names
+  # the exact fix so this cannot silently brick updates.
+  echo "[-] ERROR: release channel file ${_ch_file} is missing or empty; refusing to guess. Create it containing stable, beta, or nightly (e.g. echo stable > ${_ch_file}) or pass --channel." >&2
+  exit 1
 }
 
 # Hunt S4-6: enforce the release channel against the target version.
