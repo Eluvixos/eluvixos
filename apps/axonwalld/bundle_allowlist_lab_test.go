@@ -23,6 +23,9 @@ func TestValidateBundleFilesLabPluginPaths(t *testing.T) {
 		"/etc/bind/named.conf",
 		"/etc/fail2ban/jail.d/axonwall.conf",
 		"/etc/fail2ban/filter.d/axonwall-console.conf",
+		"/var/lib/rancher/k3s/server/manifests/axonwall-beaver-loki.yaml",
+		"/etc/rsyslog.d/50-axonwall-beaver.conf",
+		"/etc/syslog-ng/conf.d/50-axonwall-beaver.conf",
 	}
 	for _, path := range allowed {
 		if _, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: "x", FileMode: 0644}}); err != nil {

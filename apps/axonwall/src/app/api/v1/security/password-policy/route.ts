@@ -69,7 +69,7 @@ export async function PUT(req: Request) {
     if (body.policy !== undefined) {
       const parsedPolicy = PasswordPolicySchema.parse(body.policy);
       nextState.identity = {
-        ...(nextState.identity ?? { backend: 'openldap', superMode: false, disableRootSshWhenAdminExists: true }),
+        ...(nextState.identity ?? { backend: 'openldap' as const, superMode: false, disableRootSshWhenAdminExists: true, isolation: { mode: 'central' as const, allowedGroups: [], breakGlassUsers: [] } }),
         passwordPolicy: parsedPolicy,
         disableRootSshWhenAdminExists:
           typeof body.disableRootSshWhenAdminExists === 'boolean'

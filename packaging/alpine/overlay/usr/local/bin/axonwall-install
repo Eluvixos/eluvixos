@@ -695,7 +695,7 @@ ${_sg_names}"
   PROBE_SUMMARY="Empty Disk"
 }
 
-# Detect OS Family (debian vs alpine) and Edition (axonwall vs minimal vs vault vs k3s-storage)
+# Detect OS Family (debian vs alpine) and Edition (axonwall vs minimal vs vault vs beaver vs k3s-storage)
 OS_FAMILY="debian"
 if [ -f /etc/alpine-release ]; then
   OS_FAMILY="alpine"
@@ -728,7 +728,7 @@ validate_install_starter_packs() {
     _tok="$(printf '%s' "$_tok" | tr -d ' \t\r\n')"
     [ -z "$_tok" ] && continue
     case "$_tok" in
-      enterprise-ngfw|remote-access-vpn|operator-diagnostics|ai-observability)
+      enterprise-ngfw|remote-access-vpn|operator-diagnostics|ai-observability|beaver-log-server)
         case ",${_clean_packs}," in
           *",${_tok},"*) ;;
           *) _clean_packs="${_clean_packs:+${_clean_packs},}${_tok}" ;;
@@ -736,7 +736,7 @@ validate_install_starter_packs() {
         ;;
       *)
         IFS="$_old_ifs"
-        echo "[!] ERROR: invalid starter pack '${_tok}' in INSTALL_STARTER_PACKS (expected enterprise-ngfw, remote-access-vpn, operator-diagnostics, or ai-observability)." >&2
+        echo "[!] ERROR: invalid starter pack '${_tok}' in INSTALL_STARTER_PACKS (expected enterprise-ngfw, remote-access-vpn, operator-diagnostics, ai-observability, or beaver-log-server)." >&2
         exit 1
         ;;
     esac
@@ -766,14 +766,20 @@ case "$_edition_file" in
     EDITION_LABEL="Axonwall Minimal Edition"
     INSTALL_EDITION="minimal"
     ;;
+  beaver)
+    EDITION_LABEL="Axonwall Beaver Log Server"
+    INSTALL_EDITION="beaver"
+    ;;
   axonwall|"")
     _vault_m=0
     _k3s_m=0
     _min_m=0
+    _beaver_m=0
     [ -f /etc/axonwall/.vault-edition ] && _vault_m=1
     [ -f /etc/axonwall/.k3s-edition ] && _k3s_m=1
     [ -f /etc/axonwall/.minimal-edition ] && _min_m=1
-    if [ "$((_vault_m + _k3s_m + _min_m))" -gt 1 ]; then
+    [ -f /etc/axonwall/.beaver-edition ] && _beaver_m=1
+    if [ "$((_vault_m + _k3s_m + _min_m + _beaver_m))" -gt 1 ]; then
       echo "[!] ERROR: multiple conflicting edition markers exist under /etc/axonwall/; refusing to guess edition." >&2
       exit 1
     elif [ "$_vault_m" = "1" ]; then
@@ -785,6 +791,9 @@ case "$_edition_file" in
     elif [ "$_min_m" = "1" ]; then
       EDITION_LABEL="Axonwall Minimal Edition"
       INSTALL_EDITION="minimal"
+    elif [ "$_beaver_m" = "1" ]; then
+      EDITION_LABEL="Axonwall Beaver Log Server"
+      INSTALL_EDITION="beaver"
     elif grep -qsE '(^|[[:space:]])(axonwall_edition|axonwall\.edition)=[^[:space:]]+' /proc/cmdline 2>/dev/null; then
       _cmd_eds="$(grep -oE '(^|[[:space:]])(axonwall_edition|axonwall\.edition)=[^[:space:]]+' /proc/cmdline 2>/dev/null | sed -E 's/^[[:space:]]*[^=]+=//' | sort -u)"
       _cmd_cnt="$(printf '%s\n' "$_cmd_eds" | grep -c . || true)"
@@ -805,12 +814,16 @@ case "$_edition_file" in
           EDITION_LABEL="Axonwall Minimal Edition"
           INSTALL_EDITION="minimal"
           ;;
+        beaver)
+          EDITION_LABEL="Axonwall Beaver Log Server"
+          INSTALL_EDITION="beaver"
+          ;;
         axonwall)
           EDITION_LABEL="Axonwall NGFW Appliance"
           INSTALL_EDITION="axonwall"
           ;;
         *)
-          echo "[!] ERROR: unknown edition '${_cmd_eds}' in kernel cmdline (expected axonwall, minimal, vault, or k3s-storage)." >&2
+          echo "[!] ERROR: unknown edition '${_cmd_eds}' in kernel cmdline (expected axonwall, minimal, vault, beaver, or k3s-storage)." >&2
           exit 1
           ;;
       esac
@@ -819,7 +832,7 @@ case "$_edition_file" in
     fi
     ;;
   *)
-    echo "[!] ERROR: /etc/axonwall/edition contains '${_edition_file}' (expected axonwall, minimal, vault, or k3s-storage); refusing to install with a corrupt edition record." >&2
+    echo "[!] ERROR: /etc/axonwall/edition contains '${_edition_file}' (expected axonwall, minimal, vault, beaver, or k3s-storage); refusing to install with a corrupt edition record." >&2
     exit 1
     ;;
 esac
@@ -996,10 +1009,11 @@ if [ "$MODE" = "apply-config" ]; then
     axonwall) EDITION_LABEL="Axonwall NGFW Appliance" ;;
     minimal) EDITION_LABEL="Axonwall Minimal Edition" ;;
     vault) EDITION_LABEL="Axonwall Vault Edition" ;;
+    beaver) EDITION_LABEL="Axonwall Beaver Log Server" ;;
     k3s-storage) EDITION_LABEL="Axonwall K3s + ZFS Storage Host" ;;
     edge-uki) EDITION_LABEL="Axonwall Edge UKI A/B Appliance" ;;
     *)
-      echo "[!] ERROR: invalid INSTALL_EDITION '${INSTALL_EDITION}' in '${CONFIG_FILE}' (expected axonwall, minimal, vault, k3s-storage, or edge-uki)." >&2
+      echo "[!] ERROR: invalid INSTALL_EDITION '${INSTALL_EDITION}' in '${CONFIG_FILE}' (expected axonwall, minimal, vault, beaver, k3s-storage, or edge-uki)." >&2
       exit 1
       ;;
   esac
@@ -1038,6 +1052,10 @@ elif [ "$MODE" = "unattended" ]; then
       minimal|hardened|bare)
         INSTALL_EDITION="minimal"
         EDITION_LABEL="Axonwall Minimal Edition"
+        ;;
+      beaver|log-server|logs)
+        INSTALL_EDITION="beaver"
+        EDITION_LABEL="Axonwall Beaver Log Server"
         ;;
       axonwall|ngfw|firewall)
         INSTALL_EDITION="axonwall"
@@ -1274,7 +1292,8 @@ else
     echo "  [3] Axonwall Vault Edition (Immutable S3 Object-Lock Backup Appliance)"
     echo "  [4] Axonwall K3s + ZFS Storage Host (Barebones)"
     echo "  [5] Axonwall Super-Slim Edge UKI (Zero-Shell UEFI A/B Appliance)"
-    printf "Choice [1-5] (default 1): "
+    echo "  [6] Axonwall Beaver Log Server (TLS Syslog + Loki + Immutable S3 Archive)"
+    printf "Choice [1-6] (default 1): "
     read -r EDITION_CHOICE
     case "${EDITION_CHOICE:-1}" in
       2|minimal|MINIMAL|hardened|bare)
@@ -1284,6 +1303,10 @@ else
       3|vault|VAULT)
         INSTALL_EDITION="vault"
         EDITION_LABEL="Axonwall Vault Edition"
+        ;;
+      6|beaver|BEAVER|log-server)
+        INSTALL_EDITION="beaver"
+        EDITION_LABEL="Axonwall Beaver Log Server"
         ;;
       5|edge-uki|uki|UKI)
         INSTALL_EDITION="edge-uki"
@@ -1401,7 +1424,8 @@ else
           echo "  [2] remote-access-vpn    (OpenVPN DCO + strongSwan IPsec + Headscale Mesh + Rosenpass)"
           echo "  [3] operator-diagnostics (ZSH/Neovim Workstation + Packet Capture/Tracer + Web TTY + Etckeeper)"
           echo "  [4] ai-observability     (AI Copilot + MCP + Coroot eBPF APM + NetFlow + Topology Studio)"
-          printf "Comma-separated numbers [1-4] (default none): "
+          echo "  [5] beaver-log-server    (TLS Syslog Ingest + Loki + Immutable S3 Archive)"
+          printf "Comma-separated numbers [1-5] (default none): "
           read -r SP_CHOICES || SP_CHOICES=""
           if [ -n "$SP_CHOICES" ]; then
             _sp_list=""
@@ -1414,9 +1438,10 @@ else
                 2|remote-access-vpn) _sp_id="remote-access-vpn" ;;
                 3|operator-diagnostics) _sp_id="operator-diagnostics" ;;
                 4|ai-observability) _sp_id="ai-observability" ;;
+                5|beaver-log-server) _sp_id="beaver-log-server" ;;
                 *)
                   IFS="$_old_ifs"
-                  echo "[!] ERROR: invalid starter pack selection '${_sc}' (expected 1-4 or canonical pack ID)." >&2
+                  echo "[!] ERROR: invalid starter pack selection '${_sc}' (expected 1-5 or canonical pack ID)." >&2
                   exit 1
                   ;;
               esac
@@ -3485,18 +3510,31 @@ else
         /mnt/slot_a/etc/axonwall/.k3s-edition \
         /mnt/slot_a/etc/axonwall/.k3s-firstboot \
         /mnt/slot_a/etc/axonwall/.minimal-edition \
+        /mnt/slot_a/etc/axonwall/.beaver-edition \
         /mnt/slot_a/etc/axonwall/workstation.disabled \
         /mnt/data/etc-axonwall/workstation.disabled
   touch /mnt/slot_a/etc/axonwall/.firstboot
+  if [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; then
+    # Beaver is full Axonwall plus the seeded log-server pack; the
+    # marker only records the variant preset for console/status.
+    touch /mnt/slot_a/etc/axonwall/.beaver-edition
+    mkdir -p /mnt/slot_a/var/log/axonwall-beaver /mnt/slot_a/var/lib/axonwall/beaver/spool
+    if [ -z "${HOSTNAME_OVERRIDE:-}" ] || [ "${HOSTNAME_OVERRIDE:-}" = "axonwall" ]; then
+      HOSTNAME_OVERRIDE="axonwall-beaver"
+    fi
+  fi
 fi
 rm -f /mnt/slot_a/etc/axonwall/starter-packs.seed /mnt/data/etc-axonwall/starter-packs.seed 2>/dev/null || true
-if [ "${INSTALL_EDITION:-axonwall}" = "axonwall" ] && [ -n "${INSTALL_STARTER_PACKS:-}" ]; then
+if [ "${INSTALL_EDITION:-axonwall}" = "beaver" ] && [ -z "${INSTALL_STARTER_PACKS:-}" ]; then
+  INSTALL_STARTER_PACKS="beaver-log-server"
+fi
+if { [ "${INSTALL_EDITION:-axonwall}" = "axonwall" ] || [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; } && [ -n "${INSTALL_STARTER_PACKS:-}" ]; then
   validate_install_starter_packs
   mkdir -p /mnt/slot_a/etc/axonwall /mnt/data/etc-axonwall
   printf '%s\n' "$INSTALL_STARTER_PACKS" | tr ',' '\n' > /mnt/slot_a/etc/axonwall/starter-packs.seed
   cp -a /mnt/slot_a/etc/axonwall/starter-packs.seed /mnt/data/etc-axonwall/starter-packs.seed 2>/dev/null || true
 fi
-if [ "${INSTALL_EDITION:-axonwall}" = "axonwall" ] || [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
+if [ "${INSTALL_EDITION:-axonwall}" = "axonwall" ] || [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ] || [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; then
   if [ -d /mnt/slot_a/var/lib/axonwall/core-k3s ]; then
     mkdir -p /mnt/data
     rm -rf /mnt/data/core-k3s

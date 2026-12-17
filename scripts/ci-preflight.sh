@@ -98,6 +98,12 @@ fi
 if ! diff -u <(extract_services packaging/vault/preseed-vault.cfg) <(extract_services packaging/vault/preseed-vault-binary.cfg); then
   fail "vault preseed enabled-service lists differ"
 fi
+if ! diff -u <(extract_pkgs packaging/beaver/preseed-beaver.cfg) <(extract_pkgs packaging/beaver/preseed-beaver-binary.cfg); then
+  fail "beaver preseed package lists differ"
+fi
+if ! diff -u <(extract_services packaging/beaver/preseed-beaver.cfg) <(extract_services packaging/beaver/preseed-beaver-binary.cfg); then
+  fail "beaver preseed enabled-service lists differ"
+fi
 if ! diff -u <(extract_pkgs packaging/k3s-storage/preseed-k3s-storage.cfg) <(extract_pkgs packaging/k3s-storage/preseed-k3s-storage-binary.cfg); then
   fail "k3s-storage preseed package lists differ"
 fi

@@ -808,6 +808,10 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 		// poisoned every subsequent apply.
 		"/etc/bind/",
 		"/etc/fail2ban/",
+		// Beaver log ingest drop-ins only (narrow conf.d dirs, not
+		// the whole rsyslog/syslog-ng config tree).
+		"/etc/rsyslog.d/",
+		"/etc/syslog-ng/conf.d/",
 	}
 	allowedPrefixes = append(allowedPrefixes, testBundleAllowedPrefixes...)
 	allowedExactFiles := map[string]bool{

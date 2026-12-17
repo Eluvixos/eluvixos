@@ -283,6 +283,7 @@ jobs:
           ./packaging/debian/build-deb.sh --edition axonwall
           ./packaging/debian/build-deb.sh --edition minimal
           ./packaging/debian/build-deb.sh --edition vault
+          ./packaging/debian/build-deb.sh --edition beaver
           ./packaging/debian/build-deb.sh --edition k3s-storage
 
       - name: Build Offline Documentation Bundle (axonwall-docs)

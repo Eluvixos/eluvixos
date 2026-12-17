@@ -677,7 +677,7 @@ func (d *CloudInitConfigDataSource) Schema(ctx context.Context, req datasource.S
 				},
 			},
 			"edition": schema.StringAttribute{
-				MarkdownDescription: "Appliance edition ('axonwall', 'minimal', 'vault', or 'k3s-storage'). Defaults to 'axonwall'.",
+				MarkdownDescription: "Appliance edition ('axonwall', 'minimal', 'vault', 'beaver', or 'k3s-storage'). Defaults to 'axonwall'.",
 				Optional:            true,
 				Validators:          []validator.String{stringOneOfValidator{allowed: []string{"axonwall", "minimal", "vault", "k3s-storage"}}},
 			},

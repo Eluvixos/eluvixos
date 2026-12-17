@@ -15,7 +15,7 @@ Description: Re-enter Axonwall Administrator Password:
 
 Template: axonwall/appliance_edition
 Type: select
-Choices: axonwall, minimal, k3s-storage, vault
+Choices: axonwall, minimal, k3s-storage, vault, beaver
 Default: axonwall
 Description: Select Axonwall appliance edition:
  Choose the operating persona to deploy onto the target hardware:
@@ -24,6 +24,7 @@ Description: Select Axonwall appliance edition:
   - minimal: Reduced Attack Surface Minimal Host (core control plane, Web UI & LDAP/SSSD only).
   - k3s-storage: Barebones K3s + OpenZFS + OpenEBS CSI Storage Host.
   - vault: Hardened Immutable S3 Object-Lock Backup Appliance (SeaweedFS).
+  - beaver: Log Server (TLS syslog ingest + Loki + immutable S3 archive; full Axonwall).
 
 Template: axonwall/k3s_role
 Type: select

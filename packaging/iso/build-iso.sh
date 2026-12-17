@@ -22,8 +22,10 @@ SNAPSHOT_SECURITY_BASE="${AXONWALL_DEBIAN_SECURITY_MIRROR:-https://snapshot.debi
 
 # Appliance flavor: "axonwall" (the firewall, default), "minimal"
 # (Reduced Attack Surface Host), "vault" (Vault Edition: SeaweedFS
-# immutable-backup appliance), or "k3s-storage" (Barebones K3s + OpenZFS
-# + OpenEBS Storage Host; firewall/UI stack absent).
+# immutable-backup appliance), "beaver" (Log Server: full Axonwall +
+# TLS syslog ingest/Loki/immutable archive pack seeded), or
+# "k3s-storage" (Barebones K3s + OpenZFS + OpenEBS Storage Host;
+# firewall/UI stack absent).
 FLAVOR="${AXONWALL_FLAVOR:-axonwall}"
 case "${FLAVOR}" in
   axonwall)
@@ -44,6 +46,12 @@ case "${FLAVOR}" in
     ISO_VOLUME="AXONWALL_VAULT"
     LIVE_HOSTNAME="axonwall-vault"
     ;;
+  beaver)
+    ISO_NAME="axonwall-beaver-debian13-amd64.iso"
+    ISO_APPLICATION="Axonwall Beaver Log Server"
+    ISO_VOLUME="AXONWALL_BEAVER"
+    LIVE_HOSTNAME="axonwall-beaver"
+    ;;
   k3s-storage)
     ISO_NAME="axonwall-k3s-storage-debian13-amd64.iso"
     ISO_APPLICATION="Axonwall K3s + ZFS Storage Host"
@@ -51,7 +59,7 @@ case "${FLAVOR}" in
     LIVE_HOSTNAME="axonwall-storage"
     ;;
   *)
-    echo "[!] Unknown AXONWALL_FLAVOR '${FLAVOR}' (expected axonwall, minimal, vault, or k3s-storage)" >&2
+    echo "[!] Unknown AXONWALL_FLAVOR '${FLAVOR}' (expected axonwall, minimal, vault, beaver, or k3s-storage)" >&2
     exit 1
     ;;
 esac
@@ -229,6 +237,19 @@ if [[ "${FLAVOR}" == "vault" ]]; then
   cp "${SCRIPT_DIR}/../vault/nftables.conf" config/includes.chroot/etc/nftables.conf
   cp "${SCRIPT_DIR}/../vault/preseed-vault.cfg" config/includes.installer/preseed.cfg
   cp "${SCRIPT_DIR}/../vault/preseed-vault-binary.cfg" config/includes.binary/preseed.cfg
+elif [[ "${FLAVOR}" == "beaver" ]]; then
+  echo "[+] Applying Beaver Log Server overlay (full stack + log pack seeded)..."
+  # Beaver is a variant preset, not a stripped edition: the full
+  # Axonwall payload stays (mix-and-match after install); only the
+  # marker, preseed, and seeded starter pack differ.
+  mkdir -p config/includes.chroot/etc/axonwall/ \
+           config/includes.chroot/var/log/axonwall-beaver \
+           config/includes.chroot/var/lib/axonwall/beaver/spool
+  touch config/includes.chroot/etc/axonwall/.beaver-edition
+  touch config/includes.chroot/etc/axonwall/.firstboot
+  printf 'beaver-log-server\n' > config/includes.chroot/etc/axonwall/starter-packs.seed
+  cp "${SCRIPT_DIR}/../beaver/preseed-beaver.cfg" config/includes.installer/preseed.cfg
+  cp "${SCRIPT_DIR}/../beaver/preseed-beaver-binary.cfg" config/includes.binary/preseed.cfg
 elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
   echo "[+] Applying K3s + ZFS Storage Host overlay (firewall/UI payload removed)..."
   rm -f config/includes.chroot/etc/systemd/system/axonwall-firstboot.service \
@@ -298,14 +319,14 @@ fi
 # D-M9 (marker): the canonical edition file for the live installer
 # environment (and, via this chroot, for the cloud image and every
 # install the TUI/d-i paths perform from this ISO). FLAVOR is the
-# builder's edition axis, validated to axonwall|minimal|vault|k3s-storage.
+# builder's edition axis, validated to axonwall|minimal|vault|beaver|k3s-storage.
 mkdir -p config/includes.chroot/etc/axonwall/
 printf '%s\n' "${FLAVOR}" > config/includes.chroot/etc/axonwall/edition
 printf 'stable\n' > config/includes.chroot/etc/axonwall/release-channel
 chmod 0644 config/includes.chroot/etc/axonwall/release-channel
 
 # Ensure firstboot marker directory and service enable symlink exist
-if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
   touch config/includes.chroot/etc/axonwall/.firstboot
 fi
 mkdir -p config/includes.chroot/etc/systemd/system/multi-user.target.wants/
@@ -322,7 +343,7 @@ mkdir -p config/includes.chroot/etc/systemd/system/multi-user.target.wants/
 # Appliance console & Next-Gen TUI Installer unit ships in BOTH flavors
 cp "${SCRIPT_DIR}/../debian/axonwall-console.service" config/includes.chroot/etc/systemd/system/
 ln -sf /etc/systemd/system/axonwall-console.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-console.service
-if [[ "${FLAVOR}" == "axonwall" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/../debian/axonwalld.service" config/includes.chroot/etc/systemd/system/
   ln -sf /etc/systemd/system/axonwalld.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwalld.service
   cp "${SCRIPT_DIR}/../debian/axonwall-controller.service" config/includes.chroot/etc/systemd/system/
@@ -594,7 +615,7 @@ stage_pinned_k3s() {
   fi
 }
 
-if [[ "${FLAVOR}" == "axonwall" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
 # Fetch Headscale binary
 HEADSCALE_VERSION="0.29.4"
 # Pinned SHA-256 of the upstream release binary (verified from the
@@ -753,7 +774,7 @@ if [[ ! -f config/includes.chroot/usr/sbin/weed ]]; then
 fi
 fi
 
-if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
   if [[ -f "${SCRIPT_DIR}/../../apps/axonwalld/bin/axonwalld" ]]; then
     cp "${SCRIPT_DIR}/../../apps/axonwalld/bin/axonwalld" config/includes.chroot/usr/sbin/
     chmod +x config/includes.chroot/usr/sbin/axonwalld
@@ -775,7 +796,7 @@ else
   exit 1
 fi
 
-if [[ "${FLAVOR}" == "axonwall" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
   if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
     cp "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/axonwall-satellite-amd64" config/includes.chroot/usr/sbin/axonwall-satellite
     chmod +x config/includes.chroot/usr/sbin/axonwall-satellite
@@ -791,7 +812,7 @@ elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
   fi
 fi
 
-if [[ "${FLAVOR}" == "axonwall" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
 mkdir -p config/includes.chroot/usr/share/axonwall/satellites/
 if [[ -d "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin" ]]; then
   cp -r "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/"* config/includes.chroot/usr/share/axonwall/satellites/ 2>/dev/null || true
@@ -812,7 +833,7 @@ for _vchart in "${SCRIPT_DIR}"/../../packages/vigilante_lib/src/modules/*/charts
 done
 fi
 
-if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
 # Bundle Axonwall Web Console (Next.js standalone) and Controller into /opt/axonwall/
 echo "[+] Bundling Axonwall Web Console & Controller into /opt/axonwall..."
 mkdir -p config/includes.chroot/opt/axonwall/apps/axonwall
@@ -920,7 +941,7 @@ console-setup console-setup/fontface47 select Fixed
 console-setup console-setup/fontsize-fb47 select 8x16
 CONSOLE_PRESEED_EOF
 
-if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
 # Preseed slapd in live-build chroot so package installation does not prompt or create unconfigured DB
 cat << 'PRESEED_EOF' > config/preseed/slapd.cfg.chroot
 slapd slapd/no_configuration boolean true
@@ -1356,8 +1377,13 @@ chrony
 EOF
 fi
 
+if [[ "${FLAVOR}" == "beaver" ]]; then
+  # Beaver ingest daemon packages on top of the full Axonwall list.
+  printf '%s\n' rsyslog rsyslog-gnutls rsyslog-omhttp >> config/package-lists/axonwall.list.chroot
+fi
+
 # Stage Axonwall Custom Hardened Kernel Builder onto deployed hosts
-if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "k3s-storage" ]]; then
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" || "${FLAVOR}" == "k3s-storage" ]]; then
   if [[ -d "${SCRIPT_DIR}/../kernel/fragments" && -f "${SCRIPT_DIR}/../kernel/build-kernel.sh" ]]; then
     echo "[+] Staging Axonwall Hardened Kernel Builder (/usr/share/axonwall/kernel-builder)..."
     mkdir -p config/includes.chroot/usr/share/axonwall/kernel-builder/fragments

@@ -182,7 +182,7 @@ if [ "$method" ] && [ -z "$disks" ]; then
 	# Detect preseeded / kernel cmdline / Cloud-Init appliance edition & K3s role
 	if db_get axonwall/appliance_edition 2>/dev/null && [ -n "$RET" ]; then
 		case "$RET" in
-			vault|k3s-storage|minimal|axonwall) install_edition="$RET" ;;
+			vault|k3s-storage|minimal|beaver|axonwall) install_edition="$RET" ;;
 		esac
 	fi
 	if grep -qE '(^|[[:space:]])(axonwall_edition|axonwall\.edition)=[^[:space:]]+' /proc/cmdline 2>/dev/null; then
@@ -194,7 +194,7 @@ if [ "$method" ] && [ -z "$disks" ]; then
 			exit 1
 		fi
 		case "$_cmd_eds" in
-			vault|k3s-storage|minimal|axonwall) install_edition="$_cmd_eds" ;;
+			vault|k3s-storage|minimal|beaver|axonwall) install_edition="$_cmd_eds" ;;
 			*)
 				echo "[!] ERROR: unknown edition '${_cmd_eds}' in /proc/cmdline." >&2
 				logger -t axonwall-partman "ERROR: unknown axonwall_edition '${_cmd_eds}' in /proc/cmdline" 2>/dev/null || true
@@ -216,6 +216,7 @@ if [ "$method" ] && [ -z "$disks" ]; then
 			vault|s3) install_edition="vault" ;;
 			k3s-storage|k3s_storage|k3s) install_edition="k3s-storage" ;;
 			minimal|hardened|bare) install_edition="minimal" ;;
+			beaver|log-server|logs) install_edition="beaver" ;;
 			axonwall|ngfw|firewall) install_edition="axonwall" ;;
 		esac
 		if grep -qE '^[[:space:]]*k3s_storage:' /var/lib/partman/cloud-config.yaml 2>/dev/null; then
@@ -437,7 +438,7 @@ if [ "$method" ] && [ -z "$disks" ]; then
 			ask_critical axonwall/appliance_edition
 			db_get axonwall/appliance_edition || true
 			case "$RET" in
-				vault|k3s-storage|minimal|axonwall) install_edition="$RET" ;;
+				vault|k3s-storage|minimal|beaver|axonwall) install_edition="$RET" ;;
 			esac
 		fi
 		if [ "$install_edition" = "k3s-storage" ] && { [ "$partition_mode" = "guided" ] || [ "$partition_mode" = "wizard" ]; }; then

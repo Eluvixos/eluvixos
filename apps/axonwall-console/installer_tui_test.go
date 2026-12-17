@@ -391,16 +391,26 @@ func TestFormatInstallerConfigK3sFieldsAndCycleEdition(t *testing.T) {
 		t.Fatalf("after 2nd cycleEdition: got edition=%q hostname=%q", cfg.Edition, cfg.Hostname)
 	}
 	cycleEdition(&cfg)
-	if cfg.Edition != "k3s-storage" || cfg.Hostname != "axonwall-storage" {
+	if cfg.Edition != "beaver" || cfg.Hostname != "axonwall-beaver" {
 		t.Fatalf("after 3rd cycleEdition: got edition=%q hostname=%q", cfg.Edition, cfg.Hostname)
+	}
+	if len(cfg.StarterPacks) != 1 || cfg.StarterPacks[0] != "beaver-log-server" {
+		t.Fatalf("beaver edition should seed beaver-log-server pack, got %v", cfg.StarterPacks)
+	}
+	if serialized := FormatInstallerConfig(cfg); !strings.Contains(serialized, "INSTALL_STARTER_PACKS='beaver-log-server'") {
+		t.Fatalf("beaver serialize should emit starter pack:\n%s", serialized)
+	}
+	cycleEdition(&cfg)
+	if cfg.Edition != "k3s-storage" || cfg.Hostname != "axonwall-storage" {
+		t.Fatalf("after 4th cycleEdition: got edition=%q hostname=%q", cfg.Edition, cfg.Hostname)
 	}
 	cycleEdition(&cfg)
 	if cfg.Edition != "edge-uki" || cfg.Hostname != "axonwall-edge" || cfg.InstallMode != "uki-compact" {
-		t.Fatalf("after 4th cycleEdition: got edition=%q hostname=%q mode=%q", cfg.Edition, cfg.Hostname, cfg.InstallMode)
+		t.Fatalf("after 5th cycleEdition: got edition=%q hostname=%q mode=%q", cfg.Edition, cfg.Hostname, cfg.InstallMode)
 	}
 	cycleEdition(&cfg)
 	if cfg.Edition != "axonwall" || cfg.Hostname != "axonwall" || cfg.InstallMode != "ab" {
-		t.Fatalf("after 5th cycleEdition: got edition=%q hostname=%q mode=%q", cfg.Edition, cfg.Hostname, cfg.InstallMode)
+		t.Fatalf("after 6th cycleEdition: got edition=%q hostname=%q mode=%q", cfg.Edition, cfg.Hostname, cfg.InstallMode)
 	}
 
 	// Custom hostname should be preserved across edition cycling
