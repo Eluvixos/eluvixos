@@ -44,6 +44,7 @@ permissions:
 jobs:
   dm9-sim:
     name: D-M9 updater sims (61) + .deb build test (71)
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -61,6 +62,9 @@ jobs:
           # submodule empty and the D-M9 job failed with TS2307 in
           # plugin-hooks.ts. This PR's CI proves the checkout works.
           submodules: recursive
+          # Hunt S6-12: keep the token out of .git/config while
+          # dependency/repo code executes (incl. pull_request runs).
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -90,9 +94,9 @@ jobs:
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.pnpm-store
-            node_modules/.pnpm
+          # Hunt S6-S5: cache only the pnpm store, never
+          # node_modules/.pnpm (executable code restored verbatim).
+          path: ~/.pnpm-store
           key: ${{ runner.os }}-pnpm-${{ steps.pnpm-lock-hash.outputs.hash }}
           # Audit D17: no restore-keys — see build-iso.yml (a bare
           # "${{ runner.os }}-pnpm-" prefix can restore a stale cache
@@ -231,6 +235,7 @@ jobs:
   # locally built .debs from a temp repo).
   update-script-test:
     name: axonwall-update hardening tests (61)
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -245,6 +250,9 @@ jobs:
           # Batch 1 completion: same recursive-submodule fix as the
           # first job — see the comment there.
           submodules: recursive
+          # Hunt S6-12: keep the token out of .git/config while
+          # dependency/repo code executes (incl. pull_request runs).
+          persist-credentials: false
 
       # The exact-count grep is deliberate: the script exits non-zero on
       # any FAIL, but only the count proves no check silently stopped
