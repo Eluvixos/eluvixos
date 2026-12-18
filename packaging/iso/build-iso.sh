@@ -82,12 +82,17 @@ case "${WORK_DIR}" in
     ;;
 esac
 _WORK_DIR_CANON="$(readlink -m "${WORK_DIR}")"
-case "${_WORK_DIR_CANON}" in
-  /|/etc|/etc/*|/usr|/usr/*|/var|/var/*|/home|/home/*|/root|/root/*|/boot|/boot/*|/bin|/sbin|/lib|/lib64|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*)
-    echo "[!] ERROR: refusing WORK_DIR '${_WORK_DIR_CANON}' (system directory; it is recursively deleted)." >&2
-    exit 1
-    ;;
-esac
+# The default ${SCRIPT_DIR}/build is always allowed, even when the
+# checkout lives under /home (CI runners); it is a dedicated build
+# directory inside the builder tree, not a system directory.
+if [[ "${_WORK_DIR_CANON}" != "$(readlink -m "${SCRIPT_DIR}/build")" ]]; then
+  case "${_WORK_DIR_CANON}" in
+    /|/etc|/etc/*|/usr|/usr/*|/var|/var/*|/home|/home/*|/root|/root/*|/boot|/boot/*|/bin|/sbin|/lib|/lib64|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*)
+      echo "[!] ERROR: refusing WORK_DIR '${_WORK_DIR_CANON}' (system directory; it is recursively deleted)." >&2
+      exit 1
+      ;;
+  esac
+fi
 case "${SCRIPT_DIR}/" in
   "${_WORK_DIR_CANON}/"*)
     echo "[!] ERROR: refusing WORK_DIR '${_WORK_DIR_CANON}' (contains the builder script tree; it is recursively deleted)." >&2
