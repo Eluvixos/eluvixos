@@ -334,8 +334,8 @@ describe('v0.12.0 Bug Hunt Regressions (@axonwall/lib)', () => {
     const ovpnMulti = compileOpenVpn({
       enabled: true,
       servers: [
-        { name: 'srv1', enabled: true, protocol: 'udp', port: 1194, deviceType: 'tap', tunnelNetwork: '10.8.0.0/24', cipher: 'AES-256-GCM', authDigest: 'SHA256', dcoEnabled: true, clientToClient: false, duplicateCn: false, cso: [], description: '' },
-        { name: 'srv2', enabled: true, protocol: 'udp', port: 1195, deviceType: 'tun', tunnelNetwork: '10.9.0.0/24', cipher: 'AES-256-CBC', authDigest: 'SHA256', dcoEnabled: true, clientToClient: false, duplicateCn: false, cso: [], description: '' },
+        { name: 'srv1', enabled: true, protocol: 'udp', port: 1194, deviceType: 'tap', tunnelNetwork: '10.8.0.0/24', cipher: 'AES-256-GCM', authDigest: 'SHA256', dcoEnabled: true, clientToClient: false, duplicateCn: false, caCert: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----', serverCert: '-----BEGIN CERTIFICATE-----\nSRV\n-----END CERTIFICATE-----', serverKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----', cso: [], description: '' },
+        { name: 'srv2', enabled: true, protocol: 'udp', port: 1195, deviceType: 'tun', tunnelNetwork: '10.9.0.0/24', cipher: 'AES-256-CBC', authDigest: 'SHA256', dcoEnabled: true, clientToClient: false, duplicateCn: false, caCert: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----', serverCert: '-----BEGIN CERTIFICATE-----\nSRV\n-----END CERTIFICATE-----', serverKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----', cso: [], description: '' },
       ],
     });
     expect(ovpnMulti.servers).toHaveLength(2);

@@ -659,7 +659,9 @@ describe('Axonwall nftables Compiler — Device Validation and Flowtable Handlin
         { name: 'wan', device: 'eth0', type: 'dhcp', role: 'wan', enabled: true },
         { name: 'lan', device: 'eth1', type: 'static', role: 'lan', enabled: true, ipv4Address: '10.60.0.1/24' },
       ],
-      wireguard: { enabled: true, listenPort: 51820, address: '10.8.0.1/24', peers: [] },
+      // Hunt #2: enabled WireGuard requires a valid 44-char base64
+      // PrivateKey (fail-closed); fixture key is all-zero bytes.
+      wireguard: { enabled: true, listenPort: 51820, address: '10.8.0.1/24', privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', peers: [] },
     });
 
     const defaultCompiled = compileNftables(baseState);
@@ -882,7 +884,10 @@ describe('Axonwall nftables Compiler — Docker bridge accepts (Kasm agent)', ()
   // Docker installed for a Kasm workspace agent creates docker0/br-<id>
   // bridges outside desired state; the forward/input policy drop broke
   // container egress until a runtime nft shim was inserted (wiped by the
-  // next daemon apply). The generated ruleset must carry the accepts.
+  // next daemon apply). Hunt #2 S5-1 then gated the accepts behind an
+  // explicit containerBridgeTrust opt-in (default OFF: an unconditional
+  // docker0/br-* accept bypasses every user rule), so fixtures opt in
+  // and a default-off assertion guards the gate.
   const forwardRules = [
     'iifname "docker0" accept comment "docker-bridge-forward"',
     'oifname "docker0" accept comment "docker-bridge-forward"',
@@ -894,8 +899,14 @@ describe('Axonwall nftables Compiler — Docker bridge accepts (Kasm agent)', ()
     'iifname "br-*" iifname != { "br-lan", "br-wan" } accept comment "docker-bridge-input"',
   ];
 
-  it('emits docker bridge forward/input accepts in firewall mode', () => {
+  it('emits no docker bridge accepts by default (opt-in gate)', () => {
     const res = compileNftables(sampleState);
+    expect(res.nftScript).not.toContain('docker-bridge-forward');
+    expect(res.nftScript).not.toContain('docker-bridge-input');
+  });
+
+  it('emits docker bridge forward/input accepts in firewall mode', () => {
+    const res = compileNftables({ ...sampleState, containerBridgeTrust: { enabled: true } });
     for (const rule of [...forwardRules, ...inputRules]) {
       expect(res.nftScript).toContain(rule);
     }
@@ -908,6 +919,7 @@ describe('Axonwall nftables Compiler — Docker bridge accepts (Kasm agent)', ()
 
   it('emits docker bridge forward/input accepts in host mode (core-firewall disabled)', () => {
     const hostModeState = DesiredStateSchema.parse({
+      containerBridgeTrust: { enabled: true },
       plugins: [{ id: 'core-firewall', enabled: false }],
       interfaces: [{ name: 'lan', role: 'lan', device: 'enp2s0', type: 'static', ipv4Address: '10.80.0.202/24', enabled: true }],
     });
@@ -919,6 +931,7 @@ describe('Axonwall nftables Compiler — Docker bridge accepts (Kasm agent)', ()
 
   it('excludes Axonwall-managed br-* bridges from the docker wildcard', () => {
     const state = DesiredStateSchema.parse({
+      containerBridgeTrust: { enabled: true },
       interfaces: [
         { name: 'wan', device: 'eth0', type: 'dhcp', enabled: true },
         { name: 'lan', device: 'br-custom', type: 'static', ipv4Address: '192.168.100.1/24', enabled: true },

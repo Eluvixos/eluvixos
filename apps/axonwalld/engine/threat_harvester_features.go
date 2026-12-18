@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -68,10 +69,21 @@ const (
 	// beyond it is reported missing rather than growing per-flow
 	// memory without bound. Post-quantum key shares push hellos
 	// past 1.5KB, so the cap is generous but finite.
-	maxTlsHelloBufferBytes  = 8192
-	tlsRecordHandshake      = 0x16
-	tlsHandshakeClientHello = 0x01
-	tlsExtServerName        = 0x0000
+	maxTlsHelloBufferBytes = 8192
+	// Content-only retransmit dedupe (below) is only applied to
+	// chunks at least this large. Below it, a repeated chunk is
+	// indistinguishable from legitimate slow-drip segmentation —
+	// a ClientHello dripped a few bytes at a time legitimately
+	// repeats small chunks (e.g. zero runs in the random /
+	// padding), and dropping them truncates the hello so the
+	// SNI never parses. A retransmitted segment that small
+	// remains a known limitation until the ring-event ABI
+	// carries TCP sequence numbers; realistic retransmits
+	// resend a whole segment, well above this floor.
+	minTlsRetransmitChunkBytes = 16
+	tlsRecordHandshake         = 0x16
+	tlsHandshakeClientHello    = 0x01
+	tlsExtServerName           = 0x0000
 )
 
 // observeTlsPayload folds one captured payload slice into the
@@ -98,11 +110,17 @@ func (rec *pendingFlowRecord) observeTlsPayload(payload []byte) {
 	// a prefix of the buffer (retransmitted first segment), must
 	// not corrupt the reassembly. Out-of-order segments remain a
 	// known limitation until the ring-event ABI carries seq.
-	if len(rec.tlsHelloLastChunk) > 0 && string(payload) == string(rec.tlsHelloLastChunk) {
-		return
-	}
-	if len(rec.tlsHelloBuf) >= len(payload) && string(rec.tlsHelloBuf[:len(payload)]) == string(payload) {
-		return
+	// The size floor matters: without it this also dropped
+	// legitimately repeated small chunks from slow-drip
+	// segmentation (see minTlsRetransmitChunkBytes), silently
+	// breaking the SNI reassembly #313 claimed.
+	if len(payload) >= minTlsRetransmitChunkBytes {
+		if bytes.Equal(payload, rec.tlsHelloLastChunk) {
+			return
+		}
+		if len(rec.tlsHelloBuf) >= len(payload) && bytes.Equal(rec.tlsHelloBuf[:len(payload)], payload) {
+			return
+		}
 	}
 	if len(rec.tlsHelloBuf)+len(payload) > maxTlsHelloBufferBytes {
 		rec.tlsHelloBuf = nil

@@ -84,7 +84,13 @@ describe('Phase 3: Captive Portal Engine & Session Manager', () => {
     expect(res.nftRules).toContain('iifname "wlan0" ether saddr 00:11:22:33:44:55 accept comment "captive-passthrough-mac"');
     expect(res.nftRules).toContain('iifname "wlan0" ip saddr 192.168.200.254 accept comment "captive-passthrough-ip"');
     expect(res.nftRules).toContain('iifname "wlan0" tcp dport 80 redirect to :8999 comment "captive-GuestWiFi-http"');
-    expect(res.nftRules).toContain('iifname "wlan0" tcp dport 443 redirect to :8999 comment "captive-GuestWiFi-https"');
+    // Hunt #2 S5-16: HTTPS must NOT be redirected to the plain-HTTP
+    // portal port (TLS cert error / click-through training); OS probes
+    // are HTTP. Compilation also warns enforcement is downstream.
+    expect(res.nftRules.join('\n')).not.toContain('tcp dport 443 redirect');
+    expect(res.warnings).toEqual([
+      'Captive portal compilation emits HTTP interception only; unauthenticated-traffic blocking and authenticated-session admission require downstream dynamic enforcement.',
+    ]);
   });
 
   it('manages guest sessions with expiration checking', () => {
@@ -146,8 +152,12 @@ describe('Phase 3: Dynamic Alias Refresher Engine', () => {
   it('resolves GeoIP countries and ASNs', () => {
     const usPrefixes = resolveGeoIpPrefixes('US');
     expect(usPrefixes.length).toBeGreaterThan(0);
-    const googlePrefixes = resolveAsnPrefixes(15169);
-    expect(googlePrefixes).toContain('8.8.8.0/24');
+    expect(usPrefixes).toContain('8.0.0.0/9');
+    // Hunt #2 S5-15: no mock/sample data. Unknown countries and ASNs
+    // (no real ASN source in lib) resolve to [] -- fail-closed, never
+    // TEST-NET/sample prefixes a caller would silently firewall.
+    expect(resolveGeoIpPrefixes('ZZ')).toEqual([]);
+    expect(resolveAsnPrefixes(15169)).toEqual([]);
   });
 });
 
@@ -169,7 +179,11 @@ describe('Phase 3: Unbound DNS Blocklist (RPZ AdBlock)', () => {
       },
     });
 
-    expect(res.unboundConfig).toContain('interface-automatic: yes');
+    // Hunt #2 S5-13: loopback-only bind by default, never all
+    // interfaces / interface-automatic (open-resolver risk).
+    expect(res.unboundConfig).toContain('interface: 127.0.0.1');
+    expect(res.unboundConfig).toContain('interface-automatic: no');
+    expect(res.unboundConfig).not.toContain('interface: 0.0.0.0');
     expect(res.unboundConfig).toContain('auto-trust-anchor-file: "/var/lib/unbound/root.key"');
     expect(res.unboundConfig).toContain('local-zone: "safe-api.example.com." transparent');
     expect(res.unboundConfig).toContain('local-zone: "adtracker.evil.com." always_null');

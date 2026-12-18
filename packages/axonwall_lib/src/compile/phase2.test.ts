@@ -169,6 +169,9 @@ describe('Phase 2: OpenVPN 2.6 with DCO & CSO Compiler', () => {
               description: 'Alice Static IP',
             },
           ],
+          caCert: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----',
+          serverCert: '-----BEGIN CERTIFICATE-----\nSRV\n-----END CERTIFICATE-----',
+          serverKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----',
           description: 'Road Warrior Access',
         },
       ],
@@ -213,6 +216,9 @@ describe('Phase 2: OpenVPN 2.6 with DCO & CSO Compiler', () => {
           authDigest: 'SHA256',
           clientToClient: false,
           duplicateCn: false,
+          caCert: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----',
+          serverCert: '-----BEGIN CERTIFICATE-----\nSRV\n-----END CERTIFICATE-----',
+          serverKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----',
           description: '',
           cso: [
             {
@@ -286,20 +292,20 @@ describe('Phase 2: FRRouting (BGP / OSPF / BFD) Compiler', () => {
     expect(res.daemonsConf).toContain('bfdd=yes');
   });
 
-  it('strips newlines from BGP neighbor description and password', () => {
+  it('strips newlines from BGP neighbor description and rejects newline network/password', () => {
     const res = compileFrr({
       enabled: true,
       bgp: {
         enabled: true,
         asNumber: 64512,
         routerId: '1.1.1.1',
-        networks: ['10.0.0.0/16\nnetwork 0.0.0.0/0'],
+        networks: ['10.0.0.0/16'],
         neighbors: [
           {
             peerIp: '192.168.1.254',
             remoteAs: 65000,
             description: 'Transit\n neighbor 192.168.1.254 shutdown',
-            password: 'secret\npass',
+            password: 'secretpass',
             bfd: false,
             nextHopSelf: false,
             softReconfiguration: false,
@@ -319,29 +325,74 @@ describe('Phase 2: FRRouting (BGP / OSPF / BFD) Compiler', () => {
     expect(res.frrConf).toContain('description Transit  neighbor 192.168.1.254 shutdown');
     expect(res.frrConf).toContain('password secretpass');
     expect(res.frrConf).not.toContain('\nnetwork 0.0.0.0/0');
+    // Fail-closed: newline injection in a network or password throws instead of being stripped
+    expect(() =>
+      compileFrr({
+        enabled: true,
+        bgp: { enabled: true, asNumber: 64512, routerId: '1.1.1.1', networks: ['10.0.0.0/16\nnetwork 0.0.0.0/0'], neighbors: [] },
+        ospf: { enabled: false, routerId: '1.1.1.1', redistributeConnected: false, redistributeDefault: false, areas: [] },
+      }),
+    ).toThrow(/Invalid FRR BGP network/);
+    expect(() =>
+      compileFrr({
+        enabled: true,
+        bgp: {
+          enabled: true,
+          asNumber: 64512,
+          routerId: '1.1.1.1',
+          networks: ['10.0.0.0/16'],
+          neighbors: [
+            { peerIp: '192.168.1.254', remoteAs: 65000, description: 'Transit', password: 'secret\npass', bfd: false, nextHopSelf: false, softReconfiguration: false },
+          ],
+        },
+        ospf: { enabled: false, routerId: '1.1.1.1', redistributeConnected: false, redistributeDefault: false, areas: [] },
+      }),
+    ).toThrow(/must not contain whitespace/);
   });
 
-  it('strips newlines from WireGuard peer names and keys', () => {
-    const res = compileWireGuard({
+  it('strips newlines from WireGuard peer names and rejects newline keys/addresses', () => {
+    const wgBase = {
       enabled: true,
-      address: '10.0.0.1/24\nPostUp = echo pwned',
+      address: '10.0.0.1/24',
       listenPort: 51820,
-      privateKey: 'privatekey\nPostUp = echo pwned2',
+      privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       peers: [
         {
           name: 'Peer 1\n[Peer]\nPublicKey = attacker',
-          publicKey: 'key1\nAllowedIPs = 0.0.0.0/0',
-          allowedIps: ['10.0.0.2/32\nAllowedIPs = 0.0.0.0/0'],
+          publicKey: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=',
+          allowedIps: ['10.0.0.2/32'],
           enabled: true,
           persistentKeepalive: 25,
         },
       ],
-    });
+    };
+    const res = compileWireGuard(wgBase);
 
     expect(res.wgConfig).not.toContain('\nPostUp = echo pwned');
     expect(res.wgConfig).not.toContain('# Peer: Peer 1\n[Peer]');
     expect(res.wgConfig).toContain('# Peer: Peer 1 [Peer] PublicKey = attacker');
-    expect(res.wgConfig).not.toContain('key1\nAllowedIPs');
+    expect(res.wgConfig).toContain('PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=');
+    expect(res.wgConfig).not.toContain('AllowedIPs = 0.0.0.0/0');
+
+    // Fail-closed: newline injection in address/keys/AllowedIPs throws instead of being stripped
+    expect(() => compileWireGuard({ ...wgBase, address: '10.0.0.1/24\nPostUp = echo pwned' })).toThrow(
+      /Invalid WireGuard interface address/,
+    );
+    expect(() => compileWireGuard({ ...wgBase, privateKey: 'privatekey\nPostUp = echo pwned2' })).toThrow(
+      /no valid PrivateKey/,
+    );
+    expect(() =>
+      compileWireGuard({
+        ...wgBase,
+        peers: [{ ...wgBase.peers[0]!, publicKey: 'key1\nAllowedIPs = 0.0.0.0/0' }],
+      }),
+    ).toThrow(/Invalid WireGuard peer PublicKey/);
+    expect(() =>
+      compileWireGuard({
+        ...wgBase,
+        peers: [{ ...wgBase.peers[0]!, allowedIps: ['10.0.0.2/32\nAllowedIPs = 0.0.0.0/0'] }],
+      }),
+    ).toThrow(/Invalid or empty WireGuard AllowedIPs/);
   });
 });
 

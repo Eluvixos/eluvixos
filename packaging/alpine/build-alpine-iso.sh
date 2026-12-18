@@ -941,6 +941,7 @@ if [[ "${EDITION}" == "axonwall" ]]; then
   chmod 0755 "${OVL}/usr/local/bin/axonwall-k3s-pair"
 fi
 cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update" "${OVL}/usr/local/bin/"
+chmod 0755 "${OVL}/usr/local/bin/axonwall-update"
 if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-btrfs-grub" ]]; then
   cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-btrfs-grub" "${OVL}/usr/local/bin/"
   chmod 0755 "${OVL}/usr/local/bin/axonwall-btrfs-grub"

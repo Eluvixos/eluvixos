@@ -179,15 +179,30 @@ if [[ -d "${ROOT_DIR}/packaging/iso/config/includes.chroot" ]]; then
   # (e.g. /lib -> usr/lib) are traversed rather than failing cp -r with
   # "cannot overwrite non-directory '.../mnt/lib' with directory".
   rsync -aK "${ROOT_DIR}/packaging/iso/config/includes.chroot/" "${TARGET}/"
+  # axonwall-firstboot and axonwall-update are the only payload scripts
+  # that have shipped 100644 in git; build-iso.sh and build-deb.sh both
+  # chmod their staged copies, but this overlay rsyncs the source tree
+  # directly, so rsync -a faithfully preserved the non-executable mode
+  # and the payload check below failed the QCOW2 build (ISO run
+  # 50327981374). Normalize the modes here too, mirroring the other
+  # builders, so a mode regression in the source tree cannot recur.
+  for _payload in axonwall-firstboot axonwall-update; do
+    if [[ -f "${TARGET}/usr/local/bin/${_payload}" ]]; then
+      chmod 0755 "${TARGET}/usr/local/bin/${_payload}"
+    fi
+  done
   # R4-D-L2: this overlay copy supplies firstboot, the updater, the
   # installer and the service units. A failed or partial copy must fail
   # the build loudly, not ship a qcow2 missing them as success. The
   # preceding rsync is already checked; this copy is now checked too,
   # and the target is verified to contain the expected payload.
   if [[ ! -x "${TARGET}/usr/local/bin/axonwall-firstboot" ]] || [[ ! -x "${TARGET}/usr/local/bin/axonwall-update" ]]; then
-    echo "[!] ERROR: includes.chroot overlay copy incomplete: axonwall-firstboot and/or axonwall-update missing from ${TARGET}/usr/local/bin/." >&2
+    echo "[!] ERROR: includes.chroot overlay copy incomplete: axonwall-firstboot and/or axonwall-update missing or not executable in ${TARGET}/usr/local/bin/." >&2
     exit 1
   fi
+else
+  echo "[!] ERROR: includes.chroot overlay not found at ${ROOT_DIR}/packaging/iso/config/includes.chroot; refusing to build a qcow2 without firstboot/updater payload." >&2
+  exit 1
 fi
 if [[ -f "${TARGET}/etc/sudoers.d/axonwall" ]]; then
   chmod 0440 "${TARGET}/etc/sudoers.d/axonwall"

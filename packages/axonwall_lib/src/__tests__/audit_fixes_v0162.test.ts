@@ -221,7 +221,7 @@ describe('Axonwall v0.16.2 verified bug fixes', () => {
       aliases: [
         { name: 'bad_macs', type: 'mac', entries: ['AA-BB-CC-DD-EE-FF', 'aa:bb:cc:dd:ee:ff'], enabled: true },
       ],
-      wireguard: { enabled: true, listenPort: 51820, address: '10.8.0.1/24', peers: [] },
+      wireguard: { enabled: true, listenPort: 51820, address: '10.8.0.1/24', privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', peers: [] },
       headscale: {
         enabled: true,
         wanInvite: {
@@ -243,6 +243,9 @@ describe('Axonwall v0.16.2 verified bug fixes', () => {
             port: 1194,
             protocol: 'udp',
             tunnelNetwork: '10.9.0.0/24',
+            caCert: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----',
+            serverCert: '-----BEGIN CERTIFICATE-----\nSRV\n-----END CERTIFICATE-----',
+            serverKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----',
             cso: [{ commonName: 'alice', assignedIp: '10.9.0.10', pushRoutes: [], description: '' }],
           },
         ],

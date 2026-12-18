@@ -2100,6 +2100,15 @@ export async function startControllerServer(opts?: {
   // a failed apply must stay retryable at the same revision after
   // a controller restart (#218), so sent is never persisted.
   const highestSentSyncRevision = new Map<string, number>();
+  // #218 vs S2-5(a): latching sent at dispatch must not make a
+  // FAILED apply unretryable in-process. When the satellite
+  // COMMAND_ACKs SYNC_NFTABLES success:false for the highest sent
+  // revision (and it never latched as applied), that exact
+  // revision — and only that revision — may be dispatched again.
+  // Anything older stays rejected against highestSent, a duplicate
+  // dispatch while an ack is still pending stays rejected, and a
+  // re-dispatch clears the retryable mark until it too fails.
+  const retryableFailedSyncRevision = new Map<string, number>();
   // Hunt2 S2-10: satIds with an upgrade in flight (reserved at
   // upgrade, released when the connection registers or closes).
   const pendingSatelliteUpgrades = new Map<string, symbol>();
@@ -2264,6 +2273,13 @@ export async function startControllerServer(opts?: {
       const prevSent = highestSentSyncRevision.get(sat.id);
       if (prevSent === undefined || revision > prevSent) {
         highestSentSyncRevision.set(sat.id, revision);
+      }
+      // This dispatch is now pending its ack: a failed revision
+      // being retried (or superseded by a newer one) is no longer
+      // retryable until this send itself fails.
+      const retryable = retryableFailedSyncRevision.get(sat.id);
+      if (retryable !== undefined && retryable <= revision) {
+        retryableFailedSyncRevision.delete(sat.id);
       }
     }
 
@@ -3387,8 +3403,18 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           const highestKnown = Math.max(applied ?? -1, sent ?? -1);
           if (revision !== undefined) {
             // Hunt2 S2-5(a): reject against the highest SENT
-            // revision too, not only the acked/applied one.
-            if (highestKnown >= 0 && revision <= highestKnown) {
+            // revision too, not only the acked/applied one —
+            // except the exact revision whose SYNC_NFTABLES ack
+            // came back failed (#218: a failed apply stays
+            // retryable at the same revision; it never applied,
+            // so re-sending it cannot resurrect stale state over
+            // a newer applied revision).
+            const isRetryOfFailed =
+              sent !== undefined &&
+              revision === sent &&
+              retryableFailedSyncRevision.get(sat.id) === revision &&
+              (applied === undefined || revision > applied);
+            if (highestKnown >= 0 && revision <= highestKnown && !isRetryOfFailed) {
               rejectedStale++;
               continue;
             }
@@ -4702,6 +4728,21 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
               }
               if (command === 'SYNC_NFTABLES' && !success) {
                 state.lastNftSyncError = error || 'SYNC_NFTABLES failed';
+                // #218: the failed revision never latched as
+                // applied, so mark that exact revision retryable
+                // (see retryableFailedSyncRevision). A late failure
+                // for a superseded revision must not unlock a
+                // retry over the newer dispatch, hence the
+                // highest-sent equality check.
+                if (pending.revision !== undefined) {
+                  const appliedRev = lastAppliedSyncRevision.get(satId);
+                  if (
+                    highestSentSyncRevision.get(satId) === pending.revision &&
+                    (appliedRev === undefined || pending.revision > appliedRev)
+                  ) {
+                    retryableFailedSyncRevision.set(satId, pending.revision);
+                  }
+                }
               }
               if (command === 'SYNC_NFTABLES' && success) {
                 delete state.lastNftSyncError;
@@ -4711,6 +4752,9 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
                 // a delayed ack from an older superseded SYNC_NFTABLES never
                 // confirms a newer unverified ruleset.
                 if (pending.revision !== undefined) {
+                  if (retryableFailedSyncRevision.get(satId) === pending.revision) {
+                    retryableFailedSyncRevision.delete(satId);
+                  }
                   const prevRev = lastAppliedSyncRevision.get(satId);
                   if (prevRev === undefined || pending.revision > prevRev) {
                     lastAppliedSyncRevision.set(satId, pending.revision);

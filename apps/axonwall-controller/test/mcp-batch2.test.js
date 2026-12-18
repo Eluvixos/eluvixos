@@ -17,10 +17,49 @@ import * as http from 'node:http';
 // for axonwalld: it records the jobId each /v1/confirm receives
 // and answers success or a job-mismatch, so the confirm tool is
 // exercised end to end without a real daemon.
+//
+// Hunt2 S2-6: only the MCP key that proposed a job may confirm
+// it, so these tests must obtain each jobId from a real
+// mcp_propose_firewall_rule (applyImmediately) call by the same
+// key — a fabricated jobId is now denied before the daemon is
+// touched. That needs a seed DesiredState in the temp dir and a
+// fake-daemon /v1/apply that accepts the compiled ruleset.
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'axonwall-mcp-batch2-'));
 process.env.AXONWALL_MCP_KEYS_PATH = path.join(tmpDir, 'mcp-keys.json');
 process.env.AXONWALL_MCP_AUDIT_PATH = path.join(tmpDir, 'mcp-audit.jsonl');
+const statePath = path.join(tmpDir, 'state.json');
+process.env.AXONWALL_STATE_FILE = statePath;
+process.env.AXONWALL_STATE_JSON_PATH = statePath;
+process.env.AXONWALL_DESIRED_STATE_LOCK_PATH = `${statePath}.lock`;
+fs.writeFileSync(
+  statePath,
+  JSON.stringify(
+    {
+      version: 1,
+      system: {
+        hostname: 'batch2-fw',
+        domain: 'axonwall.local',
+        timezone: 'UTC',
+        dnsServers: ['1.1.1.1'],
+        antiLockout: { enabled: true, interfaces: ['lan'], ports: [2966, 22, 9876] },
+      },
+      interfaces: [
+        { name: 'wan', device: 'eth0', role: 'wan', type: 'static', ipv4Address: '203.0.113.10/24', ipv4Gateway: '203.0.113.1', enabled: true },
+        { name: 'lan', device: 'eth1', role: 'lan', type: 'static', ipv4Address: '10.80.0.1/24', enabled: true },
+      ],
+      aliases: [],
+      rules: [],
+      nat: [],
+      vlans: [],
+      routes: [],
+      bridges: [],
+      hostedEdge: { enabled: true },
+    },
+    null,
+    2,
+  ),
+);
 const agentSock = path.join(tmpDir, 'agent.sock');
 process.env.AXONWALL_AGENT_API_SOCK = agentSock;
 process.env.AXONWALL_MCP_ENABLED = 'true';
@@ -44,6 +83,26 @@ const fakeDaemon = http.createServer((req, res) => {
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.url === '/v1/apply' && req.method === 'POST') {
+      // Accept the propose's apply and echo its jobId, like a
+      // daemon that adopted the client-issued id as its pending
+      // commit-confirm job.
+      let jobId = '';
+      try { jobId = JSON.parse(body).jobId || ''; } catch {}
+      res.end(JSON.stringify({ success: true, jobId }));
+      return;
+    }
+    if (req.url === '/v1/mcp/posture') {
+      res.end(JSON.stringify({
+        posture: {
+          applianceIps: ['203.0.113.10', '10.80.0.1'],
+          gatewayAndHaIps: ['203.0.113.1'],
+          antiLockoutPorts: [2966, 22, 9876],
+        },
+        leases: [],
+      }));
+      return;
+    }
     if (req.url === '/v1/confirm' && req.method === 'POST') {
       let jobId = '';
       try { jobId = JSON.parse(body).jobId || ''; } catch {}
@@ -84,7 +143,9 @@ const fakeDaemon = http.createServer((req, res) => {
 const { rawToken } = createMcpApiKeyRecord({
   name: 'Batch2 Confirm Test Agent',
   agentType: 'vigilsoc',
-  scopes: ['mcp:firewall:apply'],
+  // write + apply: the key must propose (write) the job it then
+  // confirms (apply) — Hunt2 S2-6 ownership.
+  scopes: ['mcp:firewall:write', 'mcp:firewall:apply'],
   allowedSourceCidrs: ['10.42.0.0/16'],
   policyLimits: {
     maxIpv4PrefixLen: 24,
@@ -120,6 +181,33 @@ async function callTool(name, args, id = 1) {
   );
 }
 
+// Propose + immediately apply a distinct block rule with the
+// confirm key and return the jobId the propose response carries.
+// This is the only way to get a confirmable job under Hunt2
+// S2-6: the ownership record is created by the propose itself.
+let proposeSeq = 0;
+async function proposeApplyJob() {
+  proposeSeq += 1;
+  const res = await callTool('mcp_propose_firewall_rule', {
+    rule: {
+      interface: 'lan',
+      action: 'block',
+      protocol: 'tcp',
+      source: `198.51.100.${20 + proposeSeq}/32`,
+      destination: '10.80.0.50/32',
+      destinationPort: '8443',
+      description: `batch2 confirm fixture ${proposeSeq}`,
+    },
+    applyImmediately: true,
+    audit: { reason: `Propose apply job for B2-M2 confirm test ${proposeSeq}` },
+  }, 100 + proposeSeq);
+  assert.equal(res?.result?.isError, undefined, `propose must succeed, got: ${JSON.stringify(res)}`);
+  const payload = JSON.parse(res.result.content[0].text);
+  assert.equal(payload.success, true);
+  assert.match(payload.jobId, /^mcp_apply_\d+_[0-9a-f]{8}$/);
+  return payload.jobId;
+}
+
 async function readResource(uri, id = 1) {
   const res = await processMcpJsonRpcMessage(
     { jsonrpc: '2.0', id, method: 'resources/read', params: { uri } },
@@ -145,19 +233,21 @@ test('B2-M2: mcp_confirm_apply is in the tools catalog', () => {
 
 test('B2-M2: confirm forwards the exact jobId and reports the daemon confirmation', async () => {
   confirmMode = 'ok';
+  const jobId = await proposeApplyJob();
   confirmJobIds.length = 0;
-  const res = await callTool('mcp_confirm_apply', { jobId: 'mcp_apply_1234_deadbeef' });
+  const res = await callTool('mcp_confirm_apply', { jobId });
   assert.equal(res?.result?.isError, undefined, `confirm must succeed, got: ${JSON.stringify(res)}`);
   const payload = JSON.parse(res.result.content[0].text);
   assert.equal(payload.success, true);
   assert.equal(payload.confirmed, true);
-  assert.equal(payload.jobId, 'mcp_apply_1234_deadbeef');
-  assert.deepEqual(confirmJobIds, ['mcp_apply_1234_deadbeef'], 'the daemon must receive the exact jobId');
+  assert.equal(payload.jobId, jobId);
+  assert.deepEqual(confirmJobIds, [jobId], 'the daemon must receive the exact jobId');
 });
 
 test('B2-M2: a daemon job-mismatch refusal is a denial, not a success', async () => {
   confirmMode = 'mismatch';
-  const res = await callTool('mcp_confirm_apply', { jobId: 'mcp_apply_1234_deadbeef' }, 2);
+  const jobId = await proposeApplyJob();
+  const res = await callTool('mcp_confirm_apply', { jobId }, 2);
   assert.equal(res?.result?.isError, true, 'a refused confirm must be an error');
   const payload = JSON.parse(res.result.content[0].text);
   assert.equal(payload.success, false);
@@ -172,6 +262,13 @@ test('B2-M2: confirm without a jobId is denied before touching the daemon', asyn
   assert.equal(payload.success, false);
   assert.match(payload.error, /jobId is required/);
   assert.deepEqual(confirmJobIds, [], 'no daemon call may happen without a jobId');
+
+  // Hunt2 S2-6: a job this key never proposed (fabricated, or
+  // another key's) is denied before touching the daemon too.
+  const foreign = await callTool('mcp_confirm_apply', { jobId: 'mcp_apply_1234_deadbeef' }, 30);
+  assert.equal(foreign?.result?.isError, true);
+  assert.match(JSON.parse(foreign.result.content[0].text).error, /was not proposed by this MCP key/);
+  assert.deepEqual(confirmJobIds, [], 'no daemon call may happen for an unowned jobId');
 });
 
 test('B2-M3: read paths return data without a daemonDown flag when the daemon is up', async () => {
@@ -199,11 +296,10 @@ test('B2-M3: read paths return data without a daemonDown flag when the daemon is
 // persisted last-writer-wins, while both reported success. The
 // load -> mutate -> persist window is now serialized with the MCP
 // lockfile and the mutation is re-applied to a freshly reloaded
-// state inside the lock. The full propose path cannot run in this
-// sandbox (it needs a real /etc/axonwall/state.json, which is
-// shared with the sibling batch worktrees), so these pin the two
-// pieces the fix depends on: the insertion ordering and the lock
-// itself.
+// state inside the lock. These pin the two pieces the fix
+// depends on directly: the insertion ordering and the lock
+// itself. (The propose path itself now runs against the seeded
+// temp DesiredState above, in the B2-M2 confirm tests.)
 
 function testRule(overrides) {
   return {
@@ -270,9 +366,13 @@ test('B2-M4: the lockfile serializes holders and frees on release', (t) => {
 });
 
 test('B2-M2: confirm denies when the daemon is down', async () => {
+  // Propose while the daemon is still up so the key owns the job;
+  // then the confirm below reaches the daemon-unreachable path
+  // instead of the ownership denial.
+  const jobId = await proposeApplyJob();
   await new Promise((resolve) => fakeDaemon.close(resolve));
   try { fs.unlinkSync(agentSock); } catch {}
-  const res = await callTool('mcp_confirm_apply', { jobId: 'mcp_apply_1234_deadbeef' }, 4);
+  const res = await callTool('mcp_confirm_apply', { jobId }, 4);
   assert.equal(res?.result?.isError, true);
   const payload = JSON.parse(res.result.content[0].text);
   assert.equal(payload.success, false);

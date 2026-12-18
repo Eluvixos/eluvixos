@@ -790,23 +790,13 @@ test('SEC-H16/M20: audit paramsSummary cap, >256KB getLastHash, rotation + check
 // 5. [SEC-H17] mcp_revert_lease scope enforcement & fleet broadcast gate
 // ============================================================================
 test('SEC-H17: mcp_revert_lease removes mcp:firewall:write bypass, fails closed on unknown kind, and gates fleet unblock', async () => {
-  mockLeases = [
-    { id: 'lease-bh', kind: 'blackhole', normalizedTarget: '198.51.100.10' },
-    { id: 'lease-sh', kind: 'shape', normalizedTarget: '198.51.100.11' },
-    { id: 'lease-rd', kind: 'redirect', normalizedTarget: '198.51.100.12' },
-    { id: 'lease-xdp', kind: 'xdp_drop', normalizedTarget: '198.51.100.13' },
-    { id: 'lease-unk', kind: 'custom_unknown_kind', normalizedTarget: '198.51.100.14' },
-    { id: 'lease-nokind', normalizedTarget: '198.51.100.15' },
-  ];
-
-  // Key with mcp:firewall:write + mcp:firewall:apply cannot revert ANY tactical lease
+  // Hunt2 S2-6: only the creating key may revert a lease, so the
+  // keys come first and each lease that must revert successfully
+  // is owned by the key reverting it (createdByKeyId, as the
+  // daemon records it from the creating request's keyId). The
+  // local and fleet blackhole successes need distinct leases:
+  // one lease has exactly one owner.
   const fwKeyEnv = makeKeyEnv(['mcp:firewall:write', 'mcp:firewall:apply']);
-  for (const lease of mockLeases) {
-    const res = await callTool('mcp_revert_lease', { leaseId: lease.id, reason: 'Attempt firewall:write bypass' }, fwKeyEnv);
-    assert.equal(res?.result?.isError, true, `mcp:firewall:write must not revert ${lease.id}`);
-  }
-
-  // Key with mcp:traffic:blackhole (NO mcp:fleet:broadcast) can revert blackhole locally WITHOUT calling fleet unblock
   fleetUnblockCalls = [];
   const bhNoFleetEnv = makeKeyEnv(['mcp:traffic:blackhole'], {
     onFleetBroadcastUnblock: (ip, reason) => {
@@ -814,10 +804,46 @@ test('SEC-H17: mcp_revert_lease removes mcp:firewall:write bypass, fails closed 
       return 1;
     },
   });
-  const okLocalBh = await callTool('mcp_revert_lease', { leaseId: 'lease-bh', reason: 'Local blackhole revert' }, bhNoFleetEnv);
+  const ebpfEnv = makeKeyEnv(['mcp:ebpf:manage']);
+  const bhFleetEnv = makeKeyEnv(['mcp:traffic:blackhole', 'mcp:fleet:broadcast'], {
+    onFleetBroadcastUnblock: (ip, reason) => {
+      fleetUnblockCalls.push({ ip, reason });
+      return 2;
+    },
+  });
+
+  mockLeases = [
+    { id: 'lease-bh', kind: 'blackhole', normalizedTarget: '198.51.100.10', createdByKeyId: bhNoFleetEnv.key.id },
+    { id: 'lease-bh-fleet', kind: 'blackhole', normalizedTarget: '198.51.100.16', createdByKeyId: bhFleetEnv.key.id },
+    { id: 'lease-sh', kind: 'shape', normalizedTarget: '198.51.100.11', createdByKeyId: bhNoFleetEnv.key.id },
+    { id: 'lease-rd', kind: 'redirect', normalizedTarget: '198.51.100.12', createdByKeyId: bhNoFleetEnv.key.id },
+    { id: 'lease-xdp', kind: 'xdp_drop', normalizedTarget: '198.51.100.13', createdByKeyId: ebpfEnv.key.id },
+    { id: 'lease-unk', kind: 'custom_unknown_kind', normalizedTarget: '198.51.100.14', createdByKeyId: bhNoFleetEnv.key.id },
+    { id: 'lease-nokind', normalizedTarget: '198.51.100.15', createdByKeyId: bhNoFleetEnv.key.id },
+  ];
+
+  // Key with mcp:firewall:write + mcp:firewall:apply cannot revert ANY tactical lease
+  for (const lease of mockLeases) {
+    const res = await callTool('mcp_revert_lease', { leaseId: lease.id, reason: 'Attempt firewall:write bypass' }, fwKeyEnv);
+    assert.equal(res?.result?.isError, true, `mcp:firewall:write must not revert ${lease.id}`);
+  }
+
+  // Hunt2 S2-6 fleet gate: with a fleet transport present,
+  // reverting a propagated blackhole without mcp:fleet:broadcast
+  // is denied up front (no half-apply: hub reverted, satellites
+  // still blocking) and the fleet callback is never called.
+  const deniedFleetBh = await callTool('mcp_revert_lease', { leaseId: 'lease-bh', reason: 'Blackhole revert without fleet scope' }, bhNoFleetEnv);
+  assert.equal(deniedFleetBh?.result?.isError, true);
+  assert.match(deniedFleetBh.result.content[0].text, /mcp:fleet:broadcast/);
+  assert.equal(fleetUnblockCalls.length, 0, 'onFleetBroadcastUnblock must NOT be called without mcp:fleet:broadcast');
+
+  // The same key over a transport with no fleet callback (stdio)
+  // reverts its own blackhole locally, fleet count 0.
+  const bhLocalEnv = { key: bhNoFleetEnv.key, clientIp: bhNoFleetEnv.clientIp };
+  const okLocalBh = await callTool('mcp_revert_lease', { leaseId: 'lease-bh', reason: 'Local blackhole revert' }, bhLocalEnv);
   assert.equal(okLocalBh?.result?.isError, undefined);
   assert.equal(JSON.parse(okLocalBh.result.content[0].text).fleetUnblockedSatellites, 0);
-  assert.equal(fleetUnblockCalls.length, 0, 'onFleetBroadcastUnblock must NOT be called without mcp:fleet:broadcast');
+  assert.equal(fleetUnblockCalls.length, 0);
 
   // Same blackhole key cannot revert xdp_drop, shape, redirect, unknown, or missing kind
   for (const badId of ['lease-sh', 'lease-rd', 'lease-xdp', 'lease-unk', 'lease-nokind']) {
@@ -825,20 +851,19 @@ test('SEC-H17: mcp_revert_lease removes mcp:firewall:write bypass, fails closed 
     assert.equal(res?.result?.isError, true, `blackhole key must not revert ${badId}`);
   }
 
-  // Key with mcp:ebpf:manage can revert xdp_drop
-  const ebpfEnv = makeKeyEnv(['mcp:ebpf:manage']);
+  // Nor another key's blackhole lease, even with the right kind
+  // scope (ownership, Hunt2 S2-6).
+  const foreignBh = await callTool('mcp_revert_lease', { leaseId: 'lease-bh-fleet', reason: 'Foreign lease revert attempt' }, bhLocalEnv);
+  assert.equal(foreignBh?.result?.isError, true);
+  assert.match(foreignBh.result.content[0].text, /was not created by this MCP key/);
+
+  // Key with mcp:ebpf:manage can revert its own xdp_drop
   const okXdp = await callTool('mcp_revert_lease', { leaseId: 'lease-xdp', reason: 'Revert XDP drop lease' }, ebpfEnv);
   assert.equal(okXdp?.result?.isError, undefined);
 
   // Key with mcp:traffic:blackhole + mcp:fleet:broadcast calls onFleetBroadcastUnblock
   fleetUnblockCalls = [];
-  const bhFleetEnv = makeKeyEnv(['mcp:traffic:blackhole', 'mcp:fleet:broadcast'], {
-    onFleetBroadcastUnblock: (ip, reason) => {
-      fleetUnblockCalls.push({ ip, reason });
-      return 2;
-    },
-  });
-  const okFleetBh = await callTool('mcp_revert_lease', { leaseId: 'lease-bh', reason: 'Fleet-wide unblock' }, bhFleetEnv);
+  const okFleetBh = await callTool('mcp_revert_lease', { leaseId: 'lease-bh-fleet', reason: 'Fleet-wide unblock' }, bhFleetEnv);
   assert.equal(okFleetBh?.result?.isError, undefined);
   assert.equal(JSON.parse(okFleetBh.result.content[0].text).fleetUnblockedSatellites, 2);
   assert.equal(fleetUnblockCalls.length, 1);

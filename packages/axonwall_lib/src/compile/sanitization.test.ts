@@ -28,6 +28,7 @@ describe('Compiler Input Sanitization & Security Hardening', () => {
         dotEnabled: true,
         dotUpstreams: [
           '1.1.1.1@853#cloudflare-dns.com\nmalicious-directive: yes\r\n',
+          '9.9.9.9@853#dns.quad9.net',
         ],
         hostOverrides: [
           {
@@ -58,18 +59,41 @@ describe('Compiler Input Sanitization & Security Hardening', () => {
       expect(res.unboundConfig).toContain('local-data: "router.local. IN A 192.168.1.1"');
       expect(res.unboundConfig).toContain('local-zone: "safe.com." transparent');
       expect(res.unboundConfig).toContain('local-zone: "ads.com." always_null');
-      expect(res.unboundConfig).toContain('forward-addr: 1.1.1.1@853#cloudflare-dns.com');
+      // Hunt #2 S5-13: a malformed upstream is dropped outright, not
+      // character-stripped into a different resolver; a clean one is kept.
+      expect(res.unboundConfig).not.toContain('forward-addr: 1.1.1.1');
+      expect(res.unboundConfig).toContain('forward-addr: 9.9.9.9@853#dns.quad9.net');
       expect(res.unboundConfig).toContain('local-zone: "magic.internal." transparent');
     });
   });
 
   describe('Traffic Control (TC) Compiler', () => {
     it('sanitizes interface names and prevents shell command injection', () => {
+      // Hunt #2 S5-16: an invalid interface name throws (fail-closed)
+      // instead of being stripped into a different device name.
+      expect(() =>
+        compileTrafficShaper({
+          enabled: true,
+          interfaces: [
+            {
+              interface: 'eth0; rm -rf / #',
+              uploadBandwidthMbps: 100,
+              downloadBandwidthMbps: 200,
+              scheduler: 'cake',
+              cakeDiffserv: 'diffserv4; reboot' as any,
+              cakeAckFilter: true,
+              enabled: true,
+              queues: [],
+            },
+          ],
+        }),
+      ).toThrow(/Invalid traffic-shaper interface/);
+
       const res = compileTrafficShaper({
         enabled: true,
         interfaces: [
           {
-            interface: 'eth0; rm -rf / #',
+            interface: 'eth0',
             uploadBandwidthMbps: 100,
             downloadBandwidthMbps: 200,
             scheduler: 'cake',
@@ -80,10 +104,7 @@ describe('Compiler Input Sanitization & Security Hardening', () => {
           },
         ],
       });
-
-      expect(res.shScript).not.toContain('; rm -rf /');
       expect(res.shScript).not.toContain('; reboot');
-      expect(res.shScript).toContain('eth0rm-rf');
       expect(res.shScript).toContain('diffserv4');
     });
   });
@@ -378,7 +399,10 @@ describe('Compiler Input Sanitization & Security Hardening', () => {
       const haproxy = findPluginById('haproxy')!;
       expect(isPluginAllowed(haproxy, ['system.config.read'])).toBe(false);
       expect(isPluginAllowed(haproxy, ['system.config.write'])).toBe(true);
-      expect(isPluginAllowed(haproxy, ['services', 'system'])).toBe(true);
+      // Hunt #2 S5-S1: parent-prefix grants no longer satisfy child
+      // privileges; exact grants still do.
+      expect(isPluginAllowed(haproxy, ['services', 'system'])).toBe(false);
+      expect(isPluginAllowed(haproxy, ['services.haproxy', 'system.certificates'])).toBe(true);
       expect(isPluginAllowed(haproxy, ['services.haproxy.read', 'system.certificates.read'])).toBe(false);
 
       const eluvixOff = DesiredStateSchema.parse({

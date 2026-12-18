@@ -200,6 +200,7 @@ describe('Rosenpass Post-Quantum Hybrid Dual-KEM Plugin', () => {
         enabled: true,
         address: '10.99.0.1/24',
         listenPort: 51820,
+        privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
         peers: [
           {
             name: 'beta-node',
