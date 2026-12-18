@@ -815,7 +815,7 @@ jobs:
           echo "Verified $verified_count release checksum signatures."
 
       - name: Release Distribution Artifacts (on tag)
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           fail_on_unmatched_files: true
           files: |
@@ -1061,7 +1061,7 @@ jobs:
           echo "Signed and verified $verified_count rolling checksum signatures."
 
       - name: Publish Rolling Latest Pre-Release (on main)
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           fail_on_unmatched_files: true
           tag_name: rolling-latest
