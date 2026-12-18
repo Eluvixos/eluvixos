@@ -369,16 +369,14 @@ describe('Wave 2 Web Backend Security Remediations', () => {
       expect(thLive.config.fleetShipper.secretKey).toBe('********');
       expect(thLive.config.teacherLlm.apiKey).toBe('********');
 
-      // Admin saving back masked '********' placeholders preserves originals on disk
+      // Admin saving back masked '********' placeholders preserves originals on disk.
+      // applyDesiredState restores masks before Zod validation, so the masked
+      // state must NOT be pre-parsed here: since hunt #2, isSafeFetchUrl
+      // rejects the '********' webhookUrl placeholder at schema level.
       hoisted.sessionRef.current = makeSession('admin');
-      const maskedForApply = DesiredStateSchema.parse({
+      const maskedForApply = {
         ...opState,
         wireguard: undefined,
-        observability: {
-          ...opState.observability,
-          victoriaLogs: { enabled: true, url: 'https://logs.internal:9428' },
-          victoriaMetrics: { enabled: true, url: 'https://vm.internal:8428' },
-        },
         k3s: { ...opState.k3s, externalDatastoreEndpoint: '********' },
         ha: {
           ...opState.ha,
@@ -402,7 +400,7 @@ describe('Wave 2 Web Backend Security Remediations', () => {
             secretKey: '********',
           },
         },
-      });
+      } as DesiredState;
       await applyDesiredState(maskedForApply, 60);
       const passed = hoisted.runPipelineMock.mock.calls.at(-1)?.[0] as DesiredState;
       expect(passed.k3s?.externalDatastoreEndpoint).toBe('postgres://k3s:dbpass@pg.internal:5432/k3s');
@@ -415,6 +413,28 @@ describe('Wave 2 Web Backend Security Remediations', () => {
       expect(passed.threatHarvester?.fleetShipper.accessKey).toBe('SHIPPERACCESS789');
       expect(passed.threatHarvester?.fleetShipper.secretKey).toBe('SHIPPERSECRET012');
       expect(passed.threatHarvester?.teacherLlm.apiKey).toBe('sk-teacher-secret');
+      expect(passed.observability?.alerting.webhookUrl).toBe(
+        'https://hooks.example.com/notify?token=query-secret-value'
+      );
+      expect(passed.observability?.victoriaLogs?.url).toBe(
+        'https://vluser:vlsecret@logs.internal:9428'
+      );
+      expect(passed.observability?.victoriaMetrics?.url).toContain('api_key=vm-query-secret');
+
+      // Schema-level guard (hunt #2 isSafeFetchUrl): credential-embedded
+      // webhook URLs are rejected outright, not merely redacted.
+      expect(() =>
+        DesiredStateSchema.parse({
+          ...opState,
+          observability: {
+            ...opState.observability,
+            alerting: {
+              ...opState.observability.alerting,
+              webhookUrl: 'https://hookuser:hooksecret@hooks.example.com/notify',
+            },
+          },
+        })
+      ).toThrow(/webhookUrl must be https/);
     });
   });
 
