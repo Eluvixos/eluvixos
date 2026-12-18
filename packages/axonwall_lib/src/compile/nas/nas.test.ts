@@ -177,14 +177,10 @@ describe('Modular Firewall, NAS (ZFS/SMB/NFS/iSCSI), and K3s+OpenEBS Compilers',
       },
       wireguard: {
         enabled: true,
-        interfaces: [
-          {
-            name: 'wg0',
-            listenPort: 51820,
-            address: '10.99.0.1/24',
-            peers: [],
-          },
-        ],
+        listenPort: 51820,
+        address: '10.99.0.1/24',
+        privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        peers: [],
       },
       rosenpass: {
         enabled: true,

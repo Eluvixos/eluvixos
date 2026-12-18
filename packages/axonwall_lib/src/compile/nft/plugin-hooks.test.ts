@@ -86,8 +86,20 @@ describe('nft plugin hook registry (Batch 0)', () => {
       ref: 'a'.repeat(40),
       official: false,
     } as const;
-    const registry = new NftPluginHookRegistry([BUILTIN_PLUGIN_SOURCE, customSource]);
-    expect(registry.sources).toEqual([BUILTIN_PLUGIN_SOURCE, customSource]);
+    // Hunt #2 S5-10: every official root whose hooks are registered
+    // must be a registry root, or register() refuses the claimed
+    // provenance (mail-gateway etc. live in OFFICIAL_PLUGINS_SOURCE).
+    const registry = new NftPluginHookRegistry([
+      BUILTIN_PLUGIN_SOURCE,
+      OFFICIAL_PLUGINS_SOURCE,
+      customSource,
+    ]);
+    expect(registry.sources).toEqual([BUILTIN_PLUGIN_SOURCE, OFFICIAL_PLUGINS_SOURCE, customSource]);
+    expect(() =>
+      new NftPluginHookRegistry([BUILTIN_PLUGIN_SOURCE]).register(
+        BUILTIN_NFT_PLUGIN_HOOKS.find((h) => h.pluginId === 'mail-gateway')!,
+      ),
+    ).toThrow(/claims official provenance/);
     for (const hook of BUILTIN_NFT_PLUGIN_HOOKS) registry.register(hook);
 
     const customSuricata: NftPluginHook = {
@@ -208,10 +220,14 @@ describe('nft plugin hook registry (Batch 0)', () => {
       ifDeviceMap: new Map([['guest', 'eth2']]),
       warnings,
     });
-    expect(warnings).toEqual([]);
+    // Hunt #2 S5-16: hook surfaces the downstream-enforcement warning.
+    expect(warnings).toEqual([
+      'Captive portal compilation emits HTTP interception only; unauthenticated-traffic blocking and authenticated-session admission require downstream dynamic enforcement.',
+    ]);
     expect(out.rules).toContain(
       'iifname "eth2" tcp dport 80 redirect to :8999 comment "captive-guest-http"',
     );
+    expect(out.rules.join('\n')).not.toContain('tcp dport 443 redirect');
     expect(out.allowPorts).toEqual([{ dev: 'eth2', port: 8999, safeZoneName: 'guest' }]);
   });
 

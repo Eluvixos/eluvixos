@@ -137,7 +137,17 @@ describe('mergeFirewallConfigs', () => {
       },
     };
 
-    const merged = mergeFirewallConfigs(active, imported, {});
+    // Service/plugin sections are opt-in only (Hunt2 S2-1): a
+    // default merge must NOT adopt imported openvpn/haproxy, so a
+    // caller authorized only for firewall rules cannot stage-enable
+    // VPN/proxy services.
+    const mergedDefault = mergeFirewallConfigs(active, imported, {});
+    expect(mergedDefault.openvpn?.enabled).toBeUndefined();
+    expect(mergedDefault.haproxy?.enabled).toBeUndefined();
+    expect(mergedDefault.plugins?.find((p) => p.id === 'openvpn')).toBeUndefined();
+    expect(mergedDefault.plugins?.find((p) => p.id === 'haproxy')?.enabled).toBe(false);
+
+    const merged = mergeFirewallConfigs(active, imported, { includeServiceSections: true });
     expect(merged.openvpn?.enabled).toBe(true);
     expect(merged.haproxy?.enabled).toBe(true);
     expect(merged.plugins?.find((p) => p.id === 'openvpn')?.enabled).toBe(true);

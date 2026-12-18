@@ -516,7 +516,7 @@ axonwall:
             provider: 'custom',
             hostname: 'gw.example.com',
             interface: 'wan',
-            customUpdateUrl: 'https://ddnsuser:ddnspass@dyn.example.com/update?token=ddns-secret-tok',
+            customUpdateUrl: 'https://dyn.example.com/update?token=ddns-secret-tok',
           },
           {
             provider: 'route53',
@@ -554,8 +554,6 @@ axonwall:
       's3user',
       's3pass',
       'amz-tok',
-      'ddnsuser',
-      'ddnspass',
       'ddns-secret-tok',
       'AKIDROUTE53TEST',
       'route53-secret-key',
@@ -573,6 +571,23 @@ axonwall:
     expect(parsedRedacted.axonwall?.desired_state?.k3s?.externalDatastoreEndpoint).toBe(
       REDACTED_SECRET_PLACEHOLDER,
     );
+
+    // Embedded credentials in customUpdateUrl are rejected outright (fail-closed)
+    expect(() =>
+      DesiredStateSchema.parse({
+        ddns: {
+          enabled: true,
+          entries: [
+            {
+              provider: 'custom',
+              hostname: 'gw.example.com',
+              interface: 'wan',
+              customUpdateUrl: 'https://user:pass@dyn.example.com/update',
+            },
+          ],
+        },
+      }),
+    ).toThrow();
 
     // Top-level FullCloudInitSchema enforces LINUX_USERNAME and OPENSSH_PUBKEY
     expect(() => parseCloudInitYaml('#cloud-config\nuser: "bad user;rm"\n')).toThrow();

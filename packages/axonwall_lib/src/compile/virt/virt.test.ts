@@ -502,6 +502,7 @@ describe('Virt / Hypervisor Compilers', () => {
         enabled: true,
         address: '10.11.4.1/24',
         listenPort: 51280,
+        privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       },
       openvpn: {
         enabled: true,
@@ -512,6 +513,9 @@ describe('Virt / Hypervisor Compilers', () => {
             port: 1194,
             protocol: 'udp',
             tunnelNetwork: '192.168.88.0/24',
+            caCert: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----',
+            serverCert: '-----BEGIN CERTIFICATE-----\nSRV\n-----END CERTIFICATE-----',
+            serverKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----',
           },
         ],
       },

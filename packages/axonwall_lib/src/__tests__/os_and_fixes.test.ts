@@ -198,8 +198,8 @@ describe('Compiler, Importer & Simulator Bug Fixes', () => {
       {
         enabled: true,
         interfaces: [
-          { interface: 'longwaniface_alpha', uploadBandwidthMbps: 100, downloadBandwidthMbps: 200, scheduler: 'cake', enabled: true },
-          { interface: 'longwaniface_bravo', uploadBandwidthMbps: 100, downloadBandwidthMbps: 200, scheduler: 'cake', enabled: true },
+          { interface: 'longwaniface1', uploadBandwidthMbps: 100, downloadBandwidthMbps: 200, scheduler: 'cake', enabled: true },
+          { interface: 'longwaniface2', uploadBandwidthMbps: 100, downloadBandwidthMbps: 200, scheduler: 'cake', enabled: true },
           { interface: 'lan', uploadBandwidthMbps: 100, downloadBandwidthMbps: 50, scheduler: 'cake', enabled: true },
         ],
       } as any,
@@ -212,6 +212,15 @@ describe('Compiler, Importer & Simulator Bug Fixes', () => {
     expect(ifbNames[1].length).toBeLessThanOrEqual(15);
     expect(ifbNames[0]).not.toBe(ifbNames[1]);
     expect(ifbNames[2]).toBe('ifb-enp2s0');
+    // Fail-closed: a device name over the 15-char IFNAMSIZ limit is rejected, not truncated
+    expect(() =>
+      compileTrafficShaper({
+        enabled: true,
+        interfaces: [
+          { interface: 'longwaniface_alpha', uploadBandwidthMbps: 100, downloadBandwidthMbps: 200, scheduler: 'cake', enabled: true },
+        ],
+      } as any),
+    ).toThrow(/Invalid traffic-shaper interface/);
 
     const frr = compileFrr(
       {

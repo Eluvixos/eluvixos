@@ -115,10 +115,15 @@ describe('PluginBundledBinarySchema (bundled binaries)', () => {
     ).toThrow();
   });
 
-  it('rejects a non-http(s) archive url', () => {
-    expect(() =>
-      PluginBundledBinarySchema.parse({ ...validArchive, url: 'ftp://example.com/tool.tar' }),
-    ).toThrow(/archive url must be an http\(s\) URL/);
+  it('rejects a non-https archive url', () => {
+    // https-only is intentional (Hunt #2 S5-10): plain http is
+    // rejected too, not just non-http schemes.
+    for (const url of ['ftp://example.com/tool.tar', 'http://example.com/tool.tar']) {
+      expect(
+        () => PluginBundledBinarySchema.parse({ ...validArchive, url }),
+        `archive url ${url}`,
+      ).toThrow(/archive url must be an https URL/);
+    }
   });
 
   it('rejects an unknown archive format', () => {
@@ -276,6 +281,19 @@ describe('PluginEnvSchema', () => {
     expect(
       PluginEnvSchema.parse({ EMACSDATA: '${PLUGIN_DIR}/usr/share/emacs/30.1/etc' }),
     ).toEqual({ EMACSDATA: '${PLUGIN_DIR}/usr/share/emacs/30.1/etc' });
+  });
+
+  it('rejects loader/interpreter injection env keys', () => {
+    // Hunt #2 S5-10: even a plugin-dir-scoped LD_LIBRARY_PATH is
+    // refused in a manifest — bundled-library plugins must set it
+    // in their own launcher (cli-emacs bin/emacs does), never via
+    // manifest env that other invocations might inherit.
+    for (const bad of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'PATH', 'NODE_OPTIONS']) {
+      expect(
+        () => PluginEnvSchema.parse({ [bad]: '${PLUGIN_DIR}/usr/lib' }),
+        `env key ${bad}`,
+      ).toThrow(/env must not set loader\/interpreter injection variables/);
+    }
   });
 
   it('rejects invalid env keys', () => {

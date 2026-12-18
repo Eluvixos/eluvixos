@@ -736,13 +736,18 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       // without this emacs cannot find simple.el or any mode.
       // Startup adds the lisp subdirectories automatically.
       EMACSLOADPATH: '${PLUGIN_DIR}/usr/share/emacs/30.1/lisp:${PLUGIN_DIR}/usr/share/emacs/site-lisp',
-      // The bundled lib .debs extract to
-      // <plugindir>/usr/lib/x86_64-linux-gnu/ — the loader does NOT
-      // search there by default, so daemon invocations need it on
-      // LD_LIBRARY_PATH. The bin/emacs launcher sets the same value
-      // for interactive shells (the shell PATH snippets carry PATH
-      // only, not Env).
-      LD_LIBRARY_PATH: '${PLUGIN_DIR}/usr/lib/x86_64-linux-gnu',
+      // NOTE: no LD_LIBRARY_PATH here, deliberately. The bundled
+      // lib .debs extract to <plugindir>/usr/lib/x86_64-linux-gnu/,
+      // which the loader does NOT search by default, but
+      // PluginEnvSchema forbids loader/interpreter injection
+      // variables (LD_LIBRARY_PATH included) in plugin manifests
+      // (Hunt #2 S5-10), so this manifest must not declare it. The
+      // bin/emacs launcher written at install time sets
+      // LD_LIBRARY_PATH to that directory itself before exec'ing
+      // usr/bin/emacs-nox (plugin_emacs_config.go), which covers
+      // interactive shells (the shell PATH snippets carry PATH
+      // only, not Env) and daemon invocations of `emacs`, which
+      // resolve through bin/ first.
     },
   },
   {

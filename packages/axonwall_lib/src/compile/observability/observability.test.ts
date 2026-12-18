@@ -50,7 +50,7 @@ describe('Unified Edge Observability & Offload Compiler', () => {
       },
       dhcp: { enabled: true },
       dns: { enabled: true },
-      wireguard: { enabled: true, listenPort: 51820, address: '10.8.0.1/24', peers: [] },
+      wireguard: { enabled: true, listenPort: 51820, address: '10.8.0.1/24', privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', peers: [] },
     });
 
     const bundle = compileObservabilityBundle(state);
