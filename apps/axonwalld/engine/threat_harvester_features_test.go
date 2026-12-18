@@ -128,6 +128,33 @@ func TestObserveTlsPayloadSlowDripReassembly(t *testing.T) {
 	}
 }
 
+func TestObserveTlsPayloadRetransmittedSegmentDeduped(t *testing.T) {
+	// Hunt S3 retransmit dedupe must survive the slow-drip fix:
+	// a realistic (segment-sized) chunk resent verbatim — first
+	// segment or a later one — must not corrupt reassembly.
+	hello := buildTlsClientHelloPayload("drip.canary.example")
+	mid := len(hello) / 2
+	// First segment retransmitted before the rest arrives.
+	rec := &pendingFlowRecord{}
+	rec.observeTlsPayload(hello[:mid])
+	rec.observeTlsPayload(hello[:mid])
+	rec.observeTlsPayload(hello[mid:])
+	if rec.sni != "drip.canary.example" {
+		t.Fatalf("SNI after first-segment retransmit = %q", rec.sni)
+	}
+	// Later segment retransmitted (identical to last chunk);
+	// 3-way split so the repeat lands mid-reassembly.
+	third := len(hello) / 3
+	rec2 := &pendingFlowRecord{}
+	rec2.observeTlsPayload(hello[:third])
+	rec2.observeTlsPayload(hello[third : 2*third])
+	rec2.observeTlsPayload(hello[third : 2*third])
+	rec2.observeTlsPayload(hello[2*third:])
+	if rec2.sni != "drip.canary.example" {
+		t.Fatalf("SNI after mid-segment retransmit = %q", rec2.sni)
+	}
+}
+
 func ingestFeatureEvent(t *testing.T, mgr *ThreatHarvesterManager, cookie uint64,
 	srcIP string, srcPort uint16, dstIP string, dstPort uint16, proto uint8,
 	anom uint8, payload []byte, syn bool) {
@@ -225,13 +252,28 @@ func TestHarvesterOrdinaryDnsFeaturePayloadEntropyAndDiscard(t *testing.T) {
 func TestHarvesterEscalatedPayloadStillStored(t *testing.T) {
 	mgr := dnsTestManager(t)
 	// Dark-port (canary) flow: payload is Tier-1 evidence and is
-	// stored scrubbed, feature flag or not.
+	// stored scrubbed, feature flag or not. Labelling is the
+	// #318 hunt S3-2/S3-9 hardening, not #313's gold: a dark-port
+	// hit alone is spoofable wire-only evidence, so it earns
+	// silver (never pinned gold) and no containment tool may be
+	// recommended against its unverified source — gold and
+	// blackhole require host/honeypot corroboration.
 	ingestFeatureEvent(t, mgr, 24, "198.51.100.9", 44444, "10.11.5.100", 6379, 6,
 		harvesterAnomDarkPort|harvesterAnomFeaturePayload,
 		[]byte("PING\r\n"), true)
 	eps := flushedEpisodes(t, mgr)
-	if len(eps) != 1 || eps[0].LabelTier != "gold_malicious" {
-		t.Fatalf("expected 1 gold episode, got %+v", eps)
+	if len(eps) != 1 || eps[0].LabelTier != "silver_malicious" {
+		t.Fatalf("expected 1 silver episode, got %+v", eps)
+	}
+	if eps[0].Pinned {
+		t.Fatalf("unverified dark-port episode must not be pinned: %+v", eps[0])
+	}
+	if len(eps[0].OracleSources) != 1 || eps[0].OracleSources[0] != "canary_dark_port" {
+		t.Fatalf("oracle sources = %v, want [canary_dark_port]", eps[0].OracleSources)
+	}
+	if !strings.HasPrefix(eps[0].RecommendedMcpTool, "none (unverified wire-only dark-port") {
+		t.Fatalf("unverified dark-port source must get no containment tool, got %q",
+			eps[0].RecommendedMcpTool)
 	}
 	if !strings.Contains(eps[0].ScrubbedPayload, "PING") {
 		t.Fatalf("escalated payload must be stored, got %q", eps[0].ScrubbedPayload)
