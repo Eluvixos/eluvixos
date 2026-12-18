@@ -281,7 +281,10 @@ test('B-M3: HTTP blackhole with propagateToFleet passes the TTL in seconds to th
 });
 
 test('B-H1: reverting a blackhole lease unblocks it on the fleet', async () => {
-  leasesMode = [{ id: 'lease-1', kind: 'blackhole', normalizedTarget: '198.51.100.7' }];
+  // Hunt2 S2-6: only the creating key may revert, so the fixture
+  // lease is owned by this test's key (as the daemon records it
+  // from the blackhole request's keyId).
+  leasesMode = [{ id: 'lease-1', kind: 'blackhole', normalizedTarget: '198.51.100.7', createdByKeyId: auth.key.id }];
   fleetUnblockCalls.length = 0;
   const ok = await callTool(
     'mcp_revert_lease',
