@@ -50,8 +50,12 @@ export async function createEncryptedBackup(
   assertInteractiveSession(session);
   assertActionPermitted(session, 'admin');
 
-  if (!passphrase || passphrase.length < 8) {
-    throw new Error('Passphrase must be at least 8 characters long for AES-256-GCM encryption');
+  // Hunt S1B-9: match the 12-char password policy — the archive
+  // protects the full DesiredState including secrets. Restore is
+  // deliberately NOT raised: existing archives with 8-11 char
+  // passphrases must remain restorable.
+  if (!passphrase || passphrase.length < 12) {
+    throw new Error('Passphrase must be at least 12 characters long for AES-256-GCM encryption');
   }
 
   const backupId = `axonwall-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`;
@@ -178,8 +182,23 @@ export async function restoreEncryptedBackup(
     );
     if (passphrase.length < 8) {
       throw new Error(
-        'Legacy v1 backup passphrase is shorter than 8 characters; restore refused. Create a new v2 backup with a passphrase of at least 8 characters and restore that instead.'
+        'Legacy v1 backup passphrase is shorter than 8 characters; restore refused. Create a new v2 backup with a passphrase of at least 12 characters and restore that instead.'
       );
+    }
+    if (passphrase.length < 12) {
+      // Hunt S1B-9: an 8-11 char legacy passphrase still restores, but
+      // re-encryption now requires 12+ — return the state with the
+      // legacy warning and no re-encrypted copy rather than failing
+      // the restore or minting a weak v2 archive.
+      console.warn(
+        '[backup] v1 passphrase is under 12 characters; skipping re-encryption. Export a fresh backup with a 12+ character passphrase.'
+      );
+      return {
+        metadata: safeMetadata,
+        state: validatedState,
+        wasV1: true,
+        legacyV1Warning: true,
+      };
     }
     const reencrypted = await createEncryptedBackup(validatedState, passphrase);
     return {

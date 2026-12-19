@@ -7,6 +7,40 @@ import { getSession } from '../../../../server/auth';
 import { assertActionPermitted } from '../../../../server/auth-guard';
 import { checkPluginApiGuard } from '../../../../server/plugin-guard';
 
+const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+
+// Hunt S1B-12: read the request body with a hard byte cap enforced
+// while streaming, before any formData()/json() buffering. The old
+// content-length check was absent under chunked encoding and the
+// real length check ran only after the payload was in memory.
+async function readBodyWithCap(req: Request, maxBytes: number): Promise<ArrayBuffer | null> {
+  if (!req.body) return new ArrayBuffer(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {}
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer as ArrayBuffer;
+}
+
 export async function POST(req: Request) {
   try {
     const session = await getSession();
@@ -14,11 +48,22 @@ export async function POST(req: Request) {
     const pluginGuard = await checkPluginApiGuard('firewall-importer');
     if (pluginGuard) return pluginGuard;
 
-    // Limit incoming request size to 10MB to prevent memory exhaustion
+    // Limit incoming request size to 10MB to prevent memory exhaustion.
+    // Fast-path reject on a declared length, then enforce the cap
+    // while streaming the body in (chunked bodies declare no length).
     const contentLength = Number(req.headers.get('content-length') || '0');
-    if (contentLength > 10 * 1024 * 1024) {
+    if (contentLength > MAX_IMPORT_BYTES) {
       return NextResponse.json({ error: 'Payload too large (maximum 10MB)' }, { status: 413 });
     }
+    const rawBody = await readBodyWithCap(req, MAX_IMPORT_BYTES);
+    if (rawBody === null) {
+      return NextResponse.json({ error: 'Payload too large (maximum 10MB)' }, { status: 413 });
+    }
+    const bufferedReq = new Request(req.url, {
+      method: 'POST',
+      headers: req.headers,
+      body: rawBody,
+    });
 
     let configText = '';
     let vendor: FirewallVendor | undefined;
@@ -28,7 +73,7 @@ export async function POST(req: Request) {
     const contentType = req.headers.get('content-type') || '';
 
     if (contentType.includes('multipart/form-data')) {
-      const formData = await req.formData();
+      const formData = await bufferedReq.formData();
       const file = formData.get('file') as File | null;
       if (file) {
         if (file.size > 10 * 1024 * 1024) {
@@ -50,7 +95,7 @@ export async function POST(req: Request) {
         confirmTimeoutSeconds = parseConfirmTimeoutSeconds(timeoutParam);
       }
     } else {
-      const body = await req.json();
+      const body = await bufferedReq.json();
       configText = body.config || '';
       if (body.vendor && body.vendor !== 'auto') {
         vendor = body.vendor;

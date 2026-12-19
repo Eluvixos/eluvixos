@@ -14,8 +14,12 @@ export async function GET(req: NextRequest) {
     5000,
   );
   if (res.kind !== 'ok' || !res.data?.valid) {
+    // Hunt S1B-8: daemon detail stays server-side (unauthenticated route).
+    if (res.kind === 'http_error' && res.message) {
+      console.error(`[auth/reset-password] validate: ${res.message}`);
+    }
     return NextResponse.json(
-      { valid: false, error: res.kind === 'http_error' ? res.message : 'Invalid or expired reset link' },
+      { valid: false, error: 'Invalid or expired reset link' },
       { status: 400 },
     );
   }
@@ -45,10 +49,14 @@ export async function POST(req: Request) {
       8000,
     );
     if (res.kind !== 'ok' || !res.data?.success) {
+      // Hunt S1B-8: daemon detail stays server-side (unauthenticated route).
+      if (res.kind === 'http_error' && res.message) {
+        console.error(`[auth/reset-password] redeem: ${res.message}`);
+      }
       return NextResponse.json(
         {
           success: false,
-          error: res.kind === 'http_error' ? res.message : 'Failed to reset password with this link',
+          error: 'Failed to reset password with this link. The link may be expired, already used, or the new password may not meet the password policy.',
         },
         { status: 400 },
       );
@@ -60,8 +68,11 @@ export async function POST(req: Request) {
       message: res.data.message || 'Password reset complete. You can now sign in.',
     });
   } catch (err: unknown) {
+    console.error(
+      `[auth/reset-password] ${err instanceof Error ? err.message : String(err)}`
+    );
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Invalid request' },
+      { success: false, error: 'Invalid request' },
       { status: 400 },
     );
   }

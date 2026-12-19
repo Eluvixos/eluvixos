@@ -7,6 +7,8 @@ export interface SsrfGuardOptions {
   allowHttp?: boolean;
   allowPrivate?: boolean;
   maxResponseBytes?: number;
+  /** Hunt S1B-14: cap on DNS resolution time (default 10s). */
+  dnsTimeoutMs?: number;
   resolveDns?: (
     hostname: string,
     options: { all: true; verbatim?: boolean }
@@ -247,7 +249,24 @@ export async function assertSafeOutboundUrl(
 
   let records: Array<{ address: string; family: number }>;
   try {
-    records = await resolver(host, { all: true, verbatim: true });
+    // Hunt S1B-14: DNS resolution was unbounded — a slow resolver
+    // held the caller (e.g. OIDC login) indefinitely.
+    const dnsTimeoutMs =
+      typeof options?.dnsTimeoutMs === 'number' &&
+      Number.isFinite(options.dnsTimeoutMs) &&
+      options.dnsTimeoutMs > 0
+        ? Math.floor(options.dnsTimeoutMs)
+        : 10_000;
+    records = await Promise.race([
+      resolver(host, { all: true, verbatim: true }),
+      new Promise<never>((_resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`timed out after ${dnsTimeoutMs}ms`)),
+          dnsTimeoutMs
+        );
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
   } catch (err: any) {
     throw new Error(`DNS resolution failed for ${host}: ${err?.message || 'unknown error'}`);
   }
@@ -300,7 +319,21 @@ export async function ssrfSafeFetch(
   } = {},
   options?: SsrfGuardOptions
 ): Promise<SsrfSafeResponse> {
-  const { url, addresses } = await assertSafeOutboundUrl(rawUrl, options);
+  // Hunt S1B-14: timeoutMs is a TOTAL deadline (DNS + connect +
+  // response), not just socket inactivity — a peer dripping bytes
+  // under the size cap previously held the request indefinitely.
+  const totalTimeoutMs =
+    typeof init.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) && init.timeoutMs > 0
+      ? Math.floor(init.timeoutMs)
+      : 15_000;
+  const deadlineAt = Date.now() + totalTimeoutMs;
+  const { url, addresses } = await assertSafeOutboundUrl(rawUrl, {
+    ...options,
+    dnsTimeoutMs: Math.min(options?.dnsTimeoutMs ?? 10_000, Math.max(1, deadlineAt - Date.now())),
+  });
+  if (Date.now() >= deadlineAt) {
+    throw new Error('Outbound request timed out');
+  }
   const maxBytesRaw = init.maxResponseBytes ?? options?.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   const maxResponseBytes =
     typeof maxBytesRaw === 'number' && Number.isFinite(maxBytesRaw) && maxBytesRaw > 0
@@ -320,9 +353,11 @@ export async function ssrfSafeFetch(
 
   return new Promise<SsrfSafeResponse>((resolve, reject) => {
     let settled = false;
+    let deadlineTimerRef: ReturnType<typeof setTimeout> | null = null;
     const fail = (err: Error) => {
       if (settled) return;
       settled = true;
+      if (deadlineTimerRef) clearTimeout(deadlineTimerRef);
       init.signal?.removeEventListener('abort', onAbort);
       reject(err);
     };
@@ -340,7 +375,7 @@ export async function ssrfSafeFetch(
         path: `${url.pathname}${url.search}`,
         method: init.method || 'GET',
         headers: reqHeaders,
-        timeout: init.timeoutMs ?? 15000,
+        timeout: Math.max(1, deadlineAt - Date.now()),
         ...(isHttps ? { servername: url.hostname.replace(/^\[|\]$/g, '') } : {}),
         lookup: pinnedLookup,
       },
@@ -382,6 +417,7 @@ export async function ssrfSafeFetch(
         res.on('end', () => {
           if (settled) return;
           settled = true;
+          if (deadlineTimerRef) clearTimeout(deadlineTimerRef);
           init.signal?.removeEventListener('abort', onAbort);
           const rawText = Buffer.concat(chunks).toString('utf8');
           resolve({
@@ -395,6 +431,19 @@ export async function ssrfSafeFetch(
         });
       }
     );
+
+    // Hunt S1B-14: hard total-deadline timer; socket inactivity
+    // timeout alone does not stop a slow-drip response.
+    const deadlineTimer = (deadlineTimerRef = setTimeout(
+      () => {
+        const err = new Error('Outbound request timed out');
+        req.destroy(err);
+        fail(err);
+      },
+      Math.max(1, deadlineAt - Date.now())
+    ));
+    if (typeof deadlineTimer.unref === 'function') deadlineTimer.unref();
+    req.on('close', () => clearTimeout(deadlineTimer));
 
     const onAbort = () => {
       const err = new Error('Request aborted');

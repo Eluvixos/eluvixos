@@ -44,7 +44,9 @@ function agentErrMsg(res: { kind: string; message?: string }, fallback: string):
 
 export async function getUkiStudioCatalogAction(upid?: string) {
   const session = await getSession();
-  assertActionPermitted(session);
+  // Hunt S1B-3: the catalog inventories built artifacts and build
+  // specs; readonly/auditor sessions no longer see it.
+  assertActionPermitted(session, 'operator');
   await assertPluginEnabled('fleet-controller');
   const query = upid ? `?upid=${encodeURIComponent(upid)}` : '';
   const res = await callAgentApiDetailed<Record<string, unknown>>(
@@ -61,7 +63,9 @@ export async function getUkiStudioCatalogAction(upid?: string) {
 
 export async function previewUkiBuildAction(spec: UkiBuildRequestPayload) {
   const session = await getSession();
-  assertActionPermitted(session);
+  // Hunt S1B-3: preview echoes specs naming host paths
+  // (extraBinaries[].hostPath); match build/delete at admin.
+  assertActionPermitted(session, 'admin');
   await assertPluginEnabled('fleet-controller');
   const res = await callAgentApiDetailed<Record<string, unknown>>(
     '/v1/fleet/uki/preview',

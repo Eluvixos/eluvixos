@@ -28,7 +28,9 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (downloadId) {
     try {
       const session = await getSession();
-      assertActionPermitted(session);
+      // Hunt S1B-3: built UKI artifacts can embed the fleet ZTP token
+      // in the kernel cmdline — download is admin-only, not readonly.
+      assertActionPermitted(session, 'admin');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       return NextResponse.json({ success: false, message }, { status: mapStatus(message) });

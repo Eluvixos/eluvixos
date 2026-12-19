@@ -32,6 +32,7 @@ import {
   hashPasswordScrypt,
   isScryptPasswordHash,
   performAuthentication,
+  SHARED_LOGIN_IP_BUCKET,
   recordPasswordHistoryHash,
   recordPasswordHistoryPassword,
   resolveSessionCookieSecurity,
@@ -45,6 +46,7 @@ import {
 import { verifyServiceToken } from './service-tokens';
 import {
   bumpSessionEpoch,
+  bumpUserSessionEpoch,
   isSessionRevoked,
   revokeTokenJti,
   stampSessionEpoch,
@@ -124,7 +126,7 @@ export async function loginAction(arg1: any, arg2?: any) {
   let reqHeaders: Headers | null = null;
   try {
     reqHeaders = await headers();
-    clientIp = extractClientIpFromHeaders(reqHeaders);
+    clientIp = extractClientIpFromHeaders(reqHeaders) ?? SHARED_LOGIN_IP_BUCKET;
   } catch {}
 
   const authRes = await performAuthentication(username, password, totpCode, clientIp);
@@ -314,6 +316,11 @@ export async function changeAdminPasswordAction(formData: FormData) {
     if (!res || !res.success) {
       return { error: res?.error || res?.message || 'Failed to update password' };
     }
+    // Hunt S1A-1: a password change ends every outstanding session for
+    // this user, matching the local_admin branch below. Without the
+    // bump, a stolen local/LDAP session survived the password change
+    // for up to the 8h JWT lifetime.
+    bumpUserSessionEpoch(session.username, session.source);
     try {
       const freshSession = { ...session, passwordChangeRequired: false };
       stampSessionEpoch(freshSession);
@@ -428,8 +435,8 @@ export async function changeAdminPasswordAction(formData: FormData) {
     process.env.LOCAL_ADMIN_PASSWORD = hashedSecret;
 
     const now = new Date().toISOString();
-    try { writeAuthFileSafe(path.join(getEtcConfigDir(), '.password_changed'), now, 0o664); } catch {}
-    try { writeAuthFileSafe(path.join(getStateDir(), '.password_changed'), now, 0o664); } catch {}
+    try { writeAuthFileSafe(path.join(getEtcConfigDir(), '.password_changed'), now, 0o600); } catch {}
+    try { writeAuthFileSafe(path.join(getStateDir(), '.password_changed'), now, 0o600); } catch {}
 
     try {
       const initPw = path.join(getEtcConfigDir(), 'initial-admin-password');
@@ -485,7 +492,9 @@ export async function changeAdminPasswordAction(formData: FormData) {
 
     return { success: true };
   } catch (err: any) {
-    return { error: `Failed to persist new credentials: ${err.message}` };
+    // Hunt S1A-5: raw fs errors (paths, errno) stay server-side.
+    console.error(`[auth] Failed to persist new credentials: ${err?.message || err}`);
+    return { error: 'Failed to persist new credentials' };
   }
 }
 

@@ -36,6 +36,14 @@ export async function POST(request: NextRequest) {
         : undefined,
   };
 
+  // Hunt S1B-13: an unredacted export carries live secrets — leave an
+  // audit trail naming the admin who took it.
+  if (!options.redactSecrets) {
+    console.warn(
+      `[cloudinit/export] UNREDACTED export (secrets included) by ${session?.username || 'unknown'} format=${format}`
+    );
+  }
+
   try {
     const snapshot = await exportCloudInitConfigAction(options);
     const dateSuffix = new Date().toISOString().slice(0, 10);
@@ -51,6 +59,9 @@ export async function POST(request: NextRequest) {
         headers: {
           'Content-Type': 'application/octet-stream',
           'Content-Disposition': `attachment; filename="${filename}"`,
+          // Hunt S1B-13: exports can contain secrets; never cache.
+          'Cache-Control': 'no-store',
+          Pragma: 'no-cache',
           'Content-Length': isoBytes.byteLength.toString(),
         },
       });
@@ -62,6 +73,9 @@ export async function POST(request: NextRequest) {
         headers: {
           'Content-Type': 'text/yaml;charset=utf-8',
           'Content-Disposition': `attachment; filename="meta-data"`,
+          // Hunt S1B-13: exports can contain secrets; never cache.
+          'Cache-Control': 'no-store',
+          Pragma: 'no-cache',
         },
       });
     }
@@ -72,6 +86,9 @@ export async function POST(request: NextRequest) {
       headers: {
         'Content-Type': 'text/yaml;charset=utf-8',
         'Content-Disposition': `attachment; filename="${filename}"`,
+        // Hunt S1B-13: exports can contain secrets; never cache.
+        'Cache-Control': 'no-store',
+        Pragma: 'no-cache',
       },
     });
   } catch (err: any) {

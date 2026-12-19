@@ -385,7 +385,7 @@ export async function createHeadscaleInvite(params: {
 
 export function listHeadscaleInvites(): PublicInviteRecord[] {
   const now = Date.now();
-  return withInviteStoreLock(() => readInviteStore())
+  return readInviteStore()
     .map((r) => toPublicInvite(r, now))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
@@ -439,7 +439,11 @@ export function previewHeadscaleInvite(rawToken: string): {
     return { status: 'invalid' };
   }
   const targetHash = hashInviteToken(token);
-  const records = withInviteStoreLock(() => readInviteStore());
+  // Hunt S1B-10: reads do not take the store lock — writes are atomic
+  // renames, so a reader sees the old or new complete file. Locking
+  // here let unauthenticated preview contend with (and stall behind)
+  // writers on the event loop.
+  const records = readInviteStore();
   const rec = records.find((r) => constantTimeHashMatch(r.tokenHash, targetHash));
   if (!rec) {
     return { status: 'invalid' };
@@ -469,6 +473,23 @@ export async function consumeHeadscaleInvite<T>(
 
   const targetHash = hashInviteToken(token);
   const claimId = crypto.randomUUID();
+
+  // Hunt S1B-10: compute the PIN scrypt BEFORE taking the store lock.
+  // The salt is read unlocked (atomic-rename store); phase 1
+  // re-validates status/attempts under the lock and only compares
+  // hashes there, so the lock is never held across a scrypt.
+  let precomputedPinHash: string | null = null;
+  {
+    const submittedPin = String(options?.pin ?? '').trim();
+    if (/^\d{6}$/.test(submittedPin)) {
+      const snapshot = readInviteStore().find((r) =>
+        constantTimeHashMatch(r.tokenHash, targetHash)
+      );
+      if (snapshot?.pinHash && snapshot.pinSalt) {
+        precomputedPinHash = hashInvitePin(submittedPin, snapshot.pinSalt);
+      }
+    }
+  }
 
   // Phase 1: Under exclusive file lock, validate status/PIN and transition pending -> redeeming on disk.
   const { recordId, publicBefore } = withInviteStoreLock(() => {
@@ -508,10 +529,8 @@ export async function consumeHeadscaleInvite<T>(
     }
 
     if (rec.pinHash && rec.pinSalt) {
-      const submittedPin = String(options?.pin ?? '').trim();
       const pinMatches =
-        /^\d{6}$/.test(submittedPin) &&
-        constantTimeHashMatch(rec.pinHash, hashInvitePin(submittedPin, rec.pinSalt));
+        precomputedPinHash !== null && constantTimeHashMatch(rec.pinHash, precomputedPinHash);
       if (!pinMatches) {
         const nextAttempts = (rec.failedPinAttempts ?? 0) + 1;
         rec.failedPinAttempts = nextAttempts;

@@ -175,6 +175,12 @@ function hashSecret(secret: string): string {
   return `scrypt$${salt}$${derived}`;
 }
 
+// Hunt S1A-2: fixed dummy hash so unknown/revoked/expired token ids
+// pay the same scrypt cost as a live id — response timing must not
+// reveal whether an id exists. The all-zero derived key never matches
+// a real secret; this only equalizes the work performed.
+const DUMMY_SECRET_HASH = `scrypt$${'0'.repeat(32)}$${'0'.repeat(128)}`;
+
 function verifySecretHash(secret: string, stored: string): boolean {
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt' || !parts[1] || !parts[2]) {
@@ -297,10 +303,12 @@ export function verifyServiceToken(rawToken: string): PublicServiceTokenRecord |
   const records = readTokenRecords();
   const idx = records.findIndex((r) => r.id === id);
   if (idx < 0) {
+    verifySecretHash(secret, DUMMY_SECRET_HASH);
     return null;
   }
   const rec = records[idx];
   if (rec.revokedAt) {
+    verifySecretHash(secret, DUMMY_SECRET_HASH);
     return null;
   }
   // Audit A2: enforce expiry for every token. Tokens created before
@@ -314,6 +322,7 @@ export function verifyServiceToken(rawToken: string): PublicServiceTokenRecord |
         return Number.isNaN(createdMs) ? NaN : createdMs + SERVICE_TOKEN_MAX_TTL_MS;
       })();
   if (Number.isNaN(effectiveExpMs) || effectiveExpMs <= Date.now()) {
+    verifySecretHash(secret, DUMMY_SECRET_HASH);
     return null;
   }
   if (!verifySecretHash(secret, rec.secretHash)) {
