@@ -6,6 +6,11 @@ import { getSession } from './auth';
 import { assertActionPermitted } from './auth-guard';
 import { getDesiredStateInternal } from './desired-state-internal';
 import { deriveWireGuardPublicKey, registerWireGuardPeerInternal } from './wg-internal';
+import {
+  appendAgeHandoffAudit,
+  encryptTextForAgeRecipient,
+  getAgeRecipient,
+} from './age-handoff-internal';
 
 /** Server public key for the console WireGuard page (G3): null when no server key is configured. */
 export async function getWireGuardServerPublicKey(): Promise<string | null> {
@@ -17,9 +22,28 @@ export async function getWireGuardServerPublicKey(): Promise<string | null> {
   return deriveWireGuardPublicKey(wgCfg.privateKey);
 }
 
-export async function generateWireGuardProfile(options?: { expectedFingerprint?: string }) {
+export async function generateWireGuardProfile(options?: {
+  expectedFingerprint?: string;
+  /**
+   * Also return the client config age-encrypted to the signed-in user's
+   * stored age recipient (base64 `.conf.age` download), so the config —
+   * which contains the client private key — can be handed off or stored
+   * without exposing it. Fails before provisioning when no recipient
+   * is stored for the user.
+   */
+  encryptForAgeRecipient?: boolean;
+}) {
   const session = await getSession();
   assertActionPermitted(session, 'operator');
+
+  const ageRecord = options?.encryptForAgeRecipient
+    ? getAgeRecipient(session.username)
+    : null;
+  if (options?.encryptForAgeRecipient && !ageRecord) {
+    throw new Error(
+      'No age recipient stored for your account: save your age1... public key first, then generate the profile again.'
+    );
+  }
 
   const hasAccess =
     session.roles.includes('admin') ||
@@ -136,7 +160,23 @@ AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25
 `;
 
-  // 3. Generate QR code
+  // 3. Optionally age-encrypt the config for handoff. The plaintext
+  // config is already returned to the authenticated owner above; the
+  // encrypted copy is for safe transport/storage. Audit carries no
+  // secret material (actor, username, recipient fingerprint only).
+  let ageEncryptedConfigBase64: string | null = null;
+  if (ageRecord) {
+    const ciphertext = await encryptTextForAgeRecipient(ageRecord.recipient, configStr);
+    appendAgeHandoffAudit({
+      kind: 'wireguard_config',
+      actor: session.username,
+      username: session.username,
+      recipientFingerprint: ageRecord.fingerprint,
+    });
+    ageEncryptedConfigBase64 = Buffer.from(ciphertext).toString('base64');
+  }
+
+  // 4. Generate QR code
   const qrDataUrl = await QRCode.toDataURL(configStr, {
     errorCorrectionLevel: 'M',
     margin: 2,
@@ -154,5 +194,7 @@ PersistentKeepalive = 25
     qrDataUrl,
     pendingConfirm: regRes.pendingConfirm,
     jobId: regRes.jobId,
+    ageEncryptedConfigBase64,
+    ageRecipientFingerprint: ageRecord?.fingerprint ?? null,
   };
 }

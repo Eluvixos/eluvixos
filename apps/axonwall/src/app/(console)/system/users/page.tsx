@@ -22,6 +22,8 @@ import {
   Info,
   X,
   ExternalLink,
+  KeyRound,
+  Download,
 } from 'lucide-react';
 import type { LocalUser, LocalGroup, ApplianceRole } from '@axonwall/lib/schemas';
 import type { DirectoryStatus, PasswordPolicyConfig } from '@/server/users';
@@ -84,6 +86,15 @@ export default function LocalUsersPage() {
   });
 
   const [newGroupName, setNewGroupName] = useState('');
+
+  // Age-encrypted credential handoff modal state
+  const [ageUser, setAgeUser] = useState<LocalUser | null>(null);
+  const [ageRecipient, setAgeRecipient] = useState<string | null>(null);
+  const [ageFingerprint, setAgeFingerprint] = useState<string | null>(null);
+  const [ageRecipientInput, setAgeRecipientInput] = useState('');
+  const [ageBusy, setAgeBusy] = useState(false);
+  const [ageError, setAgeError] = useState<string | null>(null);
+  const [ageMsg, setAgeMsg] = useState<string | null>(null);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -294,6 +305,119 @@ export default function LocalUsersPage() {
       await loadData();
     } catch (err: any) {
       setError(err.message || 'Error deleting user');
+    }
+  };
+
+  const openAgeHandoffModal = async (user: LocalUser) => {
+    setAgeUser(user);
+    setAgeRecipient(null);
+    setAgeFingerprint(null);
+    setAgeRecipientInput('');
+    setAgeError(null);
+    setAgeMsg(null);
+    try {
+      const res = await fetch(
+        `/api/system/users/${encodeURIComponent(user.username)}/age-recipient`
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load age recipient');
+      setAgeRecipient(data.recipient);
+      setAgeFingerprint(data.fingerprint);
+    } catch (err: any) {
+      setAgeError(err.message || 'Failed to load age recipient');
+    }
+  };
+
+  const handleSaveAgeRecipient = async () => {
+    if (!ageUser) return;
+    setAgeBusy(true);
+    setAgeError(null);
+    setAgeMsg(null);
+    try {
+      const res = await fetch(
+        `/api/system/users/${encodeURIComponent(ageUser.username)}/age-recipient`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ recipient: ageRecipientInput.trim() }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save age recipient');
+      setAgeRecipient(data.recipient);
+      setAgeFingerprint(data.fingerprint);
+      setAgeRecipientInput('');
+      setAgeMsg(`Recipient saved (fingerprint ${data.fingerprint}).`);
+    } catch (err: any) {
+      setAgeError(err.message || 'Failed to save age recipient');
+    } finally {
+      setAgeBusy(false);
+    }
+  };
+
+  const handleRemoveAgeRecipient = async () => {
+    if (!ageUser) return;
+    setAgeBusy(true);
+    setAgeError(null);
+    setAgeMsg(null);
+    try {
+      const res = await fetch(
+        `/api/system/users/${encodeURIComponent(ageUser.username)}/age-recipient`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to remove age recipient');
+      setAgeRecipient(null);
+      setAgeFingerprint(null);
+      setAgeMsg('Recipient removed. Age handoff is disabled for this user.');
+    } catch (err: any) {
+      setAgeError(err.message || 'Failed to remove age recipient');
+    } finally {
+      setAgeBusy(false);
+    }
+  };
+
+  const handleAgeResetDownload = async () => {
+    if (!ageUser) return;
+    if (
+      !confirm(
+        `Reset ${ageUser.username}'s password now? A new password is generated and downloaded as an age-encrypted file only ${ageUser.username} can decrypt. Their current password and sessions stop working immediately.`
+      )
+    ) {
+      return;
+    }
+    setAgeBusy(true);
+    setAgeError(null);
+    setAgeMsg(null);
+    try {
+      const res = await fetch(
+        `/api/system/users/${encodeURIComponent(ageUser.username)}/age-credential-handoff`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `axonwall-${ageUser.username}-credentials.txt.age`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setAgeMsg(
+        `Password reset. Send the downloaded .age file to ${ageUser.username} — only their age private key can decrypt it.`
+      );
+      setSuccessMsg(`Age-encrypted credentials issued for ${ageUser.username}`);
+      await loadData();
+    } catch (err: any) {
+      setAgeError(err.message || 'Failed to issue age-encrypted credentials');
+    } finally {
+      setAgeBusy(false);
     }
   };
 
@@ -818,6 +942,27 @@ export default function LocalUsersPage() {
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!haReadOnly && !isRoot) openAgeHandoffModal(u);
+                              }}
+                              disabled={haReadOnly || isRoot}
+                              className={`p-1.5 rounded-lg transition ${
+                                haReadOnly || isRoot
+                                  ? 'text-slate-600 cursor-not-allowed'
+                                  : 'hover:bg-emerald-500/10 text-emerald-400 hover:text-emerald-300 cursor-pointer'
+                              }`}
+                              title={
+                                haReadOnly
+                                  ? 'Disabled on HA Standby node'
+                                  : isRoot
+                                    ? 'Root uses the break-glass flow, not age handoff'
+                                    : 'Age-encrypted credential handoff (reset password, download .age)'
+                              }
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -1455,6 +1600,129 @@ export default function LocalUsersPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Age-encrypted credential handoff */}
+      {ageUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">
+                    Age Credential Handoff: {ageUser.username}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Reset the password and download it age-encrypted to this user&apos;s public
+                    key. You never see the plaintext.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAgeUser(null)}
+                className="text-slate-400 hover:text-white transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {ageError && (
+              <div className="flex items-center gap-3 p-3 bg-red-950/60 border border-red-800 rounded-xl text-red-200 text-xs">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                <p className="flex-1 font-medium">{ageError}</p>
+              </div>
+            )}
+            {ageMsg && (
+              <div className="p-3 bg-emerald-950/60 border border-emerald-800 rounded-xl text-emerald-200 text-xs font-medium">
+                {ageMsg}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <label className="block text-xs font-semibold uppercase text-slate-300">
+                Age Recipient (public key)
+              </label>
+              {ageRecipient ? (
+                <div className="text-xs text-slate-300 space-y-1">
+                  <p className="font-mono break-all bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
+                    {ageRecipient}
+                  </p>
+                  <p className="text-slate-500">
+                    Fingerprint <span className="font-mono">{ageFingerprint}</span>
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-amber-300">
+                  No recipient stored yet. Ask {ageUser.username} for their{' '}
+                  <span className="font-mono">age1...</span> public key (from{' '}
+                  <span className="font-mono">age-keygen</span>) and save it below. Never accept
+                  their <span className="font-mono">AGE-SECRET-KEY-...</span> private key.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={ageRecipientInput}
+                  onChange={(e) => setAgeRecipientInput(e.target.value)}
+                  placeholder="age1..."
+                  className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveAgeRecipient}
+                  disabled={ageBusy || !ageRecipientInput.trim()}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium rounded-lg transition cursor-pointer disabled:opacity-50 border border-slate-700"
+                >
+                  {ageRecipient ? 'Replace' : 'Save'}
+                </button>
+                {ageRecipient && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveAgeRecipient}
+                    disabled={ageBusy}
+                    className="px-4 py-2 bg-slate-800 hover:bg-red-500/10 text-red-400 text-sm font-medium rounded-lg transition cursor-pointer disabled:opacity-50 border border-slate-700"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-800 space-y-3">
+              <p className="text-xs text-slate-400">
+                Resetting generates a new password, encrypts a credential sheet (username,
+                password, login URL) to the recipient above, and downloads{' '}
+                <span className="font-mono">axonwall-{ageUser.username}-credentials.txt.age</span>.
+                Send that file to {ageUser.username} over any channel — only their age private
+                key can decrypt it (
+                <span className="font-mono">age -d -i key.txt file.age</span>).
+              </p>
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setAgeUser(null)}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-medium rounded-lg transition cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAgeResetDownload}
+                  disabled={ageBusy || !ageRecipient}
+                  title={!ageRecipient ? 'Save an age recipient first' : ''}
+                  className="inline-flex items-center gap-2 px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg shadow-sm transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Download className="w-4 h-4" />
+                  {ageBusy ? 'Working...' : 'Reset Password & Download .age'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
