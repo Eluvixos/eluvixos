@@ -17,6 +17,12 @@ import { compileFreeRadiusLdapModule } from './freeradius/index.js';
 const base = {
   system: { domain: 'example.org' },
   identity: { domain: 'example.org', baseDn: 'dc=example,dc=org' },
+  // Pod LDAP URLs are rewritten to the appliance LAN IP; without a
+  // LAN interface the compilers now fail closed to local auth
+  // instead of emitting a placeholder directory host.
+  interfaces: [
+    { name: 'lan', device: 'eth1', type: 'static', role: 'lan', enabled: true, ipv4Address: '10.20.0.1/24' },
+  ],
 };
 
 function stateWith(backend: 'openldap' | 'freeipa', extra: Record<string, unknown> = {}) {

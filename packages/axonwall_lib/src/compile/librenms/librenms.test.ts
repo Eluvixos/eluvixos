@@ -126,6 +126,25 @@ describe('LibreNMS K3s Monitoring Plugin & Compiler', () => {
     expect(compiled.discoveryConfigPhp).toContain("$config['autodiscovery']['snmpscan'] = false;");
   });
 
+  it('never emits placeholder LAN IP and fails LDAP closed to local auth when LAN IP is unknown', () => {
+    const state = DesiredStateSchema.parse({
+      librenms: { enabled: true, mode: 'k3s' },
+      plugins: [
+        { id: 'core-k3s', enabled: true },
+        { id: 'librenms', enabled: true },
+      ],
+    });
+
+    const compiled = compileLibreNmsBundle(state);
+    expect(compiled.lanIp).toBe('');
+    expect(compiled.podLdapUrl).toBe('');
+    expect(compiled.ldapConfigPhp).not.toContain('auth_mechanism');
+    expect(compiled.k3sManifestsYaml).not.toContain('192.168.1.1');
+    expect(compiled.unboundOverrides).toBe('');
+    // No placeholder enrollment target for the local host.
+    expect(compiled.enrollmentPlan.targets).toEqual([]);
+  });
+
   it('skips K3s manifests and Unbound overrides in external mode while keeping enrollment plan', () => {
     const state = DesiredStateSchema.parse({
       interfaces: [{ name: 'lan', device: 'eth1', role: 'lan', enabled: true, ipv4Address: '10.1.0.1/24' }],
