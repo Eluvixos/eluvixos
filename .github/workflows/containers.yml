@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      chart_version:
+        description: 'Recovery: republish/sign Helm charts at this release version (e.g. 0.23.7); empty = prerelease main version'
+        required: false
+        type: string
 
 # Hunt S6-16: serialize runs per ref so a tag push and a manual
 # dispatch cannot race image/chart pushes.
@@ -167,12 +172,24 @@ jobs:
         with:
           cosign-release: v3.1.6
 
+      # cosign reads Docker config, not Helm's credential store:
+      # without this login, `cosign sign` on the pushed chart fails
+      # UNAUTHORIZED (v0.23.7 helm-charts job). Mirrors containers job.
+      - name: Log in to GHCR for cosign chart signing
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: Login, push and sign Helm charts to GHCR OCI
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           HELM_REGISTRY_USER: ${{ github.actor }}
           HELM_REGISTRY_TOKEN: ${{ github.token }}
           REPO_OWNER: ${{ github.repository_owner }}
+          CHART_VERSION_INPUT: ${{ inputs.chart_version }}
         run: |
           set -euo pipefail
           HELM_DIST="$(mktemp -d)"
@@ -185,7 +202,18 @@ jobs:
           # re-running can never overwrite a published chart tag with
           # different content. (decknexus versions independently; its
           # Chart.yaml version must be bumped for content changes.)
-          if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+          if [ -n "${CHART_VERSION_INPUT:-}" ]; then
+            # Recovery republish (e.g. v0.23.7 unsigned/missing charts):
+            # explicit release version only, never a mutable tag.
+            if ! printf '%s' "$CHART_VERSION_INPUT" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::chart_version must be a release version like 0.23.7"
+              exit 1
+            fi
+            CHART_VERSION="$CHART_VERSION_INPUT"
+            helm package deploy/k8s/helm/axonwall --version "$CHART_VERSION" --app-version "$CHART_VERSION" --destination "${HELM_DIST}"
+            helm package deploy/k8s/helm/axonwall-analytics --version "$CHART_VERSION" --app-version "$CHART_VERSION" --destination "${HELM_DIST}"
+            helm package deploy/k8s/helm/decknexus --destination "${HELM_DIST}"
+          elif [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
             CHART_VERSION="${GITHUB_REF#refs/tags/v}"
             helm package deploy/k8s/helm/axonwall --version "$CHART_VERSION" --app-version "$CHART_VERSION" --destination "${HELM_DIST}"
             helm package deploy/k8s/helm/axonwall-analytics --version "$CHART_VERSION" --app-version "$CHART_VERSION" --destination "${HELM_DIST}"
