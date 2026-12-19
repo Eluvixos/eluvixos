@@ -80,7 +80,7 @@ func TestRoleToGroupsWheelVsSudoAndPrimaryGroupLookup(t *testing.T) {
 
 	passwd := filepath.Join(tmp, "passwd")
 	_ = os.WriteFile(passwd, []byte("alice:x:1000:998:Alice:/home/alice:/bin/bash\n"), 0644)
-	um := NewCustomUserManager(passwd, archGroup, filepath.Join(tmp, "shadow"), nil)
+	um := &UserManager{passwdPath: passwd, groupPath: archGroup, shadowPath: filepath.Join(tmp, "shadow")}
 	if pg := um.lookupPrimaryGroup("alice", map[int]string{998: "wheel"}); pg != "wheel" {
 		t.Fatalf("expected primary group 'wheel', got %q", pg)
 	}

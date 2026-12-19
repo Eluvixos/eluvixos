@@ -14,18 +14,6 @@ import (
 // BuildSSSDConfig generates /etc/sssd/sssd.conf connecting to the local OpenLDAP
 // daemon (and optional HA peer failover URI) with RFC 2307 schema, SSH public
 // key support, and authenticated SSSD bind credentials when LDAPReplPassFile exists.
-func BuildSSSDConfig(baseDN string, peerLDAPURI string) (string, error) {
-	bindDN := ""
-	bindPassword := ""
-	// Provider-issued credential (slice 2.5): read, never derive.
-	// Absent credential = bindless loopback config (bootstrap
-	// provisions the credential + account before SSSD config).
-	if cred, ok := SSSDBindCredential(); ok {
-		bindDN = fmt.Sprintf("cn=svc-sssd,ou=services,%s", baseDN)
-		bindPassword = cred
-	}
-	return BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword)
-}
 
 // isLoopbackLDAPURI reports whether every host in a (possibly
 // comma-separated) LDAP URI list is loopback (127.0.0.0/8, ::1, or
@@ -77,9 +65,6 @@ func sssdAllowUnverifiedPeerTLS() bool {
 // URI) is unaffected — the password never leaves the box — and a
 // deliberate lab opt-in (AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS=1)
 // restores the old behavior with a loud log line.
-func BuildSSSDConfigWithBind(baseDN, peerLDAPURI, bindDN, bindPassword string) (string, error) {
-	return BuildSSSDConfigForShape(OpenLDAPShape(baseDN, ""), peerLDAPURI, bindDN, bindPassword)
-}
 
 // BuildSSSDConfigWithFencing is BuildSSSDConfig plus the F5 VIP
 // consumer endpoint: when fencedURI is non-empty (ha.fencing
@@ -103,9 +88,6 @@ func BuildSSSDConfigWithFencing(baseDN, peerLDAPURI, fencedURI string) (string, 
 // hardcoded OpenLDAP DIT. The OpenLDAP shape renders byte-identical
 // to the pre-shape config except the explicit ldap_group_member
 // line, which restates the rfc2307 default (memberUid).
-func BuildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, bindPassword string) (string, error) {
-	return buildSSSDConfigForShape(shape, peerLDAPURI, bindDN, bindPassword, "")
-}
 
 func buildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, bindPassword, fencedURI string) (string, error) {
 	baseDN := shape.BaseDN

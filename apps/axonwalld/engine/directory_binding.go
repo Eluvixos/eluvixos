@@ -79,42 +79,6 @@ func renderPluginBindingEnv(binding *PluginLDAPBinding, envPrefix string) string
 // this function never talks to a cluster). Values are the same
 // shape values as the host files; the bind credential rides
 // stringData so no base64 copy is persisted by us.
-func RenderPluginBindingK8sSecret(binding *PluginLDAPBinding, namespace string) (string, error) {
-	if !isValidPluginLDAPID(binding.PluginID) {
-		return "", fmt.Errorf("invalid plugin LDAP identifier %q", binding.PluginID)
-	}
-	if namespace == "" || strings.ContainsAny(namespace, " \t\r\n\"'") {
-		return "", fmt.Errorf("invalid namespace %q", namespace)
-	}
-	quote := func(v string) string {
-		data, _ := json.Marshal(v)
-		return string(data)
-	}
-	lines := []string{
-		"apiVersion: v1",
-		"kind: Secret",
-		"metadata:",
-		fmt.Sprintf("  name: %s-ldap-binding", binding.PluginID),
-		fmt.Sprintf("  namespace: %s", namespace),
-		"  labels:",
-		"    app.kubernetes.io/managed-by: axonwall",
-		"    axonwall.io/directory-binding: \"true\"",
-		"type: Opaque",
-		"stringData:",
-		fmt.Sprintf("  LDAP_URL: %s", quote(binding.URL)),
-		fmt.Sprintf("  LDAP_BASE_DN: %s", quote(binding.BaseDN)),
-		fmt.Sprintf("  LDAP_BIND_DN: %s", quote(binding.BindDN)),
-		"  LDAP_BIND_" + "PASSWORD: " + quote(binding.BindPassword),
-		fmt.Sprintf("  LDAP_USER_SEARCH_BASE: %s", quote(binding.UserSearchBase)),
-		fmt.Sprintf("  LDAP_USER_SEARCH_FILTER: %s", quote(binding.UserSearchFilter)),
-		fmt.Sprintf("  LDAP_GROUP_SEARCH_BASE: %s", quote(binding.GroupSearchBase)),
-		fmt.Sprintf("  LDAP_GROUP_SEARCH_FILTER: %s", quote(binding.GroupSearchFilter)),
-	}
-	if binding.TLSCaFile != "" {
-		lines = append(lines, fmt.Sprintf("  LDAP_TLS_CA_FILE: %s", quote(binding.TLSCaFile)))
-	}
-	return strings.Join(lines, "\n") + "\n", nil
-}
 
 // DirectoryConsumerSpec is one declared directory consumer: plugin
 // id + its integration spec. The consumer list is derived from the

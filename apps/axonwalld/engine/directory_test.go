@@ -434,7 +434,7 @@ func TestCoreVigilantePluginLDAPIntegrationSpec(t *testing.T) {
 }
 
 func TestBuildSSSDConfigWithBind(t *testing.T) {
-	withBind, err := BuildSSSDConfigWithBind("dc=axonwall,dc=local", "", "cn=svc-sssd,ou=services,dc=axonwall,dc=local", "secret123")
+	withBind, err := buildSSSDConfigForShape(OpenLDAPShape("dc=axonwall,dc=local", ""), "", "cn=svc-sssd,ou=services,dc=axonwall,dc=local", "secret123", "")
 	if err != nil {
 		t.Fatalf("loopback-only BuildSSSDConfigWithBind should not fail: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestBuildSSSDConfigWithBind(t *testing.T) {
 		}
 	}
 
-	withoutBind, err := BuildSSSDConfigWithBind("dc=axonwall,dc=local", "", "", "")
+	withoutBind, err := buildSSSDConfigForShape(OpenLDAPShape("dc=axonwall,dc=local", ""), "", "", "", "")
 	if err != nil {
 		t.Fatalf("loopback-only bindless BuildSSSDConfigWithBind should not fail: %v", err)
 	}
