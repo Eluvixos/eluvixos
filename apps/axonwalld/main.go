@@ -819,6 +819,9 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 		"/etc/default/minio":     true,
 		"/etc/default/tftpd-hpa": true,
 		"/etc/default/lxc-net":   true,
+		// SNMPv3 USM createUser credentials (0600) live in the
+		// net-snmp persistent dir, not /etc/snmp/.
+		"/var/lib/snmp/snmpd.conf": true,
 	}
 	out := make([]validatedBundleFile, 0, len(files))
 	for _, f := range files {
