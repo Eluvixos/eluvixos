@@ -44,10 +44,12 @@ export function compileSnmpd(config: SnmpPluginConfig, defaultBindAddresses?: st
     .map((a) => a.trim())
     .filter((a) => (isValidIPv4(a) || isValidIPv6(a)) && !isWildcardAddress(a));
 
-  const validBindAddrs = configuredBindAddrs.length > 0 ? configuredBindAddrs : fallbackBindAddrs;
+  const bindAll = (defaultBindAddresses ?? []).includes('*') && configuredBindAddrs.every((a) => a === '127.0.0.1' || a === '::1');
+  const validBindAddrs = Array.from(new Set([...configuredBindAddrs, ...fallbackBindAddrs]));
 
-  const agentAddrSpec =
-    validBindAddrs.length > 0
+  const agentAddrSpec = bindAll
+    ? `udp:${port},udp6:${port}`
+    : validBindAddrs.length > 0
       ? validBindAddrs.map((ip) => (ip.includes(':') ? `udp6:[${ip}]:${port}` : `udp:${ip}:${port}`)).join(',')
       : `udp:127.0.0.1:${port},udp6:[::1]:${port}`;
 

@@ -75,4 +75,9 @@ describe('SNMP Daemon Compiler (v2c & v3)', () => {
     expect(varSnmp?.fileMode).toBe(0o600);
     expect(varSnmp?.content).toContain('createUser librenms SHA-256 "supersecretauthpass" AES "supersecretprivpass"');
   });
+  it('DHCP LAN binds all behind nft LAN rule; LAN address merged with loopback default', () => {
+    const cfg = SnmpPluginConfigSchema.parse({ enabled: true, version: 'v3' });
+    expect(compileSnmpd(cfg, ['*'])).toContain('agentAddress udp:161,udp6:161');
+    expect(compileSnmpd(cfg, ['127.0.0.1', '10.11.5.103'])).toContain('udp:10.11.5.103:161');
+  });
 });
