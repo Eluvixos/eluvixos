@@ -104,7 +104,7 @@ func TestSSSDVipFlagOffByteIdenticalFlagOnVIP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := BuildSSSDConfig("dc=axonwall,dc=local", "ldaps://10.0.0.2:636")
+	plain, err := BuildSSSDConfigWithFencing("dc=axonwall,dc=local", "ldaps://10.0.0.2:636", "")
 	if err != nil {
 		t.Fatal(err)
 	}

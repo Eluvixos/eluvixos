@@ -179,14 +179,6 @@ func NewUserManager(etckeeper *EtckeeperManager) *UserManager {
 	}
 }
 
-func NewCustomUserManager(passwdPath, groupPath, shadowPath string, etckeeper *EtckeeperManager) *UserManager {
-	return &UserManager{
-		passwdPath: passwdPath,
-		groupPath:  groupPath,
-		shadowPath: shadowPath,
-		etckeeper:  etckeeper,
-	}
-}
 
 // IsSystemUID returns true if the UID represents a system daemon account
 func IsSystemUID(uid int, username string) bool {

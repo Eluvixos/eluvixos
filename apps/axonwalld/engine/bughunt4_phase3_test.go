@@ -45,7 +45,7 @@ func TestBugHunt4_FailingPluginCommandNoShellInjection(t *testing.T) {
 }
 
 func TestBugHunt4_BuildSSSDConfigEmitsAllowedShells(t *testing.T) {
-	cfg, err := BuildSSSDConfigWithBind("dc=example,dc=com", "", "", "")
+	cfg, err := buildSSSDConfigForShape(OpenLDAPShape("dc=example,dc=com", ""), "", "", "", "")
 	if err != nil {
 		t.Fatalf("BuildSSSDConfigWithBind: %v", err)
 	}

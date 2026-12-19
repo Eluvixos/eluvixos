@@ -55,7 +55,7 @@ nobody:*:19000:0:99999:7:::
 		t.Fatalf("failed to write shadow: %v", err)
 	}
 
-	mgr := NewCustomUserManager(passwdPath, groupPath, shadowPath, nil)
+	mgr := &UserManager{passwdPath: passwdPath, groupPath: groupPath, shadowPath: shadowPath}
 
 	users, err := mgr.ParsePasswd()
 	if err != nil {
@@ -203,7 +203,7 @@ func TestUserGroupsValidationAndPrivilegedBlocking(t *testing.T) {
 	_ = os.WriteFile(groupPath, []byte("root:x:0:\ndaemon:x:1:\nsudo:x:27:\nwheel:x:10:\nadm:x:4:\nshadow:x:42:\ndisk:x:6:\nkmem:x:15:\naxonwall-api:x:999:\naxonwall-admin:x:1005:\ncustomers:x:1010:\n"), 0644)
 	_ = os.WriteFile(shadowPath, []byte("root:*:19000:0:99999:7:::\nalice:*:19000:0:99999:7:::\n"), 0640)
 
-	mgr := NewCustomUserManager(passwdPath, groupPath, shadowPath, nil)
+	mgr := &UserManager{passwdPath: passwdPath, groupPath: groupPath, shadowPath: shadowPath}
 
 	// Fake failing groupadd + working useradd on PATH.
 	binDir := filepath.Join(tmpDir, "bin")

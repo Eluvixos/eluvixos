@@ -85,27 +85,6 @@ func TestFreeIPABindingShapeSameFormat(t *testing.T) {
 	}
 }
 
-func TestRenderPluginBindingK8sSecret(t *testing.T) {
-	shape := OpenLDAPShape("dc=example,dc=org", "")
-	binding := buildPluginBinding(shape, "netbox", "svc-netbox", "s3cr3t-value", nil, "2026-12-13T00:00:00Z")
-	secret, err := RenderPluginBindingK8sSecret(binding, "netbox")
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	for _, want := range []string{
-		"kind: Secret", "name: netbox-ldap-binding", "namespace: netbox",
-		`LDAP_URL: "ldap://127.0.0.1:389"`,
-		`LDAP_BIND_DN: "cn=svc-netbox,ou=services,dc=example,dc=org"`,
-		`LDAP_USER_SEARCH_BASE: "ou=users,dc=example,dc=org"`,
-	} {
-		if !strings.Contains(secret, want) {
-			t.Fatalf("secret missing %q:\n%s", want, secret)
-		}
-	}
-	if _, err := RenderPluginBindingK8sSecret(binding, "bad ns"); err == nil {
-		t.Fatal("invalid namespace accepted")
-	}
-}
 
 // Negative control: regeneration under an unavailable backend fails
 // loudly instead of reporting every consumer re-bound.

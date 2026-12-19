@@ -34,7 +34,7 @@ func TestBatch8SSSDConfigNoMissingCACert(t *testing.T) {
 	if caErr == nil || haErr == nil {
 		t.Skip("a CA cert exists on this host; the missing-CA case does not apply")
 	}
-	_, err := BuildSSSDConfig("dc=axonwall,dc=local", "ldap://10.0.0.2:389")
+	_, err := BuildSSSDConfigWithFencing("dc=axonwall,dc=local", "ldap://10.0.0.2:389", "")
 	if err == nil {
 		t.Fatalf("BuildSSSDConfig must fail closed for a peer with no CA cert; refusing to emit a config that sends the bind password over unverified transport")
 	}
@@ -45,7 +45,7 @@ func TestBatch8SSSDConfigNoMissingCACert(t *testing.T) {
 	// Explicit opt-in restores the old insecure config (loud warning
 	// logged by the builder) for a local no-TLS case.
 	t.Setenv("AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS", "1")
-	cfg, err := BuildSSSDConfig("dc=axonwall,dc=local", "ldap://10.0.0.2:389")
+	cfg, err := BuildSSSDConfigWithFencing("dc=axonwall,dc=local", "ldap://10.0.0.2:389", "")
 	if err != nil {
 		t.Fatalf("opt-in BuildSSSDConfig should emit a config, got error: %v", err)
 	}

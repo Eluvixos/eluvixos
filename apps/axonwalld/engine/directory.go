@@ -583,10 +583,6 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 	return nil
 }
 
-func (d *DirectoryManager) readInitialAdminPassword() string {
-	pw, _ := d.readInitialAdminPasswordWithState()
-	return pw
-}
 
 func (d *DirectoryManager) readInitialAdminPasswordWithState() (string, bool) {
 	sawScrypt := false

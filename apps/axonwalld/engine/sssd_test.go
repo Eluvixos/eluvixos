@@ -71,7 +71,7 @@ func TestSSSDBindCredentialProviderIssued(t *testing.T) {
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("credential mode = %o, want 600", info.Mode().Perm())
 	}
-	cfg, err := BuildSSSDConfig("dc=example,dc=org", "")
+	cfg, err := BuildSSSDConfigWithFencing("dc=example,dc=org", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +91,13 @@ func TestBuildSSSDConfigFreeIPAShape(t *testing.T) {
 	// certificate fails closed instead of emitting
 	// `ldap_tls_reqcert = never` for a remote peer.
 	shape := FreeIPAShape("dc=example,dc=org", "ldaps://ipa.example.org:636", "")
-	if _, err := BuildSSSDConfigForShape(shape, "", "cn=svc-sssd,cn=sysaccounts,cn=etc,dc=example,dc=org", "0123456789abcdef0123"); err == nil {
+	if _, err := buildSSSDConfigForShape(shape, "", "cn=svc-sssd,cn=sysaccounts,cn=etc,dc=example,dc=org", "0123456789abcdef0123", ""); err == nil {
 		t.Fatal("expected remote FreeIPA URI without a CA certificate to fail closed, got no error")
 	}
 	// The FreeIPA shape still renders (search bases, SSH key
 	// attribute, group membership) for a loopback URI.
 	shape = FreeIPAShape("dc=example,dc=org", "ldaps://127.0.0.1:636", "")
-	cfg, err := BuildSSSDConfigForShape(shape, "", "cn=svc-sssd,cn=sysaccounts,cn=etc,dc=example,dc=org", "0123456789abcdef0123")
+	cfg, err := buildSSSDConfigForShape(shape, "", "cn=svc-sssd,cn=sysaccounts,cn=etc,dc=example,dc=org", "0123456789abcdef0123", "")
 	if err != nil {
 		t.Fatal(err)
 	}
