@@ -141,13 +141,19 @@ function normalizeIpLiteral(raw: string | null | undefined): string {
 // NODE_ENV=production — and must never be set over plain HTTP in
 // production (fail closed). HTTPS is detected from the forwarded
 // proto (when a proxy sets it), or from an https: Origin/Referer.
-// Trusting x-forwarded-proto here is safe in the only direction an
+// Trusting x-forwarded-proto=https is safe in the only direction an
 // attacker can push it: forging "https" merely marks the cookie
 // Secure, which can only restrict where the browser sends it.
+// Hunt S1B-5: the "http" direction is NOT safe ungated — forging it
+// refused cookie issuance in production (login DoS behind a proxy
+// that forwards client headers) and minted non-Secure cookies
+// outside production. Honor proto=http only behind a trusted proxy.
 export function isHttpsRequest(reqHeaders: Pick<Headers, 'get'>): boolean {
   const proto = reqHeaders.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
   if (proto === 'https') return true;
-  if (proto === 'http') return false;
+  const trustProxy =
+    process.env.AXONWALL_TRUST_PROXY === '1' || process.env.AXONWALL_TRUST_PROXY === 'true';
+  if (proto === 'http' && trustProxy) return false;
   const origin = reqHeaders.get('origin') || reqHeaders.get('referer') || '';
   return origin.toLowerCase().startsWith('https://');
 }
@@ -192,6 +198,52 @@ export function extractClientIpFromHeaders(reqHeaders: Pick<Headers, 'get'>): st
   const realIp = normalizeIpLiteral(reqHeaders.get('x-real-ip'));
   if (realIp) return realIp;
   return undefined;
+}
+
+/**
+ * Hunt S1B-1: bucket key for logins whose client IP cannot be
+ * resolved (no trusted proxy headers, no socket peer exposed by the
+ * runtime). All such attempts share one per-IP lockout record with a
+ * higher threshold (LOGIN_SHARED_IP_MAX_FAILURES) so password
+ * spraying is still throttled in direct-to-appliance deployments
+ * without letting a handful of failures lock out every login.
+ */
+export const SHARED_LOGIN_IP_BUCKET = 'shared:no-peer';
+
+/**
+ * Hunt S1B-1: resolve the client IP for the per-IP login lockout
+ * from the request itself. Forwarding headers are honored only
+ * behind a trusted proxy (AXONWALL_TRUST_PROXY) or when the socket
+ * peer is loopback (a local reverse proxy, mirroring
+ * headscale-network resolveClientIp); otherwise the socket peer
+ * address is used when the runtime exposes it. Returns undefined
+ * when neither is available — callers fall back to
+ * SHARED_LOGIN_IP_BUCKET so the per-IP counter still engages.
+ */
+export function extractClientIp(req: Request): string | undefined {
+  const rawPeer =
+    (req as { ip?: string }).ip ??
+    (req as { socket?: { remoteAddress?: string } }).socket?.remoteAddress;
+  const peerIp = normalizeIpLiteral(rawPeer);
+  const trustProxy =
+    process.env.AXONWALL_TRUST_PROXY === '1' ||
+    process.env.AXONWALL_TRUST_PROXY === 'true' ||
+    peerIp === '127.0.0.1' ||
+    peerIp === '::1';
+  if (trustProxy) {
+    const rawXff = req.headers.get('x-forwarded-for');
+    if (rawXff) {
+      const parts = rawXff
+        .split(',')
+        .map((p) => normalizeIpLiteral(p))
+        .filter(Boolean);
+      const rightmost = parts[parts.length - 1];
+      if (rightmost) return rightmost;
+    }
+    const realIp = normalizeIpLiteral(req.headers.get('x-real-ip'));
+    if (realIp) return realIp;
+  }
+  return peerIp || undefined;
 }
 
 /**
@@ -312,9 +364,18 @@ export async function verifyTotpCode(
   const result = await verify(options);
   if (!result.valid) return false;
   if (typeof result.timeStep === 'number' && result.timeStep > lastStep) {
+    // Hunt S1B-6: re-read the persisted step and write the new one
+    // with no await in between, so two concurrent logins in this
+    // process cannot both spend the same code. A failed write fails
+    // closed — previously the error was swallowed and the code
+    // stayed replayable for its whole window.
+    const persistedStep = Number(readMfaEnv().get(lastStepKey) || 0);
+    if (result.timeStep <= persistedStep) return false;
     try {
       writeMfaEnv({ [lastStepKey]: String(result.timeStep) });
-    } catch {}
+    } catch {
+      return false;
+    }
   }
   return true;
 }
@@ -666,6 +727,10 @@ export function checkPasswordChangeThrottle(username: string, clientIp?: string)
 }
 
 const LOGIN_MAX_FAILURES = 5;
+// Hunt S1B-1: higher cap for the shared no-peer bucket — it aggregates
+// every unresolvable client, so the per-IP threshold of 5 would be a
+// trivial global login DoS; 50/5min still throttles spraying.
+const LOGIN_SHARED_IP_MAX_FAILURES = 50;
 const LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
 const LOGIN_FAILURE_MAX_ENTRIES = 2000;
 const loginFailures = new Map<string, { count: number; lockedUntil: number; lastAttemptAt: number }>();
@@ -738,9 +803,18 @@ function loadLoginFailuresFromDisk(): void {
       ] as const) {
         const records = parsed[mapName];
         if (!records || typeof records !== 'object') continue;
+        let loaded = 0;
         for (const [k, rec] of Object.entries(records)) {
+          // Hunt S1B-7: sanity-cap persisted records on load. A planted
+          // or corrupt file must not lock an account for years, carry
+          // absurd counts, or bloat the in-memory map without bound.
+          if (loaded >= LOGIN_FAILURE_MAX_ENTRIES) break;
           if (!rec || typeof rec.count !== 'number' || typeof rec.lockedUntil !== 'number') continue;
+          if (!Number.isFinite(rec.count) || rec.count < 0 || rec.count > 1000) continue;
+          if (!Number.isFinite(rec.lockedUntil) || rec.lockedUntil < 0) continue;
+          if (rec.lockedUntil > now + LOGIN_LOCKOUT_MS) continue;
           if (rec.lockedUntil > 0 && rec.lockedUntil <= now) continue;
+          loaded += 1;
           const existing = target.get(k);
           if (!existing || rec.lockedUntil > existing.lockedUntil || rec.count > existing.count) {
             target.set(k, {
@@ -766,7 +840,7 @@ function persistLoginFailures(): void {
       }) + '\n';
     for (const p of getLoginFailurePaths()) {
       try {
-        writeAuthFileSafe(p, payload, 0o660);
+        writeAuthFileSafe(p, payload, 0o600);
       } catch {}
     }
   } catch {}
@@ -808,6 +882,8 @@ export async function performAuthentication(
   }
   const key = username.toLowerCase();
   const ipKey = typeof clientIp === 'string' && clientIp.trim() ? clientIp.trim() : undefined;
+  const ipMaxFailures =
+    ipKey === SHARED_LOGIN_IP_BUCKET ? LOGIN_SHARED_IP_MAX_FAILURES : LOGIN_MAX_FAILURES;
   const now = Date.now();
   // Audit A4: reload persisted lockouts so a restart does not clear them.
   loadLoginFailuresFromDisk();
@@ -872,7 +948,7 @@ export async function performAuthentication(
         error: 'Too many authentication attempts. Try again in a few minutes.',
       };
     }
-    if (ipActiveCount + ipInFlight >= LOGIN_MAX_FAILURES) {
+    if (ipActiveCount + ipInFlight >= ipMaxFailures) {
       return {
         success: false,
         statusCode: 429,
@@ -982,7 +1058,7 @@ export async function performAuthentication(
           const ipActiveCountNow =
             ipLatest && (ipLatest.lockedUntil === 0 || ipStillLocked) ? ipLatest.count : 0;
           const ipCount = ipActiveCountNow + 1;
-          const computedLockUntil = ipCount >= LOGIN_MAX_FAILURES ? postNow + LOGIN_LOCKOUT_MS : 0;
+          const computedLockUntil = ipCount >= ipMaxFailures ? postNow + LOGIN_LOCKOUT_MS : 0;
           const lockedUntil = ipStillLocked
             ? Math.max(ipLatest!.lockedUntil, computedLockUntil)
             : computedLockUntil;
@@ -1092,10 +1168,13 @@ async function performAuthenticationInner(
         return { success: false, error: 'Local Linux user does not have Web Console administrative privileges' };
       }
       // Audit A3: MFA used to be checked only for the break-glass
-      // admin. Directory (daemon-local) admins/operators with an
-      // enrolled per-user TOTP secret must present it too; accounts
-      // with no enrolment are unaffected until they enrol.
-      if (role === 'admin' || role === 'operator') {
+      // admin. Directory (daemon-local) accounts with an enrolled
+      // per-user TOTP secret must present it; accounts with no
+      // enrolment are unaffected until they enrol. Hunt S1B-4: this
+      // applies to every role — a user enrolled as operator and later
+      // downgraded to readonly/vpn_user previously kept the secret
+      // but logged in password-only.
+      {
         const userMfaSecret = getUserMfaSecret(username, 'local');
         if (userMfaSecret) {
           if (!totpCode) {
@@ -1137,10 +1216,11 @@ async function performAuthenticationInner(
       const ldapRes = await authenticateLdap(LDAP_CONFIG, username, password);
       if (ldapRes.session) {
         // Audit A3: same per-user MFA rule as daemon-local accounts —
-        // LDAP admins/operators with an enrolled TOTP secret must
-        // present it; unenrolled accounts are unaffected until enrolment.
-        const roles = ldapRes.session.roles || [];
-        if (roles.includes('admin') || roles.includes('operator')) {
+        // LDAP accounts with an enrolled TOTP secret must present it
+        // whatever their role (hunt S1B-4: role downgrade must not
+        // silently drop the second factor); unenrolled accounts are
+        // unaffected until enrolment.
+        {
           const userMfaSecret = getUserMfaSecret(username, 'ldap');
           if (userMfaSecret) {
             if (!totpCode) {

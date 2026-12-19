@@ -34,6 +34,12 @@ export function isSafeFilterRegex(pattern: string): boolean {
   let charClassStart = false;
   let prevWasQuantifier = false;
   let justClosedGroup: GroupFrame | null = null;
+  // Hunt S1B-15: adjacent unbounded quantifiers on the same atom
+  // (a*a*a*b) backtrack polynomially even without nesting. Track the
+  // last atom and whether the previous token quantified it.
+  let pendingAtom: string | null = null;
+  let prevQuantifiedAtom: string | null = null;
+  let atomAfterQuantified: string | null = null;
 
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
@@ -45,7 +51,16 @@ export function isSafeFilterRegex(pattern: string): boolean {
         // Backreferences can cause exponential matching.
         return false;
       }
+      // Hunt S1B-15: named backreferences \k<name> are backreferences too.
+      if (!inCharClass && next === 'k' && pattern[i + 2] === '<') {
+        return false;
+      }
       i++;
+      if (!inCharClass) {
+        pendingAtom = '\\' + next;
+        atomAfterQuantified = prevQuantifiedAtom;
+        prevQuantifiedAtom = null;
+      }
       prevWasQuantifier = false;
       justClosedGroup = null;
       charClassStart = false;
@@ -63,6 +78,12 @@ export function isSafeFilterRegex(pattern: string): boolean {
     if (ch === '[') {
       inCharClass = true;
       charClassStart = true;
+      // Capture the class text as the pending atom for S1B-15
+      // adjacency checks; the scan loop still validates the class.
+      const closeIdx = pattern.indexOf(']', i + 1);
+      pendingAtom = closeIdx > i ? pattern.slice(i, closeIdx + 1) : null;
+      atomAfterQuantified = prevQuantifiedAtom;
+      prevQuantifiedAtom = null;
       prevWasQuantifier = false;
       justClosedGroup = null;
       continue;
@@ -72,6 +93,8 @@ export function isSafeFilterRegex(pattern: string): boolean {
       stack.push({ hasQuantifierInside: false, hasAlternation: false });
       prevWasQuantifier = false;
       justClosedGroup = null;
+      pendingAtom = null;
+      prevQuantifiedAtom = null;
       continue;
     }
 
@@ -83,6 +106,7 @@ export function isSafeFilterRegex(pattern: string): boolean {
       }
       justClosedGroup = closed;
       prevWasQuantifier = false;
+      pendingAtom = null;
       continue;
     }
 
@@ -92,6 +116,8 @@ export function isSafeFilterRegex(pattern: string): boolean {
       }
       prevWasQuantifier = false;
       justClosedGroup = null;
+      pendingAtom = null;
+      prevQuantifiedAtom = null;
       continue;
     }
 
@@ -128,17 +154,28 @@ export function isSafeFilterRegex(pattern: string): boolean {
         if (justClosedGroup && (justClosedGroup.hasQuantifierInside || justClosedGroup.hasAlternation)) {
           return false;
         }
+        // Hunt S1B-15: same atom unbounded-quantified twice in a row
+        // (a*a*, \d+\d*, [a-z]*[a-z]*, .*. *) is the classic
+        // adjacent-quantifier backtracking shape.
+        if (pendingAtom !== null && pendingAtom === atomAfterQuantified) {
+          return false;
+        }
         for (const frame of stack) {
           frame.hasQuantifierInside = true;
         }
       }
 
+      prevQuantifiedAtom = repeating ? pendingAtom : null;
+      pendingAtom = null;
       prevWasQuantifier = true;
       justClosedGroup = null;
       i += quantifierLen - 1;
       continue;
     }
 
+    pendingAtom = ch;
+    atomAfterQuantified = prevQuantifiedAtom;
+    prevQuantifiedAtom = null;
     prevWasQuantifier = false;
     justClosedGroup = null;
   }

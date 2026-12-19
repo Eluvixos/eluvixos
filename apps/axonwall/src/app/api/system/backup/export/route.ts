@@ -22,8 +22,8 @@ export async function POST(request: NextRequest) {
   }
 
   const passphrase = body.passphrase;
-  if (!passphrase || typeof passphrase !== 'string' || passphrase.length < 8) {
-    return new NextResponse('Passphrase is required and must be at least 8 characters long', { status: 400 });
+  if (!passphrase || typeof passphrase !== 'string' || passphrase.length < 12) {
+    return new NextResponse('Passphrase is required and must be at least 12 characters long', { status: 400 });
   }
 
   try {

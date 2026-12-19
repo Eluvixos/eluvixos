@@ -342,6 +342,14 @@ export function applyCellExposureMode(
   if (mode === 'closed') {
     return filtered;
   }
+  // Hunt S1B-2: 'vip-only' with no VIP used to emit a forward with no
+  // destinationIp, which reads back as 'node-wan' — silently broader
+  // exposure than the operator selected (incl. SSH/k3s rows). Refuse.
+  if (mode === 'vip-only' && !vipIp.trim()) {
+    throw new Error(
+      `Cannot set ${row.label} to VIP-only: no VIP address is configured for this node`
+    );
+  }
   const nextForward: EdgePortForward = {
     proto: row.proto,
     wanPort: row.wanPort,

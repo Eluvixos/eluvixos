@@ -48,6 +48,12 @@ function getRevokedPaths(): string[] {
 }
 const DEFAULT_REVOKED_TTL_SEC = 8 * 3600;
 const MAX_USER_EPOCHS = 2000;
+// Hunt S1A-3: epoch values are ms timestamps; an entry younger than
+// the max token lifetime (8h) may still be revoking live tokens and
+// must never be evicted to satisfy the size cap.
+const USER_EPOCH_RETENTION_MS = 8 * 3600 * 1000;
+// Hunt S1A-6: documented denylist cap, now enforced on write.
+const MAX_REVOKED_JTIS = 500;
 
 let memoryEpoch = 0;
 const memoryUserEpochs = new Map<string, number>();
@@ -151,10 +157,19 @@ export function bumpUserSessionEpoch(username: string, source?: string): number 
     memoryUserEpochs.set(key, val);
     nextVal = Math.max(nextVal, val);
   }
-  while (combined.size > MAX_USER_EPOCHS) {
-    const oldest = combined.keys().next().value;
-    if (oldest === undefined) break;
-    combined.delete(oldest);
+  // Hunt S1A-3: evict only entries older than the max token lifetime.
+  // Evicting a younger entry silently un-revoked that user (their
+  // pre-bump tokens passed again). If every entry is young the map
+  // exceeds the cap rather than dropping a live revocation.
+  if (combined.size > MAX_USER_EPOCHS) {
+    const cutoff = Date.now() - USER_EPOCH_RETENTION_MS;
+    for (const [k, v] of combined) {
+      if (combined.size <= MAX_USER_EPOCHS) break;
+      if (v < cutoff && !keys.includes(k)) {
+        combined.delete(k);
+        memoryUserEpochs.delete(k);
+      }
+    }
   }
   const serialized = JSON.stringify(Object.fromEntries(combined)) + '\n';
   for (const p of getUserEpochPaths()) {
@@ -197,6 +212,11 @@ export function bumpSessionEpoch(): void {
   }
 }
 
+// Hunt S1A-6: cache parsed denylist files by mtime+size so getSession
+// does not re-read/re-parse both files on every request. Writes are
+// atomic renames, so a changed file always changes mtime or size.
+const revokedFileCache = new Map<string, { mtimeMs: number; size: number; entries: Array<[string, number]> }>();
+
 function readRevokedJtiMap(nowSec = Math.floor(Date.now() / 1000)): Map<string, number> {
   const combined = new Map<string, number>();
   for (const [jti, exp] of memoryRevokedJtis) {
@@ -208,23 +228,33 @@ function readRevokedJtiMap(nowSec = Math.floor(Date.now() / 1000)): Map<string, 
   }
   for (const p of getRevokedPaths()) {
     try {
-      const lines = fs
-        .readFileSync(p, 'utf-8')
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-      for (const line of lines) {
-        const lastColon = line.lastIndexOf(':');
-        let jti = line;
-        let exp = nowSec + DEFAULT_REVOKED_TTL_SEC;
-        if (lastColon > 0) {
-          const maybeExp = line.slice(lastColon + 1);
-          if (/^\d+$/.test(maybeExp)) {
-            jti = line.slice(0, lastColon);
-            exp = Number(maybeExp);
+      const st = fs.statSync(p);
+      let cached = revokedFileCache.get(p);
+      if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
+        const entries: Array<[string, number]> = [];
+        const lines = fs
+          .readFileSync(p, 'utf-8')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        for (const line of lines) {
+          const lastColon = line.lastIndexOf(':');
+          let jti = line;
+          let exp = nowSec + DEFAULT_REVOKED_TTL_SEC;
+          if (lastColon > 0) {
+            const maybeExp = line.slice(lastColon + 1);
+            if (/^\d+$/.test(maybeExp)) {
+              jti = line.slice(0, lastColon);
+              exp = Number(maybeExp);
+            }
           }
+          if (jti) entries.push([jti, exp]);
         }
-        if (!jti || exp <= nowSec) continue;
+        cached = { mtimeMs: st.mtimeMs, size: st.size, entries };
+        revokedFileCache.set(p, cached);
+      }
+      for (const [jti, exp] of cached.entries) {
+        if (exp <= nowSec) continue;
         const prev = combined.get(jti) ?? 0;
         if (exp > prev) combined.set(jti, exp);
       }
@@ -243,10 +273,17 @@ export function revokeTokenJti(jti: string, expSec?: number): void {
       : nowSec + DEFAULT_REVOKED_TTL_SEC;
   memoryRevokedJtis.set(jti, Math.max(effectiveExp, memoryRevokedJtis.get(jti) ?? 0));
   const combined = readRevokedJtiMap(nowSec);
-  const content =
-    Array.from(combined.entries())
-      .map(([id, exp]) => `${id}:${exp}`)
-      .join('\n') + '\n';
+  // Hunt S1A-6: enforce the documented 500-entry cap, keeping the
+  // entries with the latest expiry (the ones that revoke longest).
+  let entries = Array.from(combined.entries());
+  if (entries.length > MAX_REVOKED_JTIS) {
+    entries = entries.sort((a, b) => b[1] - a[1]).slice(0, MAX_REVOKED_JTIS);
+    const keep = new Set(entries.map(([id]) => id));
+    for (const id of Array.from(memoryRevokedJtis.keys())) {
+      if (!keep.has(id)) memoryRevokedJtis.delete(id);
+    }
+  }
+  const content = entries.map(([id, exp]) => `${id}:${exp}`).join('\n') + '\n';
   for (const p of getRevokedPaths()) {
     try {
       writeRevocationFileAtomic(p, content, 0o660);
@@ -257,7 +294,14 @@ export function revokeTokenJti(jti: string, expSec?: number): void {
 /** True when a decoded session has been revoked or predates the epoch. */
 export function isSessionRevoked(session: UserSession): boolean {
   if ((session.sessionEpoch ?? 0) !== currentSessionEpoch()) return true;
-  if ((session.userSessionEpoch ?? 0) < currentUserSessionEpoch(session.username, session.source)) return true;
+  const stampedUserEpoch = session.userSessionEpoch ?? 0;
+  const currentUserEpoch = currentUserSessionEpoch(session.username, session.source);
+  if (stampedUserEpoch < currentUserEpoch) return true;
+  // Hunt S1A-3 fail-closed: a token stamped with a nonzero per-user
+  // epoch whose key has since vanished (eviction, lost/corrupt epoch
+  // file) was minted after a revocation bump we can no longer see —
+  // reject it rather than treating the user as never-revoked.
+  if (stampedUserEpoch > 0 && currentUserEpoch === 0) return true;
   if (session.jti && readRevokedJtiMap().has(session.jti)) return true;
   return false;
 }

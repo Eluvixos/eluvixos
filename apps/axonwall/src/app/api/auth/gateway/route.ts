@@ -77,8 +77,15 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Check roles and app identity based on headers passed by reverse proxy (X-Forwarded-Host or Host)
-    const rawHost = req.headers.get('x-forwarded-host') || req.headers.get('host');
+    // Check roles and app identity based on the app host. Hunt
+    // S1B-11: X-Forwarded-Host is honored only behind a trusted proxy
+    // (AXONWALL_TRUST_PROXY=1/true, mirroring middleware/oidc);
+    // otherwise the Host header selects the app, so a direct caller
+    // cannot pick another app's context by forging the header.
+    const trustProxy =
+      process.env.AXONWALL_TRUST_PROXY === '1' || process.env.AXONWALL_TRUST_PROXY === 'true';
+    const rawHost =
+      (trustProxy ? req.headers.get('x-forwarded-host') : null) || req.headers.get('host');
     if (!rawHost) {
       return NextResponse.json({ error: 'Missing Host' }, { status: 400 });
     }
@@ -124,9 +131,8 @@ export async function GET(req: NextRequest) {
 
     return response;
   } catch (err: any) {
-    return NextResponse.json(
-      { error: err?.message || 'Internal Server Error' },
-      { status: 500 }
-    );
+    // Hunt S1B-8: internal error detail stays server-side.
+    console.error(`[auth/gateway] ${err?.message || err}`);
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
 }

@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import {
-  extractClientIpFromHeaders,
+  extractClientIp,
   performAuthentication,
   resolveSessionCookieSecurity,
+  SHARED_LOGIN_IP_BUCKET,
 } from '../../../../server/auth-internal';
 import { getJwtSecret, SESSION_COOKIE } from '../../../../server/auth-constants';
 import { isVpnPortalOnlyUser } from '../../../../server/auth-guard';
@@ -41,10 +42,13 @@ export async function POST(req: Request) {
       );
     }
 
-    // Audit A4: pass the client IP (only trusting proxy forwarding headers
-    // when AXONWALL_TRUST_PROXY=1/true) so failed logins count toward the
-    // per-IP spray lockout as well as the per-username one.
-    const clientIp = extractClientIpFromHeaders(req.headers);
+    // Audit A4 + hunt S1B-1: pass the client IP so failed logins count
+    // toward the per-IP spray lockout as well as the per-username one.
+    // Forwarding headers are trusted only behind a trusted proxy;
+    // otherwise the socket peer is used, and when the runtime exposes
+    // neither, attempts share the no-peer bucket so the counter still
+    // engages in direct-to-appliance deployments.
+    const clientIp = extractClientIp(req) ?? SHARED_LOGIN_IP_BUCKET;
 
     const authRes = await performAuthentication(username, password, totpCode, clientIp);
     if (!authRes.success || !authRes.session) {
@@ -87,8 +91,11 @@ export async function POST(req: Request) {
       },
     });
   } catch (err: any) {
+    // Hunt S1B-8: internal error detail stays server-side; this route
+    // is unauthenticated.
+    console.error(`[auth/login] ${err?.message || err}`);
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error' },
+      { success: false, error: 'Internal server error' },
       { status: 500 }
     );
   }
