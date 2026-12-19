@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { generateWireGuardProfile } from '@/server/wg';
+import { getMyAgeRecipient, setMyAgeRecipient } from '@/server/age-handoff';
 import { generateMfaSetup, verifyMfaSetup } from '@/server/auth';
 import { useDesiredStateApply } from '@/lib/use-desired-state-apply';
 
@@ -16,6 +17,35 @@ export function WireGuardPortalSection() {
   const [mfaToken, setMfaToken] = useState('');
   const [mfaVerified, setMfaVerified] = useState(false);
   const [mfaIdpExempt, setMfaIdpExempt] = useState(false);
+
+  // Age-encrypted config handoff: recipient (public key) + opt-in.
+  const [ageFingerprint, setAgeFingerprint] = useState<string | null>(null);
+  const [ageRecipientInput, setAgeRecipientInput] = useState('');
+  const [encryptForAge, setEncryptForAge] = useState(false);
+  const [ageMsg, setAgeMsg] = useState('');
+
+  useEffect(() => {
+    getMyAgeRecipient()
+      .then((res) => {
+        setAgeFingerprint(res.fingerprint);
+        if (res.fingerprint) setEncryptForAge(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveAgeRecipient = async () => {
+    setAgeMsg('');
+    setError('');
+    try {
+      const res = await setMyAgeRecipient(ageRecipientInput.trim());
+      setAgeFingerprint(res.fingerprint);
+      setAgeRecipientInput('');
+      setEncryptForAge(true);
+      setAgeMsg(`Age recipient saved (fingerprint ${res.fingerprint}).`);
+    } catch (err: any) {
+      setError(err.message || 'Failed to save age recipient');
+    }
+  };
 
   const handleSetupMfa = async () => {
     setLoading(true);
@@ -57,9 +87,10 @@ export function WireGuardPortalSection() {
     setError('');
     try {
       const fingerprint = getFingerprint();
-      const res = await generateWireGuardProfile(
-        fingerprint ? { expectedFingerprint: fingerprint } : undefined
-      );
+      const res = await generateWireGuardProfile({
+        ...(fingerprint ? { expectedFingerprint: fingerprint } : {}),
+        encryptForAgeRecipient: encryptForAge,
+      });
       await refreshFingerprint();
       if (res.pendingConfirm && typeof window !== 'undefined') {
         window.dispatchEvent(new Event('axonwall:status-refresh'));
@@ -131,6 +162,52 @@ export function WireGuardPortalSection() {
             <p className="text-sm text-slate-400 mb-5">
               Generate a static WireGuard keypair and client configuration for your laptop or phone.
             </p>
+            <div className="mb-5 rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+              <p className="text-sm text-slate-300">
+                Age-encrypted handoff{' '}
+                {ageFingerprint ? (
+                  <span className="text-emerald-300">
+                    — recipient on file (fingerprint{' '}
+                    <span className="font-mono">{ageFingerprint}</span>)
+                  </span>
+                ) : (
+                  <span className="text-slate-400">
+                    — save your age public key (<span className="font-mono">age1...</span> from{' '}
+                    <span className="font-mono">age-keygen</span>) to also get the config as an
+                    encrypted <span className="font-mono">.conf.age</span> file. Never paste your{' '}
+                    <span className="font-mono">AGE-SECRET-KEY-...</span> private key.
+                  </span>
+                )}
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="text"
+                  placeholder="age1..."
+                  value={ageRecipientInput}
+                  onChange={(e) => setAgeRecipientInput(e.target.value)}
+                  className="flex-1 min-w-64 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveAgeRecipient}
+                  disabled={loading || !ageRecipientInput.trim()}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg text-sm font-medium disabled:opacity-50 cursor-pointer transition border border-slate-700"
+                >
+                  {ageFingerprint ? 'Replace Recipient' : 'Save Recipient'}
+                </button>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={encryptForAge}
+                  disabled={!ageFingerprint}
+                  onChange={(e) => setEncryptForAge(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                Also encrypt the generated config for my age recipient (.conf.age download)
+              </label>
+              {ageMsg && <p className="text-sm text-emerald-300">{ageMsg}</p>}
+            </div>
             <button
               type="button"
               onClick={handleGenerateVPN}
@@ -181,6 +258,28 @@ export function WireGuardPortalSection() {
                 >
                   Download .conf File
                 </button>
+                {profile.ageEncryptedConfigBase64 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bytes = Uint8Array.from(
+                        atob(profile.ageEncryptedConfigBase64),
+                        (c) => c.charCodeAt(0)
+                      );
+                      const blob = new Blob([bytes], { type: 'application/octet-stream' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'axonwall.conf.age';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="mt-3 ml-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium cursor-pointer transition border border-emerald-600"
+                    title={`Age-encrypted to recipient fingerprint ${profile.ageRecipientFingerprint || ''} — decrypt with: age -d -i <your-age-key.txt> axonwall.conf.age`}
+                  >
+                    Download .conf.age (encrypted)
+                  </button>
+                )}
               </div>
             </div>
           </div>
