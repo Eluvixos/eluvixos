@@ -26,6 +26,7 @@ func TestValidateBundleFilesLabPluginPaths(t *testing.T) {
 		"/var/lib/rancher/k3s/server/manifests/axonwall-beaver-loki.yaml",
 		"/etc/rsyslog.d/50-axonwall-beaver.conf",
 		"/etc/syslog-ng/conf.d/50-axonwall-beaver.conf",
+		"/var/lib/snmp/snmpd.conf",
 	}
 	for _, path := range allowed {
 		if _, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: "x", FileMode: 0644}}); err != nil {
@@ -42,6 +43,7 @@ func TestValidateBundleFilesLabPluginPaths(t *testing.T) {
 		"/var/lib/rancher/k3s/server/manifests/../config.yaml",
 		"/etc/bind-evil/named.conf",
 		"/etc/fail2ban-evil/jail.conf",
+		"/var/lib/snmp/evil.conf",
 	}
 	for _, path := range denied {
 		_, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: "x", FileMode: 0644}})
