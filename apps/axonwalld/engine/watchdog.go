@@ -19,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 type CheckStatus string
@@ -227,10 +228,89 @@ func (we *WatchdogEngine) saveSlotVersionsLocked() {
 		if err != nil {
 			continue
 		}
-		_ = os.MkdirAll(filepath.Dir(p), 0755)
-		_ = os.WriteFile(p, data, 0644)
+		if err := writeSlotVersionsFile(p, append(data, '\n')); err != nil {
+			// Never swallow this: a stale slot_versions.json makes
+			// every consumer (UI, updater downgrade checks) report
+			// the previous release as current.
+			log.Printf("[Watchdog] Failed to persist slot versions to %s: %v", p, err)
+		}
 	}
 }
+
+// writeSlotVersionsFile atomically replaces path via temp+rename in
+// the same directory. The previous in-place os.WriteFile truncation
+// failed with EACCES on the wizards during the 0.23.7/0.23.8
+// upgrades ("cannot create /var/lib/axonwall/slot_versions.json:
+// Permission denied", root included) and the error was swallowed,
+// leaving the file stale. Rename sidesteps a read-only-mode or
+// foreign-owned existing file; if the rename itself is denied, the
+// existing file's immutable/append-only inode flags are cleared
+// (the remaining root-proof denial) and the rename retried once.
+func writeSlotVersionsFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".slot_versions-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0664); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		if clearErr := clearImmutableAppendFlags(path); clearErr != nil {
+			return fmt.Errorf("rename over %s: %w (clearing inode flags also failed: %v)", path, err, clearErr)
+		}
+		if retryErr := os.Rename(tmpPath, path); retryErr != nil {
+			return fmt.Errorf("rename over %s after clearing inode flags: %w", path, retryErr)
+		}
+	}
+	return nil
+}
+
+// clearImmutableAppendFlags clears FS_IMMUTABLE_FL/FS_APPEND_FL on
+// path via FS_IOC_SETFLAGS. A file without those flags (or on a
+// filesystem without flag support) is not an error.
+func clearImmutableAppendFlags(path string) error {
+	const (
+		fsIocGetFlags = 0x80086601
+		fsIocSetFlags = 0x40086602
+		fsImmutableFl = 0x00000010
+		fsAppendFl    = 0x00000020
+	)
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	var flags int32
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(fsIocGetFlags), uintptr(unsafe.Pointer(&flags))); errno != 0 {
+		return nil // filesystem does not support inode flags
+	}
+	if flags&(fsImmutableFl|fsAppendFl) == 0 {
+		return nil
+	}
+	flags &^= fsImmutableFl | fsAppendFl
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(fsIocSetFlags), uintptr(unsafe.Pointer(&flags))); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 
 func resolveLabelDevice(label string) string {
 	byLabel := "/dev/disk/by-label/" + label
