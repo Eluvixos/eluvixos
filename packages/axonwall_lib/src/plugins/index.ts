@@ -1207,7 +1207,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   {
     id: 'librenms',
     name: 'LibreNMS SNMP, LLDP & Health Monitoring',
-    version: '25.10.0',
+    version: '25.11.0',
     category: 'extension',
     defaultEnabled: false,
     dependencies: ['core-k3s'],

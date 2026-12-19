@@ -258,9 +258,14 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
 
   const snmp = config.snmpDefaults;
   const enabledSubnets = (config.discoverySubnets ?? []).filter((s) => s.enabled && s.cidr.trim());
+  // No implicit 'public' community: only communities the operator
+  // configured (here or on the appliance snmpd) are ever emitted, and
+  // subnet snmpscan stays off until both a subnet and a community
+  // exist to scan with.
   const communityList = Array.from(
-    new Set([snmp.community?.trim() || 'public', state?.snmp?.enabled ? state.snmp.community?.trim() : ''].filter(Boolean))
+    new Set([snmp.community?.trim() || '', state?.snmp?.enabled ? state.snmp.community?.trim() : ''].filter(Boolean))
   );
+  const snmpScanEnabled = enabledSubnets.length > 0 && communityList.length > 0;
 
   const discoveryConfigPhp = [
     '<?php',
@@ -269,7 +274,7 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
     "$config['autodiscovery']['xdp'] = true;",
     "$config['autodiscovery']['ospf'] = true;",
     "$config['autodiscovery']['bgp'] = true;",
-    "$config['autodiscovery']['snmpscan'] = true;",
+    `$config['autodiscovery']['snmpscan'] = ${snmpScanEnabled ? 'true' : 'false'};`,
     `$config['snmp']['community'] = [${communityList.map(phpStr).join(', ')}];`,
     ...(enabledSubnets.length > 0
       ? enabledSubnets.map((s) => `$config['nets'][] = ${phpStr(s.cidr.trim())};`)
@@ -634,18 +639,30 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
         '        app: librenms-rrdcached',
         '    spec:',
         '      containers:',
+        // The librenms/librenms image has no SIDECAR_RRDCACHED mode:
+        // running it as rrdcached dies on DB_HOST, and giving it DB
+        // env makes it race the main container's migrations.
+        // Upstream pairs LibreNMS with crazymax/rrdcached, which
+        // serves /data/db (the rrd/ subdir of the shared data PVC)
+        // and journals to /data/journal.
         '        - name: rrdcached',
-        `          image: ${yamlStr(config.image)}`,
+        `          image: ${yamlStr(config.rrdcachedImage)}`,
         '          env:',
-        '            - name: SIDECAR_RRDCACHED',
-        '              value: "1"',
+        '            - name: PUID',
+        '              value: "1000"',
+        '            - name: PGID',
+        '              value: "1000"',
         '            - name: TZ',
         `              value: ${yamlStr(config.timezone || state?.system?.timezone || 'UTC')}`,
         '          ports:',
         '            - containerPort: 42217',
         '          volumeMounts:',
         '            - name: librenms-data',
-        '              mountPath: /data',
+        '              mountPath: /data/db',
+        '              subPath: rrd',
+        '            - name: librenms-data',
+        '              mountPath: /data/journal',
+        '              subPath: journal',
         '      volumes:',
         '        - name: librenms-data',
         '          persistentVolumeClaim:',
