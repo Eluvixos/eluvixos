@@ -1471,6 +1471,67 @@ func reconcileOpenEbsStorageClasses(openEbsYaml string) {
 			}
 		}
 	}
+
+	ensureOpenEbsNodeTopologyLabels()
+}
+
+// openEbsNodeTopologyLabelPatches returns, per node name, the topology
+// labels that must be set for OpenEBS ZFS-LocalPV volumes to schedule.
+// The CSI driver reports its topology segment as
+// openebs.io/nodeid=<node name> (newer drivers: openebs.io/nodename),
+// and the external provisioner copies that segment into the PV's
+// nodeAffinity. The scheduler matches PV nodeAffinity against node
+// *labels*, so a node without the label can never run a pod bound to
+// its own local volume: pods sit Pending with "volume node affinity
+// conflict" even though the volume was provisioned on that very node
+// (observed on pallando, 2026-12-19: PV affinity
+// openebs.io/nodeid=axonwall, no such label on the node, NetBox and
+// LibreNMS Pending for 3 days). Label every node with its own name
+// under both keys; nodes already carrying both are omitted.
+func openEbsNodeTopologyLabelPatches(nodes []K3sNodeInfo) map[string]map[string]string {
+	patches := make(map[string]map[string]string)
+	for _, node := range nodes {
+		name := strings.TrimSpace(node.Name)
+		// Label values are capped at 63 chars; a longer node name
+		// cannot be expressed as a label value, so leave it alone
+		// rather than writing a truncated value that would never
+		// match the PV affinity.
+		if name == "" || len(name) > 63 || !validK8sLabelOrTaintValue(name) {
+			continue
+		}
+		labels := make(map[string]string)
+		for _, key := range []string{"openebs.io/nodeid", "openebs.io/nodename"} {
+			if node.Labels[key] != name {
+				labels[key] = name
+			}
+		}
+		if len(labels) > 0 {
+			patches[name] = labels
+		}
+	}
+	return patches
+}
+
+func ensureOpenEbsNodeTopologyLabels() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	nodes, err := probeK3sNodes(ctx)
+	if err != nil {
+		return
+	}
+	for nodeName, labels := range openEbsNodeTopologyLabelPatches(nodes) {
+		patch, err := json.Marshal(map[string]any{
+			"metadata": map[string]any{"labels": labels},
+		})
+		if err != nil {
+			continue
+		}
+		if _, err := runKubectlPatch(ctx, nodeName, string(patch)); err != nil {
+			slog.Warn("Failed to set OpenEBS topology labels on node; ZFS-LocalPV pods may stay Pending with volume node affinity conflict", "node", nodeName, "error", err)
+		} else {
+			slog.Info("Set OpenEBS topology labels on node", "node", nodeName, "labels", labels)
+		}
+	}
 }
 
 func mapsEqualString(a, b map[string]string) bool {
@@ -1826,7 +1887,12 @@ func isProtectedSystemLabelKey(key string) bool {
 		"node-role.kubernetes.io/edge",
 		"node-role.kubernetes.io/worker",
 		"node-role.kubernetes.io/storage",
-		"axonwall.io/role":
+		"axonwall.io/role",
+		// OpenEBS ZFS-LocalPV topology labels: removing them strands
+		// every pod bound to a local volume in Pending (PV
+		// nodeAffinity no longer matches any node label).
+		"openebs.io/nodeid",
+		"openebs.io/nodename":
 		return true
 	}
 	return false

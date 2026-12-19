@@ -28,36 +28,57 @@ export function deriveBaseDn(domain?: string): string {
   return parts.map((p) => `dc=${p}`).join(',');
 }
 
+/**
+ * Best-effort appliance LAN IPv4 from desired state, or '' when the
+ * state carries no usable LAN address. Never fabricates a placeholder:
+ * the old '192.168.1.1' fallback leaked into generated NetBox
+ * ALLOWED_HOSTS and pod LDAP URLs on hosts whose compiled state had
+ * no interfaces, breaking readiness probes and hanging every
+ * authenticated request on a SYN to a nonexistent directory
+ * (pallando, 2026-12-19). Callers must treat '' as "unknown" and
+ * omit/fail closed instead of emitting a guessed address.
+ */
 export function resolveApplianceLanIp(state?: Partial<DesiredState> | null): string {
   const ifaces = state?.interfaces ?? [];
   const candidates = [
     ...ifaces.filter(
       (i) =>
-        i.enabled &&
+        i.enabled !== false &&
         inferInterfaceRole(i) === 'lan' &&
         (i.role === 'lan' || (i.name || '').toLowerCase().trim() === 'lan'),
     ),
-    ...ifaces.filter((i) => i.enabled && inferInterfaceRole(i) !== 'wan'),
+    ...ifaces.filter((i) => i.enabled !== false && inferInterfaceRole(i) !== 'wan'),
   ];
   for (const iface of candidates) {
     const raw = (iface.ipv4Address || (iface as { address?: string }).address || '').trim();
     const ip = raw.split('/')[0]?.trim();
-    if (ip && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) && !ip.startsWith('127.')) {
+    if (ip && isValidIPv4(ip) && !ip.startsWith('127.') && ip !== '0.0.0.0') {
       return ip;
     }
   }
   for (const vip of state?.virtualIps ?? []) {
     const ip = vip.ip.split('/')[0]?.trim();
-    if (ip && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) && !ip.startsWith('127.')) {
+    if (ip && isValidIPv4(ip) && !ip.startsWith('127.') && ip !== '0.0.0.0') {
       return ip;
     }
   }
-  return '192.168.1.1';
+  return '';
 }
 
+/**
+ * Rewrite a loopback directory URL to the appliance LAN IP so pods
+ * can reach the host slapd. Returns '' when the URL is loopback and
+ * no LAN IP is known: the directory is then unreachable from pods and
+ * callers must fail closed to local auth rather than emit a
+ * placeholder host that hangs authentication.
+ */
 export function rewritePodLdapUrl(rawUrl: string, lanIp: string): string {
   const trimmed = rawUrl.trim() || 'ldap://127.0.0.1:389';
-  return trimmed.replace(/^(ldaps?:\/\/)(127\.0\.0\.1|localhost)(?=[:/]|$)/i, `$1${lanIp}`);
+  if (/^ldaps?:\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/i.test(trimmed)) {
+    if (!lanIp) return '';
+    return trimmed.replace(/^(ldaps?:\/\/)(127\.0\.0\.1|localhost)(?=[:/]|$)/i, `$1${lanIp}`);
+  }
+  return trimmed;
 }
 
 const SAFE_UNBOUND_DOMAIN_REGEX =

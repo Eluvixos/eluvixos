@@ -1547,7 +1547,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 		{
 			ID:               "librenms",
 			Name:             "LibreNMS SNMP, LLDP & Health Monitoring",
-			Version:          "25.10.0",
+			Version:          "25.11.0",
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{"core-k3s"},

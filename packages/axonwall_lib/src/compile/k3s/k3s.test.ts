@@ -198,6 +198,6 @@ describe('compileK3s (standard & barebones-storage profiles, server & agent role
           { name: 'wan', device: 'eth0', type: 'static', enabled: true, ipv4Address: '203.0.113.10/24', description: '', mtu: 1500 },
         ],
       }),
-    ).toBe('192.168.1.1');
+    ).toBe(''); // unknown LAN IP is '' — never a fabricated placeholder
   });
 });

@@ -156,6 +156,47 @@ describe('NetBox DCIM & IPAM Plugin Compiler & Schema', () => {
     expect(nftBundle.files.some((f) => f.path === '/etc/unbound/unbound.conf.d/netbox.conf')).toBe(true);
   });
 
+  it('never emits placeholder LAN IP, fails LDAP closed to local auth, probes with Host header, and waits for migrations in the worker', () => {
+    // No interfaces in state: LAN IP unknown (the pallando case).
+    const noLan = compileNetBoxBundle(
+      DesiredStateSchema.parse({
+        capabilities: { k3sEnabled: true },
+        k3s: { enabled: true },
+        netbox: { enabled: true, domain: 'netbox.axonwall.local' },
+      }),
+    );
+    expect(noLan.lanIp).toBe('');
+    expect(noLan.podLdapUrl).toBe('');
+    expect(noLan.extraPy).not.toContain('192.168.1.1');
+    expect(noLan.k3sManifestsYaml).not.toContain('192.168.1.1');
+    expect(noLan.k3sManifestsYaml).not.toContain('REMOTE_AUTH_BACKEND');
+    expect(noLan.k3sManifestsYaml).toContain('name: REMOTE_AUTH_ENABLED');
+    expect(noLan.k3sManifestsYaml).toContain('value: "False"');
+    expect(noLan.k3sManifestsYaml).not.toContain('subPath: ldap_config.py');
+    expect(noLan.unboundOverrides).toBe('');
+    // Readiness probe sends the public Host; worker waits for schema.
+    expect(noLan.k3sManifestsYaml).toContain('- name: Host');
+    expect(noLan.k3sManifestsYaml).toContain('value: "netbox.axonwall.local"');
+    expect(noLan.k3sManifestsYaml).toContain('name: wait-for-migrations');
+    expect(noLan.k3sManifestsYaml).toContain('migrate --check');
+
+    // Explicitly disabled LDAP: no backend even with a known LAN IP.
+    const disabled = compileNetBoxBundle(
+      DesiredStateSchema.parse({
+        capabilities: { k3sEnabled: true },
+        k3s: { enabled: true },
+        interfaces: [
+          { name: 'lan', device: 'eth1', type: 'static', role: 'lan', enabled: true, ipv4Address: '10.80.0.1/24' },
+        ],
+        netbox: { enabled: true, ldapAuth: { enabled: false } },
+      }),
+    );
+    expect(disabled.k3sManifestsYaml).not.toContain('REMOTE_AUTH_BACKEND');
+    expect(disabled.k3sManifestsYaml).not.toContain('LDAPBackend');
+    expect(disabled.extraPy).toContain('"10.80.0.1"');
+    expect(disabled.extraPy).toContain('http://10.80.0.1:8080');
+  });
+
   it('round-trips netbox inside services.yaml domain serialization', () => {
     const state = DesiredStateSchema.parse({
       netbox: {

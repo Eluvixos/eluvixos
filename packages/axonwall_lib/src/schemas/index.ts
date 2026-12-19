@@ -3796,7 +3796,8 @@ export type LibreNmsLdapAuth = z.infer<typeof LibreNmsLdapAuthSchema>;
 
 export const LibreNmsSnmpDefaultsSchema = z.object({
   version: z.enum(['v2c', 'v3']).default('v2c'),
-  community: z.string().default('public'),
+  // No shipped default community: 'public' must be an explicit operator choice.
+  community: z.string().default(''),
   port: z.number().int().min(1).max(65535).default(161),
   v3AuthLevel: z.enum(['noAuthNoPriv', 'authNoPriv', 'authPriv']).default('authPriv'),
   v3AuthUser: z.string().optional(),
@@ -3829,7 +3830,8 @@ export const LibreNmsConfigSchema = z.object({
   mode: z.enum(['k3s', 'external']).default('k3s'),
   namespace: z.string().regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/).default('librenms'),
   domain: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('librenms.axonwall.local'),
-  image: z.string().min(1).regex(/^[^\s\r\n]+$/).default('librenms/librenms:25.10.0'),
+  image: z.string().min(1).regex(/^[^\s\r\n]+$/).default('librenms/librenms:25.11.0'),
+  rrdcachedImage: z.string().min(1).regex(/^[^\s\r\n]+$/).default('crazymax/rrdcached:1.10.2-r0'),
   dbImage: z.string().min(1).regex(/^[^\s\r\n]+$/).default('mariadb:11.4'),
   valkeyImage: z.string().min(1).regex(/^[^\s\r\n]+$/).default('valkey/valkey:8-alpine'),
   servicePort: z.number().int().min(1).max(65535).default(8000),

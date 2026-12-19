@@ -440,7 +440,7 @@ export function buildNetBoxSyncPlan(state: Partial<DesiredState>): NetBoxSyncPla
     device: {
       hostname,
       domain,
-      primaryIp,
+      primaryIp: primaryIp || undefined,
       siteSlug: config.siteSlug,
     },
     vrfs,
@@ -489,6 +489,11 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
   const ldapUrl =
     ldap.url && ldap.url !== 'ldap://127.0.0.1:389' ? ldap.url : shape.uri;
   const podLdapUrl = rewritePodLdapUrl(ldapUrl, lanIp);
+  // Fail closed to local auth when the directory URL cannot be made
+  // pod-reachable (loopback URL + unknown LAN IP): emitting an LDAP
+  // backend pointing at a placeholder/loopback host hangs every
+  // authenticated request, including local admin and API tokens.
+  const ldapEnabled = ldap.enabled && podLdapUrl !== '';
   const groupTypeClass = shape.groupMemberAttr === 'member' ? 'GroupOfNamesType' : 'PosixGroupType';
 
   const allowedHosts = Array.from(
@@ -507,7 +512,12 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
     (config as { trustedProxy?: boolean; useXForwardedHost?: boolean }).trustedProxy ||
       (config as { useXForwardedHost?: boolean }).useXForwardedHost,
   );
-  const csrfOrigins = [`https://${domain}`, `http://${domain}`, `http://127.0.0.1:${config.servicePort}`];
+  const csrfOrigins = [
+    `https://${domain}`,
+    `http://${domain}`,
+    `http://127.0.0.1:${config.servicePort}`,
+    ...(lanIp ? [`https://${lanIp}`, `http://${lanIp}:${config.servicePort}`] : []),
+  ];
 
   const extraPy = [
     '# Axonwall-managed NetBox runtime overrides',
@@ -520,7 +530,7 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
     '',
   ].join('\n');
 
-  const ldapConfigPy = ldap.enabled
+  const ldapConfigPy = ldapEnabled
     ? [
         `# Axonwall directory integration (${shape.backend}, cn=svc-netbox)`,
         'import os',
@@ -530,7 +540,11 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         `AUTH_LDAP_SERVER_URI = ${JSON.stringify(podLdapUrl)}`,
         `AUTH_LDAP_BIND_DN = ${JSON.stringify(bindDn)}`,
         "AUTH_LDAP_BIND_PASSWORD = os.environ.get('AUTH_LDAP_BIND_PASSWORD', '')",
-        'AUTH_LDAP_CONNECTION_OPTIONS = {ldap.OPT_REFERRALS: 0}',
+        'AUTH_LDAP_CONNECTION_OPTIONS = {',
+        '    ldap.OPT_REFERRALS: 0,',
+        '    ldap.OPT_NETWORK_TIMEOUT: 5,',
+        '    ldap.OPT_TIMEOUT: 10,',
+        '}',
         `AUTH_LDAP_START_TLS = ${Boolean((ldap as { startTls?: boolean }).startTls) ? 'True' : 'False'}`,
         '',
         'AUTH_LDAP_USER_SEARCH = LDAPSearch(',
@@ -664,8 +678,8 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
       '                  name: netbox-secrets',
       '                  key: superuser_api_token',
       '            - name: REMOTE_AUTH_ENABLED',
-      `              value: ${yamlStr(ldap.enabled ? 'True' : 'False')}`,
-      ...(ldap.enabled
+      `              value: ${yamlStr(ldapEnabled ? 'True' : 'False')}`,
+      ...(ldapEnabled
         ? [
             '            - name: REMOTE_AUTH_BACKEND',
             '              value: "netbox.authentication.LDAPBackend"',
@@ -684,7 +698,7 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
       '            - name: netbox-extra-config',
       '              mountPath: /etc/netbox/config/extra.py',
       '              subPath: extra.py',
-      ...(ldap.enabled
+      ...(ldapEnabled
         ? [
             '            - name: netbox-extra-config',
             '              mountPath: /etc/netbox/config/ldap/ldap_config.py',
@@ -904,6 +918,11 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         '            httpGet:',
         '              path: /login/',
         '              port: 8080',
+        // Django ALLOWED_HOSTS rejects the pod-IP Host kubelet
+        // sends by default; probe as the public domain instead.
+        '              httpHeaders:',
+        '                - name: Host',
+        `                  value: ${yamlStr(domain)}`,
         '            initialDelaySeconds: 45',
         '            periodSeconds: 15',
         '          volumeMounts:',
@@ -950,6 +969,24 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         '      labels:',
         '        app: netbox-worker',
         '    spec:',
+        // rqworker crashloops on missing tables until the web
+        // container finishes first-boot migrations; wait for the
+        // schema instead of crashlooping.
+        '      initContainers:',
+        '        - name: wait-for-migrations',
+        `          image: ${yamlStr(config.image)}`,
+        '          command:',
+        '            - sh',
+        '            - -c',
+        '            - |',
+        '              until /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py migrate --check >/dev/null 2>&1; do',
+        '                echo "waiting for NetBox migrations"',
+        '                sleep 5',
+        '              done',
+        '          env:',
+        ...sharedNetBoxEnv,
+        '          volumeMounts:',
+        ...sharedNetBoxMounts,
         '      containers:',
         '        - name: netbox-worker',
         `          image: ${yamlStr(config.image)}`,

@@ -279,6 +279,42 @@ atomic_install_bin() {
   return 0
 }
 
+# Atomically write slot_versions.json content ($1) to path ($2) via
+# temp+rename in the same directory. In-place truncation
+# (`printf > file`) was denied on the wizards during the
+# 0.23.7/0.23.8 upgrades ("cannot create
+# /var/lib/axonwall/slot_versions.json: Permission denied", root
+# included) and left the file stale. Rename sidesteps a
+# read-only-mode/foreign-owned existing file; if the rename is
+# denied, clear immutable/append-only inode flags and retry once.
+write_slot_versions_file() {
+  _wsv_content="$1"
+  _wsv_path="$2"
+  _wsv_dir="$(dirname "$_wsv_path")"
+  mkdir -p "$_wsv_dir" 2>/dev/null || return 1
+  _wsv_tmp="$(mktemp "${_wsv_dir}/.slot_versions.tmp.$$.XXXXXX" 2>/dev/null || true)"
+  if [ -z "$_wsv_tmp" ] || [ ! -f "$_wsv_tmp" ]; then
+    return 1
+  fi
+  if ! printf '%s' "$_wsv_content" > "$_wsv_tmp" 2>/dev/null; then
+    rm -f "$_wsv_tmp" 2>/dev/null || true
+    return 1
+  fi
+  chmod 0664 "$_wsv_tmp" 2>/dev/null || true
+  if mv -f "$_wsv_tmp" "$_wsv_path" 2>/dev/null; then
+    return 0
+  fi
+  if command -v chattr >/dev/null 2>&1; then
+    chattr -i -a "$_wsv_path" 2>/dev/null || true
+  fi
+  if mv -f "$_wsv_tmp" "$_wsv_path" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$_wsv_tmp" 2>/dev/null || true
+  echo "[-] WARNING: could not write ${_wsv_path} (permission denied even after clearing inode flags)" >&2
+  return 1
+}
+
 # D-M9 (round-3): flavor-specific update channel. The updater used to
 # download the NGFW `axonwall_${VER}_amd64.deb` on every box, so a vault
 # or k3s-storage update reintroduced exactly the daemon/UI/controller
@@ -1741,7 +1777,7 @@ if [ "$ZBM_MODE" = "1" ]; then
       CURRENT_BE_VER="$RUNNING_VER"
     fi
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "%s",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$CURRENT_BE_VER" "$SV_TIMESTAMP")"
-    printf '%s' "$SV_JSON" > "${ZBM_STAGE_MNT}/etc/axonwall/slot_versions.json" 2>/dev/null || true
+    write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/etc/axonwall/slot_versions.json" || true
 
     if [ -d "${ZBM_STAGE_MNT}/boot" ]; then
       LATEST_KERN="$(ls -1t "${ZBM_STAGE_MNT}/boot/vmlinuz-"* 2>/dev/null | head -n1 || true)"
@@ -1840,8 +1876,8 @@ if [ "$ZBM_MODE" = "1" ]; then
 
     restart_quiesced_k3s
 
-    printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || true
-    printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null || true
+    write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || true
+    write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json || true
 
     echo "[✓] Boot Environment ${TARGET_BE} successfully staged and armed. Reboot to activate."
   else
@@ -2038,7 +2074,7 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
 
       # Write to staged target rootfs; live /etc/axonwall and /var/lib/axonwall
       # slot_versions.json are written only after STAGING_OK and GRUB arming succeed.
-      printf '%s' "$SV_JSON" > "${STAGE_DIR}/etc/axonwall/slot_versions.json" 2>/dev/null || true
+      write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/etc/axonwall/slot_versions.json" || true
     fi
 
     # Ensure stable kernel & initrd/initramfs symlinks exist on target slot (Debian & Alpine)
@@ -2146,8 +2182,8 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
   fi
   if [ -n "$SV_JSON" ]; then
     mkdir -p /etc/axonwall /var/lib/axonwall 2>/dev/null || true
-    printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || true
-    printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null || true
+    write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || true
+    write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json || true
   fi
   # Apply live-root updater and new CLI helpers only AFTER STAGING_OK=1 and GRUB arming succeed.
   if [ "${DEFER_LIVE_BIN_STAGE:-0}" = "1" ]; then
@@ -2247,7 +2283,7 @@ elif [ "$BTRFS_MODE" = "1" ]; then
     echo "btrfs" > /var/lib/axonwall/install-mode 2>/dev/null || true
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "Snapper #%s",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$PRE_SNAP_ID" "$SV_TIMESTAMP")"
-    if ! printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || ! printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null; then
+    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
       echo "[-] ERROR: update applied but writing slot_versions.json failed." >&2
       exit 1
     fi
@@ -2341,7 +2377,7 @@ else
     fi
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "Rolling",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$SV_TIMESTAMP")"
-    if ! printf '%s' "$SV_JSON" > /etc/axonwall/slot_versions.json 2>/dev/null || ! printf '%s' "$SV_JSON" > /var/lib/axonwall/slot_versions.json 2>/dev/null; then
+    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
       echo "[-] ERROR: update applied but writing slot_versions.json failed." >&2
       exit 1
     fi

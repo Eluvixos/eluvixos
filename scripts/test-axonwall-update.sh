@@ -563,5 +563,23 @@ else
   pass "audit L-32: --allow-downgrade without typed YES aborts"
 fi
 
+# 5f. write_slot_versions_file replaces a read-only existing file
+# (0.23.7/0.23.8 wizard upgrades left slot_versions.json stale when
+# in-place truncation was denied).
+SV_DIR="${TEST_TMP}/slot_versions_test"
+mkdir -p "$SV_DIR"
+printf '{"slotA": "0.23.7"}' > "${SV_DIR}/slot_versions.json"
+chmod 0444 "${SV_DIR}/slot_versions.json"
+if run_helper "write_slot_versions_file '{\"slotA\": \"0.23.8\"}' '${SV_DIR}/slot_versions.json'"; then
+  assert_eq "$(cat "${SV_DIR}/slot_versions.json")" '{"slotA": "0.23.8"}' "write_slot_versions_file replaces read-only slot_versions.json"
+else
+  fail "write_slot_versions_file failed over read-only slot_versions.json"
+fi
+if ls "${SV_DIR}"/.slot_versions.tmp.* >/dev/null 2>&1; then
+  fail "write_slot_versions_file left temp files behind"
+else
+  pass "write_slot_versions_file leaves no temp files"
+fi
+
 echo "=== Results: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ==="
 [ "$FAIL_COUNT" -eq 0 ]

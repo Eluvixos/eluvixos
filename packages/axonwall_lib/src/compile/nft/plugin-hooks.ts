@@ -1017,13 +1017,20 @@ const freeradiusHook: NftPluginHook = {
 const snmpHook: NftPluginHook = {
   pluginId: 'snmp',
   source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules(state, ctx) {
+    if (!state.snmp?.enabled || !ctx?.lanExpr) return EMPTY_NFT;
+    const port = Math.max(1, Math.min(65535, Number(state.snmp.listenPort) || 161));
+    return { sets: [], rules: [`iifname ${ctx.lanExpr} udp dport ${port} accept comment "snmp-lan"`] };
+  },
   compileFiles(state) {
     if (!state.snmp?.enabled) return EMPTY_FILES;
     const lanAddrs = state.interfaces
       .filter((i) => i.enabled && inferInterfaceRole(i) === 'lan' && i.ipv4Address)
       .map((i) => i.ipv4Address!.split('/')[0]!.trim())
       .filter((ip) => isValidIPv4(ip) || isValidIPv6(ip));
-    const defaultBind = Array.from(new Set(['127.0.0.1', ...lanAddrs]));
+    // DHCP LAN has no compile-time address: bind all, nft input policy
+    // drop + LAN-only accept below keeps it off WAN.
+    const defaultBind = lanAddrs.length > 0 ? Array.from(new Set(['127.0.0.1', ...lanAddrs])) : ['*'];
     const files: CompileFile[] = [
       {
         path: '/etc/snmp/snmpd.conf',
