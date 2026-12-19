@@ -13,7 +13,7 @@ allowUnpinnedImages: false
 image:
   repository: ghcr.io/axonwall/axonwall-ui
   pullPolicy: IfNotPresent
-  tag: "v0.23.7"
+  tag: "v0.23.8"
   # Pin immutable sha256:... digest in production deployments
   digest: ""
 
@@ -41,7 +41,7 @@ nodeFirewall:
       memory: 256Mi
   image:
     repository: ghcr.io/axonwall/axonwalld
-    tag: "v0.23.7"
+    tag: "v0.23.8"
     # Pin immutable sha256:... digest in production deployments
     digest: ""
 
