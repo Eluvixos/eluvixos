@@ -126,6 +126,32 @@ describe('LibreNMS K3s Monitoring Plugin & Compiler', () => {
     expect(compiled.discoveryConfigPhp).toContain("$config['autodiscovery']['snmpscan'] = false;");
   });
 
+  it('provisions the admin and API token via a one-shot Job instead of unconsumed env on every container', () => {
+    const state = DesiredStateSchema.parse({
+      interfaces: [{ name: 'lan', device: 'eth1', role: 'lan', enabled: true, ipv4Address: '10.1.0.1/24' }],
+      librenms: { enabled: true, mode: 'k3s', adminUsername: 'admin', adminEmail: 'admin@axonwall.local' },
+      plugins: [
+        { id: 'core-k3s', enabled: true },
+        { id: 'librenms', enabled: true },
+      ],
+    });
+
+    const compiled = compileLibreNmsBundle(state);
+    const yaml = compiled.k3sManifestsYaml;
+    expect(yaml).toContain('kind: Job');
+    expect(yaml).toContain('name: librenms-provision-admin');
+    expect(yaml).toContain('ttlSecondsAfterFinished: 3600');
+    expect(yaml).toContain('user:add "$LIBRENMS_ADMIN_USER"');
+    expect(yaml).toContain('--role=admin');
+    expect(yaml).toContain('api_tokens');
+    // Admin/token env appears exactly once: on the Job.
+    expect(yaml.match(/name: LIBRENMS_ADMIN_PASSWORD/g)).toHaveLength(1);
+    expect(yaml.match(/name: LIBRENMS_API_TOKEN/g)).toHaveLength(1);
+    const jobDoc = yaml.split('---').find((d) => d.includes('kind: Job')) ?? '';
+    expect(jobDoc).toContain('name: LIBRENMS_ADMIN_PASSWORD');
+    expect(jobDoc).toContain('name: LIBRENMS_API_TOKEN');
+  });
+
   it('never emits placeholder LAN IP and fails LDAP closed to local auth when LAN IP is unknown', () => {
     const state = DesiredStateSchema.parse({
       librenms: { enabled: true, mode: 'k3s' },
