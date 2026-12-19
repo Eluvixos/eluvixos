@@ -2546,6 +2546,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     );
   }
   lines.push(...nftRulesFor('observability', { lanExpr: nfLanExpr }).map((r) => `    ${r}`));
+  lines.push(...nftRulesFor('snmp', { lanExpr: nfLanExpr }).map((r) => `    ${r}`));
 
   // Interface dispatcher for input
   for (const iface of state.interfaces) {

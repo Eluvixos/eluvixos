@@ -80,4 +80,10 @@ describe('SNMP Daemon Compiler (v2c & v3)', () => {
     expect(compileSnmpd(cfg, ['*'])).toContain('agentAddress udp:161,udp6:161');
     expect(compileSnmpd(cfg, ['127.0.0.1', '10.11.5.103'])).toContain('udp:10.11.5.103:161');
   });
+  it('emits LAN-only nft accept for snmpd', () => {
+    const cfg = SnmpPluginConfigSchema.parse({ enabled: true, version: 'v3' });
+    const bundle = compileNftables(DesiredStateSchema.parse({ snmp: cfg, interfaces: [{ name: 'lan', device: 'enp2s0f1', role: 'lan', type: 'dhcp', enabled: true }] }));
+    expect(bundle.nftScript).toContain('snmp-lan');
+    expect(bundle.nftScript).toContain('udp dport 161 accept');
+  });
 });
