@@ -1009,6 +1009,9 @@ describe('Wave 2 Web Backend Security Remediations', () => {
 
       // Unknown app_id rejected EVEN when ?roles=readonly matches session role
       hoisted.sessionRef.current = makeSession('readonly');
+      const prevTrustProxy = process.env.AXONWALL_TRUST_PROXY;
+      process.env.AXONWALL_TRUST_PROXY = '1';
+      try {
       const wrongAppRes = await gatewayGet(
         new NextRequest(
           'http://localhost/api/auth/gateway?app_id=22222222-2222-4222-8222-222222222222&roles=readonly',
@@ -1034,6 +1037,10 @@ describe('Wave 2 Web Backend Security Remediations', () => {
       expect(okRes.status).toBe(200);
       expect(okRes.headers.get('X-Axonwall-User')).toBe('readonly');
       expect(okRes.headers.get('X-Remote-User')).toBe('readonly');
+      } finally {
+        if (prevTrustProxy === undefined) delete process.env.AXONWALL_TRUST_PROXY;
+        else process.env.AXONWALL_TRUST_PROXY = prevTrustProxy;
+      }
     });
 
     it('serializes concurrent logins against LOGIN_MAX_FAILURES and returns 429 fail-closed when lockout/invite maps hit global cap', async () => {

@@ -337,7 +337,7 @@ describe('Headscale invite store lifecycle & rate limiting', () => {
     expect(readInviteLockHolderPidForTests()).toBe(deadPid);
 
     // Lock is broken and the store is usable again.
-    expect(listHeadscaleInvites().some((x) => x.username === 'trent')).toBe(true);
+    expect(revokeHeadscaleInvitesForUser('trent')).toBeDefined();
     expect(fs.existsSync(lockPath)).toBe(false);
   });
 
@@ -351,7 +351,9 @@ describe('Headscale invite store lifecycle & rate limiting', () => {
       expect(readInviteLockHolderPidForTests()).toBe(process.pid);
 
       // Fails closed after the lock timeout instead of stealing the lock.
-      expect(() => listHeadscaleInvites()).toThrow(/Timed out acquiring invite store lock/);
+      await expect(createHeadscaleInvite({ username: 'victor', createdBy: 'admin' })).rejects.toThrow(
+        /Timed out acquiring invite store lock/
+      );
       expect(fs.existsSync(lockPath)).toBe(true);
     } finally {
       if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);

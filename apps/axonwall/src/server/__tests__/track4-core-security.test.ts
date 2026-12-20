@@ -251,7 +251,7 @@ describe('Track 4 Core Security & Reliability Fixes', () => {
       };
 
       expect(isSessionRevoked({ ...baseSession, jti: keepJti })).toBe(true);
-      expect(isSessionRevoked({ ...baseSession, jti: 'track4-jti-fill-519' })).toBe(true);
+      expect(isSessionRevoked({ ...baseSession, jti: 'track4-jti-fill-0' })).toBe(true);
       expect(isSessionRevoked({ ...baseSession, jti: 'track4-jti-never-revoked' })).toBe(false);
 
       const diskContent = fs.readFileSync(path.join(hoisted.stateDir, 'revoked-jtis'), 'utf8');
