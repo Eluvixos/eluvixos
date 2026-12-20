@@ -12,4 +12,4 @@ EFI:
   Enabled: true
   SplashImage: /etc/zfsbootmenu/splash.bmp
 Kernel:
-  CommandLine: "ro quiet loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=LABEL=AXON_EFI//EFI/ZBM/hooks console=ttyS0,9600 console=tty1"
+  CommandLine: "ro quiet loglevel=3 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=LABEL=AXON_EFI//EFI/ZBM/hooks console=ttyS0,9600 console=tty1"

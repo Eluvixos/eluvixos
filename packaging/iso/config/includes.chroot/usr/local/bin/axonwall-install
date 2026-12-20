@@ -4261,12 +4261,12 @@ TIMEOUT 5
 LABEL zbm
   LINUX /EFI/ZBM/vmlinuz-bootmenu
   INITRD /EFI/ZBM/initramfs-bootmenu.img
-  APPEND zfsbootmenu quiet loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
+  APPEND zfsbootmenu quiet loglevel=3 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
 
 LABEL zbm_backup
   LINUX /EFI/ZBM/vmlinuz-bootmenu
   INITRD /EFI/ZBM/initramfs-bootmenu.img
-  APPEND zfsbootmenu zbm.force_import=1 loglevel=3 net.ifnames=0 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
+  APPEND zfsbootmenu zbm.force_import=1 loglevel=3 zbm.timeout=5 zbm.autosize=1 zbm.hookroot=${ESP_FSTAB_SRC}//EFI/ZBM/hooks console=ttyS0,9600 console=tty1
 ZBM_SYSLINUX_EOF
   cp -f /mnt/slot_a/boot/efi/EFI/ZBM/syslinux.cfg /mnt/slot_a/boot/efi/syslinux.cfg 2>/dev/null || true
 

@@ -147,6 +147,13 @@ export function resolveHardwareKconfigSymbols(hw: DetectedHardwareProfile): Reso
     CONFIG_SMP: 'y',
     CONFIG_PCI: 'y',
     CONFIG_ACPI: 'y',
+    // Predictable interface naming (udevd net_id) prerequisites: without
+    // these NICs stay eth* and configured enp*/ens* devices vanish.
+    CONFIG_SYSFS: 'y',
+    CONFIG_PROC_FS: 'y',
+    CONFIG_DEVTMPFS: 'y',
+    CONFIG_DEVTMPFS_MOUNT: 'y',
+    CONFIG_DMI: 'y',
     CONFIG_MICROCODE: 'y',
   };
   const retainedMap = new Map<
@@ -714,6 +721,11 @@ export function compileCustomKernelArtifacts(
       CONFIG_EFI_STUB: 'y',
       CONFIG_EFIVAR_FS: 'y',
       CONFIG_PCI: 'y',
+      CONFIG_SYSFS: 'y',
+      CONFIG_PROC_FS: 'y',
+      CONFIG_DEVTMPFS: 'y',
+      CONFIG_DEVTMPFS_MOUNT: 'y',
+      CONFIG_DMI: 'y',
       CONFIG_PCIEPORTBUS: 'y',
       CONFIG_INTEL_IOMMU: 'y',
       CONFIG_AMD_IOMMU: 'y',
