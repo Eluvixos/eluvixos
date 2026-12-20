@@ -965,6 +965,12 @@ func reloadBundleServices(services []string) []error {
 		}
 		if svc == "unbound" {
 			ensureUnboundDropInInclude()
+			log.Printf("[Agent] Restarting system service: unbound (so newly assigned interface IPs are bound)")
+			if out, err := exec.Command("systemctl", "restart", "unbound").CombinedOutput(); err != nil {
+				log.Printf("[Agent] ERROR: Failed to restart unbound: %v (%s)", err, strings.TrimSpace(string(out)))
+				errs = append(errs, fmt.Errorf("failed to restart service unbound: %w", err))
+			}
+			continue
 		}
 		// Lab 2026-12-15: 'caddy' reloads must never start the
 		// stock caddy.service — the daemon IAP caddy is a child
