@@ -2172,7 +2172,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Author:           "Axonwall Core",
 			SystemdUnits:     []string{"rsyslog.service"},
 			Privileges:       []string{"system.monitoring", "system.config.write"},
-			DebianPackages:   []string{"rsyslog", "rsyslog-gnutls", "rsyslog-omhttp"},
+			DebianPackages:   []string{"rsyslog", "rsyslog-gnutls"},
 			AlpinePackages:   []string{"rsyslog", "rsyslog-tls"},
 			ArchPackages:     []string{"rsyslog"},
 			RequiredBinaries: []string{},
@@ -4139,7 +4139,21 @@ func (pm *PluginManager) verifyPluginUnitBinaries(def PluginDefinition) error {
 			}
 			bin := fields[0]
 			if !filepath.IsAbs(bin) {
-				return fmt.Errorf("plugin %q: unit %s executes relative binary %q; refusing to enable", def.ID, unit, bin)
+				if strings.ContainsAny(bin, "/\\") {
+					return fmt.Errorf("plugin %q: unit %s executes relative binary %q; refusing to enable", def.ID, unit, bin)
+				}
+				resolvedBare := ""
+				for _, sysDir := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
+					cand := filepath.Join(sysDir, bin)
+					if isExecutableFile(cand) {
+						resolvedBare = cand
+						break
+					}
+				}
+				if resolvedBare == "" {
+					return fmt.Errorf("plugin %q: unit %s executes relative binary %q; refusing to enable", def.ID, unit, bin)
+				}
+				bin = resolvedBare
 			}
 			resolved := bin
 			if eval, err := filepath.EvalSymlinks(bin); err == nil {

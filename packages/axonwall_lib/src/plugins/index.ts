@@ -1908,7 +1908,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     systemdUnits: ['rsyslog.service'],
     privileges: ['system.monitoring', 'system.config.write'],
     packages: {
-      debian: ['rsyslog', 'rsyslog-gnutls', 'rsyslog-omhttp'],
+      debian: ['rsyslog', 'rsyslog-gnutls'],
       alpine: ['rsyslog', 'rsyslog-tls'],
       arch: ['rsyslog'],
     },
@@ -2524,9 +2524,15 @@ export function enablePluginWithDependencies(
         ? { ...next.glitchtip, enabled: true }
         : GlitchTipConfigSchema.parse({ enabled: true });
     } else if (id === 'beaver-log-ingest') {
+      const k3sOn = Boolean(next.capabilities?.k3sEnabled);
+      const lokiOn = k3sOn && isPluginEnabled('beaver-loki', next);
       next.beaver = next.beaver
-        ? { ...next.beaver, enabled: true }
-        : BeaverConfigSchema.parse({ enabled: true });
+        ? {
+            ...next.beaver,
+            enabled: true,
+            loki: { ...next.beaver.loki, enabled: k3sOn ? (next.beaver.loki?.enabled ?? lokiOn) : false },
+          }
+        : BeaverConfigSchema.parse({ enabled: true, loki: { enabled: lokiOn } });
     } else if (id === 'beaver-loki') {
       const beaver = next.beaver ?? BeaverConfigSchema.parse({ enabled: true });
       next.beaver = { ...beaver, enabled: true, loki: { ...beaver.loki, enabled: true } };

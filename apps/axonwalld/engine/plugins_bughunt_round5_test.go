@@ -425,6 +425,23 @@ func TestVerifyPluginUnitBinaries_SearchOrderTemplateAndSymlinkCanonicalization(
 	if err := pmSym.verifyPluginUnitBinaries(symDef); err == nil || !strings.Contains(err.Error(), "not recorded in bundled.json") {
 		t.Fatalf("expected symlink-canonicalized pluginDir to reject unverified binary, got err=%v", err)
 	}
+
+	// 3. Bare system binary (e.g. Debian 13 slapd.service `ExecStart=sh -c ...`) resolves in fixed system bin dirs
+	if err := os.WriteFile(filepath.Join(etcDir, "bare-sh.service"), []byte("[Service]\nExecStart=sh -c 'true'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.verifyPluginUnitBinaries(PluginDefinition{ID: "test-bare-sh", SystemdUnits: []string{"bare-sh.service"}}); err != nil {
+		t.Fatalf("expected bare system binary 'sh' to verify: %v", err)
+	}
+	// Relative path with slash and nonexistent bare name must still be rejected
+	for _, execLine := range []string{"./evil", "nonexistent_bare_bin_xyz"} {
+		if err := os.WriteFile(filepath.Join(etcDir, "bad-rel.service"), []byte("[Service]\nExecStart="+execLine+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := pm.verifyPluginUnitBinaries(PluginDefinition{ID: "test-bad-rel", SystemdUnits: []string{"bad-rel.service"}}); err == nil {
+			t.Fatalf("expected ExecStart=%s to be rejected", execLine)
+		}
+	}
 }
 
 // ---------------------------------------------------------------- R5-A-M5

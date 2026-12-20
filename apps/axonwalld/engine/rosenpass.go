@@ -220,6 +220,7 @@ func ProvisionRosenpassEnvironment(baseDir string) error {
 secret_key = "%s/pq.sk"
 listen = ["0.0.0.0:9999"]
 verbosity = "Quiet"
+peers = []
 `, baseDir, baseDir)
 			if err := os.WriteFile(cfgPath, []byte(defaultToml), 0600); err != nil {
 				return fmt.Errorf("failed to write rosenpass config %s: %w", cfgPath, err)

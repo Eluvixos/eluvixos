@@ -54,6 +54,7 @@ var managedServices = map[string]bool{
 	"clamav-freshclam": true, "clamav-daemon": true, "vector": true,
 	"postfix": true, "rspamd": true, "redis-server": true, "redis": true,
 	"squid": true, "tftpd-hpa": true, "tftp-hpa": true, "nginx": true,
+	"bind9": true, "named": true, "decknexus": true, "rsyslog": true, "syslog-ng": true, "fail2ban": true, "dovecot": true,
 	"lxc": true,
 	"NetworkManager": true, "systemd-networkd": true, "systemd-resolved": true,
 }
@@ -84,6 +85,8 @@ var distroServiceAliases = map[string][]string{
 	"nut-monitor":          {"nut-monitor", "nut-client"},
 	"strongswan":           {"strongswan", "strongswan-starter"},
 	"strongswan-starter":   {"strongswan-starter", "strongswan"},
+	"bind9":                {"bind9", "named"},
+	"named":                {"named", "bind9"},
 }
 
 func isSafeInstanceToken(tok string) bool {

@@ -3,6 +3,7 @@ import { compileBeaverBundle } from './index.js';
 import { getNftPluginHook } from '../nft/plugin-hooks.js';
 import { DesiredStateSchema, type DesiredState } from '../../schemas/index.js';
 import {
+  enablePluginWithDependencies,
   enableStarterPack,
   findPluginById,
   findStarterPackById,
@@ -42,6 +43,23 @@ describe('Beaver log server', () => {
     expect(isPluginEnabled('beaver-log-ingest', res.state)).toBe(true);
     expect(isPluginEnabled('beaver-loki', res.state)).toBe(true);
     expect(res.state.beaver?.enabled).toBe(true);
+    expect(() => DesiredStateSchema.parse(res.state)).not.toThrow();
+  });
+
+  it('enables beaver-log-ingest standalone without core-k3s and passes schema validation', () => {
+    const base = DesiredStateSchema.parse({
+      capabilities: {
+        firewallEnabled: true,
+        nasEnabled: false,
+        k3sEnabled: false,
+        virtEnabled: false,
+        vigilanteEnabled: false,
+      },
+    });
+    const res = enablePluginWithDependencies('beaver-log-ingest', base);
+    expect(isPluginEnabled('beaver-log-ingest', res.state)).toBe(true);
+    expect(res.state.beaver?.enabled).toBe(true);
+    expect(res.state.beaver?.loki?.enabled).toBe(false);
     expect(() => DesiredStateSchema.parse(res.state)).not.toThrow();
   });
 
