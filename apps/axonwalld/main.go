@@ -2124,11 +2124,22 @@ func cleanupRemovedBridgesOnRollback(prevNetdevJSON, lkgNetdevJSON []byte) {
 				member := entry.Name()
 				if engine.ValidNetdevName(member) {
 					_ = exec.Command("ip", "link", "set", "dev", member, "nomaster").Run()
+					if br == "br-wan" && !strings.HasPrefix(member, "tap") && !strings.HasPrefix(member, "vnet") && !strings.HasPrefix(member, "tun") {
+						if uErr := engine.UnhardenDelegatedWAN(member); uErr != nil {
+							log.Printf("[Agent] Rollback: warning unharden delegated WAN %s: %v", member, uErr)
+						} else {
+							log.Printf("[Agent] Rollback: unhardened delegated WAN interface %s", member)
+						}
+					}
 				}
 			}
 		}
 		if err := exec.Command("ip", "link", "del", "dev", br).Run(); err == nil {
 			log.Printf("[Agent] Rollback: removed bridge %s added by failed bundle", br)
+		}
+		if br == "br-wan" {
+			engine.CleanupDelegatedWANBridgeTable()
+			log.Printf("[Agent] Rollback: cleaned up bridge table axonwall_wan")
 		}
 	}
 }
@@ -2190,6 +2201,31 @@ func (s *AgentServer) runRollbackIO(reason, bundleDir, lastGoodScript, lastGoodH
 		if len(lkgHaJSON) == 0 && s.haEngine != nil {
 			log.Printf("[Agent] Rollback: stopping HA/Keepalived because LKG has no ha_config.json")
 			_ = s.haEngine.ApplyFromJSON([]byte(`{"enabled":false}`))
+		}
+		if s.virtManager != nil {
+			lkgVirtJSON, _ := readManagedOrRootConfig(axonwallEtcDir(), "virt_config.json")
+			hasVM100 := false
+			if len(lkgVirtJSON) > 0 {
+				var lv struct {
+					VMs []struct {
+						VMID int `json:"vmid"`
+					} `json:"vms"`
+				}
+				if json.Unmarshal(lkgVirtJSON, &lv) == nil {
+					for _, vm := range lv.VMs {
+						if vm.VMID == 100 {
+							hasVM100 = true
+							break
+						}
+					}
+				}
+			}
+			if !hasVM100 {
+				if upid, stopErr := s.virtManager.StopVM(100, true, "system@rollback"); stopErr == nil && upid != "" {
+					log.Printf("[Agent] Rollback: stopping orphaned Hosted Edge VM 100 (absent from LKG virt_config.json)")
+					time.Sleep(2 * time.Second)
+				}
+			}
 		}
 		lkgNetdevJSON, _ := readManagedOrRootConfig(axonwallEtcDir(), "netdev_config.json")
 		cleanupRemovedBridgesOnRollback(prevNetdevJSON, lkgNetdevJSON)

@@ -130,6 +130,75 @@ func hardenDelegatedWANWithRoots(procSysNetRoot string, runIpCmds bool, devs ...
 	return nil
 }
 
+// UnhardenDelegatedWAN reverses HardenDelegatedWAN and restores a physical
+// interface's permanent MAC address (if reassigned by ensureUniqueDelegatedBridgeMemberMac)
+// when rolling back a failed Hosted Edge cutover.
+func UnhardenDelegatedWAN(devs ...string) error {
+	return unhardenDelegatedWANWithRoots(ProcSysNetRoot, true, devs...)
+}
+
+func unhardenDelegatedWANWithRoots(procSysNetRoot string, runCmds bool, devs ...string) error {
+	if len(devs) == 0 {
+		return nil
+	}
+	for _, rawDev := range devs {
+		dev := strings.TrimSpace(rawDev)
+		if !ValidNetdevName(dev) {
+			return fmt.Errorf("invalid network device name %q", rawDev)
+		}
+
+		sysctls := []struct {
+			relPath string
+			val     string
+		}{
+			{filepath.Join("ipv4", "conf", dev, "arp_ignore"), "0"},
+			{filepath.Join("ipv6", "conf", dev, "disable_ipv6"), "0"},
+			{filepath.Join("ipv6", "conf", dev, "accept_ra"), "1"},
+		}
+		for _, s := range sysctls {
+			fullPath := filepath.Join(procSysNetRoot, s.relPath)
+			_ = os.MkdirAll(filepath.Dir(fullPath), 0755)
+			if err := os.WriteFile(fullPath, []byte(s.val+"\n"), 0644); err != nil {
+				if _, statErr := os.Stat(filepath.Dir(fullPath)); statErr == nil {
+					return fmt.Errorf("failed to write sysctl %s: %w", fullPath, err)
+				}
+			}
+		}
+
+		if runCmds {
+			if out, err := exec.Command("ethtool", "-P", dev).CombinedOutput(); err == nil {
+				permMac := ""
+				for _, line := range strings.Split(string(out), "\n") {
+					if idx := strings.Index(strings.ToLower(line), "permanent address:"); idx >= 0 {
+						cand := strings.ToLower(strings.TrimSpace(line[idx+len("permanent address:"):]))
+						if cand != "" && cand != "00:00:00:00:00:00" && cand != "not set" {
+							permMac = cand
+						}
+					}
+				}
+				if permMac != "" {
+					curBytes, _ := os.ReadFile(filepath.Join(SysfsNetRoot, dev, "address"))
+					curMac := strings.ToLower(strings.TrimSpace(string(curBytes)))
+					if curMac != "" && curMac != permMac {
+						if err := exec.Command("ip", "link", "set", "dev", dev, "address", permMac).Run(); err != nil {
+							_ = exec.Command("ip", "link", "set", "dev", dev, "down").Run()
+							_ = exec.Command("ip", "link", "set", "dev", dev, "address", permMac).Run()
+							_ = exec.Command("ip", "link", "set", "dev", dev, "up").Run()
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// CleanupDelegatedWANBridgeTable removes the bridge axonwall_wan nftables table
+// created for Hosted Edge WAN isolation when rolling back to a config without it.
+func CleanupDelegatedWANBridgeTable() {
+	_ = exec.Command("nft", "delete", "table", "bridge", "axonwall_wan").Run()
+}
+
 // EnsureBridge creates and configures a Linux bridge according to BridgeSpec.
 func EnsureBridge(spec BridgeSpec) error {
 	if err := ValidateBridgeSpec(spec); err != nil {

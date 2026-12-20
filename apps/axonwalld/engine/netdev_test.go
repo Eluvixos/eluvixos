@@ -127,3 +127,27 @@ func TestPortGateAndTapValidation(t *testing.T) {
 		t.Errorf("expected error for out-of-range vlanTag in AttachTapToBridge")
 	}
 }
+
+func TestUnhardenDelegatedWANResetsSysctls(t *testing.T) {
+	root := t.TempDir()
+	if err := hardenDelegatedWANWithRoots(root, false, "eth0"); err != nil {
+		t.Fatalf("hardenDelegatedWANWithRoots failed: %v", err)
+	}
+	if err := unhardenDelegatedWANWithRoots(root, false, "eth0"); err != nil {
+		t.Fatalf("unhardenDelegatedWANWithRoots failed: %v", err)
+	}
+	checks := map[string]string{
+		"ipv4/conf/eth0/arp_ignore":   "0",
+		"ipv6/conf/eth0/disable_ipv6": "0",
+		"ipv6/conf/eth0/accept_ra":    "1",
+	}
+	for rel, want := range checks {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if got := strings.TrimSpace(string(data)); got != want {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+}
