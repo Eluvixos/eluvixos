@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/axonwall/axonwall/apps/axonwalld/gen/agent/v1"
 	"github.com/axonwall/axonwall/apps/axonwalld/engine"
+	pb "github.com/axonwall/axonwall/apps/axonwalld/gen/agent/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -525,9 +525,9 @@ func TestBugfixGroup4_BootAntiLockoutRollbackOrderingSyncAndWireGuard(t *testing
 
 	wgLog := filepath.Join(dir, "wg.log")
 	for name, body := range map[string]string{
-		"wg": "#!/bin/sh\necho \"wg $@\" >> " + wgLog + "\nif [ \"$1\" = \"show\" ]; then echo 51820; fi\nexit 0\n",
-		"wg-quick": "#!/bin/sh\necho \"wg-quick $@\" >> " + wgLog + "\necho \"[Peer]\nPublicKey = abc=\"\nexit 0\n",
-		"ip": "#!/bin/sh\necho '[{\"ifname\":\"wg0\",\"addr_info\":[{\"family\":\"inet\",\"local\":\"10.99.0.1\",\"prefixlen\":24,\"scope\":\"global\"}]}]'\n",
+		"wg":        "#!/bin/sh\necho \"wg $@\" >> " + wgLog + "\nif [ \"$1\" = \"show\" ]; then echo 51820; fi\nexit 0\n",
+		"wg-quick":  "#!/bin/sh\necho \"wg-quick $@\" >> " + wgLog + "\necho \"[Peer]\nPublicKey = abc=\"\nexit 0\n",
+		"ip":        "#!/bin/sh\necho '[{\"ifname\":\"wg0\",\"addr_info\":[{\"family\":\"inet\",\"local\":\"10.99.0.1\",\"prefixlen\":24,\"scope\":\"global\"}]}]'\n",
 		"systemctl": "#!/bin/sh\necho \"systemctl $@\" >> " + wgLog + "\nexit 0\n",
 	} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0755); err != nil {
@@ -895,4 +895,24 @@ func boolPtr(b bool) *bool { return &b }
 
 func execLookPath(bin string) (string, error) {
 	return filepath.EvalSymlinks(bin)
+}
+
+func TestSubsystemApplyPriorityAndBridgeExtraction(t *testing.T) {
+	if !(subsystemApplyPriority("Netdev topology config") < subsystemApplyPriority("Virt hypervisor config") &&
+		subsystemApplyPriority("Virt hypervisor config") < subsystemApplyPriority("HA config") &&
+		subsystemApplyPriority("HA config") < subsystemApplyPriority("Topology Studio config")) {
+		t.Fatalf("expected strict apply order: netdev < virt < HA < other")
+	}
+
+	raw := []byte(`{"bridges":[{"name":"br-wan"},{"name":"br-lan"},{"name":"bad;name"}]}`)
+	names := extractNetdevBridgeNames(raw)
+	if _, ok := names["br-wan"]; !ok {
+		t.Fatalf("expected br-wan in extracted bridge names: %v", names)
+	}
+	if _, ok := names["br-lan"]; !ok {
+		t.Fatalf("expected br-lan in extracted bridge names: %v", names)
+	}
+	if _, ok := names["bad;name"]; ok {
+		t.Fatalf("expected invalid bridge name rejected: %v", names)
+	}
 }

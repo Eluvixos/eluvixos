@@ -12,6 +12,20 @@ import (
 	"time"
 )
 
+// makeProbeInterfaceNames returns unique netns and host/peer veth names so
+// `ip link add ... peer name ...` never collides with physical `eth0` on hosts
+// booted with `net.ifnames=0`.
+func makeProbeInterfaceNames(nowNs int64) (nsName, vethHost, vethPeer string) {
+	if nowNs < 0 {
+		nowNs = -nowNs
+	}
+	suffix := nowNs % 100000
+	nsName = fmt.Sprintf("axprobe-%d", nowNs%1000000)
+	vethHost = fmt.Sprintf("axpv%d", suffix)
+	vethPeer = fmt.Sprintf("axpp%d", suffix)
+	return nsName, vethHost, vethPeer
+}
+
 // ForwardingProbeCheck captures the result of one LAN-client probe step.
 type ForwardingProbeCheck struct {
 	Name      string `json:"name"`
@@ -255,12 +269,12 @@ func RunBridgeClientForwardingProbe(ctx context.Context, opts ForwardingProbeOpt
 	}
 	report.ProbeIP = probeIP.String()
 
-	nsName := fmt.Sprintf("axprobe-%d", time.Now().UnixNano()%1000000)
-	vethHost := fmt.Sprintf("axpv%d", time.Now().UnixNano()%100000)
-	vethNs := "eth0"
+	nowNs := time.Now().UnixNano()
+	nsName, vethHost, vethNs := makeProbeInterfaceNames(nowNs)
 
 	cleanup := func() {
 		_ = exec.Command("ip", "link", "del", vethHost).Run()
+		_ = exec.Command("ip", "link", "del", vethNs).Run()
 		_ = exec.Command("ip", "netns", "del", nsName).Run()
 		_ = exec.Command("ip", "-4", "neigh", "del", probeIP.String(), "dev", bridge).Run()
 	}

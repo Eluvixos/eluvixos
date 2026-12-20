@@ -1671,6 +1671,12 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 		}
 	}
 
+	// Enforce deterministic apply order so bridges (br-wan/br-lan) exist before
+	// Hosted Edge VM 100 attaches, and Keepalived binds after VM 100 is staged.
+	sort.SliceStable(pendingApplies, func(i, j int) bool {
+		return subsystemApplyPriority(pendingApplies[i].name) < subsystemApplyPriority(pendingApplies[j].name)
+	})
+
 	// R5-B-M2: thread the request ctx into the subsystem applies
 	// and watch any orphan a timeout/cancel leaves behind.
 	var orphanApply *orphanedSubsystemApply
@@ -2056,6 +2062,65 @@ func readManagedOrRootConfig(etcDir, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(etcDir, name))
 }
 
+func subsystemApplyPriority(name string) int {
+	switch name {
+	case "Netdev topology config":
+		return 0
+	case "Virt hypervisor config":
+		return 1
+	case "HA config":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func extractNetdevBridgeNames(rawJSON []byte) map[string]struct{} {
+	names := make(map[string]struct{})
+	if len(rawJSON) == 0 {
+		return names
+	}
+	var cfg engine.NetdevConfigBundle
+	if err := json.Unmarshal(rawJSON, &cfg); err != nil {
+		return names
+	}
+	for _, br := range cfg.Bridges {
+		if n := strings.TrimSpace(br.Name); n != "" && engine.ValidNetdevName(n) {
+			names[n] = struct{}{}
+		}
+	}
+	return names
+}
+
+func cleanupRemovedBridgesOnRollback(prevNetdevJSON, lkgNetdevJSON []byte) {
+	prevBridges := extractNetdevBridgeNames(prevNetdevJSON)
+	lkgBridges := extractNetdevBridgeNames(lkgNetdevJSON)
+	// Also guard Hosted Edge default bridges when absent from LKG netdev_config.json
+	for _, edgeBr := range []string{"br-wan", "br-lan"} {
+		if _, inLkg := lkgBridges[edgeBr]; !inLkg {
+			if _, err := os.Stat(filepath.Join("/sys/class/net", edgeBr)); err == nil {
+				prevBridges[edgeBr] = struct{}{}
+			}
+		}
+	}
+	for br := range prevBridges {
+		if _, keep := lkgBridges[br]; keep {
+			continue
+		}
+		if entries, err := os.ReadDir(filepath.Join("/sys/class/net", br, "brif")); err == nil {
+			for _, entry := range entries {
+				member := entry.Name()
+				if engine.ValidNetdevName(member) {
+					_ = exec.Command("ip", "link", "set", "dev", member, "nomaster").Run()
+				}
+			}
+		}
+		if err := exec.Command("ip", "link", "del", "dev", br).Run(); err == nil {
+			log.Printf("[Agent] Rollback: removed bridge %s added by failed bundle", br)
+		}
+	}
+}
+
 func reapplyRestoredNetdev() error {
 	data, err := readManagedOrRootConfig(axonwallEtcDir(), "netdev_config.json")
 	if err != nil || len(data) == 0 {
@@ -2103,9 +2168,14 @@ func (s *AgentServer) runRollbackIO(reason, bundleDir, lastGoodScript, lastGoodH
 	// topology, and live kernel network state BEFORE giving up on a
 	// missing/failing nft script, so partial/broken candidate files, IPs, and
 	// routes are never stranded live on the appliance.
+	// Capture the failed bundle's netdev topology BEFORE restoreLkgConfig deletes it,
+	// so rollback can un-enslave physical NICs and delete newly-added bridges (br-wan/br-lan).
+	prevNetdevJSON, _ := readManagedOrRootConfig(axonwallEtcDir(), "netdev_config.json")
 	restored := restoreLkgConfig(bundleDir)
 	restoredServices, extRestored := restoreExternalBundleFiles(bundleDir)
 	if currentRuntimeMode != engine.ModeCollector && (restored || extRestored) {
+		lkgNetdevJSON, _ := readManagedOrRootConfig(axonwallEtcDir(), "netdev_config.json")
+		cleanupRemovedBridgesOnRollback(prevNetdevJSON, lkgNetdevJSON)
 		// Re-create restored VLANs/bonds/bridges BEFORE re-applying IPs/routes.
 		if nErr := reapplyRestoredNetdev(); nErr != nil {
 			log.Printf("[Agent] Rollback: netdev re-apply failed: %v", nErr)
@@ -3795,6 +3865,9 @@ func runPostBootVerification(ctx context.Context, ifSpecs []bootIfaceSpec) {
 		for _, sp := range ifSpecs {
 			if ctx.Err() != nil {
 				return
+			}
+			if sp.Role == "wan-delegated" {
+				continue
 			}
 			allowDefaultRoute := sp.Role == "wan" || sp.Role == "wan-delegated" || !hasWan
 			if sp.AllowDefaultRoute != nil {

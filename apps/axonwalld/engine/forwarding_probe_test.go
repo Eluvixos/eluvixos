@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +44,18 @@ func TestForwardingProbeHelpers(t *testing.T) {
 	cleaned := stripProxyEnv([]string{"PATH=/bin", "https_proxy=http://127.0.0.1:44589", "HTTP_PROXY=http://x", "HOME=/root"})
 	if len(cleaned) != 2 || cleaned[0] != "PATH=/bin" || cleaned[1] != "HOME=/root" {
 		t.Fatalf("unexpected cleaned env: %v", cleaned)
+	}
+}
+
+func TestMakeProbeInterfaceNamesAvoidsEth0Collision(t *testing.T) {
+	ns, host, peer := makeProbeInterfaceNames(123456789)
+	if peer == "eth0" || host == "eth0" {
+		t.Fatalf("probe veth names must never collide with host eth0: host=%q peer=%q", host, peer)
+	}
+	if host == peer {
+		t.Fatalf("probe veth host and peer must be distinct: %q", host)
+	}
+	if ns == "" || !strings.HasPrefix(ns, "axprobe-") {
+		t.Fatalf("unexpected probe netns name: %q", ns)
 	}
 }
