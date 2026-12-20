@@ -506,3 +506,55 @@ func TestSecM06_UpdateLockdownWanInterfacesEdgeCases(t *testing.T) {
 		t.Fatalf("expected set wan_interfaces_v2 not to match wan_interfaces")
 	}
 }
+
+func TestSyncConsoleInterfacesSeedsDefaultFirewallYamlOnlyWhenAbsent(t *testing.T) {
+	root := t.TempDir()
+	etcDir := filepath.Join(root, "etc", "axonwall")
+	varDir := filepath.Join(root, "var", "lib", "axonwall")
+	if err := os.MkdirAll(etcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(varDir, "etc-axonwall"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := NetworkConfig{
+		WanDevice: "enp1s0",
+		WanMode:   "dhcp",
+		LanDevice: "enp2s0",
+		LanMode:   "static",
+		LanIP:     "10.46.49.1/24",
+		LanDHCP:   true,
+	}
+	lockPath := filepath.Join(root, "desired-state.lock")
+
+	// 1. When firewall.yaml does not exist, it should be seeded with Default Allow LAN to Any
+	updateStateJSONWithPaths(cfg, etcDir, varDir, lockPath)
+	for _, p := range []string{
+		filepath.Join(etcDir, "firewall.yaml"),
+		filepath.Join(varDir, "etc-axonwall", "firewall.yaml"),
+	} {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("expected default firewall.yaml at %s: %v", p, err)
+		}
+		if !strings.Contains(string(data), "Default Allow LAN to Any") {
+			t.Fatalf("expected Default Allow LAN to Any in %s, got:\n%s", p, string(data))
+		}
+	}
+
+	// 2. When firewall.yaml already exists with explicit empty rules: [], it must NOT be overwritten
+	explicitEmpty := "aliases: []\nrules: []\nnat: []\n"
+	fwEtc := filepath.Join(etcDir, "firewall.yaml")
+	if err := os.WriteFile(fwEtc, []byte(explicitEmpty), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	updateStateJSONWithPaths(cfg, etcDir, varDir, lockPath)
+	got, err := os.ReadFile(fwEtc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != explicitEmpty {
+		t.Fatalf("existing firewall.yaml was overwritten!\ngot:  %q\nwant: %q", string(got), explicitEmpty)
+	}
+}

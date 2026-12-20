@@ -10,6 +10,7 @@ import { detectHostOSFamily, findWorkspaceRoot, readAgentToken, resolveControlle
 import {
   AXONWALL_YAML_DOMAINS,
   AXONWALL_YAML_FILENAMES,
+  buildMissingDomainFallback,
   serializeDesiredStateToYamlFiles,
   serializeDesiredStateToSingleYaml,
   validateYamlConfigFiles,
@@ -399,16 +400,20 @@ function fixSharedConfigOwnership(): void {
 
 function ensureInitializedYamlFiles(): void {
   const files = readYamlConfigFiles();
-  if (Object.keys(files).length > 0) return;
+  if ('axonwall.yaml' in files) return;
+
+  const missingDomains = AXONWALL_YAML_FILENAMES.filter((f) => !(f in files));
+  if (missingDomains.length === 0) return;
 
   const fallback = loadFallbackState();
   const serialized = serializeDesiredStateToYamlFiles(fallback);
   for (const dir of [ETC_DIR, PERSIST_YAML_DIR]) {
     try {
       fs.mkdirSync(path.join(dir, 'conf.d'), { recursive: true, mode: 0o775 });
-      for (const [filename, content] of Object.entries(serialized)) {
+      for (const filename of missingDomains) {
         const p = path.join(dir, filename);
-        fs.writeFileSync(p, content, { mode: 0o660 });
+        if (fs.existsSync(p)) continue;
+        fs.writeFileSync(p, serialized[filename], { mode: 0o660 });
         try { fs.chmodSync(p, 0o660); } catch {}
       }
     } catch {}
@@ -583,7 +588,12 @@ async function cmdStatus() {
     console.log(`\n  ${cCyan}conf.d Overrides (${confDKeys.length}):${cReset} ${confDKeys.join(', ')}`);
   }
 
-  const validation = validateYamlConfigFiles(files);
+  const hasMissingDomain =
+    !('axonwall.yaml' in files) && AXONWALL_YAML_FILENAMES.some((f) => !(f in files));
+  const missingFallback = hasMissingDomain
+    ? buildMissingDomainFallback(files, loadFallbackState())
+    : undefined;
+  const validation = validateYamlConfigFiles(files, missingFallback);
   console.log(
     `\n  ${cBold}Schema Validation:${cReset} ${
       validation.valid ? `${cGreen}VALID (Zod schema verified)${cReset}` : `${cRed}INVALID (${validation.errors.length} errors)${cReset}`
@@ -712,7 +722,12 @@ function reconcileInterfacesFromConf(state: DesiredState): void {
 function cmdValidate(silent = false): DesiredState {
   ensureInitializedYamlFiles();
   const files = readYamlConfigFiles();
-  const result = validateYamlConfigFiles(files);
+  const hasMissingDomain =
+    !('axonwall.yaml' in files) && AXONWALL_YAML_FILENAMES.some((f) => !(f in files));
+  const missingFallback = hasMissingDomain
+    ? buildMissingDomainFallback(files, loadFallbackState())
+    : undefined;
+  const result = validateYamlConfigFiles(files, missingFallback);
 
   if (!result.valid || !result.state) {
     console.error(`${cRed}${cBold}[✗] Validation failed for /etc/axonwall/*.yaml:${cReset}`);

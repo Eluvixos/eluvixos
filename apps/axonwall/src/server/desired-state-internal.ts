@@ -9,6 +9,7 @@ import {
 import { isValidDevice, isValidIPv4, isValidIPv6 } from '@axonwall/lib/util';
 import {
   AXONWALL_YAML_FILENAMES,
+  buildMissingDomainFallback,
   parseDesiredStateFromYamlFiles,
   serializeDesiredStateToYamlFiles,
 } from '@axonwall/lib/yaml';
@@ -1332,6 +1333,21 @@ function reconcileStateWithInterfacesConf(state: DesiredState): boolean {
   return changed;
 }
 
+function loadFallbackStateForMissingDomains(): DesiredState {
+  for (const jsonPath of Array.from(
+    new Set([getStateJsonPath(), path.join(getEtcConfigDir(), 'state.json'), './state.json'])
+  )) {
+    try {
+      if (fs.existsSync(jsonPath)) {
+        const raw = fs.readFileSync(jsonPath, 'utf8');
+        const parsed = DesiredStateSchema.safeParse(JSON.parse(raw));
+        if (parsed.success) return parsed.data;
+      }
+    } catch {}
+  }
+  return buildBaselineState();
+}
+
 /**
  * Internal server-only unredacted desired state loader (never put `'use server'` in this file).
  * Callers must validate session/RBAC before accessing secrets.
@@ -1346,9 +1362,21 @@ export async function getDesiredStateInternal(): Promise<DesiredState> {
       return structuredClone(cachedDesiredState);
     }
     try {
-      const parsed = parseDesiredStateFromYamlFiles(files);
+      const hasMissingDomain =
+        !('axonwall.yaml' in files) && AXONWALL_YAML_FILENAMES.some((f) => !(f in files));
+      const missingFallback = hasMissingDomain
+        ? buildMissingDomainFallback(files, loadFallbackStateForMissingDomains())
+        : undefined;
+      const parsed = parseDesiredStateFromYamlFiles(files, missingFallback);
       if (reconcileStateWithInterfacesConf(parsed)) {
         persistDesiredStateToDisk(parsed);
+      } else if (missingFallback) {
+        try {
+          persistDesiredStateToDisk(parsed);
+        } catch {
+          cachedDesiredState = parsed;
+          lastLoadedFingerprint = fingerprint;
+        }
       } else {
         cachedDesiredState = parsed;
         lastLoadedFingerprint = fingerprint;

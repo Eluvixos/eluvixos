@@ -1288,7 +1288,61 @@ func updateStateJSONWithPaths(cfg NetworkConfig, etcDir, varDir, lockPath string
 	}
 	writeInterfacesYamlToPaths(yamlPaths, yamlEntries)
 
+	// Defense-in-depth: seed default firewall.yaml alongside interfaces.yaml on
+	// non-minimal installs when absent, so partial YAML never drops LAN forwarding.
+	if cfg.LanDevice != "" && !isMinimalEditionDir(etcDir) {
+		fwPaths := []string{
+			filepath.Join(etcDir, "firewall.yaml"),
+			filepath.Join(varDir, "etc-axonwall", "firewall.yaml"),
+		}
+		fwExists := false
+		for _, p := range fwPaths {
+			if _, err := os.Stat(p); err == nil {
+				fwExists = true
+				break
+			}
+		}
+		if !fwExists {
+			for _, p := range fwPaths {
+				writeSharedConfigFile(p, []byte(defaultFirewallYaml), 0660)
+			}
+		}
+	}
+
 	return extraIfaces
+}
+
+const defaultFirewallYaml = "# ============================================================================\n" +
+	"# Axonwall Stateful Firewall, NAT & Traffic Shaper — /etc/axonwall/firewall.yaml\n" +
+	"# ============================================================================\n\n" +
+	"aliases: []\n" +
+	"rules:\n" +
+	"  - id: 00000000-0000-4000-8000-000000000001\n" +
+	"    action: pass\n" +
+	"    direction: in\n" +
+	"    interface: lan\n" +
+	"    quick: true\n" +
+	"    protocol: any\n" +
+	"    source: any\n" +
+	"    invertSource: false\n" +
+	"    sourcePort: \"\"\n" +
+	"    destination: any\n" +
+	"    invertDestination: false\n" +
+	"    destinationPort: \"\"\n" +
+	"    log: false\n" +
+	"    enabled: true\n" +
+	"    description: Default Allow LAN to Any\n" +
+	"    sortOrder: 100\n" +
+	"nat: []\n"
+
+func isMinimalEditionDir(etcDir string) bool {
+	if _, err := os.Stat(filepath.Join(etcDir, ".minimal-edition")); err == nil {
+		return true
+	}
+	if data, err := os.ReadFile(filepath.Join(etcDir, "edition")); err == nil {
+		return strings.TrimSpace(string(data)) == "minimal"
+	}
+	return false
 }
 
 const interfacesYamlHeader = "# ============================================================================\n" +

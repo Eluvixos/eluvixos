@@ -238,6 +238,35 @@ function deepMergeConfig(target: Record<string, unknown>, source: Record<string,
   }
 }
 
+/**
+ * Builds a partial fallback DesiredState containing only the keys owned by
+ * domain YAML files that are missing from `files`. Returns `undefined` when
+ * `fallbackState` is absent, legacy monolithic `axonwall.yaml` is present, or
+ * every domain file is already present.
+ */
+export function buildMissingDomainFallback(
+  files: Record<string, string>,
+  fallbackState?: Partial<DesiredState>
+): Partial<DesiredState> | undefined {
+  if (!fallbackState || 'axonwall.yaml' in files) {
+    return undefined;
+  }
+  const missingDomains = AXONWALL_YAML_DOMAINS.filter((d) => !(d.filename in files));
+  if (missingDomains.length === 0) {
+    return undefined;
+  }
+  const source = fallbackState as Record<string, unknown>;
+  const partial: Record<string, unknown> = {};
+  for (const domain of missingDomains) {
+    for (const key of domain.keys) {
+      if (source[key] !== undefined) {
+        partial[key] = source[key];
+      }
+    }
+  }
+  return Object.keys(partial).length > 0 ? (partial as Partial<DesiredState>) : undefined;
+}
+
 function mergeRawYamlConfigFiles(
   files: Record<string, string>,
   fallbackState?: Partial<DesiredState>

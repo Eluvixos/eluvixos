@@ -449,4 +449,64 @@ describe('Interface Commit-Confirm & Lockout Prevention', () => {
     expect(regRes.jobId).toMatch(/^ui-/);
     expect(hoisted.mockCallAgentApiDetailed.mock.calls.map((c) => c[0])).toEqual(['/v1/apply']);
   });
+
+  it('getDesiredStateInternal seeds missing firewall.yaml from fallback when only interfaces.yaml exists', async () => {
+    for (const dir of [etcDir, persistDir]) {
+      for (const f of fs.readdirSync(dir)) {
+        if (f.endsWith('.yaml')) {
+          fs.rmSync(path.join(dir, f), { force: true });
+        }
+      }
+      fs.writeFileSync(
+        path.join(dir, 'interfaces.yaml'),
+        [
+          'interfaces:',
+          '  - name: wan',
+          '    device: enp1s0',
+          '    role: wan',
+          '    type: dhcp',
+          '    enabled: true',
+          '  - name: lan',
+          '    device: enp2s0',
+          '    role: lan',
+          '    type: static',
+          '    ipv4Address: 10.46.49.1/24',
+          '    dhcpServer: true',
+          '    enabled: true',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+    }
+    for (const jp of [
+      path.join(stateDir, 'state.json'),
+      path.join(etcDir, 'state.json'),
+      path.join(persistDir, 'state.json'),
+    ]) {
+      fs.rmSync(jp, { force: true });
+    }
+    invalidateDesiredStateCacheInternal();
+
+    const loaded = await getDesiredStateInternal();
+    expect(loaded.interfaces.find((i) => i.name === 'wan')?.device).toBe('enp1s0');
+    expect(loaded.rules.some((r) => r.description === 'Default Allow LAN to Any')).toBe(true);
+    expect(fs.existsSync(path.join(etcDir, 'firewall.yaml'))).toBe(true);
+    expect(fs.readFileSync(path.join(etcDir, 'firewall.yaml'), 'utf8')).toContain(
+      'Default Allow LAN to Any'
+    );
+  });
+
+  it('getDesiredStateInternal preserves explicit empty rules: [] when firewall.yaml exists', async () => {
+    for (const dir of [etcDir, persistDir]) {
+      fs.writeFileSync(
+        path.join(dir, 'firewall.yaml'),
+        'aliases: []\nrules: []\nnat: []\n',
+        'utf8'
+      );
+    }
+    invalidateDesiredStateCacheInternal();
+
+    const loaded = await getDesiredStateInternal();
+    expect(loaded.rules).toEqual([]);
+  });
 });

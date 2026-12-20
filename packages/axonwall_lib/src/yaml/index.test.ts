@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   AXONWALL_YAML_DOMAINS,
   AXONWALL_YAML_FILENAMES,
+  buildMissingDomainFallback,
   serializeDesiredStateToYamlFiles,
   serializeDesiredStateToSingleYaml,
   parseDesiredStateFromYamlFiles,
@@ -205,5 +206,74 @@ interfaces:
     expect(res.errors.length).toBeGreaterThan(0);
     expect(res.errors[0].file).toBe('interfaces.yaml');
     expect(res.errors[0].path).toContain('interfaces.0.ipv4Address');
+  });
+
+  it('buildMissingDomainFallback populates only missing domain keys and never overrides existing firewall.yaml', () => {
+    const fallbackState = DesiredStateSchema.parse({
+      version: 1,
+      interfaces: [
+        { name: 'wan', device: 'eth9', role: 'wan', type: 'dhcp', enabled: true, mtu: 1500 },
+      ],
+      rules: [
+        {
+          id: '00000000-0000-4000-8000-000000000001',
+          action: 'pass',
+          direction: 'in',
+          interface: 'lan',
+          quick: true,
+          protocol: 'any',
+          source: 'any',
+          destination: 'any',
+          enabled: true,
+          description: 'Default Allow LAN to Any',
+          sortOrder: 100,
+        },
+      ],
+    });
+
+    // Partial YAML with only interfaces.yaml inherits rules from fallbackState while keeping interfaces.yaml
+    const partialFiles = {
+      'interfaces.yaml': `
+interfaces:
+  - name: wan
+    device: enp1s0
+    role: wan
+    type: dhcp
+    enabled: true
+  - name: lan
+    device: enp2s0
+    role: lan
+    type: static
+    ipv4Address: 10.46.49.1/24
+    dhcpServer: true
+    enabled: true
+`,
+    };
+    const partialFallback = buildMissingDomainFallback(partialFiles, fallbackState);
+    expect(partialFallback).toBeDefined();
+    expect(partialFallback?.interfaces).toBeUndefined();
+    expect(partialFallback?.rules).toHaveLength(1);
+
+    const validatedPartial = validateYamlConfigFiles(partialFiles, partialFallback);
+    expect(validatedPartial.valid).toBe(true);
+    expect(validatedPartial.state?.interfaces.find((i) => i.name === 'wan')?.device).toBe('enp1s0');
+    expect(validatedPartial.state?.rules).toHaveLength(1);
+    expect(validatedPartial.state?.rules[0]?.description).toBe('Default Allow LAN to Any');
+
+    // Explicit empty rules: [] in an existing firewall.yaml MUST NOT be overridden
+    const withEmptyFw = {
+      ...partialFiles,
+      'firewall.yaml': 'aliases: []\nrules: []\nnat: []\n',
+    };
+    const emptyFwFallback = buildMissingDomainFallback(withEmptyFw, fallbackState);
+    expect(emptyFwFallback?.rules).toBeUndefined();
+    const validatedEmptyFw = validateYamlConfigFiles(withEmptyFw, emptyFwFallback);
+    expect(validatedEmptyFw.valid).toBe(true);
+    expect(validatedEmptyFw.state?.rules).toEqual([]);
+
+    // Legacy monolithic axonwall.yaml disables domain fallback
+    expect(
+      buildMissingDomainFallback({ 'axonwall.yaml': 'version: 1\n' }, fallbackState)
+    ).toBeUndefined();
   });
 });
