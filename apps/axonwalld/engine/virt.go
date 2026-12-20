@@ -1277,7 +1277,33 @@ func (m *VirtManager) ApplyVirtBundleJSON(rawJSON []byte) error {
 	if hasEdgeSpec && len(edgeSpec.FwCfg) > 0 {
 		_ = writeFwCfgFiles(edgeSpec.FwCfg)
 	}
+	if payload.Enabled && hasEdgeSpec && edgeSpec.Autostart && edgeSpec.KernelPath != "" && !m.isStartingVM(100) {
+		if _, statErr := os.Stat(edgeSpec.KernelPath); statErr == nil && !isVmAlreadyRunning(100, edgeSpec.Runtime) {
+			log.Printf("[Virt] Auto-starting Hosted Edge VM 100 (%s, runtime=%s) after bundle apply", edgeSpec.Name, edgeSpec.Runtime)
+			if _, startErr := m.StartVM(100, "system@hosted-edge-apply"); startErr != nil {
+				log.Printf("[Virt] Failed to auto-start Hosted Edge VM 100 after bundle apply: %v", startErr)
+				return fmt.Errorf("failed to start Hosted Edge VM 100: %w", startErr)
+			}
+		}
+	}
 	return nil
+}
+
+func isVmAlreadyRunning(vmid int, runtime string) bool {
+	if runtime == "libvirt" {
+		st, _ := libvirtState(vmid)
+		return st == "running" || st == "paused"
+	}
+	pidFile := filepath.Join(virtPidDir, fmt.Sprintf("vm-%d.pid", vmid))
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	return processAlive(pid)
 }
 
 // RegisterVMSpec stores or updates the compiled specification for a VM and persists to disk.
