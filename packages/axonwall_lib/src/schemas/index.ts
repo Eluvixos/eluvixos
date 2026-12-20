@@ -61,6 +61,12 @@ export const InterfaceSchema = z.object({
   macAddress: z.string().refine((val) => val === '' || isValidMAC(val), {
     message: 'Invalid MAC address',
   }).optional(),
+  // Identity MAC of the physical NIC. Device names flip between eth*
+  // (net.ifnames=0) and predictable enp*/ens* across boot paths/kernels;
+  // the daemon resolves an absent configured device by this MAC.
+  hardwareMac: z.string().refine((val) => val === '' || isValidMAC(val), {
+    message: 'Invalid MAC address',
+  }).optional(),
 });
 export type Interface = z.infer<typeof InterfaceSchema>;
 

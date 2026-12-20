@@ -3013,6 +3013,7 @@ type bootIfaceSpec struct {
 	IPv4              string
 	Gateway           string
 	AllowDefaultRoute *bool
+	HardwareMAC       string // identity MAC; device name may flip eth*/enp*
 }
 
 // bootNetdevExists reports whether dev is present in the kernel right
@@ -3243,6 +3244,7 @@ func loadAllBootInterfaces(config map[string]string) []bootIfaceSpec {
 				Enabled     *bool  `yaml:"enabled"`
 				IPv4Address string `yaml:"ipv4Address"`
 				IPv4Gateway string `yaml:"ipv4Gateway"`
+				HardwareMAC string `yaml:"hardwareMac"`
 			} `yaml:"interfaces"`
 		}
 		if yaml.Unmarshal(raw, &parsed) == nil && len(parsed.Interfaces) > 0 {
@@ -3275,12 +3277,13 @@ func loadAllBootInterfaces(config map[string]string) []bootIfaceSpec {
 					mode = yIface.IPv4Mode
 				}
 				upsert(bootIfaceSpec{
-					Name:    yIface.Name,
-					Role:    yIface.Role,
-					Device:  dev,
-					Mode:    mode,
-					IPv4:    validCIDR(yIface.IPv4Address),
-					Gateway: validIP(yIface.IPv4Gateway),
+					Name:        yIface.Name,
+					Role:        yIface.Role,
+					Device:      dev,
+					Mode:        mode,
+					IPv4:        validCIDR(yIface.IPv4Address),
+					Gateway:     validIP(yIface.IPv4Gateway),
+					HardwareMAC: normalizeMAC(yIface.HardwareMAC),
 				})
 			}
 			break
@@ -3304,6 +3307,7 @@ func loadAllBootInterfaces(config map[string]string) []bootIfaceSpec {
 					Enabled     *bool  `json:"enabled"`
 					IPv4Address string `json:"ipv4Address"`
 					IPv4Gateway string `json:"ipv4Gateway"`
+					HardwareMAC string `json:"hardwareMac"`
 				} `json:"interfaces"`
 			}
 			if json.Unmarshal(raw, &parsed) == nil && len(parsed.Interfaces) > 0 {
@@ -3318,12 +3322,13 @@ func loadAllBootInterfaces(config map[string]string) []bootIfaceSpec {
 						continue
 					}
 					upsert(bootIfaceSpec{
-						Name:    stIface.Name,
-						Role:    stIface.Role,
-						Device:  dev,
-						Mode:    stIface.Type,
-						IPv4:    validCIDR(stIface.IPv4Address),
-						Gateway: validIP(stIface.IPv4Gateway),
+						Name:        stIface.Name,
+						Role:        stIface.Role,
+						Device:      dev,
+						Mode:        stIface.Type,
+						IPv4:        validCIDR(stIface.IPv4Address),
+						Gateway:     validIP(stIface.IPv4Gateway),
+						HardwareMAC: normalizeMAC(stIface.HardwareMAC),
 					})
 				}
 				break
@@ -3341,7 +3346,7 @@ func loadAllBootInterfaces(config map[string]string) []bootIfaceSpec {
 		seenDev[s.Device] = true
 		specs = append(specs, s)
 	}
-	return specs
+	return applyInterfaceRenameMap(specs)
 }
 
 // staleStaticAddrs parses `ip -4 addr show dev <device>` output and
