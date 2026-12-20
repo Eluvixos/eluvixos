@@ -161,6 +161,24 @@ func TestBatch8EtherDaddrOffset(t *testing.T) {
 	}
 }
 
+func TestNativeNetlinkAcceptsBothFlushStyles(t *testing.T) {
+	body := "table inet axonwall {\n  chain input {\n    type filter hook input priority filter; policy accept;\n  }\n}\n"
+	for name, prefix := range map[string]string{
+		"flush_ruleset": "flush ruleset\n",
+		"flush_table":   "table inet axonwall {}\nflush table inet axonwall\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			batch, err := CompileNftScriptToNetlinkBatch(prefix + body)
+			if err != nil {
+				t.Fatalf("CompileNftScriptToNetlinkBatch(%s) failed: %v", name, err)
+			}
+			if batch.TableName != "axonwall" {
+				t.Fatalf("TableName = %q, want axonwall", batch.TableName)
+			}
+		})
+	}
+}
+
 // A-M38: chain priorities other than srcnat/dstnat flattened to 0.
 func TestBatch8ChainPriorityParsing(t *testing.T) {
 	cases := []struct {

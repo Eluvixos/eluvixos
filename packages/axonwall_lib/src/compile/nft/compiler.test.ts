@@ -274,6 +274,7 @@ describe('Axonwall nftables Compiler', () => {
 
   it('compiles satellite nftables for both nested and top-level tunnelIp and Super-Slim Edge NGFW UKI role', () => {
     const sat1 = compileSatelliteNftables({ id: 'sat-1', tunnelIp: '10.99.0.5/24' });
+    expect(sat1.nftScript).toContain('table inet axonwall {}\nflush table inet axonwall\ntable inet axonwall {');
     expect(sat1.nftScript).toContain('udp dport 51820 accept comment "allow-wireguard"');
     expect(sat1.nftScript).toContain('tcp dport 22 accept comment "allow-ssh"');
     const sat2 = compileSatelliteNftables({ id: 'sat-2', wireguard: { tunnelIp: '10.99.0.6/24' } });
@@ -288,6 +289,8 @@ describe('Axonwall nftables Compiler', () => {
       fastpathOffload: true,
       wireguard: { tunnelIp: '10.99.0.10/24' },
     });
+    expect(edgeUki.nftScript).toContain('flush ruleset\ntable inet axonwall {');
+    expect(edgeUki.nftScript).not.toContain('flush table inet axonwall');
     expect(edgeUki.nftScript).toContain('flowtable fastpath {');
     expect(edgeUki.nftScript).toContain('devices = { "eth0", "eth1" };');
     expect(edgeUki.nftScript).toContain('meta l4proto { tcp, udp } ct state established flow add @fastpath comment "wire-speed-flowtable-offload"');

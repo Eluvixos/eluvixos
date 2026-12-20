@@ -3473,10 +3473,18 @@ export function compileSatelliteNftables(node: any): CompileResult {
   );
   lines.push(`# Node: ${safeNodeId} | Role: ${isEdgeNgfw ? 'edge-ngfw' : 'satellite'} | SKU: ${safeSkuProfile} | Generated: ${new Date().toISOString()}`);
   lines.push('');
-  // Hunt #2 S5-5: never `flush ruleset` -- it wipes every other table
-  // (Docker, etc.). Replace only our own table, like the main compiler.
-  lines.push('table inet axonwall {}');
-  lines.push('flush table inet axonwall');
+  if (isEdgeNgfw) {
+    // Diskless Edge NGFW UKI runs Axonwall's native netlink nftables compiler
+    // (no `nft` binary, no Docker/other tables) which accepts `flush ruleset`
+    // followed by a single `table inet axonwall {` block (and atomically
+    // replaces only `table inet axonwall` via netlink).
+    lines.push('flush ruleset');
+  } else {
+    // Hunt #2 S5-5: never `flush ruleset` on full-OS satellites -- it wipes
+    // other tables (Docker, etc.). Replace only our own table.
+    lines.push('table inet axonwall {}');
+    lines.push('flush table inet axonwall');
+  }
   lines.push('table inet axonwall {');
   lines.push('  set blocked_ips {');
   lines.push('    type ipv4_addr;');

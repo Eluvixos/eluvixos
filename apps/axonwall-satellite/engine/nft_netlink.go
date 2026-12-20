@@ -508,6 +508,9 @@ func CompileNftScriptToNetlinkBatch(script string) (*NftCompiledBatch, error) {
 
 		if !inTable {
 			fields := strings.Fields(line)
+			if len(fields) == 4 && fields[0] == "flush" && fields[1] == "table" && fields[2] == "inet" {
+				continue
+			}
 			if len(fields) > 0 && fields[0] == "table" {
 				if tableSeen {
 					return nil, fmt.Errorf("multi-table nftables scripts are not supported in native netlink compiler")
@@ -533,7 +536,6 @@ func CompileNftScriptToNetlinkBatch(script string) (*NftCompiledBatch, error) {
 						return nil, fmt.Errorf("single-line populated table %q requires nft binary fallback", tableName)
 					}
 					batch.TableName = tableName
-					tableSeen = true
 					inTable = false
 					continue
 				}
