@@ -60,6 +60,8 @@ type AcmeManagedCertificate struct {
 	AltNames              []string `json:"altNames"`
 	ChallengeType         string   `json:"challengeType"`
 	DnsProvider           string   `json:"dnsProvider,omitempty"`
+	DnsApiToken           string   `json:"dnsApiToken,omitempty"`
+	DnsZoneDomain         string   `json:"dnsZoneDomain,omitempty"`
 	AccountName           string   `json:"accountName,omitempty"`
 	AutoRenew             bool     `json:"autoRenew"`
 	RenewDaysBeforeExpiry int      `json:"renewDaysBeforeExpiry"`
@@ -126,10 +128,13 @@ type AcmeManager struct {
 	httpLn       net.Listener
 	activePort   int
 	statusByName map[string]AcmeCertStatus
-	ctx          context.Context
-	cancel       context.CancelFunc
-	triggerCh    chan struct{}
-	stopped      bool
+	ctx                context.Context
+	cancel             context.CancelFunc
+	triggerCh          chan struct{}
+	stopped            bool
+	cloudflareAPIBase  string
+	desecAPIBase       string
+	dnsPropagationWait time.Duration
 }
 
 func NewAcmeManager(reloadFn func(service string) error) *AcmeManager {
@@ -754,13 +759,13 @@ func (m *AcmeManager) reconcileDueCertificates() {
 			continue
 		}
 
-		if strings.ToLower(strings.TrimSpace(cert.ChallengeType)) == "dns-01" {
+		if strings.ToLower(strings.TrimSpace(cert.ChallengeType)) == "dns-01" && strings.TrimSpace(cert.DnsApiToken) == "" {
 			st, _ := m.getStatus(stem)
 			st.Name = cert.Name
 			st.SafeName = stem
 			st.Domain = cert.Domain
 			st.Status = "error"
-			st.LastError = "dns-01 automated solver requires DNS API credentials; switch validation to http-01 or provision cert manually"
+			st.LastError = "dns-01 automated solver requires DNS API credentials; supply dnsApiToken, switch validation to http-01, or provision cert manually"
 			m.setStatus(stem, st)
 			continue
 		}
@@ -972,28 +977,66 @@ func (m *AcmeManager) issueHTTP01Certificate(
 		if authz.Status == "valid" {
 			continue
 		}
-		var http01URL, http01Token string
+		isDNS01 := strings.ToLower(strings.TrimSpace(cert.ChallengeType)) == "dns-01"
+		var challengeURL, challengeToken string
+		wantType := "http-01"
+		if isDNS01 {
+			wantType = "dns-01"
+		}
 		for _, ch := range authz.Challenges {
-			if ch.Type == "http-01" {
-				http01URL = ch.URL
-				http01Token = ch.Token
+			if ch.Type == wantType {
+				challengeURL = ch.URL
+				challengeToken = ch.Token
 				break
 			}
 		}
-		if http01URL == "" || http01Token == "" {
-			return nil, fmt.Errorf("no http-01 challenge offered for %s", authz.Identifier.Value)
+		if challengeURL == "" || challengeToken == "" {
+			return nil, fmt.Errorf("no %s challenge offered for %s", wantType, authz.Identifier.Value)
 		}
-		keyAuth := http01Token + "." + thumbprint
-		m.tokensMu.Lock()
-		m.tokens[http01Token] = keyAuth
-		m.tokensMu.Unlock()
-		registeredTokens = append(registeredTokens, http01Token)
+		keyAuth := challengeToken + "." + thumbprint
+		var dnsCleanup func()
+		if isDNS01 {
+			fqdn := "_acme-challenge." + strings.TrimPrefix(strings.ToLower(strings.TrimSpace(authz.Identifier.Value)), "*.")
+			txtVal := dns01TxtValue(keyAuth)
+			cleanup, err := m.createDns01Record(ctx, cert, fqdn, txtVal)
+			if err != nil {
+				return nil, fmt.Errorf("dns-01 TXT record creation failed for %s: %w", authz.Identifier.Value, err)
+			}
+			dnsCleanup = cleanup
+			wait := m.dnsPropagationWait
+			if wait == 0 {
+				wait = 15 * time.Second
+			}
+			if wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					dnsCleanup()
+					return nil, ctx.Err()
+				case <-timer.C:
+				}
+			}
+		} else {
+			m.tokensMu.Lock()
+			m.tokens[challengeToken] = keyAuth
+			m.tokensMu.Unlock()
+			registeredTokens = append(registeredTokens, challengeToken)
+		}
 
-		if err := client.triggerChallenge(ctx, http01URL); err != nil {
-			return nil, fmt.Errorf("acme challenge trigger failed for %s: %w", authz.Identifier.Value, err)
+		trigErr := client.triggerChallenge(ctx, challengeURL)
+		if trigErr != nil {
+			if dnsCleanup != nil {
+				dnsCleanup()
+			}
+			return nil, fmt.Errorf("acme challenge trigger failed for %s: %w", authz.Identifier.Value, trigErr)
 		}
-		if err := client.pollAuthz(ctx, authzURL); err != nil {
-			return nil, fmt.Errorf("acme challenge validation failed for %s: %w", authz.Identifier.Value, err)
+		pollErr := client.pollAuthz(ctx, authzURL)
+		if dnsCleanup != nil {
+			dnsCleanup()
+		}
+		if pollErr != nil {
+			return nil, fmt.Errorf("acme challenge validation failed for %s: %w", authz.Identifier.Value, pollErr)
 		}
 	}
 

@@ -858,6 +858,8 @@ export const AcmeCertificateSchema = z.object({
   altNames: z.array(z.string().regex(/^(?:\*\.)?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/, 'Invalid altName')).default([]),
   challengeType: z.enum(['http-01', 'dns-01']).default('http-01'),
   dnsProvider: z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),
+  dnsApiToken: z.string().optional(),
+  dnsZoneDomain: z.string().optional(),
   accountName: z.string().optional(),
   autoRenew: z.boolean().default(true),
   renewDaysBeforeExpiry: z.number().int().default(30),
