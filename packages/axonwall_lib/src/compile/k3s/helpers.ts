@@ -74,6 +74,10 @@ export function resolveApplianceLanIp(state?: Partial<DesiredState> | null): str
  */
 export function rewritePodLdapUrl(rawUrl: string, lanIp: string): string {
   const trimmed = rawUrl.trim() || 'ldap://127.0.0.1:389';
+  if (/^ldap:\/\/(127\.0\.0\.1|localhost)(?::389)?(?=\/|$)/i.test(trimmed)) {
+    if (!lanIp) return '';
+    return `ldaps://${lanIp}:636`;
+  }
   if (/^ldaps?:\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/i.test(trimmed)) {
     if (!lanIp) return '';
     return trimmed.replace(/^(ldaps?:\/\/)(127\.0\.0\.1|localhost)(?=[:/]|$)/i, `$1${lanIp}`);

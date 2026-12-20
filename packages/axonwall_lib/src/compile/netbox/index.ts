@@ -521,6 +521,8 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
 
   const extraPy = [
     '# Axonwall-managed NetBox runtime overrides',
+    "BASE_PATH = 'netbox/'",
+    "X_FRAME_OPTIONS = 'SAMEORIGIN'",
     `ALLOWED_HOSTS = ${JSON.stringify(allowedHosts)}`,
     `CSRF_TRUSTED_ORIGINS = ${JSON.stringify(csrfOrigins)}`,
     "SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')",
@@ -530,16 +532,38 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
     '',
   ].join('\n');
 
+  const adminGroupDns = (ldap.adminGroups.length ? ldap.adminGroups : ['axonwall-admin', 'netbox-admin']).map((g) =>
+    groupDnForShape(shape, g),
+  );
+  const operatorGroupDns = (
+    ldap.operatorGroups.length ? ldap.operatorGroups : ['axonwall-operator', 'netbox-operator']
+  ).map((g) => groupDnForShape(shape, g));
+  const readonlyGroupDns = (
+    ldap.readonlyGroups.length ? ldap.readonlyGroups : ['axonwall-readonly', 'netbox-readonly']
+  ).map((g) => groupDnForShape(shape, g));
+  const orGroupQuery = (dns: string[]) => {
+    const unique = Array.from(new Set(dns.filter(Boolean)));
+    if (unique.length === 0) return 'LDAPGroupQuery("")';
+    if (unique.length === 1) return `LDAPGroupQuery(${JSON.stringify(unique[0])})`;
+    return `(${unique.map((dn) => `LDAPGroupQuery(${JSON.stringify(dn)})`).join(' | ')})`;
+  };
+
   const ldapConfigPy = ldapEnabled
     ? [
         `# Axonwall directory integration (${shape.backend}, cn=svc-netbox)`,
         'import os',
         'import ldap',
-        `from django_auth_ldap.config import LDAPSearch, ${groupTypeClass}`,
+        `from django_auth_ldap.config import LDAPGroupQuery, LDAPSearch, ${groupTypeClass}`,
         '',
         `AUTH_LDAP_SERVER_URI = ${JSON.stringify(podLdapUrl)}`,
         `AUTH_LDAP_BIND_DN = ${JSON.stringify(bindDn)}`,
         "AUTH_LDAP_BIND_PASSWORD = os.environ.get('AUTH_LDAP_BIND_PASSWORD', '')",
+        ...(podLdapUrl.toLowerCase().startsWith('ldaps://')
+          ? [
+              'ldap.set_option(ldap.OPT_X_TLS_REQUIRE_CERT, ldap.OPT_X_TLS_NEVER)',
+              'AUTH_LDAP_GLOBAL_OPTIONS = {ldap.OPT_X_TLS_REQUIRE_CERT: ldap.OPT_X_TLS_NEVER}',
+            ]
+          : []),
         'AUTH_LDAP_CONNECTION_OPTIONS = {',
         '    ldap.OPT_REFERRALS: 0,',
         '    ldap.OPT_NETWORK_TIMEOUT: 5,',
@@ -566,9 +590,9 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         '}',
         '',
         'AUTH_LDAP_USER_FLAGS_BY_GROUP = {',
-        `    "is_active": ${JSON.stringify(groupDnForShape(shape, ldap.readonlyGroups[0] || 'netbox-readonly'))},`,
-        `    "is_staff": ${JSON.stringify(groupDnForShape(shape, ldap.operatorGroups[0] || 'netbox-operator'))},`,
-        `    "is_superuser": ${JSON.stringify(groupDnForShape(shape, ldap.adminGroups[0] || 'axonwall-admin'))},`,
+        `    "is_active": ${orGroupQuery([...adminGroupDns, ...operatorGroupDns, ...readonlyGroupDns])},`,
+        `    "is_staff": ${orGroupQuery([...adminGroupDns, ...operatorGroupDns])},`,
+        `    "is_superuser": ${orGroupQuery(adminGroupDns)},`,
         '}',
         'AUTH_LDAP_ALWAYS_UPDATE_USER = True',
         'AUTH_LDAP_FIND_GROUP_PERMS = True',
@@ -916,7 +940,7 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         ...sharedNetBoxEnv,
         '          readinessProbe:',
         '            httpGet:',
-        '              path: /login/',
+        '              path: /netbox/login/',
         '              port: 8080',
         // Django ALLOWED_HOSTS rejects the pod-IP Host kubelet
         // sends by default; probe as the public domain instead.

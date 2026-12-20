@@ -110,7 +110,8 @@ export default function NetBoxStudioPage() {
   const [creds, setCreds] = useState<NetBoxCredentialsSnapshot | null>(null);
   const [revealCreds, setRevealCreds] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'k3s' | 'ldap' | 'manifests'>('overview');
+  const [activeTab, setActiveTab] = useState<'ui' | 'overview' | 'k3s' | 'ldap' | 'manifests'>('overview');
+  const [iframeKey, setIframeKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [syncingMode, setSyncingMode] = useState<'dry' | 'live' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -326,7 +327,7 @@ export default function NetBoxStudioPage() {
             Refresh
           </button>
           <a
-            href={safeHref}
+            href="/netbox/"
             target="_blank"
             rel="noopener noreferrer"
             className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-950 hover:bg-slate-800 text-sky-300 border border-sky-500/30 transition flex items-center gap-1.5"
@@ -471,6 +472,7 @@ export default function NetBoxStudioPage() {
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         {[
           { id: 'overview', label: 'Overview & Inventory Sync', icon: Activity },
+          { id: 'ui', label: 'Embedded NetBox UI', icon: ExternalLink },
           { id: 'k3s', label: 'K3s, Storage & Credentials', icon: Server },
           { id: 'ldap', label: 'OpenLDAP SSO', icon: KeyRound },
           { id: 'manifests', label: 'K3s Manifests & Unbound DNS', icon: FileCode2 },
@@ -494,6 +496,59 @@ export default function NetBoxStudioPage() {
           );
         })}
       </div>
+
+      {activeTab === 'ui' && (
+        <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 bg-slate-950/60">
+            <div className="flex items-center gap-2 text-xs text-slate-300">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  status?.apiReachable ? 'bg-emerald-400' : status?.manifestPresent ? 'bg-amber-400' : 'bg-slate-500'
+                }`}
+              />
+              <span className="font-semibold text-white">NetBox DCIM &amp; IPAM</span>
+              <span className="font-mono text-[11px] text-slate-400">/netbox/</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIframeKey((k) => k + 1)}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Reload
+              </button>
+              <a
+                href="/netbox/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-sky-300 border border-sky-500/30 transition flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open in New Tab
+              </a>
+            </div>
+          </div>
+          {status?.enabled && (status.apiReachable || status.manifestPresent) ? (
+            <iframe
+              key={iframeKey}
+              name={`netbox-embed-${iframeKey}`}
+              src={iframeKey === 0 ? '/netbox/' : `/netbox/?_r=${iframeKey}`}
+              title="NetBox DCIM & IPAM"
+              className="w-full h-[calc(100vh-16rem)] min-h-[680px] rounded-b-xl border-0 bg-slate-950"
+            />
+          ) : (
+            <div className="p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-white">NetBox UI is not ready yet</p>
+              <p className="text-xs text-slate-400">
+                {status?.enabled
+                  ? 'NetBox is enabled, but its K3s manifest or pods are not ready yet. Check the K3s, Storage & Credentials tab.'
+                  : 'Enable the NetBox plugin and apply configuration to launch the embedded UI.'}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

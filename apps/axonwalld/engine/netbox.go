@@ -570,20 +570,30 @@ func (m *NetBoxManager) inspectK3sResources(ctx context.Context, namespace strin
 }
 
 func (m *NetBoxManager) resolveReachableBaseURL(ctx context.Context, bundle *NetBoxRuntimeBundle, clusterIP string) string {
+	appendNetBoxBase := func(raw string) string {
+		trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+		if trimmed == "" {
+			return ""
+		}
+		if strings.HasSuffix(trimmed, "/netbox") {
+			return trimmed
+		}
+		return trimmed + "/netbox"
+	}
 	if clusterIP != "" {
 		port := bundle.Config.ServicePort
 		if port <= 0 {
 			port = 8080
 		}
-		return fmt.Sprintf("http://%s:%d", clusterIP, port)
+		return fmt.Sprintf("http://%s:%d/netbox", clusterIP, port)
 	}
 	if strings.TrimSpace(bundle.EndpointURL) != "" {
-		return strings.TrimRight(bundle.EndpointURL, "/")
+		return appendNetBoxBase(bundle.EndpointURL)
 	}
 	if strings.TrimSpace(bundle.InternalServiceURL) != "" {
-		return strings.TrimRight(bundle.InternalServiceURL, "/")
+		return appendNetBoxBase(bundle.InternalServiceURL)
 	}
-	return "http://netbox.netbox.svc.cluster.local:8080"
+	return "http://netbox.netbox.svc.cluster.local:8080/netbox"
 }
 
 func (m *NetBoxManager) probeNetBoxAPI(ctx context.Context, baseURL, token string) (bool, string, error) {

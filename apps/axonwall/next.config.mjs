@@ -74,6 +74,7 @@ const buildSecurityHeaders = (frameAncestors, xFrameOptions) => {
 const nextConfig = {
   output: 'standalone',
   reactStrictMode: true,
+  skipTrailingSlashRedirect: true,
   transpilePackages: ['nastymap', '@axonwall/lib', 'vigilante_lib'],
   experimental: {
     serverActions: {
@@ -96,7 +97,7 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: '/((?!api/docs-bundle(?:/|$)).*)',
+        source: '/((?!api/docs-bundle(?:/|$)|netbox(?:/|$)).*)',
         headers: buildSecurityHeaders("'none'", 'DENY'),
       },
       {

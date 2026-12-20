@@ -226,6 +226,13 @@ describe('NetBox DCIM & IPAM Plugin Compiler & Schema', () => {
     });
     const compiled = compileNetBoxBundle(state);
     expect(compiled.extraPy).toContain('ALLOWED_HOSTS = ["netbox.corp.internal","netbox","netbox.netbox.svc.cluster.local","localhost","127.0.0.1","10.80.0.1"]');
+    expect(compiled.extraPy).toContain("BASE_PATH = 'netbox/'");
+    expect(compiled.extraPy).toContain("X_FRAME_OPTIONS = 'SAMEORIGIN'");
+    expect(compiled.k3sManifestsYaml).toContain('path: /netbox/login/');
+    expect(compiled.ldapConfigPy).toContain('from django_auth_ldap.config import LDAPGroupQuery, LDAPSearch, PosixGroupType');
+    expect(compiled.ldapConfigPy).toMatch(/"is_active": .*LDAPGroupQuery\("cn=axonwall-admin,ou=groups,dc=axonwall,dc=local"\)/);
+    expect(compiled.ldapConfigPy).toMatch(/"is_staff": .*LDAPGroupQuery\("cn=axonwall-admin,ou=groups,dc=axonwall,dc=local"\)/);
+    expect(compiled.ldapConfigPy).toMatch(/"is_superuser": .*LDAPGroupQuery\("cn=axonwall-admin,ou=groups,dc=axonwall,dc=local"\)/);
     expect(compiled.extraPy).not.toContain("'*'");
     expect(compiled.extraPy).not.toContain('"*"');
     expect(compiled.extraPy).toContain('USE_X_FORWARDED_HOST = False');
