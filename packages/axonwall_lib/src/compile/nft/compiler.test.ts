@@ -954,4 +954,35 @@ describe('Axonwall nftables Compiler — Docker bridge accepts (Kasm agent)', ()
     expect(res.nftScript).not.toContain('iifname "br-*" accept');
     expect(res.nftScript).not.toContain('oifname "br-*" accept');
   });
+
+  it('emits edge-ngfw ruleset header compatible with native netlink compiler', () => {
+    const state = DesiredStateSchema.parse({
+      interfaces: [
+        { name: 'wan', device: 'eth0', role: 'wan', type: 'dhcp', enabled: true },
+        { name: 'lan', device: 'eth1', role: 'lan', type: 'static', ipv4Address: '10.46.49.1/24', enabled: true },
+      ],
+      hostedEdge: {
+        enabled: true,
+        runtime: 'libvirt',
+        hostname: 'jukiter',
+        wan: { hostDevice: 'eth0', ipv4Mode: 'dhcp', ipv6Mode: 'auto' },
+        lan: { hostDevices: ['eth1'], edgeAddress: '10.46.49.1/24', hostAddress: '10.46.49.2/24', ipv6Mode: 'delegated' },
+        portForwards: [
+          { proto: 'udp', wanPort: 51280, targetIp: '10.46.49.2', targetPort: 51280, comment: 'wireguard-site2site' },
+          { proto: 'tcp', wanPort: 443, targetIp: '10.46.49.2', targetPort: 443, comment: 'https' },
+        ],
+      },
+    });
+    const edge = compileSatelliteNftables({
+      role: 'edge-ngfw',
+      wanDevice: 'eth0',
+      lanDevice: 'eth1',
+      lanCidr: '10.46.49.0/24',
+      portForwards: state.hostedEdge!.portForwards,
+    });
+    expect(edge.nftScript).toContain('flush ruleset\ntable inet axonwall {');
+    expect(edge.nftScript).not.toContain('flush table inet axonwall');
+    expect(edge.nftScript).toContain('udp dport 51280 dnat ip to 10.46.49.2:51280');
+    expect(edge.nftScript).toContain('oifname "eth0" masquerade comment "edge-ngfw-wan-masquerade"');
+  });
 });

@@ -210,6 +210,7 @@ export interface YamlValidationResult {
   valid: boolean;
   state?: DesiredState;
   errors: YamlValidationIssue[];
+  warnings?: YamlValidationIssue[];
 }
 
 const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -267,6 +268,48 @@ export function buildMissingDomainFallback(
   return Object.keys(partial).length > 0 ? (partial as Partial<DesiredState>) : undefined;
 }
 
+const UNKNOWN_KEY_HINTS: Record<string, (path: string) => string | undefined> = {
+  gateway: (p) => (p.startsWith('interfaces') ? "did you mean 'ipv4Gateway'?" : undefined),
+  cidr: (p) => (p.startsWith('interfaces') ? "did you mean 'ipv4Address'?" : undefined),
+  name: (p) => (p.startsWith('system') ? "did you mean 'hostname'?" : undefined),
+};
+
+function collectStrippedKeys(
+  raw: unknown,
+  parsed: unknown,
+  file: string,
+  currentPath: string,
+  warnings: YamlValidationIssue[]
+): void {
+  if (Array.isArray(raw) && Array.isArray(parsed)) {
+    const len = Math.min(raw.length, parsed.length);
+    for (let i = 0; i < len; i++) {
+      collectStrippedKeys(raw[i], parsed[i], file, `${currentPath}[${i}]`, warnings);
+    }
+    return;
+  }
+  if (!isPlainObject(raw) || !isPlainObject(parsed)) {
+    return;
+  }
+  for (const [key, rawVal] of Object.entries(raw)) {
+    if (rawVal === undefined || FORBIDDEN_MERGE_KEYS.has(key)) continue;
+    const nextPath = currentPath ? `${currentPath}.${key}` : key;
+    if (!(key in parsed)) {
+      const hintFn = UNKNOWN_KEY_HINTS[key];
+      const hint = hintFn ? hintFn(currentPath) : undefined;
+      warnings.push({
+        file,
+        path: nextPath,
+        message: hint
+          ? `Unknown key '${key}' will be ignored (${hint})`
+          : `Unknown key '${key}' will be ignored`,
+      });
+      continue;
+    }
+    collectStrippedKeys(rawVal, parsed[key], file, nextPath, warnings);
+  }
+}
+
 function mergeRawYamlConfigFiles(
   files: Record<string, string>,
   fallbackState?: Partial<DesiredState>
@@ -274,10 +317,12 @@ function mergeRawYamlConfigFiles(
   mergedRaw: Record<string, unknown>;
   errors: YamlValidationIssue[];
   keyToSourceFile: Map<string, string>;
+  userRawFiles: Array<{ filename: string; data: Record<string, unknown> }>;
 } {
   const mergedRaw: Record<string, unknown> = fallbackState ? structuredClone(fallbackState) : {};
   const errors: YamlValidationIssue[] = [];
   const keyToSourceFile = new Map<string, string>();
+  const userRawFiles: Array<{ filename: string; data: Record<string, unknown> }> = [];
 
   // Sort filenames so standard domain files are processed first, followed by conf.d/* or axonwall.yaml overrides
   const sortedEntries = Object.entries(files).sort(([a], [b]) => {
@@ -301,6 +346,7 @@ function mergeRawYamlConfigFiles(
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const rec = parsed as Record<string, unknown>;
         deepMergeConfig(mergedRaw, rec);
+        userRawFiles.push({ filename, data: rec });
         for (const [k, v] of Object.entries(rec)) {
           if (v !== undefined && !FORBIDDEN_MERGE_KEYS.has(k)) {
             keyToSourceFile.set(k, filename);
@@ -322,7 +368,7 @@ function mergeRawYamlConfigFiles(
     }
   }
 
-  return { mergedRaw, errors, keyToSourceFile };
+  return { mergedRaw, errors, keyToSourceFile, userRawFiles };
 }
 
 /**
@@ -352,7 +398,7 @@ export function validateYamlConfigFiles(
   files: Record<string, string>,
   fallbackState?: Partial<DesiredState>
 ): YamlValidationResult {
-  const { mergedRaw, errors, keyToSourceFile } = mergeRawYamlConfigFiles(files, fallbackState);
+  const { mergedRaw, errors, keyToSourceFile, userRawFiles } = mergeRawYamlConfigFiles(files, fallbackState);
 
   if (errors.length > 0) {
     return { valid: false, errors };
@@ -375,10 +421,16 @@ export function validateYamlConfigFiles(
     return { valid: false, errors };
   }
 
+  const warnings: YamlValidationIssue[] = [];
+  for (const { filename, data } of userRawFiles) {
+    collectStrippedKeys(data, parsedResult.data, filename, '', warnings);
+  }
+
   return {
     valid: true,
     state: parsedResult.data,
     errors: [],
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

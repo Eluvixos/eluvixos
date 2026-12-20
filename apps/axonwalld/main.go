@@ -1839,10 +1839,12 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 		go func() {
 			sCtx, sCancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer sCancel()
-			if syncErr := engine.SyncSubordinateEdgeViaController(sCtx); syncErr != nil {
+			if synced, syncErr := engine.SyncSubordinateEdgeWithCountViaController(sCtx); syncErr != nil {
 				log.Printf("[SubordinateSync] Note: live mTLS sync to Hosted Edge UKI returned: %v", syncErr)
+			} else if synced > 0 {
+				log.Printf("[SubordinateSync] Pushed updated DesiredState over mTLS to %d Hosted Edge UKI subordinate(s)", synced)
 			} else {
-				log.Printf("[SubordinateSync] Pushed updated DesiredState over mTLS to Hosted Edge UKI")
+				log.Printf("[SubordinateSync] Note: 0 connected Hosted Edge UKI subordinates; DesiredState will push on next satellite check-in")
 			}
 		}()
 	}

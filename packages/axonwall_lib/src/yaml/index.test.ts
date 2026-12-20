@@ -276,4 +276,48 @@ interfaces:
       buildMissingDomainFallback({ 'axonwall.yaml': 'version: 1\n' }, fallbackState)
     ).toBeUndefined();
   });
+
+  it('warns on unknown or mistyped YAML keys stripped by Zod while remaining valid', () => {
+    const res = validateYamlConfigFiles({
+      'interfaces.yaml': `
+interfaces:
+  - name: lan
+    device: eth1
+    role: lan
+    type: static
+    ipv4Address: 10.46.49.2/24
+    gateway: 10.46.49.1
+    enabled: true
+`,
+      'virt.yaml': `
+hostedEdge:
+  enabled: false
+  fooBarTypo: true
+`,
+    });
+
+    expect(res.valid).toBe(true);
+    expect(res.warnings).toBeDefined();
+    expect(res.warnings!.length).toBe(2);
+    expect(res.warnings!.some((w) => w.file === 'interfaces.yaml' && w.path === 'interfaces[0].gateway' && w.message.includes('ipv4Gateway'))).toBe(true);
+    expect(res.warnings!.some((w) => w.file === 'virt.yaml' && w.path === 'hostedEdge.fooBarTypo')).toBe(true);
+  });
+
+  it('emits no warnings for canonical valid YAML', () => {
+    const res = validateYamlConfigFiles({
+      'interfaces.yaml': `
+interfaces:
+  - name: lan
+    device: eth1
+    role: lan
+    type: static
+    ipv4Address: 10.46.49.2/24
+    ipv4Gateway: 10.46.49.1
+    enabled: true
+`,
+    });
+
+    expect(res.valid).toBe(true);
+    expect(res.warnings).toBeUndefined();
+  });
 });
