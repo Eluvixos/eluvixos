@@ -606,7 +606,11 @@ func NewAgentServer(bundleDir string, iapManager *engine.IAPManager, haEngine *H
 	if pendingExists {
 		s.handlePendingConfirmAtStartup(bundleDir)
 	} else {
-		snapshotLkgConfig(bundleDir)
+		if _, statErr := os.Stat(filepath.Join(bundleDir, "lkg-config")); os.IsNotExist(statErr) {
+			snapshotLkgConfig(bundleDir)
+		} else {
+			log.Printf("[Agent] Preserving existing LKG config snapshot at %s (candidate YAML will not overwrite LKG until confirmed)", filepath.Join(bundleDir, "lkg-config"))
+		}
 	}
 
 	return s
@@ -707,7 +711,11 @@ func (s *AgentServer) rollbackPendingAtStartup(bundleDir string) {
 	if restored {
 		// The restored files are the confirmed LKG config; snapshot
 		// them so the lkg-config dir matches what is live now.
-		snapshotLkgConfig(bundleDir)
+		if _, statErr := os.Stat(filepath.Join(bundleDir, "lkg-config")); os.IsNotExist(statErr) {
+			snapshotLkgConfig(bundleDir)
+		} else {
+			log.Printf("[Agent] Preserving existing LKG config snapshot at %s (candidate YAML will not overwrite LKG until confirmed)", filepath.Join(bundleDir, "lkg-config"))
+		}
 	} else if !extRestored {
 		if s.lastGoodScript == "" {
 			log.Printf("[Agent] WARNING: no last-known-good configuration exists to roll back to; the unconfirmed bundle from the previous run stays live but is NOT promoted to last-known-good")
@@ -1351,7 +1359,11 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			}
 			captureLiveNetSnapshot(bundleDir)
 		}
-		snapshotLkgConfig(bundleDir)
+		if _, statErr := os.Stat(filepath.Join(bundleDir, "lkg-config")); os.IsNotExist(statErr) {
+			snapshotLkgConfig(bundleDir)
+		} else {
+			log.Printf("[Agent] Preserving existing LKG config snapshot at %s (candidate YAML will not overwrite LKG until confirmed)", filepath.Join(bundleDir, "lkg-config"))
+		}
 	}
 	snapshotExternalBundleFiles(bundleDir, validatedFiles, wasPending)
 
@@ -2174,6 +2186,11 @@ func (s *AgentServer) runRollbackIO(reason, bundleDir, lastGoodScript, lastGoodH
 	restored := restoreLkgConfig(bundleDir)
 	restoredServices, extRestored := restoreExternalBundleFiles(bundleDir)
 	if currentRuntimeMode != engine.ModeCollector && (restored || extRestored) {
+		lkgHaJSON, _ := readManagedOrRootConfig(axonwallEtcDir(), "ha_config.json")
+		if len(lkgHaJSON) == 0 && s.haEngine != nil {
+			log.Printf("[Agent] Rollback: stopping HA/Keepalived because LKG has no ha_config.json")
+			_ = s.haEngine.ApplyFromJSON([]byte(`{"enabled":false}`))
+		}
 		lkgNetdevJSON, _ := readManagedOrRootConfig(axonwallEtcDir(), "netdev_config.json")
 		cleanupRemovedBridgesOnRollback(prevNetdevJSON, lkgNetdevJSON)
 		// Re-create restored VLANs/bonds/bridges BEFORE re-applying IPs/routes.

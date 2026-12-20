@@ -1280,9 +1280,14 @@ func (m *VirtManager) ApplyVirtBundleJSON(rawJSON []byte) error {
 	if payload.Enabled && hasEdgeSpec && edgeSpec.Autostart && edgeSpec.KernelPath != "" && !m.isStartingVM(100) {
 		if _, statErr := os.Stat(edgeSpec.KernelPath); statErr == nil && !isVmAlreadyRunning(100, edgeSpec.Runtime) {
 			log.Printf("[Virt] Auto-starting Hosted Edge VM 100 (%s, runtime=%s) after bundle apply", edgeSpec.Name, edgeSpec.Runtime)
-			if _, startErr := m.StartVM(100, "system@hosted-edge-apply"); startErr != nil {
+			startUpid, startErr := m.StartVM(100, "system@hosted-edge-apply")
+			if startErr != nil {
 				log.Printf("[Virt] Failed to auto-start Hosted Edge VM 100 after bundle apply: %v", startErr)
 				return fmt.Errorf("failed to start Hosted Edge VM 100: %w", startErr)
+			}
+			if waitErr := m.waitTaskCompletion(startUpid, 15*time.Second); waitErr != nil {
+				log.Printf("[Virt] Hosted Edge VM 100 start task failed after bundle apply: %v", waitErr)
+				return fmt.Errorf("Hosted Edge VM 100 start task failed: %w", waitErr)
 			}
 		}
 	}

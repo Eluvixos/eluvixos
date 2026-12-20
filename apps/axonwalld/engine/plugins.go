@@ -7554,7 +7554,10 @@ func (pm *PluginManager) ReconfigurePlugin(pluginID string) PluginActionResponse
 		"captive-portal", "tls-decryption", "identity-aware-proxy", "enterprise-sso",
 		"firewall-importer", "mcp-ai-control", "custom-kernel-studio", "high-availability",
 		"fleet-controller", "web-terminal", "packet-diagnostics",
-		"mail-gateway", "caching-proxy", "netboot-pxe", "reverse-proxy-waf":
+		"mail-gateway", "caching-proxy", "netboot-pxe", "reverse-proxy-waf",
+		"libvirt", "virt-manager", "lxc", "bgp-looking-glass", "quick-certs",
+		"dns-authority", "fail2ban", "gatus-ntfy", "alert-stack", "glitchtip",
+		"beaver-log-ingest", "beaver-loki":
 		pm.mu.Lock()
 		delete(pm.disabledMap, pluginID)
 		if pm.installedMap[pluginID] == "" {
