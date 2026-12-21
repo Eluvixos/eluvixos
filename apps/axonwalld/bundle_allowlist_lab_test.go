@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -28,8 +29,19 @@ func TestValidateBundleFilesLabPluginPaths(t *testing.T) {
 		"/etc/syslog-ng/conf.d/50-axonwall-beaver.conf",
 		"/var/lib/snmp/snmpd.conf",
 	}
+	rancherIsSymlink := false
+	if fi, lerr := os.Lstat("/var/lib/rancher"); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		rancherIsSymlink = true
+	}
 	for _, path := range allowed {
-		if _, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: "x", FileMode: 0644}}); err != nil {
+		_, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: "x", FileMode: 0644}})
+		if rancherIsSymlink && strings.HasPrefix(path, "/var/lib/rancher/") {
+			if err == nil || strings.Contains(err.Error(), "disallowed destination file path") || !strings.Contains(err.Error(), `unsafe directory component "rancher"`) {
+				t.Errorf("expected %s to pass allowlist and fail symlink guard on symlinked /var/lib/rancher, got: %v", path, err)
+			}
+			continue
+		}
+		if err != nil {
 			t.Errorf("expected %s to be allowed, got: %v", path, err)
 		}
 	}

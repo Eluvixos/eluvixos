@@ -644,10 +644,10 @@ func TestNetRollbackAutoRevertsAddedInterfaceAndExternalFiles(t *testing.T) {
 		t.Fatalf("expected restored interfaces.yaml without enp4s0/opt3, got %q (err=%v)", string(restoredYaml), err)
 	}
 
-	// 5. Reloaded services (both unbound and kea-dhcp4-server) ran during rollback too.
+	// 5. Restarted/reloaded services (both unbound and kea-dhcp4-server) ran during rollback too.
 	cmdLog := h.readCmdLog(t)
-	if strings.Count(cmdLog, "systemctl --no-ask-password reload-or-restart unbound") < 2 {
-		t.Fatalf("expected unbound reloaded during apply AND rollback, log:\n%s", cmdLog)
+	if strings.Count(cmdLog, "systemctl --no-ask-password restart unbound") < 2 {
+		t.Fatalf("expected unbound restarted during apply AND rollback, log:\n%s", cmdLog)
 	}
 	if strings.Count(cmdLog, "kea-dhcp4") < 2 {
 		t.Fatalf("expected kea-dhcp4 service invoked during apply AND rollback, log:\n%s", cmdLog)
