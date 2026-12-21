@@ -3,6 +3,8 @@ import {
   getReleaseInfo,
   getReleaseChannel,
   setReleaseChannel,
+  getAutoUpdateStatus,
+  setAutoUpdateConfig,
   getSystemPartitionsTelemetry,
   applySystemFirmwareUpdate,
   activatePartitionSlot,
@@ -24,16 +26,18 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const forceRefresh = req.nextUrl.searchParams.get('refresh') === '1';
-    const [releaseInfo, telemetry, releaseChannel] = await Promise.all([
+    const [releaseInfo, telemetry, releaseChannel, autoUpdate] = await Promise.all([
       getReleaseInfo(forceRefresh),
       getSystemPartitionsTelemetry(),
       getReleaseChannel(),
+      getAutoUpdateStatus().catch(() => ({ status: null })),
     ]);
     return NextResponse.json({
       success: true,
       releaseInfo,
       telemetry,
       releaseChannel,
+      autoUpdate,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
@@ -61,6 +65,7 @@ export async function POST(req: NextRequest) {
       'activate',
       'verify',
       'set-channel',
+      'set-auto-update',
       'zbm-snapshot',
       'zbm-delete-snapshot',
       'zbm-rollback-snapshot',
@@ -98,6 +103,21 @@ export async function POST(req: NextRequest) {
 
     if (action === 'set-channel') {
       const result = await setReleaseChannel(typeof body?.channel === 'string' ? body.channel : '');
+      return NextResponse.json(result, { status: statusForResult(result) });
+    }
+
+    if (action === 'set-auto-update') {
+      const c = (body?.config && typeof body.config === 'object') ? body.config : {};
+      const config: Record<string, unknown> = {};
+      if (typeof c.enabled === 'boolean') config.enabled = c.enabled;
+      if (['stage-only', 'auto-reboot', 'maintenance-window'].includes(c.rebootPolicy)) {
+        config.rebootPolicy = c.rebootPolicy;
+      }
+      if (typeof c.checkIntervalHours === 'number') config.checkIntervalHours = c.checkIntervalHours;
+      if (typeof c.maintenanceWindowStart === 'string') config.maintenanceWindowStart = c.maintenanceWindowStart;
+      if (typeof c.maintenanceWindowEnd === 'string') config.maintenanceWindowEnd = c.maintenanceWindowEnd;
+      if (typeof c.rebootRequiresOnSite === 'boolean') config.rebootRequiresOnSite = c.rebootRequiresOnSite;
+      const result = await setAutoUpdateConfig(config as never);
       return NextResponse.json(result, { status: statusForResult(result) });
     }
 

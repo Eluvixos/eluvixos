@@ -9,6 +9,8 @@ import {
   applySystemFirmwareUpdate,
   rebootSystemAction,
   type ReleaseInfo,
+  type AutoUpdateStatus,
+  type AutoUpdateRebootPolicy,
   type PartitionSlotInfo,
   type HealthCheckItem,
   type ZfsBootEnvironmentTelemetry,
@@ -96,6 +98,8 @@ export default function SystemUpdatesPage() {
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
   const [releaseChannel, setReleaseChannel] = useState<'stable' | 'beta' | 'nightly' | null>(null);
   const [isSwitchingChannel, setIsSwitchingChannel] = useState(false);
+  const [autoUpdate, setAutoUpdate] = useState<AutoUpdateStatus | null>(null);
+  const [isSavingAutoUpdate, setIsSavingAutoUpdate] = useState(false);
 
   const activeSlot = slots.find((s) => s.isActive) || slots[0] || null;
   const standbySlot = slots.find((s) => !s.isActive) || slots[1] || slots[0] || null;
@@ -161,6 +165,9 @@ export default function SystemUpdatesPage() {
           setReleaseChannel(data.releaseChannel.channel);
         } else if (data.releaseInfo?.channel) {
           setReleaseChannel(data.releaseInfo.channel);
+        }
+        if (data.autoUpdate?.status) {
+          setAutoUpdate(data.autoUpdate.status);
         }
         setTelemetryLoading(false);
         return data;
@@ -591,6 +598,35 @@ export default function SystemUpdatesPage() {
     }
   };
 
+  const handleAutoUpdateChange = async (patch: { enabled?: boolean; rebootPolicy?: AutoUpdateRebootPolicy }) => {
+    setIsSavingAutoUpdate(true);
+    setErrorMessage(null);
+    try {
+      const config = {
+        enabled: patch.enabled ?? autoUpdate?.enabled ?? true,
+        rebootPolicy: patch.rebootPolicy ?? autoUpdate?.rebootPolicy ?? 'auto-reboot',
+        checkIntervalHours: autoUpdate?.config?.checkIntervalHours ?? 4,
+        maintenanceWindowStart: autoUpdate?.config?.maintenanceWindowStart,
+        maintenanceWindowEnd: autoUpdate?.config?.maintenanceWindowEnd,
+      };
+      const resp = await fetch('/api/system/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set-auto-update', config }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.message || `HTTP ${resp.status}`);
+      }
+      if (data.status) setAutoUpdate(data.status);
+      setAlertMessage('Automatic update settings saved.');
+    } catch (err: any) {
+      setErrorMessage(`Failed to save automatic update settings: ${err?.message || String(err)}`);
+    } finally {
+      setIsSavingAutoUpdate(false);
+    }
+  };
+
   const handleCheckCloud = async () => {
     setIsCheckingCloud(true);
     try {
@@ -970,6 +1006,52 @@ export default function SystemUpdatesPage() {
           </button>
         </div>
       )}
+
+      {/* Automatic updates: default ON, jittered checks, staged
+          slot/BE, kexec warmboot only where reboot policy allows. */}
+      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="font-bold text-white flex items-center gap-2">
+            <Clock className="w-4 h-4 text-emerald-400" />
+            Automatic Updates
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 font-mono">
+              {autoUpdate ? (autoUpdate.enabled ? 'ON' : 'OFF') : 'ON (default)'}
+            </span>
+            {autoUpdate?.rebootRequiresOnSite && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 font-mono">
+                reboot requires operator on site — stage only
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            Checks the {autoUpdate?.channel || releaseChannel || 'stable'} channel every few hours (jittered),
+            stages new releases to the standby slot / boot environment within 24 hours, and warmboots via
+            signed kexec only where reboot policy allows. Fallback slot stays armed; health quorum confirms.
+            {autoUpdate?.state?.lastResult ? ` Last: ${autoUpdate.state.lastResult}` : ''}
+            {autoUpdate?.state?.stagedVersion ? ` Staged: v${autoUpdate.state.stagedVersion}.` : ''}
+          </p>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <select
+            aria-label="Automatic update reboot policy"
+            value={autoUpdate?.rebootPolicy || 'auto-reboot'}
+            disabled={isSavingAutoUpdate || autoUpdate?.enabled === false}
+            onChange={(e) => void handleAutoUpdateChange({ rebootPolicy: e.target.value as AutoUpdateRebootPolicy })}
+            className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono text-xs cursor-pointer disabled:opacity-50"
+          >
+            <option value="auto-reboot">Reboot: Automatic (kexec)</option>
+            <option value="maintenance-window">Reboot: Maintenance window</option>
+            <option value="stage-only">Reboot: Stage only</option>
+          </select>
+          <button
+            onClick={() => void handleAutoUpdateChange({ enabled: !(autoUpdate?.enabled ?? true) })}
+            disabled={isSavingAutoUpdate}
+            className="px-3.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 font-medium text-xs hover:bg-slate-700 transition cursor-pointer disabled:opacity-50"
+          >
+            {autoUpdate?.enabled === false ? 'Enable' : 'Disable'}
+          </button>
+        </div>
+      </div>
 
       {errorMessage && (
         <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-center justify-between gap-3">

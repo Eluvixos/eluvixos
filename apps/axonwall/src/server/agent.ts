@@ -2937,6 +2937,71 @@ export async function setReleaseChannel(channel: string): Promise<{ success: boo
   };
 }
 
+export type AutoUpdateRebootPolicy = 'stage-only' | 'auto-reboot' | 'maintenance-window';
+
+export interface AutoUpdateConfig {
+  enabled?: boolean;
+  rebootPolicy?: AutoUpdateRebootPolicy;
+  checkIntervalHours?: number;
+  maintenanceWindowStart?: string;
+  maintenanceWindowEnd?: string;
+  rebootRequiresOnSite?: boolean;
+  allowUnsignedKexec?: boolean;
+  coldRebootFallback?: boolean;
+}
+
+export interface AutoUpdateStatus {
+  config: AutoUpdateConfig;
+  enabled: boolean;
+  rebootPolicy: AutoUpdateRebootPolicy;
+  rebootRequiresOnSite: boolean;
+  channel?: string;
+  currentVersion: string;
+  state: {
+    lastCheckAt?: string;
+    lastResult?: string;
+    latestSeen?: string;
+    stagedVersion?: string;
+    pendingReboot?: boolean;
+    confirmedVersion?: string;
+  };
+  nextCheckInSeconds?: number;
+}
+
+export async function getAutoUpdateStatus(): Promise<{ status: AutoUpdateStatus | null; error?: string }> {
+  const session = await getSession();
+  assertActionPermitted(session);
+  if (isPasswordChangeEnforced(session)) throw new Error('Forbidden: Password change required');
+  const res = await callAgentApiDetailed<{ success?: boolean; status?: AutoUpdateStatus }>(
+    '/v1/system/auto-update',
+    'GET',
+  );
+  if (res.kind === 'ok' && res.data?.success && res.data.status) {
+    return { status: res.data.status };
+  }
+  return { status: null, error: 'Automatic update status unavailable (daemon unreachable)' };
+}
+
+export async function setAutoUpdateConfig(
+  config: AutoUpdateConfig,
+): Promise<{ success: boolean; status?: AutoUpdateStatus; message: string }> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin', 'system:update');
+  if (isPasswordChangeEnforced(session)) throw new Error('Forbidden: Password change required');
+  const res = await callAgentApiDetailed<{ success?: boolean; status?: AutoUpdateStatus; message?: string }>(
+    '/v1/system/auto-update',
+    'POST',
+    { config },
+  );
+  if (res.kind === 'ok' && res.data?.success) {
+    return { success: true, status: res.data.status, message: 'Automatic update settings saved' };
+  }
+  return {
+    success: false,
+    message: res.kind === 'http_error' ? res.message : 'Failed to save automatic update settings',
+  };
+}
+
 export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo> {
   const session = await getSession();
   assertActionPermitted(session);
