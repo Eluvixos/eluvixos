@@ -1178,7 +1178,24 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     reloadServices.push('wg-quick@wg0');
   }
   for (const inst of extraWgInstances) {
-    const instCompiled = compileWireGuardInstance(inst, effectiveRosenpass);
+    // Klaxon 2026-12-20: an enabled additionalInstance whose key lives
+    // outside desired state (externally managed wg1/wg2, wireguard
+    // itself disabled) threw "no valid PrivateKey" and failed the
+    // whole apply, blocking unrelated plugin enables. Skip emitting
+    // that instance's wg-quick file (live tunnel untouched, nft rules
+    // below still apply) and surface a warning instead. The primary
+    // wg0 server above stays fail-closed: enabling it is an explicit
+    // operator action that must produce a valid config or error.
+    let instCompiled;
+    try {
+      instCompiled = compileWireGuardInstance(inst, effectiveRosenpass);
+    } catch (err) {
+      warnings.push(
+        `WireGuard instance ${inst.name} skipped: ${err instanceof Error ? err.message : String(err)} ` +
+          `No /etc/wireguard/${inst.name}.conf was emitted; any live ${inst.name} tunnel is left untouched.`,
+      );
+      continue;
+    }
     files.push({
       path: `/etc/wireguard/${inst.name}.conf`,
       content: instCompiled.wgConfig,
