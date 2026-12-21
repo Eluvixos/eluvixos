@@ -169,7 +169,7 @@ export function compileGlitchTipBundle(
         `  namespace: ${ns}`,
         `  annotations:\n    cert-manager.io/cluster-issuer: ${yamlStr(cfg.tlsIssuer)}`,
         `spec:`,
-        `  ingressClassName: nginx`,
+        `  ingressClassName: traefik`,
         `  tls:`,
         `    - hosts:\n        - ${yamlStr(cfg.hostname)}\n      secretName: glitchtip-tls`,
         `  rules:`,

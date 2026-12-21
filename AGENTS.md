@@ -29,3 +29,31 @@ When working on an Axonwall Host paired with a Hosted Edge UKI VM (e.g. `ichabod
 - **Configure via the Axonwall Host**: All firewall, NAT/port-forward, and routing changes must be made on the **Axonwall Host** (`/etc/axonwall/virt.yaml` + `/etc/axonwall/firewall.yaml`, then `axonwallctl validate && axonwallctl apply`, or via the host Web UI). `axonwalld` automatically pushes `DesiredState` over mTLS to the Hosted Edge UKI (`[SubordinateSync] Pushed updated DesiredState over mTLS to Hosted Edge UKI`), and `axonwall-controller`'s `syncSatelliteDesiredState` compiles the Edge UKI's `nftables` ruleset from `hostedEdge.portForwards` in `/etc/axonwall/virt.yaml` (`POST /api/v1/fleet/sync`).
 - **Port Forwards Require `hostedEdge.portForwards` (Edge UKI) + Host Firewall Rules**: Adding rules only to `/etc/axonwall/firewall.yaml` does NOT open WAN port forwards on the Hosted Edge UKI — you must add `{ proto, wanPort, targetIp, targetPort }` under `hostedEdge.portForwards` in `/etc/axonwall/virt.yaml` for `zeus` to forward WAN traffic, plus any matching `nat:` `type: dnat` and post-DNAT `wan` `pass` rules in `/etc/axonwall/firewall.yaml` if also forwarding via the host.
 - **Single-Node Edge VRRP vs. Host Authority**: On a single Axonwall Host with Hosted Edge UKI failover (`peerAddress: ""`), Keepalived `BACKUP` only means the Edge UKI holds the LAN VIP — the host's `/etc/axonwall/ha.yaml` and `/etc/axonwall/managed/ha_config.json` must remain `nodeRole: master` / `role: master` so OpenLDAP/identity and config writes are not blocked.
+
+### Mandatory Hosted Edge UKI Cutover Pre-Flight Checklist
+
+Before promoting any Axonwall Host to run a Hosted Edge UKI (`hostedEdge.enabled: false -> true`), always complete these steps in order:
+
+1. **Plugins & hypervisor**: Enable `libvirt`, `high-availability`, `fleet-controller`, and `core-virt`, and verify `virsh uri` succeeds. Check daemon errors — `axonwallctl plugin enable` fails non-zero if the daemon rejects the action.
+2. **Generate canonical YAML**: Run `axonwallctl edge init --hostname <host> --edge-hostname <edge> --wan <wan> --lan <lan> --lan-cidr <cidr> --runtime libvirt --clone-wan-mac` (use `--dry-run` first) to prevent schema typos (`ipv4Gateway`, `hostDevice`, `hostDevices`).
+3. **Rotate Hub TLS cert SANs**: Run `axonwall-rotate-hub-cert` and verify `hub.crt` contains `DNS:<hostname>` and `IP:<hostAddress>`.
+4. **Run preflight & validate**: Run `axonwallctl edge preflight` and `axonwallctl validate` (resolve any unknown-key warnings). `axonwallctl apply` runs preflight automatically on `false -> true` transitions unless `--skip-preflight` is passed.
+5. **Verify post-cutover state**: Confirm `virsh list --all` shows the Edge UKI running, confirm `ha.nodeRole` remains `master`, and confirm `[SubordinateSync]` reports `>= 1` connected Hosted Edge UKI subordinate (not `0`).
+
+<!-- repospec:start -->
+## RepoSpec Immutable Specification Rules (axonwall)
+
+1. **Immutable Spec Rule (Code Mode)**:
+   - `SPEC.md`, `specs/`, `.specify/memory/constitution.md`, and `.spec-repo` are governed in a separate specification repository (`strategy: submodule`).
+   - While working on code implementation, you MUST NOT edit, delete, chmod, or unlink specification files or symlinks, and you MUST NOT weaken worked input/output examples to make failing code pass.
+2. **Vigil Self-Verification Rule**:
+   - Check your implementation directly by running the program's real entrypoints against every **Worked Input/Output Example** in `SPEC.md` and `specs/*/spec.md`.
+   - Keep functions cohesive and modular (`<= 80` lines) to prevent codebase erosion.
+3. **Spec-First Escalation Workflow (Spec Kit + RepoSpec)**:
+   - If a requirement is impossible, ambiguous, or needs to change, STOP coding and report the discrepancy.
+   - To legitimately evolve the specification:
+     1. Unlock Spec Mode: `repospec mode spec --branch spec/<feature>`
+     2. Update the spec using Spec Kit: `/speckit.specify` -> `/speckit.clarify` -> `/speckit.plan`
+     3. Validate & re-lock before coding: `repospec lint --strict && repospec mode code --commit -m "spec: <summary>"`
+     4. Implement against the locked spec: `/speckit.implement`
+<!-- repospec:end -->

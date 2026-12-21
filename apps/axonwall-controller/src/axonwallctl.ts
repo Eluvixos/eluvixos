@@ -737,6 +737,13 @@ function cmdValidate(silent = false): DesiredState {
     process.exit(1);
   }
 
+  if (result.warnings && result.warnings.length > 0 && !silent) {
+    console.warn(`${cYellow}${cBold}[!] Configuration warnings (unknown keys will be ignored):${cReset}`);
+    for (const warn of result.warnings) {
+      console.warn(`  - ${cYellow}${warn.file}${cReset}${warn.path ? ` (${warn.path})` : ''}: ${warn.message}`);
+    }
+  }
+
   reconcileInterfacesFromConf(result.state);
 
   if (!silent) {
@@ -868,7 +875,7 @@ function restoreCliConfigSnapshotLocked(snap: CliConfigSnapshot): boolean {
   }
 }
 
-async function cmdApply(autoConfirm = true) {
+async function cmdApply(autoConfirm = true, opts?: { skipPreflight?: boolean }) {
   // B2-M4 follow-up: a CLI apply used to read YAML, serialize, and
   // persist with no lock at all, so an MCP propose_firewall_rule
   // landing anywhere in that window lost its rule to this apply's
@@ -902,6 +909,19 @@ async function cmdApply(autoConfirm = true) {
   let serializedJson: string;
   try {
     state = cmdValidate();
+
+    // Detect false -> true transition for hostedEdge.enabled and run preflight before writing/applying
+    if (state.hostedEdge?.enabled && !opts?.skipPreflight && fs.existsSync(AGENT_API_SOCK)) {
+      const wasEnabled = isHostedEdgeEnabledInLkg();
+      if (!wasEnabled) {
+        console.log(`${cCyan}${cBold}[*] Detected Hosted Edge UKI cutover (enabled: false → true); running preflight...${cReset}`);
+        const pf = await runEdgePreflight(state);
+        if (!pf.ok) {
+          console.error(`${cRed}${cBold}[✗] Hosted Edge UKI preflight failed; aborting apply (fix issues above or pass --skip-preflight to override).${cReset}`);
+          process.exit(1);
+        }
+      }
+    }
 
     // B2-M5: snapshot the on-disk config before overwriting it, so a
     // daemon rejection can restore the previous version instead of
@@ -2376,12 +2396,30 @@ async function setExtensionPlugin(pluginId: string, enable: boolean) {
   console.log(`[+] ${enable ? 'Enabling' : 'Disabling'} extension plugin '${pluginId}' (${manifest.name})...`);
 
   try {
-    await sendAgentSocketRequest('/v1/system/plugins/action', 'POST', {
-      pluginId,
-      action: enable ? 'enable' : 'disable',
-    });
-  } catch {
-    // Daemon may be offline in test/chroot environments
+    const resp = await sendAgentSocketRequest<{ success?: boolean; message?: string; error?: string }>(
+      '/v1/system/plugins/action',
+      'POST',
+      {
+        pluginId,
+        action: enable ? 'enable' : 'disable',
+      }
+    );
+    if (resp && resp.success === false) {
+      console.error(
+        `${cRed}[✗] Daemon plugin ${enable ? 'enable' : 'disable'} failed for '${pluginId}': ${resp.message || resp.error || 'unknown error'}${cReset}`
+      );
+      process.exit(1);
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    if (/Socket not found|ENOENT|ECONNREFUSED/i.test(msg)) {
+      // Daemon may be offline in test/chroot environments
+    } else {
+      console.error(
+        `${cRed}[✗] Daemon plugin ${enable ? 'enable' : 'disable'} request failed for '${pluginId}': ${msg}${cReset}`
+      );
+      process.exit(1);
+    }
   }
 
   await cmdApply(true);
@@ -5004,6 +5042,424 @@ async function cmdReboot(args: string[]) {
   }
 }
 
+function stripCidrPrefix(addr?: string): string {
+  if (!addr) return '';
+  return addr.trim().split('/')[0]!.trim();
+}
+
+function isHostedEdgeEnabledInLkg(): boolean {
+  const candidates = [
+    path.join(CONTROLLER_DIRS.varDir, 'lkg-config', 'virt.yaml'),
+    '/var/lib/axonwall/lkg-config/virt.yaml',
+    STATE_JSON_PATH,
+  ];
+  for (const p of candidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      const raw = fs.readFileSync(p, 'utf8');
+      if (p.endsWith('.json')) {
+        const obj = JSON.parse(raw);
+        return Boolean(obj?.hostedEdge?.enabled);
+      }
+      if (/^hostedEdge:\s*$/m.test(raw)) {
+        const match = raw.match(/^hostedEdge:\s*\n((?:[ \t]+.*\n?)*)/m);
+        if (match && /^\s+enabled:\s*true\b/m.test(match[1] || '')) {
+          return true;
+        }
+      }
+      return false;
+    } catch {}
+  }
+  return false;
+}
+
+function detectWanPermanentMac(dev: string): string {
+  try {
+    const out = execFileSync('ethtool', ['-P', dev], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    });
+    const m = out.match(/Permanent address:\s*([0-9a-fA-F:]{17})/);
+    if (m && m[1] && m[1] !== '00:00:00:00:00:00') {
+      return m[1].toLowerCase();
+    }
+  } catch {}
+  try {
+    const addr = fs.readFileSync(`/sys/class/net/${dev}/address`, 'utf8').trim().toLowerCase();
+    if (/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(addr)) return addr;
+  } catch {}
+  return '';
+}
+
+function readJsonArraySafe(filePath: string): string[] {
+  try {
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (Array.isArray(parsed)) return parsed.map(String);
+    if (Array.isArray(parsed?.enabled)) return parsed.enabled.map(String);
+    if (Array.isArray(parsed?.disabled)) return parsed.disabled.map(String);
+    if (Array.isArray(parsed?.plugins)) return parsed.plugins.map(String);
+  } catch {}
+  return [];
+}
+
+async function runEdgePreflight(
+  state: DesiredState,
+  opts?: { quiet?: boolean }
+): Promise<{ ok: boolean; errors: string[]; warnings: string[] }> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const logOk = (msg: string) => {
+    if (!opts?.quiet) console.log(`  ${cGreen}[✓]${cReset} ${msg}`);
+  };
+  const logWarn = (msg: string) => {
+    warnings.push(msg);
+    if (!opts?.quiet) console.warn(`  ${cYellow}[!]${cReset} ${msg}`);
+  };
+  const logErr = (msg: string) => {
+    errors.push(msg);
+    if (!opts?.quiet) console.error(`  ${cRed}[✗]${cReset} ${msg}`);
+  };
+
+  const he = state.hostedEdge;
+  if (!he) {
+    logErr('hostedEdge block is missing from /etc/axonwall/virt.yaml (run `axonwallctl edge init`).');
+    return { ok: false, errors, warnings };
+  }
+
+  // 1. Required plugins
+  const runtime = he.runtime || 'native';
+  const requiredPlugins = [
+    ...(runtime === 'libvirt' ? ['libvirt'] : []),
+    'high-availability',
+    'fleet-controller',
+    'core-virt',
+  ];
+  const statePlugins = new Set<string>(
+    Array.isArray((state as any).plugins?.enabled) ? (state as any).plugins.enabled.map(String) : []
+  );
+  for (const p of readJsonArraySafe(path.join(ETC_DIR, 'plugins.json'))) {
+    statePlugins.add(p);
+  }
+  const disabledPlugins = new Set<string>(readJsonArraySafe(path.join(ETC_DIR, 'plugins-disabled.json')));
+
+  for (const pid of requiredPlugins) {
+    if (disabledPlugins.has(pid)) {
+      logErr(`Required plugin '${pid}' is disabled in ${path.join(ETC_DIR, 'plugins-disabled.json')}. Run: axonwallctl plugin enable ${pid}`);
+    } else if (!statePlugins.has(pid)) {
+      logWarn(`Required plugin '${pid}' is not explicitly listed in enabled plugins / plugins.json.`);
+    } else {
+      logOk(`Plugin '${pid}' enabled.`);
+    }
+  }
+
+  // 2. Hypervisor readiness (libvirt)
+  if (runtime === 'libvirt') {
+    try {
+      const uri = execFileSync('virsh', ['uri'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 5000,
+      }).trim();
+      logOk(`libvirt reachable (${uri}).`);
+    } catch (err: any) {
+      logErr(`libvirt is not reachable via 'virsh uri' (${err?.message || err}). Ensure libvirt plugin & libvirtd are running.`);
+    }
+  }
+
+  // 3. UKI image & ZTP token artifacts
+  const ukiCandidates = [
+    '/var/lib/axonwall/edge-uki/axonwall-edge.efi',
+    '/var/lib/axonwall/edge/axonwall-edge.efi',
+    '/boot/efi/EFI/Axonwall/axonwall-edge.efi',
+  ];
+  const foundUki = ukiCandidates.find((p) => fs.existsSync(p));
+  if (foundUki) {
+    logOk(`Edge UKI artifact found: ${foundUki}`);
+  } else {
+    logErr(`Edge UKI image not found (checked: ${ukiCandidates.join(', ')}).`);
+  }
+
+  const tokenCandidates = [path.join(ETC_DIR, 'ztp.token'), path.join(ETC_DIR, 'fleet-admin.token')];
+  const foundToken = tokenCandidates.find((p) => {
+    try {
+      return fs.existsSync(p) && fs.readFileSync(p, 'utf8').trim().length > 0;
+    } catch {
+      return false;
+    }
+  });
+  if (foundToken) {
+    logOk(`Enrollment token present: ${foundToken}`);
+  } else {
+    logErr(`No non-empty enrollment token found (checked: ${tokenCandidates.join(', ')}).`);
+  }
+
+  // 4. Hub TLS certificate SAN check
+  const hostIp = stripCidrPrefix(he.lan?.hostAddress);
+  const hostName = state.system?.hostname || '';
+  const hubCertPath = path.join(ETC_DIR, 'certs', 'hub.crt');
+  if (fs.existsSync(hubCertPath)) {
+    try {
+      const certText = execFileSync('openssl', ['x509', '-in', hubCertPath, '-noout', '-text'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 5000,
+      });
+      if (hostIp && !certText.includes(`IP Address:${hostIp}`)) {
+        logErr(`hub.crt is missing SAN 'IP Address:${hostIp}'. Run: axonwall-rotate-hub-cert`);
+      } else if (hostIp) {
+        logOk(`hub.crt contains SAN IP Address:${hostIp}.`);
+      }
+      if (hostName && !certText.includes(`DNS:${hostName}`)) {
+        logErr(`hub.crt is missing SAN 'DNS:${hostName}'. Run: axonwall-rotate-hub-cert`);
+      } else if (hostName) {
+        logOk(`hub.crt contains SAN DNS:${hostName}.`);
+      }
+    } catch (err: any) {
+      logErr(`Failed to inspect ${hubCertPath}: ${err?.message || err}`);
+    }
+  } else {
+    logWarn(`Hub certificate ${hubCertPath} not found yet (run axonwall-rotate-hub-cert after installing certs).`);
+  }
+
+  // 5. Network schema consistency
+  const edgeIp = stripCidrPrefix(he.lan?.edgeAddress);
+  const lanIf = state.interfaces.find((i) => i.role === 'lan' || i.name === 'lan');
+  if (!lanIf) {
+    logErr('interfaces.yaml is missing a LAN interface entry.');
+  } else {
+    const lanGw = stripCidrPrefix(lanIf.ipv4Gateway);
+    const lanAddr = stripCidrPrefix(lanIf.ipv4Address);
+    if (edgeIp && lanGw !== edgeIp) {
+      logErr(`LAN ipv4Gateway '${lanGw || '(unset)'}' does not match hostedEdge.lan.edgeAddress '${edgeIp}'.`);
+    } else if (edgeIp) {
+      logOk(`LAN ipv4Gateway matches edgeAddress (${edgeIp}).`);
+    }
+    if (hostIp && lanAddr !== hostIp) {
+      logErr(`LAN ipv4Address '${lanAddr || '(unset)'}' does not match hostedEdge.lan.hostAddress '${hostIp}'.`);
+    } else if (hostIp) {
+      logOk(`LAN ipv4Address matches hostAddress (${hostIp}).`);
+    }
+  }
+
+  const conflictingBridges = (state.bridges || []).filter((b) => b.name === 'br-wan' || b.name === 'br-lan');
+  if (conflictingBridges.length > 0) {
+    logErr(`Manual bridge override(s) conflict with Hosted Edge managed bridges: ${conflictingBridges.map((b) => b.name).join(', ')}.`);
+  } else {
+    logOk('No conflicting manual br-wan/br-lan bridge overrides.');
+  }
+
+  if (state.ha?.enabled && state.ha.nodeRole && state.ha.nodeRole !== 'master') {
+    logErr(`ha.nodeRole is '${state.ha.nodeRole}'; on a Hosted Edge host it MUST remain 'master' so OpenLDAP/identity and config writes are not blocked.`);
+  } else {
+    logOk(`ha.nodeRole is '${state.ha?.nodeRole || 'master'}'.`);
+  }
+
+  // 6. LKG safety net
+  const lkgIfPath = path.join(CONTROLLER_DIRS.varDir, 'lkg-config', 'interfaces.yaml');
+  if (fs.existsSync(lkgIfPath) || fs.existsSync('/var/lib/axonwall/lkg-config/interfaces.yaml')) {
+    logOk('Last-Known-Good (lkg-config/interfaces.yaml) rollback snapshot exists.');
+  } else {
+    logWarn('No lkg-config/interfaces.yaml found yet (first-ever apply; automatic rollback snapshot will be created on confirm).');
+  }
+
+  // 7. ISP single-MAC-per-port advisory
+  const wanDev = he.wan?.hostDevice;
+  if (wanDev) {
+    const permMac = detectWanPermanentMac(wanDev);
+    const configuredMac = (he.wan?.macAddress || '').toLowerCase();
+    if (!permMac) {
+      logWarn(`Could not determine permanent MAC for WAN interface '${wanDev}' (ethtool -P unavailable).`);
+    } else if (!configuredMac || configuredMac !== permMac) {
+      logWarn(
+        `hostedEdge.wan.macAddress (${configuredMac || 'unset'}) differs from '${wanDev}' permanent MAC (${permMac}). If your ISP binds 1 MAC per port, pass --clone-wan-mac to 'axonwallctl edge init'.`
+      );
+    } else {
+      logOk(`hostedEdge.wan.macAddress clones '${wanDev}' permanent MAC (${permMac}).`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+function deriveLanIpsFromCidr(cidr: string): { edgeCidr: string; hostCidr: string; poolStart: string; poolEnd: string } {
+  const [ipPart, prefixPart] = cidr.split('/');
+  const prefix = Number(prefixPart || 24);
+  const octets = (ipPart || '10.0.0.0').split('.').map((n) => Number(n));
+  if (octets.length !== 4 || octets.some((o) => Number.isNaN(o) || o < 0 || o > 255) || Number.isNaN(prefix) || prefix < 8 || prefix > 30) {
+    throw new Error(`Invalid --lan-cidr value: ${cidr}`);
+  }
+  const base = `${octets[0]}.${octets[1]}.${octets[2]}`;
+  return {
+    edgeCidr: `${base}.1/${prefix}`,
+    hostCidr: `${base}.2/${prefix}`,
+    poolStart: `${base}.100`,
+    poolEnd: `${base}.250`,
+  };
+}
+
+async function cmdEdge(args: string[]) {
+  const sub = (args[0] || 'preflight').toLowerCase();
+
+  if (sub === 'preflight' || sub === 'check') {
+    const state = cmdValidate(false);
+    console.log(`\n${cCyan}${cBold}=== Hosted Edge UKI Preflight Checks ===${cReset}\n`);
+    const res = await runEdgePreflight(state);
+    console.log('');
+    if (!res.ok) {
+      console.error(`${cRed}${cBold}[✗] Preflight failed with ${res.errors.length} error(s) and ${res.warnings.length} warning(s).${cReset}`);
+      process.exit(1);
+    }
+    console.log(`${cGreen}${cBold}[✓] Preflight passed (${res.warnings.length} warning(s)).${cReset}`);
+    return;
+  }
+
+  if (sub === 'init') {
+    const getFlag = (name: string): string | undefined => {
+      const idx = args.indexOf(name);
+      if (idx !== -1 && args[idx + 1] && !args[idx + 1]!.startsWith('--')) return args[idx + 1];
+      const eq = args.find((a) => a.startsWith(`${name}=`));
+      return eq ? eq.slice(name.length + 1) : undefined;
+    };
+    const dryRun = args.includes('--dry-run');
+    const cloneWanMac = args.includes('--clone-wan-mac');
+
+    const state = cmdValidate(true);
+    const hostname = getFlag('--hostname') || state.system?.hostname || 'axonwall';
+    const edgeHostname = getFlag('--edge-hostname') || `${hostname}-edge`;
+    const wanDev = getFlag('--wan') || state.hostedEdge?.wan?.hostDevice || 'eth0';
+    const lanDev = getFlag('--lan') || state.hostedEdge?.lan?.hostDevices?.[0] || 'eth1';
+    const runtimeRaw = (getFlag('--runtime') || 'libvirt').toLowerCase();
+    if (runtimeRaw !== 'libvirt' && runtimeRaw !== 'native') {
+      console.error(`${cRed}[✗] Invalid --runtime '${runtimeRaw}'; expected 'libvirt' or 'native'.${cReset}`);
+      process.exit(1);
+    }
+    const lanCidr = getFlag('--lan-cidr') || '10.0.0.0/24';
+    const derived = deriveLanIpsFromCidr(lanCidr);
+    const edgeCidr = getFlag('--edge-ip') || derived.edgeCidr;
+    const hostCidr = getFlag('--host-ip') || derived.hostCidr;
+    const edgeIp = stripCidrPrefix(edgeCidr);
+    const hostIp = stripCidrPrefix(hostCidr);
+    const domain = getFlag('--domain');
+    const timezone = getFlag('--timezone');
+
+    let macAddress = state.hostedEdge?.wan?.macAddress;
+    if (cloneWanMac) {
+      const permMac = detectWanPermanentMac(wanDev);
+      if (!permMac) {
+        console.error(`${cRed}[✗] --clone-wan-mac requested but could not read permanent MAC of '${wanDev}'.${cReset}`);
+        process.exit(1);
+      }
+      macAddress = permMac;
+    }
+
+    const updated = structuredClone(state) as DesiredState;
+    if (updated.system) {
+      updated.system.hostname = hostname;
+      if (domain) updated.system.domain = domain;
+      if (timezone) updated.system.timezone = timezone;
+    }
+    updated.hostedEdge = {
+      ...(updated.hostedEdge || {}),
+      enabled: true,
+      runtime: runtimeRaw,
+      hostname: edgeHostname,
+      placement: 'hosted',
+      ukiSlot: updated.hostedEdge?.ukiSlot || 'A',
+      skuProfile: updated.hostedEdge?.skuProfile || 'sku-vm-virtio',
+      vcpus: updated.hostedEdge?.vcpus || 2,
+      memoryMiB: updated.hostedEdge?.memoryMiB || 256,
+      wan: {
+        ...(updated.hostedEdge?.wan || {}),
+        hostDevice: wanDev,
+        bridgeName: 'br-wan',
+        attachMode: 'bridge',
+        ...(macAddress ? { macAddress } : {}),
+        ipv4Mode: 'dhcp',
+        ipv6Mode: updated.hostedEdge?.wan?.ipv6Mode || 'auto',
+        ipv6RequestPrefix: updated.hostedEdge?.wan?.ipv6RequestPrefix || 56,
+      },
+      lan: {
+        ...(updated.hostedEdge?.lan || {}),
+        bridgeName: 'br-lan',
+        hostDevices: [lanDev],
+        edgeAddress: edgeCidr,
+        hostAddress: hostCidr,
+        ipv6Mode: updated.hostedEdge?.lan?.ipv6Mode || 'delegated',
+      },
+      ha: updated.hostedEdge?.ha || {
+        enabled: true,
+        role: 'active',
+        syncVlanId: 4001,
+        wanTransitVlanId: 4000,
+      },
+      portForwards: updated.hostedEdge?.portForwards || [],
+      ipv6Allow: updated.hostedEdge?.ipv6Allow || [],
+      routes: updated.hostedEdge?.routes || [],
+    };
+
+    const existingLanIdx = updated.interfaces.findIndex((i) => i.role === 'lan' || i.name === 'lan');
+    const nextLanIf = {
+      ...(existingLanIdx !== -1 ? updated.interfaces[existingLanIdx] : {}),
+      name: 'lan',
+      device: lanDev,
+      role: 'lan' as const,
+      type: 'static' as const,
+      ipv4Address: hostCidr,
+      ipv4Gateway: edgeIp,
+      dhcpServer: false,
+      enabled: true,
+      mtu: 1500,
+    };
+    if (existingLanIdx !== -1) {
+      updated.interfaces[existingLanIdx] = nextLanIf as any;
+    } else {
+      updated.interfaces.push(nextLanIf as any);
+    }
+
+    updated.ha = {
+      ...(updated.ha || {}),
+      enabled: true,
+      nodeRole: 'master',
+      peerAddress: '',
+    } as any;
+
+    const validated = DesiredStateSchema.parse(updated);
+    const yamlFiles = serializeDesiredStateToYamlFiles(validated);
+
+    if (dryRun) {
+      console.log(`${cCyan}${cBold}=== Hosted Edge UKI Init (--dry-run) ===${cReset}\n`);
+      for (const f of ['system.yaml', 'interfaces.yaml', 'virt.yaml', 'ha.yaml']) {
+        if (yamlFiles[f as keyof typeof yamlFiles]) {
+          console.log(`--- ${f} ---\n${yamlFiles[f as keyof typeof yamlFiles]}\n`);
+        }
+      }
+      return;
+    }
+
+    const releaseLock = acquireMcpLockFile(desiredStateLockPath());
+    try {
+      persistDesiredStateAtomic(validated);
+    } finally {
+      try { releaseLock(); } catch {}
+    }
+
+    console.log(`${cGreen}${cBold}[✓] Hosted Edge UKI configuration initialized:${cReset}`);
+    console.log(`    Host: ${hostname} (${hostCidr})  |  Edge UKI: ${edgeHostname} (${edgeCidr})`);
+    console.log(`    WAN: ${wanDev}${macAddress ? ` (MAC ${macAddress})` : ''}  |  LAN: ${lanDev}  |  Runtime: ${runtimeRaw}`);
+    console.log(`\nNext steps:`);
+    console.log(`  1. axonwall-rotate-hub-cert   (ensure hub.crt has SAN IP:${hostIp})`);
+    console.log(`  2. axonwallctl edge preflight`);
+    console.log(`  3. axonwallctl apply`);
+    return;
+  }
+
+  console.error(`${cRed}Unknown edge subcommand: ${sub}${cReset}`);
+  console.error(`Usage: axonwallctl edge <init|preflight> [options]`);
+  process.exit(1);
+}
+
 function showHelp() {
   console.log(`${cCyan}${cBold}axonwallctl — Axonwall Declarative YAML CLI (/etc/axonwall/*.yaml)${cReset}
 
@@ -5030,6 +5486,7 @@ ${cBold}COMMANDS:${cReset}
   harvester <cmd> [args] Manage Blackbox eBPF Threat-LLM Harvester (status, episodes, simulate, export, ship)
   nas <cmd> [args]    Manage OpenZFS pools, Special VDEVs, snapshots, rollback, scrub, TRIM, checkpoints, AES-256-GCM keys & SMART
   virt <cmd> [args]   Manage KVM VMs, LXC containers, ZFS clones, snapshots, QGA IPs, live migration & Libvirt XML export
+  edge <cmd> [args]   Initialize or preflight-check Hosted Edge UKI cutover (init, preflight)
   k3s <cmd> [args]    Inspect K3s HA cluster, manage etcd snapshots & 6-digit node pairing (status, pair, pair-revoke, pair-list)
   import <file>       Import & audit OPNsense, pfSense, Proxmox VE 8.x, TrueNAS SCALE, VyOS, MikroTik, Cisco, iptables or firewalld configs
   kubeconfig [args]   Synchronize K3s cluster credentials into ~/.kube/config (local or remote)
@@ -5065,7 +5522,8 @@ async function main() {
     case 'apply':
     case 'reload': {
       const noConfirm = args.includes('--no-confirm');
-      await cmdApply(!noConfirm);
+      const skipPreflight = args.includes('--skip-preflight');
+      await cmdApply(!noConfirm, { skipPreflight });
       break;
     }
     case 'confirm':
@@ -5115,6 +5573,9 @@ async function main() {
     case 'virt':
     case 'vm':
       await cmdVirt(args.slice(1));
+      break;
+    case 'edge':
+      await cmdEdge(args.slice(1));
       break;
     case 'k3s':
       await cmdK3s(args.slice(1));

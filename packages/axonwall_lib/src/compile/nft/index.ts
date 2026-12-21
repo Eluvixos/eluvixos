@@ -818,6 +818,28 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       ),
       fileMode: 0o600,
     });
+    const haproxyOwnsWebPorts =
+      Boolean(state.haproxy?.enabled) &&
+      (state.haproxy?.frontends ?? []).some((f) => f.bindPort === 80 || f.bindPort === 443);
+    if (capabilities.k3sEnabled && !state.k3s?.disableTraefik && haproxyOwnsWebPorts) {
+      files.push({
+        path: '/var/lib/rancher/k3s/server/manifests/axonwall-traefik-config.yaml',
+        content: [
+          '# Managed by Axonwall: switch K3s Traefik to ClusterIP so HAProxy owns host :80/:443',
+          'apiVersion: helm.cattle.io/v1',
+          'kind: HelmChartConfig',
+          'metadata:',
+          '  name: traefik',
+          '  namespace: kube-system',
+          'spec:',
+          '  valuesContent: |-',
+          '    service:',
+          '      type: ClusterIP',
+          '',
+        ].join('\n'),
+        fileMode: 0o644,
+      });
+    }
   }
 
   // Emit KVM / LXC Hypervisor (core-virt) runtime configuration. The

@@ -503,7 +503,7 @@ def theme_zbm_uki(
                 with open(cmdline_path, "rb") as f:
                     raw_cmd = f.read().decode("ascii", "ignore").strip("\x00 \r\n")
             except Exception:
-                raw_cmd = "ro quiet loglevel=3 net.ifnames=0"
+                raw_cmd = "ro quiet loglevel=3"
             cmdline_str = normalize_zbm_cmdline(raw_cmd, font=font)
         else:
             cmdline_str = normalize_zbm_cmdline(cmdline_str, font=font)

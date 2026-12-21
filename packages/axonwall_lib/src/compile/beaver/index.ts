@@ -325,7 +325,7 @@ export function compileBeaverBundle(
           `  namespace: ${ns}`,
           `  annotations:\n    cert-manager.io/cluster-issuer: ${yamlStr(cfg.loki.tlsIssuer)}`,
           'spec:',
-          '  ingressClassName: nginx',
+          '  ingressClassName: traefik',
           '  tls:',
           `    - hosts:\n        - ${yamlStr(cfg.loki.hostname)}\n      secretName: beaver-loki-tls`,
           '  rules:',

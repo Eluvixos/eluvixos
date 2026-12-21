@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -283,8 +284,19 @@ func TestValidateK3sConfigStrictValuesAndYAML(t *testing.T) {
 		"snapshot default":   "etcd-snapshot-dir: \"/var/lib/rancher/k3s/server/db/snapshots\"\n",
 		"snapshot cron":      "etcd-snapshot-schedule-cron: \"0 */6 * * *\"\netcd-snapshot-retention: 14\n",
 	}
+	rancherIsSymlink := false
+	if fi, lerr := os.Lstat("/var/lib/rancher"); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		rancherIsSymlink = true
+	}
 	for name, cfg := range validConfigs {
-		if err := validateK3sConfig(cfg); err != nil {
+		err := validateK3sConfig(cfg)
+		if rancherIsSymlink && name == "snapshot default" {
+			if err == nil || !strings.Contains(err.Error(), `path component "/var/lib/rancher" is a symlink`) {
+				t.Errorf("valid config %s: expected symlink guard rejection on symlinked /var/lib/rancher, got: %v", name, err)
+			}
+			continue
+		}
+		if err != nil {
 			t.Errorf("valid config %s rejected: %v", name, err)
 		}
 	}

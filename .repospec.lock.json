@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-21T03:54:43.713Z",
+  "mode": "code",
+  "specCommitSha": "605a67984864b49a9a6d6317da0c076e050818c4",
+  "files": {
+    "CODEOWNERS": {
+      "sha256": "40345e4a3cfd2cf43350637843a93f265a1142e617ed0f59ff6517afb6571cc9",
+      "bytes": 90
+    },
+    "constitution.md": {
+      "sha256": "2b896754eedf2dd8a8b298769f618114b26a456a0d4eaad30ac67a40b84580e2",
+      "bytes": 3391
+    },
+    "GOVERNANCE.md": {
+      "sha256": "ea3bd97e75dc7bb6bd4ea96e3030ace71c06343b255d5e2cdf59b5726754f588",
+      "bytes": 1860
+    },
+    "README.md": {
+      "sha256": "fe48ed22411c41b647d506e641664c92da5b1f61ea9bf965d37e5f23a58ec5ab",
+      "bytes": 2004
+    },
+    "SPEC.md": {
+      "sha256": "1e49e087566b832629f602781c01e134ac473d1e760c18704f718196382c7edc",
+      "bytes": 5897
+    },
+    "specs/001-baseline/spec.md": {
+      "sha256": "732c5efd9dd934a7e34bfaf021011790851ce025131c172f13884c7fe317a129",
+      "bytes": 3138
+    },
+    "specs/002-firewall-dataplane/spec.md": {
+      "sha256": "b61f998b8e937fd5a73a11a2d42db024bf5fe56e83a31bdcb815bb0eacb3f3f3",
+      "bytes": 2953
+    },
+    "specs/003-hosted-edge-uki-fleet/spec.md": {
+      "sha256": "622b4932d07617c9838a8ec549c59dd945398c397c486fe1bb3b48952296978b",
+      "bytes": 3838
+    },
+    "specs/004-identity-ha-k3s-storage/spec.md": {
+      "sha256": "5c8ab40bc737c831b434b57c601f7e2089da00e8753956b86b92eb0a9c9fba3f",
+      "bytes": 3480
+    }
+  },
+  "symlinks": {
+    "SPEC.md": ".spec-repo/SPEC.md",
+    "specs": ".spec-repo/specs",
+    ".specify/memory/constitution.md": "../../.spec-repo/constitution.md"
+  }
+}

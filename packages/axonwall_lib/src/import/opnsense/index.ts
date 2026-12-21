@@ -1350,7 +1350,11 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
   if (ddnsAccounts.length > 0) {
     const entries: DdnsEntry[] = [];
     for (const acc of ddnsAccounts) {
-      const svc = String(acc.service || 'custom').trim().toLowerCase();
+      let svc = String(acc.service || 'custom').trim().toLowerCase();
+      const serverLower = String(acc.server || '').trim().toLowerCase();
+      if (svc === 'custom' && serverLower.includes('dedyn.io')) {
+        svc = 'desec';
+      }
       const knownProviders = new Set(['cloudflare', 'route53', 'duckdns', 'desec', 'linode', 'freemyip']);
       const isKnown = knownProviders.has(svc);
       const provider = (isKnown ? svc : 'custom') as DdnsEntry['provider'];
@@ -1518,14 +1522,29 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
           registerImportedCert(safeCertName, xmlCert.certPem, xmlCert.keyPem, xmlCert.caPem);
         }
       }
+      const dnsProvider =
+        challengeType === 'dns-01' && valMethod?.dns_service
+          ? String(valMethod.dns_service).replace(/^dns_/, '').replace(/[^a-zA-Z0-9_-]/g, '_')
+          : undefined;
+      let dnsApiToken: string | undefined;
+      let dnsZoneDomain: string | undefined;
+      if (challengeType === 'dns-01' && dnsProvider) {
+        const dpLower = dnsProvider.toLowerCase();
+        if ((dpLower === 'cf' || dpLower === 'cloudflare') && valMethod?.dns_cf_token) {
+          dnsApiToken = String(valMethod.dns_cf_token).trim();
+        } else if (dpLower === 'desec') {
+          if (valMethod?.dns_desec_token) dnsApiToken = String(valMethod.dns_desec_token).trim();
+          if (valMethod?.dns_desec_name) dnsZoneDomain = String(valMethod.dns_desec_name).trim();
+        }
+      }
       certificates.push({
         name: safeCertName,
         domain: domainName,
         altNames,
         challengeType,
-        ...(challengeType === 'dns-01' && valMethod?.dns_service
-          ? { dnsProvider: String(valMethod.dns_service).replace(/^dns_/, '').replace(/[^a-zA-Z0-9_-]/g, '_') }
-          : {}),
+        ...(dnsProvider ? { dnsProvider } : {}),
+        ...(dnsApiToken ? { dnsApiToken } : {}),
+        ...(dnsZoneDomain ? { dnsZoneDomain } : {}),
         ...(mappedAccount ? { accountName: mappedAccount } : {}),
         autoRenew: c.autoRenewal === undefined ? true : isXmlEnableActive(c.autoRenewal),
         renewDaysBeforeExpiry: Number.isInteger(renewInterval) && renewInterval > 0 ? renewInterval : 30,

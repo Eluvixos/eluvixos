@@ -31,6 +31,18 @@ export interface TopologyFlowEdgeData extends Record<string, unknown> {
 export type TopologyFlowNode = Node<TopologyFlowNodeData, 'fabricNode'>;
 export type TopologyFlowEdge = Edge<TopologyFlowEdgeData, 'fabricEdge'>;
 
+export interface DcZoneNodeData extends Record<string, unknown> {
+  datacenter: string;
+  color: string;
+  nodeCount: number;
+  width: number;
+  height: number;
+  isFocused?: boolean;
+  onFocusToggle?: (dc: string) => void;
+}
+export type DcZoneFlowNode = Node<DcZoneNodeData, 'dcZone'>;
+export type AnyTopologyFlowNode = TopologyFlowNode | DcZoneFlowNode;
+
 export interface StagedK3sEdit {
   id: string;
   kind: string;

@@ -22,6 +22,8 @@ export interface AcmeManagedCertificate {
   altNames: string[];
   challengeType: 'http-01' | 'dns-01';
   dnsProvider?: string;
+  dnsApiToken?: string;
+  dnsZoneDomain?: string;
   accountName?: string;
   autoRenew: boolean;
   renewDaysBeforeExpiry: number;
@@ -92,6 +94,8 @@ export function compileAcmeManagedConfig(
     altNames: cert.altNames ?? [],
     challengeType: cert.challengeType ?? 'http-01',
     ...(cert.dnsProvider ? { dnsProvider: cert.dnsProvider } : {}),
+    ...(cert.dnsApiToken?.trim() ? { dnsApiToken: cert.dnsApiToken.trim() } : {}),
+    ...(cert.dnsZoneDomain?.trim() ? { dnsZoneDomain: cert.dnsZoneDomain.trim() } : {}),
     ...(cert.accountName ? { accountName: cert.accountName } : {}),
     autoRenew: cert.autoRenew !== false,
     renewDaysBeforeExpiry: cert.renewDaysBeforeExpiry ?? 30,

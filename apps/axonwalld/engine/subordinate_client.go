@@ -27,13 +27,15 @@ var (
 // SubordinateActionResult captures the response from axonwall-controller when diagnosing,
 // syncing, or repairing the subordinate Edge NGFW UKI over its encrypted mTLS channel.
 type SubordinateActionResult struct {
-	Success      bool           `json:"success"`
-	Connected    bool           `json:"connected"`
-	SatelliteID  string         `json:"satelliteId,omitempty"`
-	MtlsVerified bool           `json:"mtlsVerified,omitempty"`
-	Diagnostics  map[string]any `json:"diagnostics,omitempty"`
-	Error        string         `json:"error,omitempty"`
-	StatusCode   int            `json:"statusCode"`
+	Success                 bool           `json:"success"`
+	Connected               bool           `json:"connected"`
+	SatelliteID             string         `json:"satelliteId,omitempty"`
+	MtlsVerified            bool           `json:"mtlsVerified,omitempty"`
+	SyncedSatellites        int            `json:"syncedSatellites"`
+	RejectedStaleSatellites int            `json:"rejectedStaleSatellites,omitempty"`
+	Diagnostics             map[string]any `json:"diagnostics,omitempty"`
+	Error                   string         `json:"error,omitempty"`
+	StatusCode              int            `json:"statusCode"`
 }
 
 func readControllerEnvValue(path, key string) string {
@@ -180,8 +182,18 @@ func doSubordinateControllerRequest(ctx context.Context, method, path string, bo
 // on-disk DesiredState (nftables, interfaces, return routes, and LKG confirmation)
 // over the encrypted mTLS WebSocket to connected Edge NGFW UKI subordinates.
 func SyncSubordinateEdgeViaController(ctx context.Context) error {
-	_, err := doSubordinateControllerRequest(ctx, http.MethodPost, "/api/v1/fleet/sync", nil, 8*time.Second)
+	_, err := SyncSubordinateEdgeWithCountViaController(ctx)
 	return err
+}
+
+// SyncSubordinateEdgeWithCountViaController instructs axonwall-controller to push the
+// latest on-disk DesiredState and returns the count of satellites actually synced.
+func SyncSubordinateEdgeWithCountViaController(ctx context.Context) (int, error) {
+	res, err := doSubordinateControllerRequest(ctx, http.MethodPost, "/api/v1/fleet/sync", nil, 8*time.Second)
+	if err != nil {
+		return 0, err
+	}
+	return res.SyncedSatellites, nil
 }
 
 // DiagnoseSubordinateEdgeViaController queries the live kernel health of the subordinate UKI

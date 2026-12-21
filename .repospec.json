@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "projectName": "axonwall",
+  "strategy": "submodule",
+  "specRepoPath": ".spec-repo",
+  "specRemoteUrl": "https://github.com/axonwall/spec.git",
+  "codeRepoPath": ".",
+  "speckit": {
+    "enabled": true,
+    "specsLink": "specs",
+    "constitutionLink": ".specify/memory/constitution.md",
+    "rootSpecLink": "SPEC.md",
+    "agentIntegration": "generic"
+  },
+  "lock": {
+    "readOnlyInCodeMode": true,
+    "manifestFile": ".repospec.lock.json"
+  },
+  "eluvix": {
+    "enabled": true,
+    "baseUrl": "http://127.0.0.1:3588",
+    "defaultTier": "auto",
+    "scrubBeforeCloud": true,
+    "useMemory": false
+  }
+}

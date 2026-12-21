@@ -69,6 +69,28 @@ san_profile() {
     if [ -z "$_ips" ] && command -v ip >/dev/null 2>&1; then
         _ips="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' | tr '\n' ' ')"
     fi
+    _virt_yaml="/etc/axonwall/virt.yaml"
+    if [ -r "$_virt_yaml" ]; then
+        _edge_host_ip="$(awk '
+            /^hostedEdge:/ { in_he=1; next }
+            in_he && /^[^[:space:]#]/ { in_he=0 }
+            in_he && /^[[:space:]]+hostAddress:/ {
+                val=$0
+                sub(/^[^:]+:[[:space:]]*/, "", val)
+                sub(/[[:space:]]*#.*$/, "", val)
+                gsub(/["'"'"']/, "", val)
+                sub(/\/.*/, "", val)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+                if (val != "") { print val; exit }
+            }
+        ' "$_virt_yaml" 2>/dev/null || true)"
+        if [ -n "$_edge_host_ip" ]; then
+            case " ${_ips} " in
+                *" ${_edge_host_ip} "*) ;;
+                *) _ips="${_ips:+${_ips} }${_edge_host_ip}" ;;
+            esac
+        fi
+    fi
     if [ -n "$_ips" ]; then
         for _ip in $_ips; do _san="${_san},IP:${_ip}"; done
     else

@@ -184,6 +184,7 @@ test('Neovim Super Configurator (axonwall-config / init.lua) provides zero-chrom
   try {
     const env = {
       ...process.env,
+      NODE_ENV: 'test',
       AXONWALL_CONFIG_DIR: tmpDir,
       AXONWALL_ETC_DIR: tmpDir,
       AXONWALLCTL_BIN: ctlBin,

@@ -9,6 +9,8 @@ import {
 } from '../../schemas/index.js';
 import { isPluginEnabled } from '../../plugins/index.js';
 
+export * from './multidc.js';
+
 export type HealthTone = 'green' | 'yellow' | 'red';
 
 export interface HostNicProbe {

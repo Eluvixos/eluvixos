@@ -154,6 +154,17 @@ local function run_ctl(subargs, stdin_data)
   for _, a in ipairs(subargs) do
     table.insert(cmd, a)
   end
+  if vim.system then
+    local ok, job = pcall(vim.system, cmd, { stdin = stdin_data, text = true })
+    if ok and job then
+      local res = job:wait()
+      local out = res.stdout or ""
+      if out == "" then
+        out = res.stderr or ""
+      end
+      return out, res.code or 1
+    end
+  end
   local ok, out = pcall(fn.system, cmd, stdin_data)
   if not ok then
     return tostring(out), 1
@@ -192,7 +203,7 @@ local function default_state()
     aliases = {},
     rules = {
       {
-        id = "default-lan-pass",
+        id = "00000000-0000-4000-8000-000000000001",
         enabled = true,
         action = "pass",
         direction = "in",
@@ -1724,7 +1735,7 @@ local function render_inspector()
   end
   table.insert(lines, "")
   table.insert(lines, " ─── Status ───────────────────────")
-  local msg = App.status_msg or ""
+  local msg = (App.status_msg or ""):gsub("[\r\n]+", " ")
   while #msg > 0 do
     table.insert(lines, " " .. msg:sub(1, 34))
     msg = msg:sub(35)
@@ -1930,7 +1941,10 @@ local function add_new_card_item()
   local st = App.state
   if dom.id == "firewall" then
     st.rules = st.rules or {}
+    local u = string.format("00000000-0000-4000-8000-%06x%06x",
+      math.random(0, 0xffffff), math.random(0, 0xffffff))
     table.insert(st.rules, {
+      id = u,
       enabled = true,
       action = "pass",
       direction = "in",
@@ -2417,6 +2431,10 @@ local function enforce_floating_focus()
   local target_win = (App.focused_pane == "sidebar") and App.wins.sidebar or App.wins.form
   if target_win and api.nvim_win_is_valid(target_win) then
     pcall(api.nvim_set_current_win, target_win)
+    local ok, cur = pcall(api.nvim_win_get_cursor, target_win)
+    if ok and cur and cur[1] < 1 then
+      pcall(api.nvim_win_set_cursor, target_win, { 1, 0 })
+    end
   end
 end
 
