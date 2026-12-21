@@ -371,10 +371,112 @@ func EnsureDaemonLDAPBind(baseDN string) error {
 	return nil
 }
 
-// EnsureDaemonBind verifies and heals the runtime daemon LDAP bind identity.
+// pluginLDAPBindTarget describes an Axonwall plugin service account whose
+// persisted bind secret must stay synchronized with OpenLDAP.
+type pluginLDAPBindTarget struct {
+	CN       string
+	PassFile string
+}
+
+var pluginLDAPBindTargets = []pluginLDAPBindTarget{
+	{CN: "decknexus", PassFile: "/etc/axonwall/decknexus/ldap-bind.secret"},
+}
+
+// normalizeSecretFileNoNewlineKeepMode strips trailing CR/LF bytes while
+// preserving the file's existing permission mode (e.g., 0640 root:axonwall-api).
+func normalizeSecretFileNoNewlineKeepMode(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	trimmed := bytes.TrimRight(data, "\r\n")
+	if len(trimmed) == len(data) {
+		return nil
+	}
+	return writeSecretFile(path, trimmed, info.Mode().Perm())
+}
+
+// EnsureServiceLDAPBind verifies that cn=<serviceCN>,ou=services,<baseDN>
+// binds cleanly using passFile and, on Invalid credentials (49), re-syncs
+// its userPassword in slapd via ldapi:///.
+func EnsureServiceLDAPBind(baseDN, serviceCN, passFile string) error {
+	if baseDN == "" || serviceCN == "" || passFile == "" {
+		return nil
+	}
+	if _, err := os.Stat(passFile); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := normalizeSecretFileNoNewlineKeepMode(passFile); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(passFile)
+	if err != nil {
+		return err
+	}
+	cred := strings.TrimSpace(string(raw))
+	if cred == "" {
+		return nil
+	}
+	dn := fmt.Sprintf("cn=%s,ou=services,%s", serviceCN, baseDN)
+	cmd := exec.Command("ldapwhoami", "-x", "-H", "ldap://127.0.0.1:389", "-D", dn, "-y", passFile)
+	out, whoErr := cmd.CombinedOutput()
+	if whoErr == nil {
+		return nil
+	}
+	if !strings.Contains(string(out), "Invalid credentials") && !strings.Contains(whoErr.Error(), "exit status 49") {
+		return nil
+	}
+	hash, herr := HashSSHA(cred)
+	if herr != nil {
+		return herr
+	}
+	ldif := fmt.Sprintf("dn: %s\nchangetype: modify\nreplace: userPassword\nuserPassword: %s\n", dn, hash)
+	modCmd := exec.Command("ldapmodify", "-Y", "EXTERNAL", "-H", "ldapi:///")
+	modCmd.Stdin = strings.NewReader(ldif)
+	modOut, modErr := modCmd.CombinedOutput()
+	if modErr != nil {
+		return fmt.Errorf("auto-heal service bind credential for %s: %s (%w)", dn, strings.TrimSpace(string(modOut)), modErr)
+	}
+	log.Printf("[Directory] Auto-healed out-of-sync userPassword for %s", dn)
+	return nil
+}
+
+// EnsurePluginServiceLDAPBinds verifies and heals persisted LDAP bind secrets
+// for known plugin service accounts (e.g., DeckNexus).
+func EnsurePluginServiceLDAPBinds(baseDN string) error {
+	if baseDN == "" {
+		return nil
+	}
+	var firstErr error
+	for _, target := range pluginLDAPBindTargets {
+		if err := EnsureServiceLDAPBind(baseDN, target.CN, target.PassFile); err != nil {
+			log.Printf("[Directory] Plugin bind heal warning (%s): %v", target.CN, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+// EnsureDaemonBind verifies and heals the runtime daemon LDAP bind identity
+// and any persisted plugin service account bind secrets.
 func (d *DirectoryManager) EnsureDaemonBind() error {
 	d.mu.RLock()
 	baseDN := d.baseDN
 	d.mu.RUnlock()
-	return EnsureDaemonLDAPBind(baseDN)
+	if err := EnsureDaemonLDAPBind(baseDN); err != nil {
+		return err
+	}
+	return EnsurePluginServiceLDAPBinds(baseDN)
 }

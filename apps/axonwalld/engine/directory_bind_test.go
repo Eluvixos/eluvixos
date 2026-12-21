@@ -166,3 +166,64 @@ func TestNormalizeSecretFileNoNewline(t *testing.T) {
 		t.Fatalf("normalized mode = %o, want 600", info.Mode().Perm())
 	}
 }
+
+func TestEnsureServiceLDAPBindMissingFileNoOp(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist.secret")
+	if err := EnsureServiceLDAPBind("dc=example,dc=org", "decknexus", missing); err != nil {
+		t.Fatalf("expected nil for missing secret file, got %v", err)
+	}
+}
+
+func TestEnsureServiceLDAPBindHealsInvalidCredentialsAndPreservesMode(t *testing.T) {
+	dir := t.TempDir()
+	secretPath := filepath.Join(dir, "ldap-bind.secret")
+	if err := os.WriteFile(secretPath, []byte("decknexus-secret-0123456789\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	// Ensure exact mode despite umask.
+	if err := os.Chmod(secretPath, 0640); err != nil {
+		t.Fatal(err)
+	}
+	ldifLog := filepath.Join(dir, "ldif.out")
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	whoamiStub := "#!/bin/sh\necho 'ldap_bind: Invalid credentials (49)' >&2\nexit 49\n"
+	if err := os.WriteFile(filepath.Join(binDir, "ldapwhoami"), []byte(whoamiStub), 0755); err != nil {
+		t.Fatal(err)
+	}
+	modifyStub := "#!/bin/sh\ncat > " + ldifLog + "\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(binDir, "ldapmodify"), []byte(modifyStub), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	if err := EnsureServiceLDAPBind("dc=example,dc=org", "decknexus", secretPath); err != nil {
+		t.Fatalf("EnsureServiceLDAPBind error: %v", err)
+	}
+	got, err := os.ReadFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "decknexus-secret-0123456789" {
+		t.Fatalf("secret content = %q, want trimmed secret", got)
+	}
+	info, err := os.Stat(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("secret mode = %o, want 640", info.Mode().Perm())
+	}
+	ldif, err := os.ReadFile(ldifLog)
+	if err != nil {
+		t.Fatalf("expected ldapmodify to be called: %v", err)
+	}
+	if !strings.Contains(string(ldif), "dn: cn=decknexus,ou=services,dc=example,dc=org") {
+		t.Fatalf("ldif missing expected DN: %s", ldif)
+	}
+	if !strings.Contains(string(ldif), "userPassword: {SSHA}") {
+		t.Fatalf("ldif missing SSHA userPassword: %s", ldif)
+	}
+}

@@ -21,13 +21,19 @@ Always update and push the `axonwall.com/` git submodule whenever releasing a ne
 - **Completion criteria**: `axonwall.com` has a pushed commit on `origin/main` whose `src/data/releases.json[0].version` matches `X.Y.Z`, the parent release commit records that `axonwall.com` gitlink, and tag `vX.Y.Z` is pushed to `origin`.
 
 
+## Lab & Cluster Inventory (`.hosts`)
+
+- Read `.hosts` (gitignored; template in `.hosts.example`) for SSH targets, usernames, roles, WireGuard networks, floating HA VIPs, and Edge UKI addresses.
+- **Floating HA VIPs**: Never SSH directly to a floating VIP when targeting a specific HA master — use the node's own static IP from `.hosts`.
+- **Edge UKIs (Zero-Shell)**: Edge UKIs have no SSH daemon and are never configured directly. Use the paired `full-axonwall` host listed under `Managed By` in `.hosts`.
+
 ## Hosted Edge UKI Architecture (AI Agent Instructions)
 
-When working on an Axonwall Host paired with a Hosted Edge UKI VM (e.g. `ichabod` hosting `zeus` / `axonwall-vm-100`):
+When working on an Axonwall Host paired with a Hosted Edge UKI VM (e.g. `host-01` hosting `edge-01`):
 
 - **Zero-Shell Edge UKI**: The Hosted Edge UKI owns the WAN interface and active LAN gateway VIP, but has **no SSH** and is **never configured directly**.
 - **Configure via the Axonwall Host**: All firewall, NAT/port-forward, and routing changes must be made on the **Axonwall Host** (`/etc/axonwall/virt.yaml` + `/etc/axonwall/firewall.yaml`, then `axonwallctl validate && axonwallctl apply`, or via the host Web UI). `axonwalld` automatically pushes `DesiredState` over mTLS to the Hosted Edge UKI (`[SubordinateSync] Pushed updated DesiredState over mTLS to Hosted Edge UKI`), and `axonwall-controller`'s `syncSatelliteDesiredState` compiles the Edge UKI's `nftables` ruleset from `hostedEdge.portForwards` in `/etc/axonwall/virt.yaml` (`POST /api/v1/fleet/sync`).
-- **Port Forwards Require `hostedEdge.portForwards` (Edge UKI) + Host Firewall Rules**: Adding rules only to `/etc/axonwall/firewall.yaml` does NOT open WAN port forwards on the Hosted Edge UKI — you must add `{ proto, wanPort, targetIp, targetPort }` under `hostedEdge.portForwards` in `/etc/axonwall/virt.yaml` for `zeus` to forward WAN traffic, plus any matching `nat:` `type: dnat` and post-DNAT `wan` `pass` rules in `/etc/axonwall/firewall.yaml` if also forwarding via the host.
+- **Port Forwards Require `hostedEdge.portForwards` (Edge UKI) + Host Firewall Rules**: Adding rules only to `/etc/axonwall/firewall.yaml` does NOT open WAN port forwards on the Hosted Edge UKI — you must add `{ proto, wanPort, targetIp, targetPort }` under `hostedEdge.portForwards` in `/etc/axonwall/virt.yaml` for the Hosted Edge UKI to forward WAN traffic, plus any matching `nat:` `type: dnat` and post-DNAT `wan` `pass` rules in `/etc/axonwall/firewall.yaml` if also forwarding via the host.
 - **Single-Node Edge VRRP vs. Host Authority**: On a single Axonwall Host with Hosted Edge UKI failover (`peerAddress: ""`), Keepalived `BACKUP` only means the Edge UKI holds the LAN VIP — the host's `/etc/axonwall/ha.yaml` and `/etc/axonwall/managed/ha_config.json` must remain `nodeRole: master` / `role: master` so OpenLDAP/identity and config writes are not blocked.
 
 ### Mandatory Hosted Edge UKI Cutover Pre-Flight Checklist

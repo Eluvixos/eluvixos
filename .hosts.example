@@ -1,0 +1,30 @@
+# Axonwall lab/cluster hosts example
+# Copy to .hosts (which is gitignored) and fill in your environment's details.
+
+## Hosts
+
+| IP | hostname | user | role | WGnet |
+| --- | --- | --- | --- | --- |
+| 10.20.0.10 | fw-01 | admin | HAmaster | dc-primary |
+| 10.20.0.11 | fw-02 | admin | HAmaster | dc-primary |
+| 10.20.0.20 | vault-01 | admin | vault | dc-primary |
+| 10.20.0.21 | k3s-store-01 | admin | k3s-storage | dc-primary |
+| 10.20.0.22 | k3s-store-02 | admin | k3s-storage | dc-primary |
+| 10.20.0.23 | beaver-01 | admin | beaver | dc-primary |
+| 10.30.0.2 | site-a-fw | admin | full-axonwall | site-a |
+| 10.40.0.2 | site-b-fw | admin | full-axonwall | site-b |
+
+## Floating HA VIPs
+
+| VIP | Plane | Peers | WGnet |
+| --- | --- | --- | --- |
+| 10.20.0.1/24 | LAN | fw-01, fw-02 | dc-primary |
+| 198.51.100.10/27 | WAN | fw-01, fw-02 | dc-primary |
+
+## Edge UKIs (Zero-Shell — No SSH, manage via paired full-axonwall host)
+
+| hostname | LAN IP | WAN IP | WAN Gateway | Managed By | WGnet |
+| --- | --- | --- | --- | --- | --- |
+| edge-01 | 10.20.0.14/24 | 198.51.100.14/27 | 198.51.100.1 | fw-01, fw-02 | dc-primary |
+| edge-02 | 10.20.0.15/24 | 198.51.100.15/27 | 198.51.100.1 | fw-01, fw-02 | dc-primary |
+| edge-03 | 10.20.0.16/24 | 198.51.100.16/27 | 198.51.100.1 | fw-01, fw-02 | dc-primary |
