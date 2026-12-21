@@ -1777,7 +1777,17 @@ if [ "$ZBM_MODE" = "1" ]; then
       CURRENT_BE_VER="$RUNNING_VER"
     fi
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "%s",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$CURRENT_BE_VER" "$SV_TIMESTAMP")"
-    write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/etc/axonwall/slot_versions.json" || true
+    # Klaxon 2026-12-20: stage BOTH copies and never swallow a
+    # failure. Readers prefer /var/lib/axonwall/slot_versions.json,
+    # so staging only etc/ left the cloned stale var/lib copy to win
+    # after reboot; `|| true` hid the permission failure entirely.
+    # Fail before unmount/rename/arm so no BE is armed on stale
+    # version metadata.
+    if ! write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/etc/axonwall/slot_versions.json" || ! write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/var/lib/axonwall/slot_versions.json"; then
+      echo "[-] ERROR: Failed to write slot_versions.json into staged Boot Environment ${TARGET_BE}; the Boot Environment is NOT armed." >&2
+      zbm_cleanup_fail
+      exit 1
+    fi
 
     if [ -d "${ZBM_STAGE_MNT}/boot" ]; then
       LATEST_KERN="$(ls -1t "${ZBM_STAGE_MNT}/boot/vmlinuz-"* 2>/dev/null | head -n1 || true)"
@@ -1876,8 +1886,14 @@ if [ "$ZBM_MODE" = "1" ]; then
 
     restart_quiesced_k3s
 
-    write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || true
-    write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json || true
+    # Live copies describe the armed next boot. A failure here does
+    # not un-arm the BE (its staged copies are already correct), but
+    # it must never be swallowed: report it and exit non-zero so the
+    # caller does not claim a clean stage on stale live metadata.
+    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
+      echo "[-] ERROR: Boot Environment ${TARGET_BE} is staged and armed, but writing live slot_versions.json failed; live version metadata is stale until reboot. Reboot to activate." >&2
+      exit 1
+    fi
 
     echo "[✓] Boot Environment ${TARGET_BE} successfully staged and armed. Reboot to activate."
   else
@@ -2074,7 +2090,14 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
 
       # Write to staged target rootfs; live /etc/axonwall and /var/lib/axonwall
       # slot_versions.json are written only after STAGING_OK and GRUB arming succeed.
-      write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/etc/axonwall/slot_versions.json" || true
+      # Stage BOTH copies (readers prefer var/lib, so an etc-only
+      # staged write loses to the cloned stale var/lib copy after
+      # reboot) and fail the staging gate on error instead of
+      # swallowing it with `|| true` (klaxon 2026-12-20).
+      if ! write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/etc/axonwall/slot_versions.json" || ! write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/var/lib/axonwall/slot_versions.json"; then
+        echo "[-] ERROR: Failed to write slot_versions.json into staged Slot ${TARGET_SLOT}; refusing to arm it." >&2
+        STAGING_RSYNCS_FAILED=1
+      fi
     fi
 
     # Ensure stable kernel & initrd/initramfs symlinks exist on target slot (Debian & Alpine)
@@ -2182,8 +2205,13 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
   fi
   if [ -n "$SV_JSON" ]; then
     mkdir -p /etc/axonwall /var/lib/axonwall 2>/dev/null || true
-    write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || true
-    write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json || true
+    # GRUB is already armed above; a live-metadata failure must not
+    # be swallowed (klaxon 2026-12-20). The staged slot's copies are
+    # correct, so reboot still lands on fresh metadata.
+    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
+      echo "[-] ERROR: Slot ${TARGET_SLOT} is staged and GRUB-armed, but writing live slot_versions.json failed; live version metadata is stale until reboot." >&2
+      exit 1
+    fi
   fi
   # Apply live-root updater and new CLI helpers only AFTER STAGING_OK=1 and GRUB arming succeed.
   if [ "${DEFER_LIVE_BIN_STAGE:-0}" = "1" ]; then

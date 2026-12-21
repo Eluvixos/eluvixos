@@ -3868,8 +3868,14 @@ export async function applySystemFirmwareUpdate(targetSlot: 'A' | 'B'): Promise<
       }
     }
 
-    // Persist per-slot version metadata
-    try {
+    // Persist per-slot version metadata. Klaxon 2026-12-20: this was
+    // the last in-place-truncation writer left (the updater and the
+    // daemon moved to temp+rename in #338); in-place writes are
+    // denied on a read-only-mode/foreign-owned slot_versions.json
+    // and the empty catch hid the staleness. Write atomically via
+    // temp+rename in the same directory and surface any failure.
+    const slotVersionsFailures: string[] = [];
+    {
       const svPaths = ['/var/lib/axonwall/slot_versions.json', '/etc/axonwall/slot_versions.json'];
       let existing: any = {};
       for (const p of svPaths) {
@@ -3890,14 +3896,31 @@ export async function applySystemFirmwareUpdate(targetSlot: 'A' | 'B'): Promise<
       existing.updatedAt = new Date().toISOString();
       const content = JSON.stringify(existing, null, 2);
       for (const p of svPaths) {
+        const dir = p.substring(0, p.lastIndexOf('/'));
+        if (!fs.existsSync(dir)) continue;
+        const tmpPath = `${dir}/.slot_versions.tmp.${process.pid}.${Date.now()}`;
         try {
-          const dir = p.substring(0, p.lastIndexOf('/'));
-          if (fs.existsSync(dir)) {
-            fs.writeFileSync(p, content, 'utf8');
-          }
-        } catch {}
+          fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o664 });
+          fs.renameSync(tmpPath, p);
+        } catch (err: any) {
+          try {
+            fs.rmSync(tmpPath, { force: true });
+          } catch {}
+          slotVersionsFailures.push(`${p}: ${err?.message || String(err)}`);
+        }
       }
-    } catch {}
+    }
+    if (slotVersionsFailures.length > 0) {
+      return {
+        success: false,
+        message:
+          `Firmware v${targetVersion} was flashed to Slot ${cleanSlot} and the watchdog bootcount is armed, ` +
+          `but writing slot_versions.json failed (${slotVersionsFailures.join('; ')}); ` +
+          `live version metadata is stale until reboot. Reboot when ready.`,
+        targetSlot: cleanSlot,
+        newVersion: targetVersion,
+      };
+    }
 
     // Update /etc/axonwall/version if writing to currently active rootfs
     try {

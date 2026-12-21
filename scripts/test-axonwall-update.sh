@@ -581,5 +581,28 @@ else
   pass "write_slot_versions_file leaves no temp files"
 fi
 
+# 5g. Klaxon 2026-12-20: the ZBM and A/B paths still swallowed
+# slot_versions write failures with `|| true` and staged only
+# etc/axonwall/slot_versions.json into the new BE/slot, while every
+# reader prefers var/lib/axonwall/slot_versions.json — so a staged
+# reboot could land on the cloned stale var/lib copy. No
+# write_slot_versions_file call may swallow its failure, and both
+# staged roots must receive the var/lib copy too.
+if grep -q 'write_slot_versions_file.*|| true' "$UPDATER"; then
+  fail "axonwall-update swallows a slot_versions write failure with || true"
+else
+  pass "no slot_versions write failure is swallowed with || true"
+fi
+if grep -qF 'write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/var/lib/axonwall/slot_versions.json"' "$UPDATER"; then
+  pass "ZBM staged BE receives var/lib slot_versions.json"
+else
+  fail "ZBM staged BE missing var/lib slot_versions.json"
+fi
+if grep -qF 'write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/var/lib/axonwall/slot_versions.json"' "$UPDATER"; then
+  pass "A/B staged slot receives var/lib slot_versions.json"
+else
+  fail "A/B staged slot missing var/lib slot_versions.json"
+fi
+
 echo "=== Results: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ==="
 [ "$FAIL_COUNT" -eq 0 ]
