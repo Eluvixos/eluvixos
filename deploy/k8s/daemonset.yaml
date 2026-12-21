@@ -39,7 +39,7 @@ spec:
           # before applying; tag-only references let a retagged image
           # run hostNetwork on every node. The zero digest cannot be
           # pulled, so forgetting this fails safe, not silently.
-          image: ghcr.io/axonwall/axonwalld:v0.23.11@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          image: ghcr.io/axonwall/axonwalld:v0.25.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           env:
             - name: AXONWALL_SOCKET_GROUP

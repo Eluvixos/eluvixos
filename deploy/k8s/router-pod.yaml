@@ -41,7 +41,7 @@ spec:
       # Hunt S6-5: FAIL-CLOSED digest placeholder — replace the
       # all-zero digest with the cosign-verified release digest
       # (scripts/verify-container-images.sh) before applying.
-      image: ghcr.io/axonwall/axonwalld:v0.23.11@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      image: ghcr.io/axonwall/axonwalld:v0.25.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
       imagePullPolicy: IfNotPresent
       securityContext:
         runAsNonRoot: true
