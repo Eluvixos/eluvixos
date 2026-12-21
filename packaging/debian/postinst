@@ -112,6 +112,13 @@ printf '%s\n' "${AXONWALL_EDITION}" | atomic_write_file /etc/axonwall/edition 06
 if [ ! -s /etc/axonwall/release-channel ]; then
     printf 'stable\n' | atomic_write_file /etc/axonwall/release-channel 0644
 fi
+# Automatic updates default ON (jittered checks, staged slot/BE,
+# kexec warmboot only where reboot policy allows; DL380 wizards
+# stage-only). Seed explicit defaults once; never overwrite an
+# operator's setting on upgrade.
+if [ ! -s /etc/axonwall/auto-update.json ]; then
+    printf '{\n  "enabled": true,\n  "rebootPolicy": "auto-reboot",\n  "checkIntervalHours": 4\n}\n' | atomic_write_file /etc/axonwall/auto-update.json 0644
+fi
 
 case "$1" in
     configure)

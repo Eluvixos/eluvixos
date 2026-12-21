@@ -4654,11 +4654,16 @@ func main() {
 	consoleProxy := engine.NewConsoleProxy()
 	watchdog := engine.NewWatchdogEngine()
 	kexecMgr := engine.NewKexecManager(watchdog)
+	autoUpdater := engine.NewAutoUpdater(watchdog, kexecMgr)
 	if err := engine.EnsureLdapsK3sNftRule(context.Background()); err != nil {
 		log.Printf("[Agent] Startup LDAPS/k3s nftables check warning: %v", err)
 	}
 	if runtimeMode == engine.ModeAppliance {
 		watchdog.Start()
+		// Automatic updates default ON: jittered channel checks,
+		// staged slot/BE, kexec warmboot only where reboot policy
+		// allows (wizards stage-only). See docs/automatic-updates.md.
+		autoUpdater.Start()
 	} else {
 		log.Printf("[Agent] Mode %s: skipping hardware boot watchdog takeover", runtimeMode)
 	}
@@ -5432,6 +5437,47 @@ func main() {
 			}
 			ch, _ := watchdog.GetReleaseChannel()
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "channel": ch})
+		})
+		mux.HandleFunc("/v1/system/auto-update", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "status": autoUpdater.Status()})
+				return
+			}
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Config   *engine.AutoUpdateConfig `json:"config,omitempty"`
+				CheckNow bool                     `json:"checkNow,omitempty"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": "invalid json payload"})
+				return
+			}
+			if req.Config != nil {
+				status, err := autoUpdater.SetConfig(*req.Config)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "status": status})
+				return
+			}
+			if req.CheckNow {
+				status, err := autoUpdater.CheckOnce()
+				if err != nil {
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error(), "status": status})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "status": status})
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "message": "config or checkNow required"})
 		})
 		mux.HandleFunc("/v1/system/kexec/status", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
