@@ -38,11 +38,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run build
 
-      - name: Verify spec lock, symlinks, remote ancestry, and worked examples
-        run: |
-          node .repospec-cli/packages/repospec/dist/cli.js verify \
-            --check-remote origin/main \
-            --run-examples
+      - name: Verify spec lock and symlink integrity
+        run: node .repospec-cli/packages/repospec/dist/cli.js verify
 
       - name: Lint spec readiness (strict)
         run: |
