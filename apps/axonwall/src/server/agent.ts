@@ -9601,6 +9601,126 @@ export async function syncTopologyNetBoxAction(options: {
   );
 }
 
+export interface MultiDcNetBoxSourceSnapshot {
+  sourceId: string;
+  name: string;
+  datacenter: string;
+  color?: string;
+  isLocal?: boolean;
+  latencyMs?: number;
+  inventory: {
+    timestamp: string;
+    endpoint?: string;
+    available: boolean;
+    error?: string;
+    sites: string[];
+    racks?: Array<{ id?: number; name: string; site?: string; uHeight?: number }>;
+    devices: Array<{
+      id?: number;
+      name: string;
+      role?: string;
+      deviceType?: string;
+      site?: string;
+      rack?: string;
+      primaryIp?: string;
+      status?: string;
+      comments?: string;
+    }>;
+    interfaces: Array<{
+      id?: number;
+      deviceId?: number;
+      deviceName: string;
+      name: string;
+      type?: string;
+      enabled?: boolean;
+      mtu?: number;
+      macAddress?: string;
+      description?: string;
+    }>;
+    cables: Array<{
+      id?: number;
+      aDevice: string;
+      aInterface: string;
+      bDevice: string;
+      bInterface: string;
+      type?: string;
+      status?: string;
+      label?: string;
+      color?: string;
+      length?: number;
+      lengthUnit?: string;
+      comments?: string;
+    }>;
+    prefixes: string[];
+    vlans: number[];
+  };
+}
+
+export interface MultiDcNetBoxResponse {
+  success: boolean;
+  action?: string;
+  dryRun?: boolean;
+  error?: string;
+  snapshot?: {
+    timestamp: string;
+    sources: MultiDcNetBoxSourceSnapshot[];
+  };
+  results?: Array<{
+    sourceId: string;
+    name?: string;
+    datacenter?: string;
+    error?: string;
+    result?: Record<string, unknown>;
+  }>;
+}
+
+export async function syncMultiDcNetBoxAction(options: {
+  action: 'pull-all' | 'pull' | 'test' | 'preview' | 'push';
+  sourceId?: string;
+  source?: {
+    id: string;
+    name: string;
+    datacenter: string;
+    apiUrl: string;
+    apiToken?: string;
+    tlsCaCert?: string;
+    tlsCertSha256?: string;
+    siteFilter?: string;
+    color?: string;
+    isLocal?: boolean;
+    enabled: boolean;
+  };
+  dryRun?: boolean;
+  overwriteLabels?: boolean;
+  devices?: Array<{ name: string; role?: string; model?: string; mfg?: string; primaryIp?: string; status?: string; comments?: string }>;
+  cables?: Array<{ aDevice: string; aInterface: string; bDevice: string; bInterface: string; type?: string; status?: string; label?: string; color?: string; length?: number; lengthUnit?: string; comments?: string }>;
+  targets?: Array<{
+    sourceId: string;
+    devices?: Array<{ name: string; role?: string; model?: string; mfg?: string; primaryIp?: string; status?: string; comments?: string }>;
+    cables?: Array<{ aDevice: string; aInterface: string; bDevice: string; bInterface: string; type?: string; status?: string; label?: string; color?: string; length?: number; lengthUnit?: string; comments?: string }>;
+  }>;
+}): Promise<MultiDcNetBoxResponse> {
+  const session = await getSession();
+  await enforceRateLimit(15, 60000);
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('topology-studio');
+
+  const res = await callAgentApiDetailed<MultiDcNetBoxResponse>(
+    '/v1/topology/multidc/netbox',
+    'POST',
+    options,
+    60_000,
+  );
+  if (res.kind === 'ok' && res.data) {
+    return res.data;
+  }
+  const errData = (res.kind === 'http_error' ? res.data : undefined) as { error?: string } | undefined;
+  return {
+    success: false,
+    error: errData?.error || (res.kind === 'http_error' ? res.message : 'axonwalld unreachable'),
+  };
+}
+
 export async function syncTopologyLibreNmsAction(options: {
   action: 'preview' | 'push' | 'pull' | 'enroll';
   dryRun?: boolean;

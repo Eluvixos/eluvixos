@@ -3966,12 +3966,29 @@ export const TopologyNodeKindSchema = z.enum([
 ]);
 export type TopologyNodeKind = z.infer<typeof TopologyNodeKindSchema>;
 
+export const TopologyNetBoxSourceSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  datacenter: z.string().min(1),
+  apiUrl: z.string().default(''),
+  apiToken: z.string().optional(),
+  tlsCaCert: z.string().optional(),
+  tlsCertSha256: z.string().optional(),
+  siteFilter: z.string().optional(),
+  color: z.string().default('#38bdf8'),
+  isLocal: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+});
+export type TopologyNetBoxSource = z.infer<typeof TopologyNetBoxSourceSchema>;
+
 export const TopologyCanvasNodeSchema = z.object({
   id: z.string().min(1),
   kind: TopologyNodeKindSchema,
   label: z.string().min(1),
   position: z.object({ x: z.number(), y: z.number() }).default({ x: 0, y: 0 }),
   hostRef: z.string().optional(),
+  datacenter: z.string().optional(),
+  netboxSourceId: z.string().optional(),
   layer: TopologyLayerSchema.default('physical'),
   managed: z.boolean().default(false),
   ports: z.array(TopologyPortSpecSchema).default([]),
@@ -3996,6 +4013,24 @@ export const TopologyCableMediumSchema = z.enum([
 ]);
 export type TopologyCableMedium = z.infer<typeof TopologyCableMediumSchema>;
 
+export const TopologyInterDcLinkSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sourceDcId: z.string().min(1),
+  sourceDevice: z.string().min(1),
+  sourceInterface: z.string().default('wg0'),
+  targetDcId: z.string().min(1),
+  targetDevice: z.string().min(1),
+  targetInterface: z.string().default('wg0'),
+  medium: TopologyCableMediumSchema.default('wireguard'),
+  status: z.enum(['planned', 'installed', 'virtual']).default('installed'),
+  subnetCidr: z.string().optional(),
+  latencyMs: z.number().min(0).optional(),
+  autoDetected: z.boolean().default(false),
+  notes: z.string().optional(),
+});
+export type TopologyInterDcLink = z.infer<typeof TopologyInterDcLinkSchema>;
+
 export const TopologyCableEdgeSchema = z.object({
   id: z.string().min(1),
   sourceNodeId: z.string().min(1),
@@ -4012,6 +4047,9 @@ export const TopologyCableEdgeSchema = z.object({
   vlanIds: z.array(z.number().int().min(1).max(4094)).default([]),
   mtu: z.number().int().min(68).max(65535).optional(),
   notes: z.string().optional(),
+  interDc: z.boolean().optional(),
+  sourceDcId: z.string().optional(),
+  targetDcId: z.string().optional(),
 });
 export type TopologyCableEdge = z.infer<typeof TopologyCableEdgeSchema>;
 
@@ -4040,6 +4078,8 @@ export const TopologyConfigSchema = z.object({
   lldp: TopologyLldpConfigSchema.prefault({}),
   polling: TopologyPollingConfigSchema.prefault({}),
   peers: z.array(TopologyPeerHostSchema).default([]),
+  netboxSources: z.array(TopologyNetBoxSourceSchema).default([]),
+  interDcLinks: z.array(TopologyInterDcLinkSchema).default([]),
   nodes: z.array(TopologyCanvasNodeSchema).default([]),
   cables: z.array(TopologyCableEdgeSchema).default([]),
   scenarios: z.array(TopologyScenarioSchema).default([]),

@@ -64,15 +64,31 @@ type TopologyPeerHostPayload struct {
 	Rack          string `json:"rack,omitempty"`
 }
 
+type TopologyNetBoxSourcePayload struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Datacenter    string `json:"datacenter"`
+	APIURL        string `json:"apiUrl"`
+	APIToken      string `json:"apiToken,omitempty"`
+	TLSCaCert     string `json:"tlsCaCert,omitempty"`
+	TLSCertSha256 string `json:"tlsCertSha256,omitempty"`
+	SiteFilter    string `json:"siteFilter,omitempty"`
+	Color         string `json:"color,omitempty"`
+	IsLocal       bool   `json:"isLocal,omitempty"`
+	Enabled       bool   `json:"enabled"`
+}
+
 type TopologyConfigPayload struct {
-	Enabled       bool                         `json:"enabled"`
-	LLDP          TopologyLldpConfigPayload    `json:"lldp"`
-	Polling       TopologyPollingConfigPayload `json:"polling"`
-	Peers         []TopologyPeerHostPayload    `json:"peers"`
-	Nodes         []json.RawMessage            `json:"nodes"`
-	Cables        []json.RawMessage            `json:"cables"`
-	Scenarios     []json.RawMessage            `json:"scenarios"`
-	ActiveScenario string                      `json:"activeScenarioId,omitempty"`
+	Enabled        bool                            `json:"enabled"`
+	LLDP           TopologyLldpConfigPayload       `json:"lldp"`
+	Polling        TopologyPollingConfigPayload    `json:"polling"`
+	Peers          []TopologyPeerHostPayload       `json:"peers"`
+	NetBoxSources  []TopologyNetBoxSourcePayload   `json:"netboxSources,omitempty"`
+	InterDcLinks   []json.RawMessage               `json:"interDcLinks,omitempty"`
+	Nodes          []json.RawMessage               `json:"nodes"`
+	Cables         []json.RawMessage               `json:"cables"`
+	Scenarios      []json.RawMessage               `json:"scenarios"`
+	ActiveScenario string                          `json:"activeScenarioId,omitempty"`
 }
 
 type TopologyCompiledLldpPayload struct {
@@ -365,6 +381,37 @@ func (m *TopologyManager) ApplyConfig(rawJSON []byte) error {
 			{path: secretsPath, content: string(secBytes) + "\n", perm: 0600},
 		}); err != nil {
 			return fmt.Errorf("failed to write topology peer secrets: %w", err)
+		}
+	}
+
+	// Persist NetBox source API tokens strictly in 0600 netbox-sources-secrets.json
+	nbSecretsPath := filepath.Join(m.configDir, "netbox-sources-secrets.json")
+	existingNbSecrets := map[string]string{}
+	if rawNbSec, err := os.ReadFile(nbSecretsPath); err == nil {
+		_ = json.Unmarshal(rawNbSec, &existingNbSecrets)
+	}
+	nextNbSecrets := map[string]string{}
+	sanitized.Config.NetBoxSources = make([]TopologyNetBoxSourcePayload, 0, len(bundle.Config.NetBoxSources))
+	for _, s := range bundle.Config.NetBoxSources {
+		tok := strings.TrimSpace(s.APIToken)
+		if tok == topologyMaskedPlaceholder || tok == "" {
+			if prev, ok := existingNbSecrets[s.ID]; ok {
+				tok = prev
+			} else {
+				tok = ""
+			}
+		}
+		if tok != "" {
+			nextNbSecrets[s.ID] = tok
+		}
+		s.APIToken = ""
+		sanitized.Config.NetBoxSources = append(sanitized.Config.NetBoxSources, s)
+	}
+	if nbSecBytes, err := json.MarshalIndent(nextNbSecrets, "", "  "); err == nil {
+		if err := writeFilesAtomic([]atomicFileWrite{
+			{path: nbSecretsPath, content: string(nbSecBytes) + "\n", perm: 0600},
+		}); err != nil {
+			return fmt.Errorf("failed to write topology NetBox source secrets: %w", err)
 		}
 	}
 
@@ -1057,6 +1104,32 @@ func (m *TopologyManager) ListEnabledPeersWithTokens() ([]TopologyPeerHostPayloa
 		}
 	}
 	return peers, tokens
+}
+
+func (m *TopologyManager) ListNetBoxSourcesWithTokens() ([]TopologyNetBoxSourcePayload, map[string]string) {
+	bundle, _ := m.loadBundleAndPeerTokens()
+	tokens := map[string]string{}
+	if raw, err := os.ReadFile(filepath.Join(m.configDir, "netbox-sources-secrets.json")); err == nil {
+		_ = json.Unmarshal(raw, &tokens)
+	}
+	out := make([]TopologyNetBoxSourcePayload, 0, len(bundle.Config.NetBoxSources))
+	for _, s := range bundle.Config.NetBoxSources {
+		if s.Enabled {
+			out = append(out, s)
+		}
+	}
+	return out, tokens
+}
+
+func (m *TopologyManager) BuildNetBoxSourceHTTPClient(src TopologyNetBoxSourcePayload) (*http.Client, error) {
+	return m.buildPeerHTTPClient(TopologyPeerHostPayload{
+		ID:            src.ID,
+		Name:          src.Name,
+		APIURL:        src.APIURL,
+		TLSCaCert:     src.TLSCaCert,
+		TLSCertSha256: src.TLSCertSha256,
+		Enabled:       src.Enabled,
+	})
 }
 
 func (m *TopologyManager) buildPeerHTTPClient(peer TopologyPeerHostPayload) (*http.Client, error) {

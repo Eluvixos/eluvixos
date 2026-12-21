@@ -19,6 +19,7 @@ import {
   Check,
   FileSpreadsheet,
   GitCommit,
+  Globe,
   Layers,
   LayoutGrid,
   Loader2,
@@ -47,12 +48,13 @@ import {
 } from '@axonwall/lib/schemas';
 import { getCurrentDesiredState } from '@/server/agent';
 import { useDesiredStateApply } from '@/lib/use-desired-state-apply';
-import { autoLayoutTopologyNodes } from './autoLayout';
+import { autoLayoutTopologyNodes, computeDcZoneBounds } from './autoLayout';
 import { CableCutSheetDrawer } from './drawers/CableCutSheetDrawer';
 import { CommandPaletteModal } from './drawers/CommandPaletteModal';
 import { DiagnosticsDrawer } from './drawers/DiagnosticsDrawer';
 import { FabricSettingsModal } from './drawers/FabricSettingsModal';
 import { InspectorDrawer } from './drawers/InspectorDrawer';
+import { MultiDcNetBoxModal } from './drawers/MultiDcNetBoxModal';
 import { PathTracerDrawer } from './drawers/PathTracerDrawer';
 import { ScenarioManagerModal } from './drawers/ScenarioManagerModal';
 import { StagedDiffModal } from './drawers/StagedDiffModal';
@@ -62,6 +64,8 @@ import { buildProbeSnapshotForEval, hydrateFabricGraph } from './hydrateFabric';
 import { TOPOLOGY_NODE_TYPES } from './nodes/TopologyNodes';
 import {
   NODE_KIND_CATALOG,
+  type AnyTopologyFlowNode,
+  type DcZoneFlowNode,
   type StagedK3sEdit,
   type StagedPeerEdit,
   type TopologyFilterLayer,
@@ -101,6 +105,7 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
 
   const [activeScenarioId, setActiveScenarioId] = useState<string | undefined>(undefined);
   const [layerFilter, setLayerFilter] = useState<TopologyFilterLayer>('all');
+  const [dcFilter, setDcFilter] = useState<string>('all');
   const [showAddPalette, setShowAddPalette] = useState(true);
 
   const [rightPanel, setRightPanel] = useState<RightPanelMode>('none');
@@ -110,6 +115,7 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
 
   const [stagedModalOpen, setStagedModalOpen] = useState(false);
   const [triadModalOpen, setTriadModalOpen] = useState(false);
+  const [multiDcModalOpen, setMultiDcModalOpen] = useState(false);
   const [paletteModalOpen, setPaletteModalOpen] = useState(false);
   const [scenarioModalOpen, setScenarioModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -244,11 +250,34 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     [activeScenarioId, history, savedCables, savedNodes],
   );
 
+  // Distinct Data Centers present on canvas (for zone headers & filter pills)
+  const dcList = useMemo(() => {
+    const map = new Map<string, { datacenter: string; color: string; count: number }>();
+    const palette = ['#38bdf8', '#10b981', '#a78bfa', '#f59e0b', '#fb7185', '#2dd4bf'];
+    for (const n of hydrated.nodes) {
+      if (!n.datacenter) continue;
+      const existing = map.get(n.datacenter);
+      if (existing) {
+        existing.count++;
+      } else {
+        const col =
+          typeof n.metadata?.dcColor === 'string'
+            ? n.metadata.dcColor
+            : palette[map.size % palette.length]!;
+        map.set(n.datacenter, { datacenter: n.datacenter, color: col, count: 1 });
+      }
+    }
+    return Array.from(map.values());
+  }, [hydrated.nodes]);
+
   // Filtered nodes & cables for canvas display
   const visibleNodeModels = useMemo(() => {
-    if (layerFilter === 'all') return hydrated.nodes;
-    return hydrated.nodes.filter((n) => n.layer === layerFilter || n.kind === 'wan' || n.kind === 'edge-ngfw');
-  }, [hydrated.nodes, layerFilter]);
+    return hydrated.nodes.filter((n) => {
+      if (dcFilter !== 'all' && n.datacenter !== dcFilter) return false;
+      if (layerFilter === 'all') return true;
+      return n.layer === layerFilter || n.kind === 'wan' || n.kind === 'edge-ngfw';
+    });
+  }, [hydrated.nodes, layerFilter, dcFilter]);
 
   const visibleNodeIdSet = useMemo(() => new Set(visibleNodeModels.map((n) => n.id)), [visibleNodeModels]);
 
@@ -256,16 +285,35 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     () =>
       hydrated.cables.filter(
         (c) =>
-          (layerFilter === 'all' || c.layer === layerFilter || c.layer === 'physical') &&
+          (layerFilter === 'all' || c.interDc || c.layer === layerFilter || c.layer === 'physical') &&
           visibleNodeIdSet.has(c.sourceNodeId) &&
           visibleNodeIdSet.has(c.targetNodeId),
       ),
     [hydrated.cables, layerFilter, visibleNodeIdSet],
   );
 
-  const derivedRfNodes: TopologyFlowNode[] = useMemo(
-    () =>
-      visibleNodeModels.map((model) => {
+  const derivedRfNodes: AnyTopologyFlowNode[] = useMemo(() => {
+    const zoneNodes: DcZoneFlowNode[] =
+      dcList.length >= 2 || (dcList.length === 1 && dcFilter !== 'all')
+        ? computeDcZoneBounds(visibleNodeModels).map((zb) => ({
+            id: `dc-zone-${zb.datacenter}`,
+            type: 'dcZone',
+            position: { x: zb.x, y: zb.y },
+            draggable: false,
+            selectable: false,
+            zIndex: -1,
+            data: {
+              datacenter: zb.datacenter,
+              color: zb.color,
+              nodeCount: zb.nodeCount,
+              width: zb.width,
+              height: zb.height,
+              isFocused: dcFilter === zb.datacenter,
+              onFocusToggle: (dc: string) => setDcFilter((cur) => (cur === dc ? 'all' : dc)),
+            },
+          }))
+        : [];
+    const deviceNodes: TopologyFlowNode[] = visibleNodeModels.map((model) => {
         const portHealthMap: Record<string, (typeof health.portHealth)[string]> = {};
         for (const p of model.ports) {
           const pk = `${model.id}:${p.id}`;
@@ -292,11 +340,11 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             },
           },
         };
-      }),
-    [visibleNodeModels, health, selectedNodeId, activeAlertCountByNode, tracedHighlight.nodes],
-  );
+      });
+    return [...zoneNodes, ...deviceNodes];
+  }, [dcList, dcFilter, visibleNodeModels, health, selectedNodeId, activeAlertCountByNode, tracedHighlight.nodes]);
 
-  const [rfNodes, setRfNodes] = useState<TopologyFlowNode[]>([]);
+  const [rfNodes, setRfNodes] = useState<AnyTopologyFlowNode[]>([]);
 
   useEffect(() => {
     setRfNodes(derivedRfNodes);
@@ -352,12 +400,13 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     [visibleCableModels, health.cableHealth, selectedEdgeId, tracedHighlight.cables],
   );
 
-  const handleNodesChange = useCallback((changes: NodeChange<TopologyFlowNode>[]) => {
+  const handleNodesChange = useCallback((changes: NodeChange<AnyTopologyFlowNode>[]) => {
     setRfNodes((prev) => applyNodeChanges(changes, prev));
   }, []);
 
   const handleNodeDragStop = useCallback(
-    (_evt: React.MouseEvent | MouseEvent | TouchEvent, draggedNode: TopologyFlowNode) => {
+    (_evt: React.MouseEvent | MouseEvent | TouchEvent, draggedNode: AnyTopologyFlowNode) => {
+      if (draggedNode.type === 'dcZone') return;
       const targetModel = hydrated.nodes.find((n) => n.id === draggedNode.id);
       if (!targetModel) return;
       const updatedNode: TopologyCanvasNode = {
@@ -379,8 +428,13 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
       const dstNode = hydrated.nodes.find((n) => n.id === conn.target);
       const srcPort = conn.sourceHandle || srcNode?.ports[0]?.id || 'eth0';
       const dstPort = conn.targetHandle || dstNode?.ports[0]?.id || 'eth0';
-      const layer: TopologyLayer =
-        srcNode?.layer === 'k3s' || dstNode?.layer === 'k3s'
+      const isInterDc =
+        Boolean(srcNode?.datacenter) &&
+        Boolean(dstNode?.datacenter) &&
+        srcNode?.datacenter !== dstNode?.datacenter;
+      const layer: TopologyLayer = isInterDc
+        ? 'vpn'
+        : srcNode?.layer === 'k3s' || dstNode?.layer === 'k3s'
           ? 'k3s'
           : srcNode?.layer === 'vpn' || dstNode?.layer === 'vpn'
             ? 'vpn'
@@ -388,19 +442,58 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
               ? 'l2-l3'
               : 'physical';
       const newEdge: TopologyCableEdge = {
-        id: `cable-${Date.now().toString(36)}`,
+        id: isInterDc ? `interdc-${Date.now().toString(36)}` : `cable-${Date.now().toString(36)}`,
         sourceNodeId: conn.source,
         sourcePortId: srcPort,
         targetNodeId: conn.target,
         targetPortId: dstPort,
         layer,
-        medium: layer === 'physical' ? 'rj45-cat6a' : layer === 'vpn' ? 'wireguard' : 'k3s-route',
-        status: layer === 'physical' ? 'planned' : 'virtual',
-        cableLabel: layer === 'physical' ? `${srcPort} ↔ ${dstPort}` : undefined,
+        medium: isInterDc ? 'wireguard' : layer === 'physical' ? 'rj45-cat6a' : layer === 'vpn' ? 'wireguard' : 'k3s-route',
+        status: isInterDc ? 'installed' : layer === 'physical' ? 'planned' : 'virtual',
+        cableLabel: isInterDc
+          ? `${srcNode?.datacenter} ↔ ${dstNode?.datacenter} (${srcPort})`
+          : layer === 'physical'
+            ? `${srcPort} ↔ ${dstPort}`
+            : undefined,
         vlanIds: [],
+        ...(isInterDc
+          ? {
+              interDc: true,
+              sourceDcId: srcNode?.netboxSourceId || srcNode?.datacenter,
+              targetDcId: dstNode?.netboxSourceId || dstNode?.datacenter,
+            }
+          : {}),
       };
       const ensuredNodes = [srcNode, dstNode].reduce((acc, n) => (n ? upsertById(acc, n) : acc), savedNodes);
       commitGraphToDraft(ensuredNodes, upsertById(savedCables, newEdge), true);
+      if (isInterDc && srcNode && dstNode) {
+        setDraftState((prev) => {
+          if (!prev) return prev;
+          const cur = TopologyConfigSchema.parse(prev.topology ?? {});
+          return {
+            ...prev,
+            topology: {
+              ...cur,
+              interDcLinks: [
+                ...cur.interDcLinks,
+                {
+                  id: newEdge.id,
+                  name: newEdge.cableLabel || `${srcNode.datacenter} ↔ ${dstNode.datacenter}`,
+                  sourceDcId: srcNode.netboxSourceId || srcNode.datacenter || '',
+                  sourceDevice: srcNode.hostRef || srcNode.label,
+                  sourceInterface: srcPort,
+                  targetDcId: dstNode.netboxSourceId || dstNode.datacenter || '',
+                  targetDevice: dstNode.hostRef || dstNode.label,
+                  targetInterface: dstPort,
+                  medium: 'wireguard',
+                  status: 'installed',
+                  autoDetected: false,
+                },
+              ],
+            },
+          };
+        });
+      }
       setSelectedEdgeId(newEdge.id);
       setSelectedNodeId(null);
       setRightPanel('inspector');
@@ -775,6 +868,16 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
 
           <button
             type="button"
+            onClick={() => setMultiDcModalOpen(true)}
+            className="px-2.5 py-1.5 rounded bg-sky-600/20 border border-sky-500/50 hover:bg-sky-600/30 text-sky-200 text-xs flex items-center gap-1"
+            title="Stitch & manage multiple NetBox Data Centers"
+          >
+            <Globe className="w-3.5 h-3.5 text-sky-400" />
+            <span>Multi-DC NetBox</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTriadModalOpen(true)}
             className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-200 text-xs"
           >
@@ -820,6 +923,46 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
           </button>
         </div>
       </header>
+
+      {/* Multi-DC Filter & Summary Bar */}
+      {dcList.length > 0 && (
+        <div className="px-3 py-1.5 border-b border-slate-800 bg-slate-950/90 flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
+          <span className="text-slate-400 font-mono uppercase tracking-wider mr-1">Data Centers:</span>
+          <button
+            type="button"
+            onClick={() => {
+              setDcFilter('all');
+              setTimeout(() => void fitView({ padding: 0.14, duration: 250 }), 40);
+            }}
+            className={`px-2 py-0.5 rounded-full border font-mono ${
+              dcFilter === 'all'
+                ? 'bg-sky-600/25 border-sky-400 text-white'
+                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+            }`}
+          >
+            All DCs (Stitched · {hydrated.cables.filter((c) => c.interDc).length} inter-DC)
+          </button>
+          {dcList.map((dc) => (
+            <button
+              key={dc.datacenter}
+              type="button"
+              onClick={() => {
+                setDcFilter(dc.datacenter);
+                setTimeout(() => void fitView({ padding: 0.18, duration: 250 }), 40);
+              }}
+              className={`px-2 py-0.5 rounded-full border font-mono flex items-center gap-1.5 ${
+                dcFilter === dc.datacenter
+                  ? 'bg-slate-800 border-white/60 text-white'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: dc.color }} />
+              <span>{dc.datacenter}</span>
+              <span className="text-slate-400">({dc.count})</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Optional Status / Probe Banner */}
       {(banner || probeError) && (
@@ -1041,6 +1184,76 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             window.dispatchEvent(new Event('axonwall:status-refresh'));
           }
           void probeNow();
+        }}
+      />
+
+      <MultiDcNetBoxModal
+        open={multiDcModalOpen}
+        onClose={() => setMultiDcModalOpen(false)}
+        draftState={draftState}
+        nodes={hydrated.nodes}
+        cables={hydrated.cables}
+        fabric={fabric}
+        onStageLocalState={(updater) => setDraftState((prev) => (prev ? updater(prev) : prev))}
+        onApplyStitched={({ nodes: nextNodes, cables: nextCables, interDcLinks, summaries }) => {
+          commitGraphToDraft(nextNodes, nextCables, true);
+          setDraftState((prev) => {
+            if (!prev) return prev;
+            const cur = TopologyConfigSchema.parse(prev.topology ?? {});
+            return {
+              ...prev,
+              topology: {
+                ...cur,
+                interDcLinks,
+                nodes: nextNodes,
+                cables: nextCables,
+              },
+            };
+          });
+          setDcFilter('all');
+          setBanner({
+            kind: 'ok',
+            text: `Stitched ${summaries.length} DC(s) with ${interDcLinks.length} inter-DC link(s).`,
+          });
+          setTimeout(() => void fitView({ padding: 0.14, duration: 300 }), 80);
+        }}
+        onAddManualInterDcLink={(link) => {
+          const srcNode = hydrated.nodes.find(
+            (n) => n.netboxSourceId === link.sourceDcId && ((n.hostRef || '').toLowerCase() === link.sourceDevice.toLowerCase() || n.label.toLowerCase() === link.sourceDevice.toLowerCase()),
+          );
+          const dstNode = hydrated.nodes.find(
+            (n) => n.netboxSourceId === link.targetDcId && ((n.hostRef || '').toLowerCase() === link.targetDevice.toLowerCase() || n.label.toLowerCase() === link.targetDevice.toLowerCase()),
+          );
+          if (srcNode && dstNode) {
+            const newEdge: TopologyCableEdge = {
+              id: `interdc-${link.id}`,
+              sourceNodeId: srcNode.id,
+              sourcePortId: link.sourceInterface,
+              targetNodeId: dstNode.id,
+              targetPortId: link.targetInterface,
+              layer: link.medium === 'wireguard' || link.medium === 'ipsec' || link.medium === 'headscale' ? 'vpn' : 'l2-l3',
+              medium: link.medium,
+              status: link.status,
+              cableLabel: link.name,
+              color: '#f59e0b',
+              vlanIds: [],
+              interDc: true,
+              sourceDcId: link.sourceDcId,
+              targetDcId: link.targetDcId,
+            };
+            commitGraphToDraft(savedNodes, upsertById(savedCables, newEdge), true);
+          }
+          setDraftState((prev) => {
+            if (!prev) return prev;
+            const cur = TopologyConfigSchema.parse(prev.topology ?? {});
+            return {
+              ...prev,
+              topology: {
+                ...cur,
+                interDcLinks: [...cur.interDcLinks, link],
+              },
+            };
+          });
         }}
       />
 

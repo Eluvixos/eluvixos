@@ -20,7 +20,7 @@ import {
   Shield,
 } from 'lucide-react';
 import type { TopologyCanvasNode } from '@axonwall/lib/schemas';
-import { HEALTH_TONE_CLASSES, type TopologyFlowNode } from '../types';
+import { HEALTH_TONE_CLASSES, type DcZoneFlowNode, type TopologyFlowNode } from '../types';
 
 function NodeIcon({ kind }: { kind: TopologyCanvasNode['kind'] }) {
   const cls = 'w-4 h-4 shrink-0';
@@ -72,9 +72,12 @@ export const TopologyNodeCard = memo(function TopologyNodeCard({ data, selected 
       ? model.ports
       : [{ id: 'default', name: 'default', kind: 'generic' as const, vlanIds: [], planned: !model.managed }];
 
+  const dcColor = typeof model.metadata?.dcColor === 'string' ? model.metadata.dcColor : undefined;
+  const primaryIp = typeof model.metadata?.primaryIp === 'string' ? model.metadata.primaryIp : undefined;
+
   return (
     <div
-      className={`min-w-[235px] max-w-[285px] rounded-xl bg-slate-950/95 border transition shadow-lg ${
+      className={`min-w-[235px] max-w-[285px] rounded-xl bg-slate-950/95 border transition shadow-lg overflow-hidden ${
         data.isTraced
           ? 'ring-2 ring-sky-400 border-sky-400'
           : selected
@@ -82,6 +85,18 @@ export const TopologyNodeCard = memo(function TopologyNodeCard({ data, selected 
             : toneStyle.border
       }`}
     >
+      {model.datacenter && (
+        <div
+          className="px-3 py-0.5 text-[9px] font-mono uppercase tracking-wider flex items-center justify-between border-b border-slate-800/70"
+          style={{
+            backgroundColor: `${dcColor || '#38bdf8'}18`,
+            color: dcColor || '#38bdf8',
+          }}
+        >
+          <span className="truncate font-semibold">{model.datacenter}</span>
+          {primaryIp && <span className="text-slate-300/80 ml-2 shrink-0">{primaryIp}</span>}
+        </div>
+      )}
       {/* Header */}
       <div
         className="px-3 py-2 border-b border-slate-800/90 flex items-center justify-between gap-2 bg-slate-900/80 rounded-t-xl"
@@ -166,6 +181,44 @@ export const TopologyNodeCard = memo(function TopologyNodeCard({ data, selected 
   );
 });
 
+export const DcZoneNode = memo(function DcZoneNode({ data }: NodeProps<DcZoneFlowNode>) {
+  return (
+    <div
+      className="rounded-2xl border-2 border-dashed pointer-events-none select-none"
+      style={{
+        width: data.width,
+        height: data.height,
+        borderColor: `${data.color}66`,
+        backgroundColor: `${data.color}0a`,
+      }}
+    >
+      <div
+        className="px-4 py-2 flex items-center justify-between border-b pointer-events-auto rounded-t-2xl"
+        style={{
+          borderColor: `${data.color}44`,
+          backgroundColor: `${data.color}18`,
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: data.color }} />
+          <span className="text-xs font-semibold tracking-wide text-white">{data.datacenter}</span>
+          <span className="text-[10px] font-mono text-slate-300/80">{data.nodeCount} device(s)</span>
+        </div>
+        {data.onFocusToggle && (
+          <button
+            type="button"
+            onClick={() => data.onFocusToggle?.(data.datacenter)}
+            className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-950/70 border border-slate-700 text-slate-200 hover:bg-slate-800"
+          >
+            {data.isFocused ? 'Show All DCs' : 'Focus DC'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export const TOPOLOGY_NODE_TYPES = {
   fabricNode: TopologyNodeCard,
+  dcZone: DcZoneNode,
 };
