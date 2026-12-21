@@ -6,6 +6,20 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.25.0` (2026-12-20) — Feature Release: Multi-DC NetBox Topology, Hosted Edge UKI Hardening & ACME DNS-01
+
+Introduces the Bi-Directional Multi-DC NetBox Topology Manager, native Cloudflare and deSEC RFC 8555 ACME DNS-01 solvers, automatic HAProxy + K3s Traefik `ClusterIP` coexistence, predictable MAC-pinned interface naming, and comprehensive Hosted Edge UKI cutover and rollback hardening.
+
+### Highlights
+
+- **Bi-Directional Multi-DC NetBox Topology Manager (`topology-studio`, `axonwalld`, `apps/axonwall`)**: Render multiple remote NetBox instances as collapsible `dcZone` datacenter containers on the Topology Studio canvas, automatically infer inter-DC WireGuard/VPN links (`INTER-DC` edges), and push sites, devices, cables, and prefixes back bidirectionally via `POST /api/v1/topology/multidc` and `POST /v1/topology/multidc/netbox`.
+- **Native Cloudflare & deSEC ACME DNS-01 Solvers (`axonwalld`, `packages/axonwall_lib`)**: Added RFC 8555 DNS-01 solvers for Cloudflare (`cf`/`cloudflare`) and deSEC (`desec`), plus OPNsense importer parity mapping `update.dedyn.io` to native `desec` DDNS and importing `dns_cf_token`/`dns_desec_token` credentials.
+- **Automatic HAProxy + K3s Traefik `ClusterIP` Coexistence**: Whenever HAProxy binds `:80` or `:443`, `axonwalld` automatically emits `/var/lib/rancher/k3s/server/manifests/axonwall-traefik-config.yaml` (`HelmChartConfig`) switching K3s Traefik to `type: ClusterIP` to avoid Klipper `ServiceLB` `PREROUTING` hijacks, and aligns bundled monitoring/beaver manifests on `ingressClassName: traefik`.
+- **Hosted Edge UKI Cutover Hardening**: Added `axonwallctl edge init` canonical YAML generator, `axonwallctl edge preflight` with automatic `false -> true` apply gate, Hub TLS SAN rotation covering `hostedEdge.lan.hostAddress`, unknown YAML key warnings in `axonwallctl validate`, honest `[SubordinateSync]` satellite counts, explicit non-zero errors on `axonwallctl plugin enable`, `flush ruleset` netlink parity with cross-boundary TS→Go tests, and hardened rollback cleanup (stopping orphaned VM 100, removing `axonwall_wan`, unharden delegated WAN, bridge cleanup, and protecting LKG snapshots).
+- **Predictable MAC-Pinned Interfaces & Reliability Fixes**: Resolved physical NICs by hardware MAC identity across kernel renames, restarted Unbound instead of reloading on interface IP changes, preserved default LAN rules on partial domain YAML initialization, and fixed plugin binary unit checks, Rosenpass `peers=[]`, and missing Debian `rsyslog-omhttp` references.
+
+---
+
 ## `v0.22.12` (2026-12-15) — Patch Release: Hosted Edge UKI `SYNC_NFTABLES` & Diagnostics Fix
 
 Fixes `SYNC_NFTABLES` rejection on Zero-Shell Hosted Edge UKIs (`allow-icmpv4-diag` rule compatibility), surfaces `lastNftSyncError` in `/api/v1/fleet/subordinate/diagnose`, and documents Hosted Edge UKI port forwarding (`hostedEdge.portForwards` in `/etc/axonwall/virt.yaml`).
