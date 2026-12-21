@@ -39,3 +39,21 @@ Before promoting any Axonwall Host to run a Hosted Edge UKI (`hostedEdge.enabled
 3. **Rotate Hub TLS cert SANs**: Run `axonwall-rotate-hub-cert` and verify `hub.crt` contains `DNS:<hostname>` and `IP:<hostAddress>`.
 4. **Run preflight & validate**: Run `axonwallctl edge preflight` and `axonwallctl validate` (resolve any unknown-key warnings). `axonwallctl apply` runs preflight automatically on `false -> true` transitions unless `--skip-preflight` is passed.
 5. **Verify post-cutover state**: Confirm `virsh list --all` shows the Edge UKI running, confirm `ha.nodeRole` remains `master`, and confirm `[SubordinateSync]` reports `>= 1` connected Hosted Edge UKI subordinate (not `0`).
+
+<!-- repospec:start -->
+## RepoSpec Immutable Specification Rules (axonwall)
+
+1. **Immutable Spec Rule (Code Mode)**:
+   - `SPEC.md`, `specs/`, `.specify/memory/constitution.md`, and `.spec-repo` are governed in a separate specification repository (`strategy: submodule`).
+   - While working on code implementation, you MUST NOT edit, delete, chmod, or unlink specification files or symlinks, and you MUST NOT weaken worked input/output examples to make failing code pass.
+2. **Vigil Self-Verification Rule**:
+   - Check your implementation directly by running the program's real entrypoints against every **Worked Input/Output Example** in `SPEC.md` and `specs/*/spec.md`.
+   - Keep functions cohesive and modular (`<= 80` lines) to prevent codebase erosion.
+3. **Spec-First Escalation Workflow (Spec Kit + RepoSpec)**:
+   - If a requirement is impossible, ambiguous, or needs to change, STOP coding and report the discrepancy.
+   - To legitimately evolve the specification:
+     1. Unlock Spec Mode: `repospec mode spec --branch spec/<feature>`
+     2. Update the spec using Spec Kit: `/speckit.specify` -> `/speckit.clarify` -> `/speckit.plan`
+     3. Validate & re-lock before coding: `repospec lint --strict && repospec mode code --commit -m "spec: <summary>"`
+     4. Implement against the locked spec: `/speckit.implement`
+<!-- repospec:end -->
