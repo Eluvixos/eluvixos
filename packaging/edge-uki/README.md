@@ -116,3 +116,23 @@ axonwall:
       device: eth1
 ```
 Standard Cloud-Init `network-config` (both Version 1 `config: - type: physical` used by Proxmox VE / OpenStack and Version 2 Netplan `ethernets:`) and `write_files:` (including `encoding: b64`) are also parsed natively in Go.
+
+---
+
+## 6. Opt-In Edge UKI Plugins (`ebpf-threat-harvester`)
+
+Default slim Edge UKIs embed zero extra harvester code or ring buffers. To opt in to Ring-0 telemetry streaming on a Zero-Shell UKI (Sensor-on-UKI → Storage/Correlation-on-Host), pass `--with-plugin ebpf-threat-harvester` (or include `"ebpf-threat-harvester"` in `--recipe-json` `pluginIds`):
+
+```bash
+./packaging/edge-uki/build-edge-uki.sh \
+  --sku sku-vm-virtio \
+  --mode full-uki \
+  --with-plugin ebpf-threat-harvester
+```
+
+When enabled:
+- Merges `profiles/features/threat-harvester.config` (`CONFIG_NET_CLS_ACT=y`, `CONFIG_NET_SCHED=y`, `CONFIG_BPF_SYSCALL=y`, `CONFIG_BPF_JIT=y`, `CONFIG_BPF_JIT_ALWAYS_ON=y`, `CONFIG_DEBUG_INFO_BTF=y`).
+- Compiles `apps/axonwall-satellite` with `CGO_ENABLED=0` and `-tags threat_harvester`.
+- Records `"ebpf-threat-harvester"` in `/etc/axonwall/uki-manifest.json`.
+- Buffers events in a bounded drop-oldest RAM ring (`4096` events default; zero JSONL/Parquet writes on the UKI) and streams `HARVESTER_EVENTS` batches over the existing `:2966` mTLS WebSocket to the pairing host's `axonwalld` engine.
+- Gracefully degrades on slim UKIs built without the plugin (`harvesterSupported: false` in `/api/v1/fleet/subordinate/diagnose` without affecting `nftActive`, `nftConfirmed`, or `healthy`).
