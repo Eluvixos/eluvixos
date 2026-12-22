@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-21T17:10:53.537Z",
+  "generatedAt": "2026-12-22T03:52:35.576Z",
   "mode": "code",
-  "specCommitSha": "cc4e1082ed760c34bfee3fa871634390a667e2e6",
+  "specCommitSha": "a5568b24261487f8641ec42a7aa04c0212eb3efa",
   "files": {
     "CODEOWNERS": {
       "sha256": "40345e4a3cfd2cf43350637843a93f265a1142e617ed0f59ff6517afb6571cc9",
@@ -17,12 +17,12 @@
       "bytes": 1860
     },
     "README.md": {
-      "sha256": "fe48ed22411c41b647d506e641664c92da5b1f61ea9bf965d37e5f23a58ec5ab",
-      "bytes": 2004
+      "sha256": "25b6f46ab3bc6a91f3de982b2e463a1dfa988e0f73117279e6a61177398466a7",
+      "bytes": 2105
     },
     "SPEC.md": {
-      "sha256": "394f14180a867521cc459acf3c26c4e3a5cc8156155e4af28092112c7a059b71",
-      "bytes": 5903
+      "sha256": "c0f296cf34d7e90b3ae9093628ce38264aa03e815d827605e3f3a934ca72c227",
+      "bytes": 6261
     },
     "specs/001-baseline/spec.md": {
       "sha256": "732c5efd9dd934a7e34bfaf021011790851ce025131c172f13884c7fe317a129",
@@ -39,6 +39,10 @@
     "specs/004-identity-ha-k3s-storage/spec.md": {
       "sha256": "5c8ab40bc737c831b434b57c601f7e2089da00e8753956b86b92eb0a9c9fba3f",
       "bytes": 3480
+    },
+    "specs/005-uki-threat-harvester/spec.md": {
+      "sha256": "12ad244a84b60091035702a258d903299b9d7ce8038c859c567785173b2e6bab",
+      "bytes": 6294
     }
   },
   "symlinks": {
