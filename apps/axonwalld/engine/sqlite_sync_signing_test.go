@@ -4,11 +4,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -51,12 +54,39 @@ func withTestPKISeams(t *testing.T, p testPKI) {
 	t.Helper()
 	key := loadKeyFromPEMFile(t, p.nodeKey)
 	cert := loadCertFromPEMFile(t, p.nodeCert)
-	oldSign, oldVerify := haSignPayloadDigest, haVerifyPayloadSignature
-	haSignPayloadDigest = func(digest []byte) (string, error) { return signPayloadDigest(key, digest) }
-	haVerifyPayloadSignature = func(digest []byte, sig string) bool {
-		return verifyPayloadSignatureWithCert(cert, digest, sig)
+	oldSign, oldVerify := haSignPayloadDigestVersioned, haVerifyPayloadSignatureVersioned
+	haSignPayloadDigestVersioned = func(digest []byte, version string) (string, error) {
+		return signPayloadDigestVersioned(key, digest, version)
 	}
-	t.Cleanup(func() { haSignPayloadDigest, haVerifyPayloadSignature = oldSign, oldVerify })
+	haVerifyPayloadSignatureVersioned = func(digest []byte, sig string, version string) bool {
+		return verifyPayloadSignatureVersionedWithCert(cert, digest, sig, version)
+	}
+	t.Cleanup(func() { haSignPayloadDigestVersioned, haVerifyPayloadSignatureVersioned = oldSign, oldVerify })
+	// Also override haSignPayloadDigest which uses haSignPayloadDigestVersioned under the hood
+	oldSignUnversioned := haSignPayloadDigest
+	haSignPayloadDigest = func(digest []byte) (string, error) { return signPayloadDigestVersioned(key, digest, "") }
+	t.Cleanup(func() { haSignPayloadDigest = oldSignUnversioned })
+}
+
+func verifyPayloadSignatureVersionedWithCert(cert *x509.Certificate, digest []byte, sigHeader string, version string) bool {
+	if cert == nil || !strings.HasPrefix(sigHeader, "v1.") {
+		return false
+	}
+	parts := strings.SplitN(sigHeader, ".", 3)
+	if len(parts) != 3 {
+		return false
+	}
+	// We ignore timestamp freshness in unit tests
+	ts, _ := strconv.ParseInt(parts[1], 10, 64)
+	sig, err := base64.StdEncoding.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return false
+	}
+	return ecdsa.VerifyASN1(pub, signedPayloadMaterial(digest, ts, version), sig)
 }
 
 func TestPayloadSignatureRoundTripAndTamper(t *testing.T) {
@@ -65,33 +95,33 @@ func TestPayloadSignatureRoundTripAndTamper(t *testing.T) {
 	cert := loadCertFromPEMFile(t, pki.nodeCert)
 
 	digest := sha256.Sum256([]byte("peer state"))
-	sig, err := signPayloadDigest(key, digest[:])
+	sig, err := signPayloadDigestVersioned(key, digest[:], "")
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	if !verifyPayloadSignatureWithCert(cert, digest[:], sig) {
+	if !verifyPayloadSignatureVersionedWithCert(cert, digest[:], sig, "") {
 		t.Fatal("valid signature did not verify")
 	}
 
 	// Tampered payload: same signature, different digest -> reject.
 	other := sha256.Sum256([]byte("attacker state"))
-	if verifyPayloadSignatureWithCert(cert, other[:], sig) {
+	if verifyPayloadSignatureVersionedWithCert(cert, other[:], sig, "") {
 		t.Fatal("signature verified against a different payload digest")
 	}
 
 	// Foreign key: signed by a different pair's key -> reject.
 	foreign := makeTestPKI(t)
 	foreignKey := loadKeyFromPEMFile(t, foreign.nodeKey)
-	foreignSig, err := signPayloadDigest(foreignKey, digest[:])
+	foreignSig, err := signPayloadDigestVersioned(foreignKey, digest[:], "")
 	if err != nil {
 		t.Fatalf("foreign sign: %v", err)
 	}
-	if verifyPayloadSignatureWithCert(cert, digest[:], foreignSig) {
+	if verifyPayloadSignatureVersionedWithCert(cert, digest[:], foreignSig, "") {
 		t.Fatal("foreign-key signature verified against the pair certificate")
 	}
 
 	// Garbage signature encoding -> reject, not panic.
-	if verifyPayloadSignatureWithCert(cert, digest[:], "!!!not-base64!!!") {
+	if verifyPayloadSignatureVersionedWithCert(cert, digest[:], "!!!not-base64!!!", "") {
 		t.Fatal("garbage signature verified")
 	}
 }
@@ -124,7 +154,7 @@ func TestDownloadDbServesPayloadSignature(t *testing.T) {
 		t.Fatal("missing checksum header")
 	}
 	cert := loadCertFromPEMFile(t, pki.nodeCert)
-	if !verifyPayloadSignatureWithCert(cert, sum[:], sig) {
+	if !verifyPayloadSignatureVersionedWithCert(cert, sum[:], sig, "") {
 		t.Fatal("served signature does not verify over the payload digest")
 	}
 }
@@ -154,7 +184,7 @@ func TestVerifyPeerPayloadGate(t *testing.T) {
 	}
 	// Valid signature: allowed with the gate on.
 	key := loadKeyFromPEMFile(t, pki.nodeKey)
-	sig, err := signPayloadDigest(key, digest[:])
+	sig, err := signPayloadDigestVersioned(key, digest[:], "")
 	if err != nil {
 		t.Fatal(err)
 	}
