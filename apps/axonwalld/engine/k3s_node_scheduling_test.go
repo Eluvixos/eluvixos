@@ -310,12 +310,18 @@ func TestMergePeerReplicaUnmatchedInterfaceDropped(t *testing.T) {
 		t.Fatalf("unmarshal merged failed: %v", err)
 	}
 	ifaces := merged["interfaces"].([]any)
-	if len(ifaces) != 1 {
-		t.Fatalf("expected only the matched wan interface to survive, got %d: %v", len(ifaces), ifaces)
+	// DI-04 (bughunt 2026-12-21): peer-only interfaces are retained so
+	// rules/DHCP/DNS referencing them do not dangle; identity keys of
+	// matched interfaces remain preserved from local state.
+	if len(ifaces) != 3 {
+		t.Fatalf("expected all 3 interfaces to survive under DI-04, got %d: %v", len(ifaces), ifaces)
 	}
 	wan := ifaces[0].(map[string]any)
 	if wan["ipv4Address"] != "148.135.193.203/27" {
 		t.Errorf("expected local wan IP preserved, got %v", wan["ipv4Address"])
+	}
+	if ifaces[1].(map[string]any)["name"] != "lan" || ifaces[2].(map[string]any)["name"] != "ghost" {
+		t.Errorf("expected peer-only interfaces lan and ghost to be retained, got %v", ifaces)
 	}
 
 	// Bootstrap case: no local interfaces at all — the replica
