@@ -9489,6 +9489,38 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "episode": ep})
 		})
 
+		mux.HandleFunc("/v1/security/threat-harvester/ingest-satellite", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				SatelliteID string                           `json:"satelliteId"`
+				Site        string                           `json:"site"`
+				Events      []engine.SatelliteHarvesterEvent `json:"events"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req); err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": "Invalid JSON body"})
+				return
+			}
+			res, err := threatHarvesterManager.IngestSatelliteEvents(req.SatelliteID, req.Site, req.Events)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": err.Error()})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success":    true,
+				"accepted":   res.Accepted,
+				"dropped":    res.Dropped,
+				"episodeIds": res.EpisodeIDs,
+			})
+		})
+
 		mux.HandleFunc("/v1/security/threat-harvester/simulate", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
 				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

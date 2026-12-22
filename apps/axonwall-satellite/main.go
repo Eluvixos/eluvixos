@@ -210,7 +210,13 @@ type TelemetryReportPayload struct {
 	// satellite reconnects with the same ID and is never
 	// re-provisioned. Nil when the state cannot be determined, so
 	// the hub ignores the field instead of acting on a guess.
-	HeadscaleEnrolled *bool `json:"headscaleEnrolled,omitempty"`
+	HeadscaleEnrolled      *bool    `json:"headscaleEnrolled,omitempty"`
+	Capabilities           []string `json:"capabilities,omitempty"`
+	HarvesterSupported     bool     `json:"harvesterSupported"`
+	HarvesterActive        bool     `json:"harvesterActive"`
+	HarvesterError         string   `json:"harvesterError,omitempty"`
+	HarvesterEventsShipped uint64   `json:"harvesterEventsShipped,omitempty"`
+	HarvesterEventsDropped uint64   `json:"harvesterEventsDropped,omitempty"`
 }
 
 // parseTailscaleBackendState maps `tailscale status --json`
@@ -293,6 +299,8 @@ func main() {
 	wgEngine := engine.NewWireGuardEngine()
 	wifiEngine := engine.NewWiFiEngine()
 	flowStreamer := engine.NewEdgeFlowStreamer()
+	harvesterSensor := engine.NewHarvesterSensor()
+	defer harvesterSensor.Close()
 
 	// Super-Slim Edge NGFW PID 1 (/init) bootstrap
 	var bootCfg engine.EdgeBootConfig
@@ -951,7 +959,24 @@ func main() {
 						_ = json.Unmarshal(env.Payload, &dp)
 					}
 					diag := engine.CollectEdgeDiagnostics(nftEngine, haEngine, dp.WanDevice, dp.LanDevice)
+					hStatus := harvesterSensor.Status()
+					diag.HarvesterSupported = hStatus.Supported
+					diag.HarvesterActive = hStatus.Active
+					diag.HarvesterError = hStatus.Error
+					diag.HarvesterEventsShipped = hStatus.EventsShipped
+					diag.HarvesterEventsDropped = hStatus.EventsDropped
 					sendAckWithData("DIAGNOSE_EDGE", env.CommandID, nil, diag)
+
+				case "SYNC_HARVESTER_CONFIG":
+					var hc engine.HarvesterConfig
+					if len(env.Payload) > 0 {
+						if err := json.Unmarshal(env.Payload, &hc); err != nil {
+							sendAckWithData("SYNC_HARVESTER_CONFIG", env.CommandID, err, harvesterSensor.Status())
+							continue
+						}
+					}
+					hErr := harvesterSensor.ApplyConfig(hc)
+					sendAckWithData("SYNC_HARVESTER_CONFIG", env.CommandID, hErr, harvesterSensor.Status())
 
 				case "REPAIR_EDGE":
 					var rp engine.EdgeRepairPayload
@@ -1029,11 +1054,22 @@ func main() {
 				lastApplyErrMu.Lock()
 				lastErr := lastApplyError
 				lastApplyErrMu.Unlock()
+				hStatus := harvesterSensor.Status()
+				var caps []string
+				if hStatus.Supported {
+					caps = append(caps, "threat-harvester")
+				}
 				report := TelemetryReportPayload{
-					SatelliteID:       *satID,
-					Metrics:           metrics,
-					LastApplyError:    lastErr,
-					HeadscaleEnrolled: headscaleEnrolledStatus(),
+					SatelliteID:            *satID,
+					Metrics:                metrics,
+					LastApplyError:         lastErr,
+					HeadscaleEnrolled:      headscaleEnrolledStatus(),
+					Capabilities:           caps,
+					HarvesterSupported:     hStatus.Supported,
+					HarvesterActive:        hStatus.Active,
+					HarvesterError:         hStatus.Error,
+					HarvesterEventsShipped: hStatus.EventsShipped,
+					HarvesterEventsDropped: hStatus.EventsDropped,
 				}
 
 				payloadBytes, err := json.Marshal(report)
@@ -1057,6 +1093,22 @@ func main() {
 						}
 						if msgBytes, err := json.Marshal(flowMsg); err == nil {
 							_ = writeWS(websocket.TextMessage, msgBytes)
+						}
+					}
+				}
+
+				// 4. Stream bounded opt-in UKI Threat Harvester batches over mTLS (zero local storage)
+				if harvesterSensor.Supported() {
+					harvesterBatch := harvesterSensor.DrainBatch(*satID, 256)
+					if len(harvesterBatch.Events) > 0 {
+						if hBytes, err := json.Marshal(harvesterBatch); err == nil {
+							hMsg := EnvelopeMessage{
+								Type:    "HARVESTER_EVENTS",
+								Payload: hBytes,
+							}
+							if msgBytes, err := json.Marshal(hMsg); err == nil {
+								_ = writeWS(websocket.TextMessage, msgBytes)
+							}
 						}
 					}
 				}

@@ -1925,6 +1925,14 @@ export type PluginEdgeUkiService = z.infer<typeof PluginEdgeUkiServiceSchema>;
 
 export const PluginEdgeUkiContributionSchema = z.object({
   description: z.string().optional(),
+  featurePack: z
+    .string()
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
+  goBuildTag: z
+    .string()
+    .regex(/^[a-z0-9_]+$/)
+    .optional(),
   kconfig: z.array(UkiKconfigLineSchema).default([]).optional(),
   binaries: z.array(PluginEdgeUkiBinarySchema).default([]).optional(),
   files: z.array(PluginEdgeUkiFileSchema).default([]).optional(),
@@ -1942,6 +1950,7 @@ export const UKI_KERNEL_FEATURE_PACKS = [
   'ebpf-btf',
   'watchdog-hw',
   'routing-vlan-bond',
+  'threat-harvester',
 ] as const;
 export type UkiKernelFeaturePack = (typeof UKI_KERNEL_FEATURE_PACKS)[number];
 

@@ -50,9 +50,14 @@ type EdgeDiagnosticReport struct {
 	PendingEspSlot  string              `json:"pendingEspSlot,omitempty"`
 	EspDevice       string              `json:"espDevice,omitempty"`
 	Interfaces      []EdgeInterfaceDiag `json:"interfaces,omitempty"`
-	Routes          []EdgeRouteDiag     `json:"routes,omitempty"`
-	Healthy         bool                `json:"healthy"`
-	Issues          []string            `json:"issues,omitempty"`
+	Routes                 []EdgeRouteDiag     `json:"routes,omitempty"`
+	HarvesterSupported     bool                `json:"harvesterSupported"`
+	HarvesterActive        bool                `json:"harvesterActive"`
+	HarvesterError         string              `json:"harvesterError,omitempty"`
+	HarvesterEventsShipped uint64              `json:"harvesterEventsShipped,omitempty"`
+	HarvesterEventsDropped uint64              `json:"harvesterEventsDropped,omitempty"`
+	Healthy                bool                `json:"healthy"`
+	Issues                 []string            `json:"issues,omitempty"`
 }
 
 // EdgeRepairPayload instructs the UKI subordinate to deterministically repair its

@@ -32,6 +32,7 @@ ALLOW_DYNAMIC_LIBS=0
 RECIPE_JSON=""
 
 declare -a FEATURE_PACKS=()
+declare -a WITH_PLUGINS=()
 declare -a EXTRA_KCONFIG_LINES=()
 declare -a EXTRA_KCONFIG_FRAGS=()
 declare -a EXTRA_BINS=()
@@ -55,6 +56,7 @@ Options:
   --kcflags <flags>            Override compiler KCFLAGS for full kernel builds
   --feature <preset>           Include modular kernel feature fragment (repeatable)
   --list-features              List available modular kernel feature presets
+  --with-plugin <id>           Include opt-in Edge UKI plugin (repeatable; e.g. ebpf-threat-harvester)
   --kconfig <CONFIG_SYM=y>     Append single Kconfig symbol line (repeatable; loadable =m forbidden)
   --kconfig-fragment <path>    Append Kconfig fragment file (repeatable; security-validated)
   --include-bin <src:dest>     Embed static companion binary under /usr/bin/ or /usr/libexec/axonwall/
@@ -99,6 +101,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --feature)
       FEATURE_PACKS+=("${2:-}")
+      shift 2
+      ;;
+    --with-plugin)
+      WITH_PLUGINS+=("${2:-}")
       shift 2
       ;;
     --list-features)
@@ -193,6 +199,8 @@ emit("OVERRIDE_GOAMD64", r.get("goamd64"))
 emit("OVERRIDE_KCFLAGS", r.get("kcflags"))
 for feat in (r.get("features") or []):
     print(f"FEATURE_PACKS+=({shlex.quote(str(feat))})")
+for pid in (r.get("pluginIds") or []):
+    print(f"WITH_PLUGINS+=({shlex.quote(str(pid))})")
 for kline in (r.get("customKconfig") or []):
     print(f"EXTRA_KCONFIG_LINES+=({shlex.quote(str(kline))})")
 PY
@@ -311,15 +319,34 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 echo "[+] Compiling static Go PID 1 binary (/init) for ${SKU}..."
+SATELLITE_GO_TAGS=""
+for pid in "${WITH_PLUGINS[@]}"; do
+  [[ -n "${pid}" ]] || continue
+  if [[ ! "${pid}" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+    echo "[!] ERROR: Invalid --with-plugin id '${pid}'" >&2
+    exit 1
+  fi
+  if [[ "${pid}" == "ebpf-threat-harvester" ]]; then
+    SATELLITE_GO_TAGS="threat_harvester"
+    if [[ " ${FEATURE_PACKS[*]+"${FEATURE_PACKS[*]}"} " != *" threat-harvester "* ]]; then
+      FEATURE_PACKS+=("threat-harvester")
+    fi
+  fi
+done
+declare -a GO_BUILD_ARGS=(-trimpath -ldflags="-s -w -X main.Version=${VERSION}")
+if [[ -n "${SATELLITE_GO_TAGS}" ]]; then
+  echo "[+] Enabling opt-in satellite build tags: ${SATELLITE_GO_TAGS}"
+  GO_BUILD_ARGS+=(-tags "${SATELLITE_GO_TAGS}")
+fi
 (
   cd "${REPO_ROOT}/apps/axonwall-satellite"
   if [[ -n "${SKU_GOAMD64}" ]]; then
     CGO_ENABLED=0 GOOS=linux GOARCH="${SKU_ARCH}" GOAMD64="${SKU_GOAMD64}" \
-      go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" \
+      go build "${GO_BUILD_ARGS[@]}" \
       -o "${INITRAMFS_ROOT}/init" main.go
   else
     CGO_ENABLED=0 GOOS=linux GOARCH="${SKU_ARCH}" \
-      go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" \
+      go build "${GO_BUILD_ARGS[@]}" \
       -o "${INITRAMFS_ROOT}/init" main.go
   fi
 )
@@ -361,7 +388,7 @@ EOF
 
 # 2b. Stage modular binaries, data files, plugin assets & generate /etc/axonwall/uki-manifest.json
 MANIFEST_OUT="${OUTPUT_DIR}/${OUTPUT_NAME}.manifest.json"
-python3 - "${INITRAMFS_ROOT}" "${MANIFEST_OUT}" "${SKU}" "${SKU_ARCH}" "${VERSION}" "${OUTPUT_NAME}" "${ALLOW_DYNAMIC_LIBS}" "${RECIPE_JSON:-}" "${EXTRA_BINS[@]+"${EXTRA_BINS[@]}"}" "--files-sep--" "${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"}" "--features-sep--" "${FEATURE_PACKS[@]+"${FEATURE_PACKS[@]}"}" << 'PY'
+python3 - "${INITRAMFS_ROOT}" "${MANIFEST_OUT}" "${SKU}" "${SKU_ARCH}" "${VERSION}" "${OUTPUT_NAME}" "${ALLOW_DYNAMIC_LIBS}" "${RECIPE_JSON:-}" "${EXTRA_BINS[@]+"${EXTRA_BINS[@]}"}" "--files-sep--" "${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"}" "--features-sep--" "${FEATURE_PACKS[@]+"${FEATURE_PACKS[@]}"}" "--plugins-sep--" "${WITH_PLUGINS[@]+"${WITH_PLUGINS[@]}"}" << 'PY'
 import datetime, hashlib, json, os, re, shutil, stat, subprocess, sys
 
 initramfs_root = sys.argv[1]
@@ -376,12 +403,17 @@ recipe_path = sys.argv[8]
 rest = sys.argv[9:]
 f_idx = rest.index("--files-sep--")
 p_idx = rest.index("--features-sep--")
+pl_idx = rest.index("--plugins-sep--")
 cli_bins = [x for x in rest[:f_idx] if x]
 cli_files = [x for x in rest[f_idx + 1:p_idx] if x]
 cli_features = []
-for f in rest[p_idx + 1:]:
+for f in rest[p_idx + 1:pl_idx]:
     if f and f not in cli_features:
         cli_features.append(f)
+cli_plugins = []
+for p in rest[pl_idx + 1:]:
+    if p and p not in cli_plugins:
+        cli_plugins.append(p)
 
 FORBIDDEN_SHELLS = {"sh", "bash", "ash", "dash", "zsh", "busybox"}
 
@@ -467,6 +499,10 @@ if recipe_path:
     for svc in (recipe.get("services") or []):
         validate_dest(svc.get("binary") or "", ["/usr/bin/", "/usr/libexec/axonwall/"])
         manifest_services.append(svc)
+
+for p in cli_plugins:
+    if p not in manifest_plugins:
+        manifest_plugins.append(p)
 
 for spec in cli_bins:
     parts = spec.split(":", 1)

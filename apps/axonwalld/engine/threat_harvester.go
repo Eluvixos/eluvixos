@@ -349,6 +349,8 @@ type ThreatEpisode struct {
 	// (ExportCorpusTarZst / ShipCorpusToS3) so test data can never
 	// poison a model as labelled ground truth.
 	Simulated          bool     `json:"simulated,omitempty"`
+	SatelliteID        string   `json:"satelliteId,omitempty"`
+	Site               string   `json:"site,omitempty"`
 	VerdictScore       float64  `json:"verdictScore"`
 	OracleSources      []string `json:"oracleSources"`
 	MitreAttack        []string `json:"mitreAttack"`
@@ -3243,6 +3245,130 @@ func (m *ThreatHarvesterManager) InjectSimulatedEpisode(scenario string) (*Threa
 		return &last, nil
 	}
 	return &ep, nil
+}
+
+// SatelliteHarvesterEvent represents a single telemetry event streamed from an
+// opted-in Zero-Shell Edge UKI over mTLS.
+type SatelliteHarvesterEvent struct {
+	TimestampUnixMs int64   `json:"timestampUnixMs"`
+	EventType       string  `json:"eventType"`
+	SrcIP           string  `json:"srcIp,omitempty"`
+	DstIP           string  `json:"dstIp,omitempty"`
+	SrcPort         uint16  `json:"srcPort,omitempty"`
+	DstPort         uint16  `json:"dstPort,omitempty"`
+	Proto           uint8   `json:"proto,omitempty"`
+	ProtoName       string  `json:"protoName,omitempty"`
+	PktCount        uint32  `json:"pktCount,omitempty"`
+	ByteCount       uint64  `json:"byteCount,omitempty"`
+	DurationMs      float64 `json:"durationMs,omitempty"`
+	DnsEntropy      float64 `json:"dnsEntropy,omitempty"`
+	JA4T            string  `json:"ja4t,omitempty"`
+	SNI             string  `json:"sni,omitempty"`
+	ProcComm        string  `json:"procComm,omitempty"`
+	ProcPid         uint32  `json:"procPid,omitempty"`
+	MemfdExec       bool    `json:"memfdExec,omitempty"`
+	AnomalyFlags    uint32  `json:"anomalyFlags,omitempty"`
+	Summary         string  `json:"summary,omitempty"`
+}
+
+// SatelliteIngestResult summarizes how many streamed events were persisted.
+type SatelliteIngestResult struct {
+	Accepted   int      `json:"accepted"`
+	Dropped    int      `json:"dropped"`
+	EpisodeIDs []string `json:"episodeIds,omitempty"`
+}
+
+const maxSatelliteHarvesterBatch = 256
+
+// IngestSatelliteEvents converts events streamed by an mTLS-authenticated Edge UKI
+// into scrubbed, attributed ThreatEpisodes stored on the host daemon.
+func (m *ThreatHarvesterManager) IngestSatelliteEvents(satelliteID, site string, events []SatelliteHarvesterEvent) (SatelliteIngestResult, error) {
+	satID := strings.TrimSpace(satelliteID)
+	if satID == "" {
+		return SatelliteIngestResult{}, fmt.Errorf("satelliteId is required")
+	}
+	cleanSite := strings.TrimSpace(site)
+	var res SatelliteIngestResult
+	if len(events) > maxSatelliteHarvesterBatch {
+		res.Dropped = len(events) - maxSatelliteHarvesterBatch
+		events = events[:maxSatelliteHarvesterBatch]
+	}
+
+	for _, ev := range events {
+		protoName := strings.TrimSpace(ev.ProtoName)
+		if protoName == "" {
+			protoName = protoNumberName(ev.Proto)
+		}
+		evType := strings.TrimSpace(ev.EventType)
+		if evType == "" {
+			evType = "wire_flow"
+		}
+		ep := ThreatEpisode{
+			TimestampUnixMs: ev.TimestampUnixMs,
+			LabelTier:       "unlabeled_anomaly",
+			ReviewStatus:    "pending",
+			Simulated:       false,
+			SatelliteID:     satID,
+			Site:            cleanSite,
+			OracleSources:   []string{"edge_uki_harvester"},
+			SrcIP:           strings.TrimSpace(ev.SrcIP),
+			DstIP:           strings.TrimSpace(ev.DstIP),
+			SrcPort:         ev.SrcPort,
+			DstPort:         ev.DstPort,
+			Proto:           ev.Proto,
+			ProtoName:       protoName,
+			PktCount:        ev.PktCount,
+			ByteCount:       ev.ByteCount,
+			DurationMs:      ev.DurationMs,
+			DnsEntropy:      ev.DnsEntropy,
+			JA4T:            strings.TrimSpace(ev.JA4T),
+			SNI:             strings.TrimSpace(ev.SNI),
+			ProcComm:        strings.TrimSpace(ev.ProcComm),
+			ProcPid:         ev.ProcPid,
+			MemfdExec:       ev.MemfdExec,
+			ScrubbedPayload: strings.TrimSpace(ev.Summary),
+			CausalDsl: fmt.Sprintf(
+				"[EDGE_UKI satellite=%s site=%s] %s src=%s:%d -> dst=%s:%d proto=%s bytes=%d",
+				satID, cleanSite, strings.ToUpper(evType),
+				strings.TrimSpace(ev.SrcIP), ev.SrcPort,
+				strings.TrimSpace(ev.DstIP), ev.DstPort,
+				protoName, ev.ByteCount,
+			),
+			ReasoningTrace: fmt.Sprintf("Streamed from Edge UKI %s (%s) over mTLS threat-harvester channel.", satID, evType),
+		}
+		if err := m.recordEpisode(ep, true); err != nil {
+			res.Dropped++
+			continue
+		}
+		res.Accepted++
+		m.mu.RLock()
+		if len(m.episodes) > 0 {
+			res.EpisodeIDs = append(res.EpisodeIDs, m.episodes[len(m.episodes)-1].ID)
+		}
+		m.mu.RUnlock()
+	}
+	if res.Accepted > 0 {
+		m.mu.Lock()
+		m.enforceSpoolQuotaLocked()
+		_ = m.saveIndexLocked()
+		m.mu.Unlock()
+	}
+	return res, nil
+}
+
+func protoNumberName(proto uint8) string {
+	switch proto {
+	case 6:
+		return "TCP"
+	case 17:
+		return "UDP"
+	case 1:
+		return "ICMP"
+	case 58:
+		return "ICMPv6"
+	default:
+		return "OTHER"
+	}
 }
 
 func (m *ThreatHarvesterManager) SnapshotStatus() ThreatHarvesterStatusSnapshot {

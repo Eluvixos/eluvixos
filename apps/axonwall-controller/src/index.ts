@@ -1979,6 +1979,12 @@ export async function startControllerServer(opts?: {
     // B-M2: set when the socket closes; the entry is pruned after the
     // grace period instead of being retained until the fleet cap.
     disconnectedAt?: string;
+    capabilities?: string[];
+    harvesterSupported?: boolean;
+    harvesterActive?: boolean;
+    harvesterError?: string;
+    harvesterEventsShipped?: number;
+    harvesterEventsDropped?: number;
     // B2-M7: routes last pushed to this satellite, so a route
     // removed from DesiredState can be deleted from the kernel
     // instead of lingering forever (SYNC_ROUTES used to send only
@@ -2282,6 +2288,16 @@ export async function startControllerServer(opts?: {
       return false;
     }
 
+    if (sat.harvesterSupported) {
+      const harvesterDesired =
+        (localState as any)?.threatHarvester?.enabled === true ||
+        Boolean((hostedEdge as any)?.plugins?.includes?.('ebpf-threat-harvester'));
+      sendToSatellite(sat, 'SYNC_HARVESTER_CONFIG', {
+        enabled: harvesterDesired,
+        maxBufferedEvents: 4096,
+      });
+    }
+
     if (isEdge && localState === null) {
       console.warn(`[fleet] No DesiredState on disk for satellite ${sat.id}; skipping SYNC_INTERFACES/SYNC_ROUTES (nftables sync still sent)`);
       // Only the nftables sync applies here; fall through to the latch below.
@@ -2508,6 +2524,49 @@ const satFlowsCounter = new promClient.Counter({
 // A local tracker to help track monotonic counters without errors when re-setting
 const lastRxTxBytes = new Map<string, {rx: number, tx: number}>();
 const headscaleRequestLimiter = createHeadscaleRequestLimiter();
+const harvesterIngestLimiter = createHeadscaleRequestLimiter(20, 60_000);
+
+function forwardHarvesterEventsToDaemon(
+  satelliteId: string,
+  site: string,
+  events: unknown[],
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const dirs = resolveControllerDirs();
+    const agentToken = readAgentTokenValidated(dirs);
+    const sanitized = events
+      .slice(0, 256)
+      .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
+    const body = JSON.stringify({ satelliteId, site, events: sanitized });
+    if (Buffer.byteLength(body, 'utf8') > 262144) {
+      resolve(false);
+      return;
+    }
+    const agentReq = http.request(
+      {
+        socketPath: dirs.agentSock,
+        path: '/v1/security/threat-harvester/ingest-satellite',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body, 'utf8'),
+          ...(agentToken ? { 'X-Axonwall-Agent-Token': agentToken } : {}),
+        },
+      },
+      (agentRes) => {
+        agentRes.resume();
+        resolve((agentRes.statusCode ?? 500) >= 200 && (agentRes.statusCode ?? 500) < 300);
+      },
+    );
+    agentReq.setTimeout(5000, () => {
+      try { agentReq.destroy(); } catch {}
+      resolve(false);
+    });
+    agentReq.on('error', () => resolve(false));
+    agentReq.write(body);
+    agentReq.end();
+  });
+}
 const mcpAuthFailureLimiter = createMcpAuthFailureLimiter();
 // Audit B10: per-client-IP auth-failure limiter for fleet-admin HTTP
 // auth and /ws/satellite enrollment — the same 15 failures / 60 s
@@ -2673,25 +2732,27 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
     // image downloads with no identity binding. A cert now counts
     // only when its identity matches a known satellite (enrolled
     // registry or configured fleet node).
-    const certMatchesKnownSatellite = (req: any): boolean => {
+    const resolveMtlsSatelliteId = (req: any): string | null => {
       const tlsSocket = req.socket as any;
-      if (!tlsState.hasFleetMtlsCa || tlsSocket?.authorized !== true) return false;
+      if (!tlsState.hasFleetMtlsCa || tlsSocket?.authorized !== true) return null;
       let peerCert: any = null;
       try {
         peerCert = tlsSocket.getPeerCertificate?.();
       } catch {
-        return false;
+        return null;
       }
-      if (!peerCert) return false;
+      if (!peerCert) return null;
       const knownIds = new Set<string>(Array.from(activeSatellites.keys()));
       for (const node of loadLocalDesiredState()?.fleet?.nodes ?? []) {
         if (node.id) knownIds.add(node.id.toLowerCase());
       }
       for (const satId of knownIds) {
-        if (verifySatellitePeerCertIdentity(peerCert, satId)) return true;
+        if (verifySatellitePeerCertIdentity(peerCert, satId)) return satId;
       }
-      return false;
+      return null;
     };
+
+    const certMatchesKnownSatellite = (req: any): boolean => resolveMtlsSatelliteId(req) !== null;
 
     // Hunt2 S2-12: AXONWALL_EDGE_IMAGES_DIR is validated (the
     // packaged default /usr/lib/axonwall/edge stays allowed).
@@ -3216,6 +3277,52 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       return;
     }
 
+    if (pathname === '/api/v1/fleet/harvester/ingest' && req.method === 'POST') {
+      const certSatId = resolveMtlsSatelliteId(req);
+      if (!certSatId) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Unauthorized: valid fleet mTLS client certificate required' }));
+        return;
+      }
+      if (!harvesterIngestLimiter.allow(certSatId)) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Rate limit exceeded' }));
+        return;
+      }
+      let body = '';
+      let aborted = false;
+      req.on('data', (chunk: any) => {
+        if (aborted) return;
+        body += chunk.toString();
+        if (Buffer.byteLength(body, 'utf8') > 262144) {
+          aborted = true;
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Payload too large' }));
+          req.destroy();
+        }
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        let parsed: any = null;
+        try {
+          parsed = JSON.parse(body || '{}');
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid JSON' }));
+          return;
+        }
+        const events = Array.isArray(parsed?.events) ? parsed.events : [];
+        const localState = readCachedDesiredStateBestEffort();
+        const fleetNode = localState?.fleet?.nodes?.find((n) => n.id.toLowerCase() === certSatId);
+        const site = (fleetNode as any)?.site || os.hostname();
+        void forwardHarvesterEventsToDaemon(certSatId, site, events).then((ok) => {
+          res.writeHead(ok ? 200 : 502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: ok, satelliteId: certSatId, accepted: Math.min(events.length, 256) }));
+        });
+      });
+      return;
+    }
+
     if (pathname === '/api/v1/fleet/subordinate/diagnose' && req.method === 'GET') {
       if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
       const reqUrl = new URL(req.url || '/', 'https://127.0.0.1');
@@ -3257,6 +3364,8 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
             connected: true,
             satelliteId: target.id,
             mtlsVerified: Boolean(target.mtlsVerified),
+            harvesterSupported: Boolean(target.harvesterSupported ?? target.lastDiagnostics?.harvesterSupported ?? false),
+            harvesterActive: Boolean(target.harvesterActive ?? target.lastDiagnostics?.harvesterActive ?? false),
             lastNftSyncError: target.lastNftSyncError || null,
             diagnostics,
             ...(ack.error ? { error: ack.error } : {}),
@@ -4861,6 +4970,26 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
               state.headscaleEnrolled = true;
             }
           }
+          if (Array.isArray(report.capabilities)) {
+            state.capabilities = report.capabilities
+              .filter((c: unknown): c is string => typeof c === 'string' && c.length > 0 && c.length <= 64)
+              .slice(0, 32);
+          }
+          if (typeof report.harvesterSupported === 'boolean' || state.capabilities?.includes('threat-harvester')) {
+            state.harvesterSupported = Boolean(report.harvesterSupported || state.capabilities?.includes('threat-harvester'));
+          }
+          if (typeof report.harvesterActive === 'boolean') {
+            state.harvesterActive = report.harvesterActive;
+          }
+          if (typeof report.harvesterError === 'string') {
+            state.harvesterError = report.harvesterError || undefined;
+          }
+          if (typeof report.harvesterEventsShipped === 'number' && Number.isFinite(report.harvesterEventsShipped)) {
+            state.harvesterEventsShipped = Math.max(0, Math.floor(report.harvesterEventsShipped));
+          }
+          if (typeof report.harvesterEventsDropped === 'number' && Number.isFinite(report.harvesterEventsDropped)) {
+            state.harvesterEventsDropped = Math.max(0, Math.floor(report.harvesterEventsDropped));
+          }
           if (report.metrics) {
             if (!isValidSatelliteId(satId)) {
               return;
@@ -4969,6 +5098,34 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
             { timestamp: batch?.timestamp, flows: sanitizedFlows, firewallLogs: sanitizedLogs },
             { stateOverride: localState }
           );
+        } else if (parsed.type === 'HARVESTER_EVENTS') {
+          if (!state.mtlsVerified || !isValidSatelliteId(satId)) {
+            return;
+          }
+          if (!harvesterIngestLimiter.allow(satId)) {
+            console.warn(`[Fleet Manager] Rate-limited HARVESTER_EVENTS from ${satId}`);
+            return;
+          }
+          const rawPayload = typeof parsed.payload === 'string' ? parsed.payload : JSON.stringify(parsed.payload ?? {});
+          if (Buffer.byteLength(rawPayload, 'utf8') > 262144) {
+            console.warn(`[Fleet Manager] Dropping oversized HARVESTER_EVENTS batch from ${satId}`);
+            return;
+          }
+          const batch = typeof parsed.payload === 'string' ? JSON.parse(parsed.payload) : parsed.payload;
+          if (!batch || typeof batch !== 'object' || !Array.isArray(batch.events)) {
+            return;
+          }
+          if (typeof batch.eventsShipped === 'number' && Number.isFinite(batch.eventsShipped)) {
+            state.harvesterEventsShipped = Math.max(0, Math.floor(batch.eventsShipped));
+          }
+          if (typeof batch.eventsDropped === 'number' && Number.isFinite(batch.eventsDropped)) {
+            state.harvesterEventsDropped = Math.max(0, Math.floor(batch.eventsDropped));
+          }
+          const localState = readCachedDesiredStateBestEffort();
+          const fleetNode = localState?.fleet?.nodes?.find((n) => n.id.toLowerCase() === satId.toLowerCase());
+          const site = (fleetNode as any)?.site || os.hostname();
+          // Always attribute strictly to the mTLS-authenticated satId; ignore any payload satelliteId.
+          void forwardHarvesterEventsToDaemon(satId, site, batch.events);
         }
       } catch {
         // Ping or non-JSON message

@@ -1159,6 +1159,20 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       arch: ['bpf', 'zstd'],
     },
     cliBinaries: ['axonwallctl'],
+    edgeUki: {
+      description:
+        'Opt-in Ring-0 TCX wire-flow & process lineage sensor for Zero-Shell Edge UKIs (streams bounded event batches over mTLS to host axonwalld; zero local UKI storage).',
+      featurePack: 'threat-harvester',
+      goBuildTag: 'threat_harvester',
+      kconfig: [
+        'CONFIG_NET_CLS_ACT=y',
+        'CONFIG_NET_SCHED=y',
+        'CONFIG_BPF_SYSCALL=y',
+        'CONFIG_BPF_JIT=y',
+        'CONFIG_BPF_JIT_ALWAYS_ON=y',
+        'CONFIG_DEBUG_INFO_BTF=y',
+      ],
+    },
   },
   {
     id: 'netbox',
