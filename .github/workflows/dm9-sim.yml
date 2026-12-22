@@ -234,7 +234,7 @@ jobs:
   # ubuntu-24.04 runners. No network is touched (mock curl serves
   # locally built .debs from a temp repo).
   update-script-test:
-    name: axonwall-update hardening tests (61)
+    name: axonwall-update hardening tests (70)
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     defaults:
@@ -259,7 +259,7 @@ jobs:
       # running (e.g. set -e aborting mid-suite). Bump the number here
       # when a check is intentionally added or removed, and say so in
       # the PR.
-      - name: Run axonwall-update hardening tests (61 checks)
+      - name: Run axonwall-update hardening tests (70 checks)
         env:
           # The suite builds its workdir as ${TMPDIR}/test-axonwall-update.XXXXXX,
           # so point TMPDIR at the artifact dir: the per-test outputs then land
@@ -269,7 +269,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$TMPDIR"
           sh scripts/test-axonwall-update.sh | tee "$TMPDIR/test-axonwall-update-console.log"
-          grep -qE '^=== Results: [0-9]+ passed, 0 failed ===$' "$TMPDIR/test-axonwall-update-console.log"
+          grep -q '^=== Results: 70 passed, 0 failed ===$' "$TMPDIR/test-axonwall-update-console.log"
 
       - name: Upload test output on failure
         if: failure()

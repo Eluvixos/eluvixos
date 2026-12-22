@@ -680,6 +680,42 @@ export function readAllYamlConfigFiles(): {
   return { files, fingerprint: hash.digest('hex') };
 }
 
+/**
+ * Bughunt 2026-12-21 DI-10: newest mtime of the on-disk YAML config
+ * files (same set readAllYamlConfigFiles hashes), or null when no
+ * config exists yet. Backup restore compares this against the backup
+ * metadata timestamp to refuse (until explicitly confirmed) a restore
+ * that would silently roll the live configuration backwards.
+ */
+export function getLiveConfigModifiedAt(): Date | null {
+  let newestMs = 0;
+  for (const dir of getYamlConfigDirs()) {
+    if (!fs.existsSync(dir)) continue;
+    const candidates: string[] = [
+      ...AXONWALL_YAML_FILENAMES.map((f) => path.join(dir, f)),
+      path.join(dir, 'axonwall.yaml'),
+    ];
+    const confD = path.join(dir, 'conf.d');
+    try {
+      if (fs.existsSync(confD)) {
+        for (const entry of fs.readdirSync(confD)) {
+          if (entry.endsWith('.yaml') || entry.endsWith('.yml')) {
+            candidates.push(path.join(confD, entry));
+          }
+        }
+      }
+    } catch {}
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          newestMs = Math.max(newestMs, fs.statSync(candidate).mtimeMs);
+        }
+      } catch {}
+    }
+  }
+  return newestMs > 0 ? new Date(newestMs) : null;
+}
+
 export function writeConfigFileSafe(targetPath: string, content: string, mode = 0o660): boolean {
   const parent = path.dirname(targetPath);
   const base = path.basename(targetPath);
@@ -1385,6 +1421,17 @@ export async function getDesiredStateInternal(): Promise<DesiredState> {
     } catch (err: any) {
       lastParseError = err;
       console.error('[axonwall] Failed to parse YAML files:', err?.message || err);
+      // Bughunt 2026-12-21 F-02: fail closed. Previously this fell
+      // through to the stale in-memory cache below, so a hand-edited
+      // YAML typo left the console silently serving the old state with
+      // no error anywhere. The on-disk files changed (new fingerprint)
+      // and cannot be parsed: refuse to serve the stale cache.
+      // Callers that tolerate absence already .catch(() => null);
+      // everyone else gets a visible error instead of stale data.
+      // The data plane is unaffected (the daemon holds its own copy).
+      throw new Error(
+        `On-disk Axonwall configuration changed but failed to parse; refusing to serve stale cached state: ${err?.message || err}`,
+      );
     }
   }
 

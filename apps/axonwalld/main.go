@@ -951,7 +951,21 @@ func ensureUnboundDropInInclude() {
 		text += "\n"
 	}
 	text += "\n# Added by Axonwall to load managed DNS overrides\ninclude-toplevel: \"/etc/unbound/unbound.conf.d/*.conf\"\n"
-	_ = os.WriteFile(confPath, []byte(text), 0644)
+	// BH1-07: atomic write + unbound-checkconf before the next
+	// reload reads it; a torn write or bad include used to be
+	// written with a bare os.WriteFile and no validation at all.
+	prev, _ := os.ReadFile(confPath)
+	if err := engine.WriteUnboundConfigAtomic(confPath, []byte(text)); err != nil {
+		log.Printf("[Agent] WARNING: failed to add Unbound drop-in include to %s: %v", confPath, err)
+		return
+	}
+	if err := engine.ValidateUnboundConfig(); err != nil {
+		log.Printf("[Agent] WARNING: unbound-checkconf rejected the drop-in include change (%v); restoring previous unbound.conf", err)
+		if prev != nil {
+			_ = engine.WriteUnboundConfigAtomic(confPath, prev)
+		}
+		return
+	}
 }
 
 func reloadBundleServices(services []string) []error {
@@ -1212,6 +1226,35 @@ func (s *AgentServer) watchOrphanedSubsystemApply(orphan *orphanedSubsystemApply
 			testOrphanReconverged(orphan.name, false, nil)
 		}
 	}()
+}
+
+// runRollbackSubsystemReapply runs the rolled-back subsystem configs
+// with the same timeout as the apply path, and — unlike the old
+// runWithTimeout call here — hands a timed-out re-apply to
+// watchOrphanedSubsystemApply so its late side effects are
+// re-converged once it lands instead of standing after a successful
+// rollback (bughunt 2026-12-21 BH1-03). rolledBackHash is the hash of
+// the state being rolled back to, used for the watcher's supersede
+// check; updatedActiveHash (when set) is preferred over lastGoodHash.
+func (s *AgentServer) runRollbackSubsystemReapply(updatedActiveHash, lastGoodHash string) error {
+	rolledBackHash := updatedActiveHash
+	if rolledBackHash == "" {
+		rolledBackHash = lastGoodHash
+	}
+	applyCtx, cancel := context.WithTimeout(context.Background(), subsystemApplyTimeout)
+	done := make(chan error, 1)
+	go func() {
+		done <- s.reapplyRestoredSubsystemsImpl(false)
+	}()
+	select {
+	case err := <-done:
+		cancel()
+		return err
+	case <-applyCtx.Done():
+		orphan := &orphanedSubsystemApply{name: "rollback-subsystem-reapply", done: done, cancel: cancel}
+		s.watchOrphanedSubsystemApply(orphan, rolledBackHash)
+		return fmt.Errorf("rollback subsystem re-apply timed out after %s; late result will be re-converged by the orphan watcher", subsystemApplyTimeout)
+	}
 }
 
 // runWithTimeout runs fn and returns its error, or a timeout error if
@@ -1806,21 +1849,51 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 	}
 
 	if currentRuntimeMode != engine.ModeCollector {
-		if len(req.ReloadServices) > 0 {
-			recordPendingReloadServices(bundleDir, req.ReloadServices)
+		// BH1-01: reload services derived from the written file
+		// paths as well as the client-named ones, so a bundle that
+		// overwrites service config without naming the service
+		// still takes effect. The merged set is recorded in the
+		// bundle meta so rollback replays it.
+		reloadServices := append([]string(nil), req.ReloadServices...)
+		{
+			seen := make(map[string]bool, len(reloadServices))
+			for _, svc := range reloadServices {
+				seen[svc] = true
+			}
+			var writtenPaths []string
+			for _, vf := range validatedFiles {
+				writtenPaths = append(writtenPaths, vf.cleanPath)
+			}
+			for _, svc := range reloadServicesForConfigPaths(writtenPaths) {
+				if !seen[svc] {
+					seen[svc] = true
+					reloadServices = append(reloadServices, svc)
+				}
+			}
 		}
-		for _, err := range reloadBundleServices(req.ReloadServices) {
+		if len(reloadServices) > 0 {
+			recordPendingReloadServices(bundleDir, reloadServices)
+		}
+		for _, err := range reloadBundleServices(reloadServices) {
 			applyWarnings = append(applyWarnings, err.Error())
 		}
 	}
 
 	lockMu()
 	s.candidateScript = req.NftScript
-	if req.BundleHash != "" {
-		s.activeHash = req.BundleHash
-	} else {
+	// BH1-05: the client-supplied BundleHash used to be trusted
+	// verbatim as activeHash (and then promoted to lastGoodHash on
+	// Confirm), making drift detection and the orphan supersede
+	// check meaningless on a wrong/stale hash. Always compute the
+	// hash server-side from the applied script; a mismatch is
+	// logged and surfaced as an apply warning.
+	{
 		h := sha256.Sum256([]byte(req.NftScript))
 		s.activeHash = hex.EncodeToString(h[:])
+		if req.BundleHash != "" && req.BundleHash != s.activeHash {
+			log.Printf("[Agent] WARNING: client-supplied BundleHash %q does not match the applied nft script hash %q; using the server-computed hash", req.BundleHash, s.activeHash)
+			applyWarnings = append(applyWarnings, fmt.Sprintf("client-supplied BundleHash %q did not match the applied script hash; using the server-computed hash", req.BundleHash))
+		}
 	}
 
 	// 6. Setup Commit-Confirm deadline (clamped to 10-3600s, default 120s).
@@ -1948,6 +2021,16 @@ func schedulePostApplyForwardingProbe(s *AgentServer, jobID string, gen uint64, 
 	postApplyProbeCancel = cancel
 	postApplyProbeMu.Unlock()
 
+	// BH1-08: capture the manager pointer once under s.mu before
+	// spawning the goroutine; reading s.virtManager inside it raced
+	// SetVirtManager.
+	var virtMgr *engine.VirtManager
+	if s != nil {
+		s.mu.Lock()
+		virtMgr = s.virtManager
+		s.mu.Unlock()
+	}
+
 	go func() {
 		delay := 2 * time.Second
 		if waitForVirt {
@@ -1964,7 +2047,7 @@ func schedulePostApplyForwardingProbe(s *AgentServer, jobID string, gen uint64, 
 		if (err != nil || !rep.Passed) && s != nil && shouldGateConfirmWithForwardingProbe() {
 			log.Printf("[ForwardingProbe] Initial check failed on bridge=%s gw=%s err=%v; triggering subordinate UKI self-heal before rollback", rep.Bridge, rep.Gateway, err)
 			healCtx, healCancel := context.WithTimeout(ctx, 25*time.Second)
-			healErr := repairSubordinateEdgeFn(healCtx, s.virtManager)
+			healErr := repairSubordinateEdgeFn(healCtx, virtMgr)
 			healCancel()
 			if healErr == nil {
 				retryCtx, retryCancel := context.WithTimeout(ctx, 15*time.Second)
@@ -2302,9 +2385,11 @@ func (s *AgentServer) runRollbackIO(reason, bundleDir, lastGoodScript, lastGoodH
 
 		// A-H1 (round 2): bound subsystem re-apply during rollback as well
 		// so a slow/wedged subsystem cannot hang manual or auto-rollback.
-		if subErr := runWithTimeout(func() error {
-			return s.reapplyRestoredSubsystemsImpl(false)
-		}, subsystemApplyTimeout); subErr != nil {
+		// Bughunt 2026-12-21 BH1-03: the old runWithTimeout call only
+		// logged a timed-out re-apply's late result, so its side
+		// effects stood after a "successful" rollback. Route it
+		// through the orphan watcher like the ApplyBundle path.
+		if subErr := s.runRollbackSubsystemReapply(updatedActiveHash, lastGoodHash); subErr != nil {
 			rollbackErrs = append(rollbackErrs, subErr.Error())
 		}
 		if s.headscaleWanGateManager != nil {
@@ -2668,6 +2753,10 @@ func (s *AgentServer) Confirm(ctx context.Context, req *pb.ConfirmRequest) (*pb.
 
 	if s.lastGoodScript != "" && shouldGateConfirmWithForwardingProbe() {
 		gen := s.rollbackGen
+		// BH1-08: capture the manager pointer while s.mu is held;
+		// the read below used to happen after the unlock, racing
+		// SetVirtManager.
+		virtMgr := s.virtManager
 		locked = false
 		s.mu.Unlock()
 
@@ -2677,7 +2766,7 @@ func (s *AgentServer) Confirm(ctx context.Context, req *pb.ConfirmRequest) (*pb.
 		if pErr != nil || !rep.Passed {
 			log.Printf("[ForwardingProbe] Confirm gate initial check failed (%v); attempting subordinate UKI self-heal", pErr)
 			healCtx, healCancel := context.WithTimeout(ctx, 25*time.Second)
-			healErr := repairSubordinateEdgeFn(healCtx, s.virtManager)
+			healErr := repairSubordinateEdgeFn(healCtx, virtMgr)
 			healCancel()
 			if healErr == nil {
 				retryCtx, retryCancel := context.WithTimeout(ctx, 12*time.Second)
@@ -3544,20 +3633,30 @@ func configureArchSystemdNetworkd(spec bootIfaceSpec, allowDefaultRoute bool) bo
 	return true
 }
 
+// discoverActiveNetIfaces returns up to 8 up, non-loopback interfaces
+// for XDP attach. The cap is explicit: a host with more up interfaces
+// (e.g. K3s bridges/veths) gets the first 8 only, and the truncation is
+// logged (bughunt 2026-12-21 F12) so unenforced interfaces are visible
+// instead of silent.
 func discoverActiveNetIfaces() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
 	var out []string
+	truncated := false
 	for _, ifa := range ifaces {
 		if (ifa.Flags&net.FlagLoopback) != 0 || (ifa.Flags&net.FlagUp) == 0 {
 			continue
 		}
-		out = append(out, ifa.Name)
 		if len(out) >= 8 {
-			break
+			truncated = true
+			continue
 		}
+		out = append(out, ifa.Name)
+	}
+	if truncated {
+		log.Printf("[Agent] WARNING: more than 8 up non-loopback interfaces; XDP attach capped at 8 (%v) — extra interfaces get no XDP enforcement", out)
 	}
 	return out
 }
@@ -4893,8 +4992,20 @@ func main() {
 		log.Printf("[Agent] Dev mode: skipping automatic XDP/eBPF interface attach (set AXONWALL_DEV_EBPF=1 to enable)")
 	} else if activeIfaces := discoverActiveNetIfaces(); len(activeIfaces) > 0 {
 		if err := ebpfManager.Start(activeIfaces); err != nil {
-			log.Printf("[Agent] Warning: Failed to start eBPF manager (%v): %v", activeIfaces, err)
+			// Bughunt 2026-12-21 F1: total attach failure used to
+			// be a single warning line while the daemon kept
+			// serving with nftables as the only enforcement and
+			// no degraded state recorded. Treat it like the
+			// LSM-guard path: alert, and record degraded state
+			// on the manager (surfaced in the dataplane
+			// snapshot) so health/status shows XDP is absent.
+			log.Printf("[Agent] ALERT [DEGRADED SECURITY]: eBPF XDP attach failed on all interfaces (%v): %v — XDP blocklist / SYN-flood / L7 guard are NOT enforced; nftables is the only enforcement", activeIfaces, err)
 		}
+	} else {
+		// Bughunt 2026-12-21 F12: zero up interfaces used to skip
+		// eBPF with no log line at all.
+		log.Printf("[Agent] WARNING: no up non-loopback interfaces found; eBPF XDP attach skipped — no XDP enforcement")
+		ebpfManager.RecordAttachFailure(fmt.Errorf("no up non-loopback interfaces found for XDP attach"))
 	}
 
 	// Start in-kernel BPF-LSM Preventive Guard only in appliance mode or when explicitly enabled

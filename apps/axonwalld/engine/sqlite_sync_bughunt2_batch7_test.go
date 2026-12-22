@@ -74,7 +74,7 @@ func TestBatch7_FetchAndApplyDbRejectsInvalidSqlite(t *testing.T) {
 	m := newTestSyncManager(t, localDb, peerPort)
 
 	stopCh := make(chan struct{})
-	err = m.fetchAndApplyDb(localDb, peerPort, http.DefaultClient, "http", stopCh, context.Background())
+	err = m.fetchAndApplyDb(localDb, 0, peerPort, http.DefaultClient, "http", stopCh, context.Background())
 	if err == nil {
 		t.Fatal("fetchAndApplyDb with a non-SQLite payload returned nil, want error")
 	}
@@ -123,7 +123,7 @@ func TestBatch7_FetchAndApplyDbKeepsBackupOfReplacedDb(t *testing.T) {
 	stopCh := make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := m.fetchAndApplyDb(localDb, peerPort, http.DefaultClient, "http", stopCh, ctx); err != nil {
+	if err := m.fetchAndApplyDb(localDb, 0, peerPort, http.DefaultClient, "http", stopCh, ctx); err != nil {
 		t.Fatalf("fetchAndApplyDb with a valid SQLite payload: %v", err)
 	}
 

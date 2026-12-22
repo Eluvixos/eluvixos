@@ -390,12 +390,18 @@ func commitPendingUKISlotWithRoot(mountedRootOverride, goarch string) (Committed
 	var committedDevs []string
 	for _, espDev := range espDevs {
 		if err := espMountFn(espDev, defaultESPMountDir); err != nil {
-			return CommittedESPSlotResult{}, fmt.Errorf("mount ESP %s: %w", espDev, err)
+			// DI-08: a mount/commit failure on a later ESP used to
+			// leave earlier ESPs already committed on the new UKI
+			// while this one stayed on the old — mirrored ESPs
+			// diverged. Roll the committed ones back.
+			rbErr := rollbackCommittedESPs(committedDevs, layout, goarch)
+			return CommittedESPSlotResult{}, fmt.Errorf("mount ESP %s: %w (rollback of %d already-committed ESP(s): %v)", espDev, err, len(committedDevs), rbErr)
 		}
 		res, cErr := commitOnMountedESPRoot(defaultESPMountDir, layout, goarch)
 		_ = espUnmountFn(defaultESPMountDir)
 		if cErr != nil {
-			return CommittedESPSlotResult{}, fmt.Errorf("commit ESP %s: %w", espDev, cErr)
+			rbErr := rollbackCommittedESPs(committedDevs, layout, goarch)
+			return CommittedESPSlotResult{}, fmt.Errorf("commit ESP %s: %w (rollback of %d already-committed ESP(s): %v)", espDev, cErr, len(committedDevs), rbErr)
 		}
 		if res.Committed {
 			if !firstCommitted.Committed {
@@ -454,11 +460,31 @@ func commitOnMountedESPRoot(mountRoot, layout, goarch string) (CommittedESPSlotR
 		return CommittedESPSlotResult{}, fmt.Errorf("mkdir %s: %w", filepath.Dir(bootDstPath), err)
 	}
 
+	// Bughunt 2026-12-21 DI-08: hash-verify the staged slot BEFORE
+	// it is copied over the boot binary. The old code copied first
+	// and checked the digest after, so a mismatched (corrupt or
+	// tampered) staged slot was already BOOTX64.EFI by the time the
+	// mismatch was reported, with nothing restoring rollback.efi.
+	stagedSha, err := hashFileSha256(stagedSlotPath)
+	if err != nil {
+		return CommittedESPSlotResult{}, fmt.Errorf("hash staged slot-%s.efi: %w", slot, err)
+	}
+	if stagedSha != expectedSha {
+		return CommittedESPSlotResult{}, fmt.Errorf("staged UKI digest mismatch: expected %s, got %s; boot binary untouched", expectedSha, stagedSha)
+	}
+
+	var rollbackPath string
 	if layout != ESPLayoutDualESP {
 		// Preserve previous UEFI boot binary as rollback.efi before promoting the new slot.
 		if _, statErr := os.Stat(bootDstPath); statErr == nil {
-			rollbackPath := filepath.Join(slotDir, "rollback.efi")
-			_, _ = copyAndVerifyFileAtomic(bootDstPath, rollbackPath)
+			rollbackPath = filepath.Join(slotDir, "rollback.efi")
+			// DI-08: the rollback-preservation result used to be
+			// discarded, so a failed copy still proceeded to
+			// overwrite the boot binary with no way back. Fail
+			// the commit instead.
+			if _, err := copyAndVerifyFileAtomic(bootDstPath, rollbackPath); err != nil {
+				return CommittedESPSlotResult{}, fmt.Errorf("preserve rollback.efi before promoting slot-%s.efi: %w", slot, err)
+			}
 		}
 	}
 
@@ -467,7 +493,15 @@ func commitOnMountedESPRoot(mountRoot, layout, goarch string) (CommittedESPSlotR
 		return CommittedESPSlotResult{}, fmt.Errorf("promote slot-%s.efi to %s: %w", slot, bootRel, err)
 	}
 	if actualSha != expectedSha {
-		return CommittedESPSlotResult{}, fmt.Errorf("promoted UKI digest mismatch: expected %s, got %s", expectedSha, actualSha)
+		// Defence in depth (the pre-copy check above should have
+		// caught this): restore the previous boot binary rather
+		// than leaving a mismatched UKI as the boot target.
+		if rollbackPath != "" {
+			if _, rerr := copyAndVerifyFileAtomic(rollbackPath, bootDstPath); rerr != nil {
+				return CommittedESPSlotResult{}, fmt.Errorf("promoted UKI digest mismatch: expected %s, got %s; AND restoring rollback.efi failed (%v) — boot binary may be corrupt", expectedSha, actualSha, rerr)
+			}
+		}
+		return CommittedESPSlotResult{}, fmt.Errorf("promoted UKI digest mismatch: expected %s, got %s; previous boot binary restored from rollback.efi", expectedSha, actualSha)
 	}
 
 	activeBytes, _ := json.Marshal(map[string]any{
@@ -487,6 +521,62 @@ func commitOnMountedESPRoot(mountRoot, layout, goarch string) (CommittedESPSlotR
 		Sha256:    expectedSha,
 		BootPath:  "/" + filepath.ToSlash(bootRel),
 	}, nil
+}
+
+// hashFileSha256 returns the hex SHA-256 of a file without modifying it.
+func hashFileSha256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// restoreESPBootFromRollback copies rollback.efi back over the boot
+// binary on an already-mounted ESP root (best effort, used when a
+// mirrored commit must be undone).
+func restoreESPBootFromRollback(mountRoot, layout, goarch string) error {
+	slotDir := filepath.Join(mountRoot, "EFI", "axonwall")
+	rollbackPath := filepath.Join(slotDir, "rollback.efi")
+	if _, err := os.Stat(rollbackPath); err != nil {
+		return fmt.Errorf("no rollback.efi to restore: %w", err)
+	}
+	bootDstPath := filepath.Join(mountRoot, efiBootBinaryRelPath(goarch))
+	if _, err := copyAndVerifyFileAtomic(rollbackPath, bootDstPath); err != nil {
+		return fmt.Errorf("restore rollback.efi to boot binary: %w", err)
+	}
+	return nil
+}
+
+// rollbackCommittedESPs restores rollback.efi on each ESP that already
+// committed the new UKI, so a failure on a later mirrored ESP does not
+// leave the mirror diverged (DI-08). Best effort: returns a joined
+// error describing any ESP that could not be rolled back.
+func rollbackCommittedESPs(espDevs []string, layout, goarch string) error {
+	if len(espDevs) == 0 {
+		return nil
+	}
+	var errs []string
+	for _, espDev := range espDevs {
+		if err := espMountFn(espDev, defaultESPMountDir); err != nil {
+			errs = append(errs, fmt.Sprintf("mount %s for rollback: %v", espDev, err))
+			continue
+		}
+		rbErr := restoreESPBootFromRollback(defaultESPMountDir, layout, goarch)
+		_ = espUnmountFn(defaultESPMountDir)
+		if rbErr != nil {
+			errs = append(errs, fmt.Sprintf("rollback %s: %v", espDev, rbErr))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 func copyAndVerifyFileAtomic(srcPath, dstPath string) (string, error) {

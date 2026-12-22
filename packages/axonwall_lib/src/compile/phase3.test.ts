@@ -26,7 +26,7 @@ describe('Phase 3: Suricata IDS/IPS Compiler & EVE JSON Parser', () => {
     expect(res.suricataYaml).toContain('fail-open: yes');
     expect(res.suricataYaml).toContain('bypass: yes');
 
-    expect(res.nftRules).toContain('meta mark & 0x1 == 0 iifname "wan" queue num 0-3 bypass comment "suricata-ips-inbound"');
+    expect(res.nftRules).toContain('meta mark & 0x1 == 0 iifname "wan" queue num 0 bypass comment "suricata-ips-inbound"');
   });
 
   it('parses Suricata EVE JSON alert events', () => {

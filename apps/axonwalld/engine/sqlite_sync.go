@@ -404,6 +404,23 @@ func (m *SqliteSyncManager) OnStateChange(state string) {
 		// refusing takeover entirely would leave no master at all,
 		// which is worse than serving the local state.
 		for _, livePath := range []string{"/etc/axonwall/state.json", "/var/lib/axonwall/state.json"} {
+			// Bughunt 2026-12-21 DI-03: the poll path refuses peer
+			// state with version <= local, but takeover used to
+			// promote unconditionally, so a local edit made after
+			// the last poll was overwritten at failover by the older
+			// replica. Compare first; a replica that is not newer
+			// than the local state is skipped. Version 0 means the
+			// peer is pre-H-03 and carries no version: keep the old
+			// compat behaviour (promote) in that case.
+			m.mu.Lock()
+			replicaVersion := m.replicaStateVersion
+			m.mu.Unlock()
+			if replicaVersion != 0 {
+				if localVersion := m.localStateVersion(livePath); replicaVersion <= localVersion {
+					slog.Warn("HA sync: skipping MASTER takeover promotion of stale peer state replica (version <= local version); keeping local state", "live", livePath, "replicaVersion", replicaVersion, "localVersion", localVersion)
+					continue
+				}
+			}
 			promoted, err := promoteStateReplicaFile(livePath, livePath+".ha-replica")
 			if err != nil {
 				slog.Warn("HA sync: failed to promote verified peer state replica", "live", livePath, "error", err)
@@ -411,9 +428,6 @@ func (m *SqliteSyncManager) OnStateChange(state string) {
 				// H-03: the promoted live file adopts the verified
 				// replica's version, so this node does not serve a
 				// stale version for state it just took over.
-				m.mu.Lock()
-				replicaVersion := m.replicaStateVersion
-				m.mu.Unlock()
 				m.setLocalStateVersion(livePath, replicaVersion)
 				slog.Info("HA sync: promoted verified peer state replica to live state", "live", livePath)
 			}
@@ -782,6 +796,89 @@ func writeStateVersionRecord(statePath string, rec stateVersionRecord) error {
 	return os.Rename(tmpName, stateVersionFilePath(statePath))
 }
 
+// --- HA database generation (bughunt 2026-12-21 DI-01) ---
+//
+// The state path got the H-03 monotonic-version fix; the DB path did not:
+// pollAndSync compared only SHA inequality, so a master that was
+// restored/rolled back (or a split-brain second master) silently
+// replaced a newer local DB with its older one. A database has no
+// version of its own, so the daemon tracks a monotonic generation in a
+// sidecar file `<dbPath>.ha-db-generation` (JSON: {"modTime": N,
+// "sha256": "<hex>"}): the Unix mtime of the newest DB content this node
+// has seen, bound to its SHA. A local content change bumps the recorded
+// generation to the local file's mtime; a peer DB whose advertised
+// ModTime is older than the recorded generation is refused. The
+// comparison uses mtime (not a counter) because the peer already
+// advertises ModTime in DatabaseStatus and the two nodes' clocks are
+// NTP-synced on an appliance; a peer that sends ModTime 0 (pre-fix
+// build) falls back to the old SHA-only behaviour with a warning.
+type dbGenerationRecord struct {
+	ModTime int64  `json:"modTime"`
+	SHA256  string `json:"sha256"`
+}
+
+func dbGenerationFilePath(dbPath string) string { return dbPath + ".ha-db-generation" }
+
+func readDbGenerationRecord(dbPath string) (dbGenerationRecord, bool) {
+	var rec dbGenerationRecord
+	data, err := os.ReadFile(dbGenerationFilePath(dbPath))
+	if err != nil {
+		return rec, false
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return dbGenerationRecord{}, false
+	}
+	return rec, true
+}
+
+func writeDbGenerationRecord(dbPath string, rec dbGenerationRecord) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(dbGenerationFilePath(dbPath))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".db-generation-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	_ = tmp.Chmod(0600)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dbGenerationFilePath(dbPath))
+}
+
+// localDbGeneration returns the mtime of the newest DB content this node
+// has seen for dbPath, bumping (and persisting) the record when the local
+// file's content changed since the record was written. A missing file
+// yields 0.
+func (m *SqliteSyncManager) localDbGeneration(dbPath string) int64 {
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		return 0
+	}
+	sha := computeFileSha256(dbPath)
+	if rec, ok := readDbGenerationRecord(dbPath); ok && rec.SHA256 == sha {
+		return rec.ModTime
+	}
+	// Content changed (or first sight): the local file is newer than
+	// anything recorded, so the generation is its mtime.
+	gen := info.ModTime().Unix()
+	if err := writeDbGenerationRecord(dbPath, dbGenerationRecord{ModTime: gen, SHA256: sha}); err != nil {
+		slog.Warn("HA sync: failed to persist DB generation record; using local file mtime", "path", dbPath, "error", err)
+	}
+	return gen
+}
+
 // localStateVersion returns the monotonic version for the state file at
 // statePath, bumping (and persisting) it when the file's content changed
 // since the version record was written. A missing file yields version 0.
@@ -823,7 +920,12 @@ func localStateVersionLocked(statePath string) uint64 {
 
 // setLocalStateVersion records version as the version of the state file
 // at statePath (used when a verified peer state is promoted: the live
-// file adopts the peer's version). It never moves the version backwards.
+// file adopts the peer's version). It never moves the version backwards,
+// regardless of whether the file's SHA changed since the record was
+// written: a local edit after the last poll bumps the local version, and
+// adopting an older peer version would then let the next stale peer
+// state (version between the two) be accepted as "newer" (bughunt
+// 2026-12-21 DI-03 / BH1-06).
 func (m *SqliteSyncManager) setLocalStateVersion(statePath string, version uint64) {
 	if version == 0 {
 		return
@@ -836,7 +938,7 @@ func (m *SqliteSyncManager) setLocalStateVersion(statePath string, version uint6
 	}
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
-	if rec, ok := readStateVersionRecord(statePath); ok && rec.Version >= version && rec.SHA256 == sha {
+	if rec, ok := readStateVersionRecord(statePath); ok && rec.Version >= version {
 		return
 	}
 	if err := writeStateVersionRecord(statePath, stateVersionRecord{Version: version, SHA256: sha}); err != nil {
@@ -1407,19 +1509,32 @@ func (m *SqliteSyncManager) handleDownloadDb(w http.ResponseWriter, r *http.Requ
 	_ = tmpSnap.Close()
 	defer os.Remove(tmpBackup)
 
-	if walInfo, walErr := os.Stat(targetPath + "-wal"); walErr == nil && walInfo.Size() > 0 {
-		_ = exec.Command("sqlite3", targetPath, "PRAGMA wal_checkpoint(PASSIVE);").Run()
-	}
-	if copyErr := copyFile(targetPath, tmpBackup); copyErr != nil {
-		// Fallback: sqlite3 online backup command
+	// Bughunt 2026-12-21 DI-06: the primary snapshot method is the
+	// sqlite3 online backup API, which produces a consistent copy of
+	// a live WAL-mode DB. A raw file copy after only a PASSIVE
+	// checkpoint can be torn while the writer is active, and the
+	// receiver's integrity check then rejects it every poll — a
+	// retry loop that never converges. Raw copy is kept only as a
+	// fallback when the sqlite3 CLI is absent.
+	snapshotErr := func() error {
+		if _, err := exec.LookPath("sqlite3"); err != nil {
+			return err
+		}
 		// The sqlite3 dot-command argument is a single-quoted string literal;
 		// escape embedded quotes by doubling (audit D-S04) so a configured DB
 		// path containing ' cannot break out into further dot-commands.
 		backupCmd := exec.Command("sqlite3", targetPath, fmt.Sprintf(".backup '%s'", strings.ReplaceAll(tmpBackup, "'", "''")))
-		if err := backupCmd.Run(); err != nil {
-			http.Error(w, fmt.Sprintf("Failed to generate database snapshot: %v", copyErr), http.StatusInternalServerError)
+		return backupCmd.Run()
+	}()
+	if snapshotErr != nil {
+		if walInfo, walErr := os.Stat(targetPath + "-wal"); walErr == nil && walInfo.Size() > 0 {
+			_ = exec.Command("sqlite3", targetPath, "PRAGMA wal_checkpoint(PASSIVE);").Run()
+		}
+		if copyErr := copyFile(targetPath, tmpBackup); copyErr != nil {
+			http.Error(w, fmt.Sprintf("Failed to generate database snapshot: backup API failed (%v) and raw copy failed (%v)", snapshotErr, copyErr), http.StatusInternalServerError)
 			return
 		}
+		slog.Warn("HA sync: sqlite3 .backup unavailable; serving raw-copy DB snapshot (may be torn under write load)", "db", targetPath, "error", snapshotErr)
 	}
 
 	checksum := computeFileSha256(tmpBackup)
@@ -1686,6 +1801,15 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 		}
 		localSha := computeFileSha256(peerDb.Path)
 		if localSha != peerDb.Sha256 {
+			// DI-01: SHA inequality alone cannot tell a newer peer
+			// DB from a stale/rolled-back one. Refuse a peer DB
+			// whose ModTime predates the newest local content.
+			if peerDb.ModTime == 0 {
+				slog.Warn("Peer database carries no ModTime (pre-DI-01 peer); applying on SHA difference without a staleness check — upgrade the peer", "peer", selectedPeer.Address, "database", peerDb.Path)
+			} else if localGen := m.localDbGeneration(peerDb.Path); localGen > 0 && peerDb.ModTime < localGen {
+				slog.Warn("Peer database is older than the local database (ModTime < local generation); refusing to overwrite newer local data", "peer", selectedPeer.Address, "database", peerDb.Path, "peerModTime", peerDb.ModTime, "localGeneration", localGen)
+				continue
+			}
 			slog.Info("Database update detected on peer. Synchronizing...",
 				"peer", selectedPeer.Address,
 				"database", peerDb.Path,
@@ -1694,7 +1818,7 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 			)
 
 			dbClient, _ := m.peerClient(60 * time.Second)
-			if err := m.fetchAndApplyDb(peerDb.Path, peerPort, dbClient, scheme, stopCh, pollerCtx); err != nil {
+			if err := m.fetchAndApplyDb(peerDb.Path, peerDb.ModTime, peerPort, dbClient, scheme, stopCh, pollerCtx); err != nil {
 				slog.Error("Failed to synchronize database from peer", "peer", selectedPeer.Address, "path", peerDb.Path, "error", err)
 			} else {
 				slog.Info("Successfully synchronized database from peer", "peer", selectedPeer.Address, "path", peerDb.Path)
@@ -1930,6 +2054,10 @@ func (m *SqliteSyncManager) syncPluginsFromPeer(peerPort int, client *http.Clien
 			continue
 		}
 		if p.Enabled && !localSt.Installed {
+			// Bughunt 2026-12-21 DI-11: this used to count as
+			// success, so the SHA was latched and installing the
+			// plugin later never re-triggered the enable.
+			allSucceeded = false
 			slog.Warn("HA plugin sync: peer has plugin enabled but plugin binaries/packages are not installed locally", "plugin", p.ID)
 			changed = append(changed, p.ID+":missing-local-install")
 			continue
@@ -1963,6 +2091,47 @@ func (m *SqliteSyncManager) syncPluginsFromPeer(peerPort int, client *http.Clien
 			changed = append(changed, p.ID+":timeout")
 		case <-stopCh:
 			return
+		}
+	}
+
+	// Bughunt 2026-12-21 DI-11: a plugin removed from the peer's list
+	// used to stay enabled locally forever. Disable local plugins
+	// absent from the peer list (excluding host-scoped ones, which are
+	// never synced). Only when the peer sent a non-empty list, so a
+	// truncated/empty peer response can never wipe local plugins.
+	if len(parsed.Plugins) > 0 {
+		peerByID := make(map[string]bool, len(parsed.Plugins))
+		for _, p := range parsed.Plugins {
+			peerByID[p.ID] = true
+		}
+		for id, localSt := range localByID {
+			if peerByID[id] || hostScopedPlugins[id] || !localSt.Enabled {
+				continue
+			}
+			if pollerStopped(stopCh) {
+				return
+			}
+			doneCh := make(chan PluginActionResponse, 1)
+			go func(pid string) {
+				doneCh <- pm.DisablePlugin(pid)
+			}(id)
+			select {
+			case res := <-doneCh:
+				if res.Success {
+					slog.Info("HA plugin sync disabled plugin removed from peer", "plugin", id)
+					changed = append(changed, id+":disabled-removed-from-peer")
+				} else {
+					allSucceeded = false
+					slog.Warn("HA plugin sync failed to disable plugin removed from peer", "plugin", id, "message", res.Message)
+					changed = append(changed, id+":failed-disable-removed")
+				}
+			case <-time.After(20 * time.Second):
+				allSucceeded = false
+				slog.Warn("HA plugin sync disable of removed plugin timed out", "plugin", id)
+				changed = append(changed, id+":timeout-disable-removed")
+			case <-stopCh:
+				return
+			}
 		}
 	}
 
@@ -2172,12 +2341,18 @@ func (m *SqliteSyncManager) syncZfsDatasetsFromPeer(peerPort int, peerDatasets [
 		}
 		fromSnap := latestLocalHaSyncSnapshot(ds)
 		if err := m.receiveZfsStream(zfsClient, zfsScheme, peerAddr, peerPort, authToken, ds, fromSnap, pollerCtx); err != nil && fromSnap != "" {
-			slog.Warn("Incremental ZFS HA receive failed; falling back to full stream", "dataset", ds, "from", fromSnap, "error", err)
-			if errFull := m.receiveZfsStream(zfsClient, zfsScheme, peerAddr, peerPort, authToken, ds, "", pollerCtx); errFull != nil {
-				slog.Error("Full ZFS HA receive failed", "dataset", ds, "error", errFull)
-				anyFailed = true
-				continue
-			}
+			// Bughunt 2026-12-21 DI-02: a full-stream receive
+			// runs `zfs receive -F`, which rolls the destination
+			// back and destroys local snapshots not on the peer —
+			// including newer local data when the peer was rolled
+			// back or rebuilt. Refuse the destructive fallback
+			// while this node holds any ha-sync snapshot; the
+			// dataset can only be re-seeded by operator action.
+			// A full stream is still allowed for initial sync
+			// (no local ha-sync snapshot exists).
+			slog.Error("Incremental ZFS HA receive failed; refusing destructive full-stream fallback while local ha-sync snapshots exist (stale/rebuilt peer would destroy newer local data); operator intervention required", "dataset", ds, "from", fromSnap, "error", err)
+			anyFailed = true
+			continue
 		} else if err != nil {
 			slog.Error("ZFS HA receive failed", "dataset", ds, "error", err)
 			anyFailed = true
@@ -2403,9 +2578,15 @@ func mergePeerReplicaPreservingLocalIdentity(localBytes, replicaBytes []byte) ([
 								}
 							}
 							if lm == nil {
-								if hasLocalIfaces {
-									continue
-								}
+								// Bughunt 2026-12-21 DI-04: a peer-only
+								// interface used to be dropped whenever
+								// the node had any local interfaces,
+								// while the peer's rules/DHCP/DNS
+								// sections referencing it still synced
+								// — dangling references in the promoted
+								// state. Keep it; only identity keys of
+								// matched interfaces are preserved
+								// locally (see below).
 								kept = append(kept, rm)
 								continue
 							}
@@ -2552,6 +2733,47 @@ func mergePeerReplicaPreservingLocalIdentity(localBytes, replicaBytes []byte) ([
 	return append(out, '\n'), nil
 }
 
+// validateMergedStateDocument is a structural guard for a merged HA
+// state document: the top level must be an object and the sections the
+// daemon and console dereference must have the expected shapes, so a
+// corrupt merge can never become the live state.json. It is not a full
+// DesiredState schema check (no Go-side schema validator exists); it
+// catches type confusion and dangling-reference shapes at the boundary.
+func validateMergedStateDocument(data []byte) error {
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("merged state is not a JSON object: %w", err)
+	}
+	arraySections := []string{"interfaces", "firewallRules", "natRules", "vlans", "bridges", "bonds", "vrfs", "plugins"}
+	for _, sec := range arraySections {
+		if v, ok := doc[sec]; ok && v != nil {
+			if _, ok := v.([]any); !ok {
+				return fmt.Errorf("merged state section %q must be an array", sec)
+			}
+		}
+	}
+	if ifaces, ok := doc["interfaces"].([]any); ok {
+		for i, item := range ifaces {
+			im, ok := item.(map[string]any)
+			if !ok {
+				return fmt.Errorf("merged state interfaces[%d] must be an object", i)
+			}
+			if name, _ := im["name"].(string); strings.TrimSpace(name) == "" {
+				return fmt.Errorf("merged state interfaces[%d] has no name", i)
+			}
+		}
+	}
+	objectSections := []string{"system", "ha", "dns", "dhcp", "wireguard", "vpn"}
+	for _, sec := range objectSections {
+		if v, ok := doc[sec]; ok && v != nil {
+			if _, ok := v.(map[string]any); !ok {
+				return fmt.Errorf("merged state section %q must be an object", sec)
+			}
+		}
+	}
+	return nil
+}
+
 func promoteStateReplicaFile(livePath, replicaPath string) (bool, error) {
 	data, err := os.ReadFile(replicaPath)
 	if err != nil {
@@ -2564,6 +2786,12 @@ func promoteStateReplicaFile(livePath, replicaPath string) (bool, error) {
 	mergedData, err := mergePeerReplicaPreservingLocalIdentity(localBytes, data)
 	if err != nil {
 		return false, fmt.Errorf("failed to merge peer state replica %s safely: %w", replicaPath, err)
+	}
+	// Bughunt 2026-12-21 DI-04: the merged document used to be
+	// promoted with only a json.Valid check. Validate its structure
+	// before it becomes the live state.
+	if err := validateMergedStateDocument(mergedData); err != nil {
+		return false, fmt.Errorf("merged peer state replica %s failed structural validation; refusing to promote: %w", replicaPath, err)
 	}
 	dir := filepath.Dir(livePath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -2736,7 +2964,7 @@ func preserveFileOwnership(newPath, targetPath string) {
 	}
 }
 
-func (m *SqliteSyncManager) fetchAndApplyDb(dbPath string, peerPort int, client *http.Client, scheme string, stopCh <-chan struct{}, pollerCtx context.Context) error {
+func (m *SqliteSyncManager) fetchAndApplyDb(dbPath string, peerModTime int64, peerPort int, client *http.Client, scheme string, stopCh <-chan struct{}, pollerCtx context.Context) error {
 	m.mu.Lock()
 	peerAddr := m.activePeerLocked()
 	authToken := m.cfg.AuthToken
@@ -2847,20 +3075,18 @@ func (m *SqliteSyncManager) fetchAndApplyDb(dbPath string, peerPort int, client 
 		return fmt.Errorf("downloaded database %s failed validation: %w", dbPath, err)
 	}
 
-	// A-M17: keep a backup of the database being replaced, so a bad
-	// apply can be undone. The previous .bak (if any) is overwritten.
-	if _, err := os.Stat(dbPath); err == nil {
-		if err := copyFile(dbPath, dbPath+".bak"); err != nil {
-			slog.Warn("HA sync: failed to back up replaced database", "db", dbPath, "error", err)
-		}
-	}
-
 	// A-M17: pause the local consumer while its database file is
 	// replaced underneath it. With autoPromoteHeadscale off, headscale
 	// keeps the DB open while its WAL is deleted and the file replaced,
 	// corrupting the local daemon or killing it at next access. Only a
 	// service that is actually active is stopped, and it is restarted
 	// on every exit path below.
+	//
+	// Bughunt 2026-12-21 DI-05: the consumer MUST be stopped before
+	// the .bak is taken — the old order copied a live WAL-mode DB
+	// (torn backup) and deleted the WAL before the rename, so a
+	// failed rename lost committed WAL transactions with no usable
+	// backup.
 	headscaleWasActive := false
 	if strings.Contains(filepath.Base(dbPath), "headscale") {
 		headscaleWasActive = stopServiceIfActive("headscale")
@@ -2873,18 +3099,41 @@ func (m *SqliteSyncManager) fetchAndApplyDb(dbPath string, peerPort int, client 
 		}()
 	}
 
+	// A-M17: keep a backup of the database being replaced, so a bad
+	// apply can be undone. The previous .bak (if any) is overwritten.
+	// Written via temp+rename (copyFileAtomic) so a pre-planted
+	// symlink cannot redirect the copy and a torn copy never lands
+	// as the .bak.
+	if _, err := os.Stat(dbPath); err == nil {
+		if err := copyFileAtomic(dbPath, dbPath+".bak"); err != nil {
+			slog.Warn("HA sync: failed to back up replaced database", "db", dbPath, "error", err)
+		}
+	}
+
 	// Keep the replaced database's ownership on the downloaded copy
 	// (see preserveFileOwnership) before it becomes the live file.
 	preserveFileOwnership(tmpFile, dbPath)
-
-	// Remove any existing WAL or SHM files when replacing primary database file
-	_ = os.Remove(dbPath + "-wal")
-	_ = os.Remove(dbPath + "-shm")
 
 	// Atomically replace database
 	if err := os.Rename(tmpFile, dbPath); err != nil {
 		os.Remove(tmpFile)
 		return fmt.Errorf("failed to rename temp file to %s: %w", dbPath, err)
+	}
+
+	// DI-05: only now that the rename has succeeded is it safe to
+	// drop the old WAL/SHM — before the rename they belong to the
+	// live database that is still in place on failure.
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+
+	// DI-01: record the applied generation so a later stale peer DB
+	// (ModTime older than this apply) is refused.
+	appliedGen := peerModTime
+	if appliedGen <= 0 {
+		appliedGen = time.Now().Unix()
+	}
+	if err := writeDbGenerationRecord(dbPath, dbGenerationRecord{ModTime: appliedGen, SHA256: actualSha}); err != nil {
+		slog.Warn("HA sync: failed to persist applied DB generation record", "db", dbPath, "error", err)
 	}
 
 	return nil
@@ -2908,8 +3157,11 @@ func validateSqliteDbFile(path string) error {
 		return fmt.Errorf("not a SQLite database (bad header magic)")
 	}
 	if _, err := exec.LookPath("sqlite3"); err != nil {
-		slog.Warn("HA sync: sqlite3 CLI not found; skipping PRAGMA integrity_check, header magic only", "path", path)
-		return nil
+		// Bughunt 2026-12-21 DI-16: header-magic-only validation
+		// lets a torn DB with an intact 16-byte header replace the
+		// live one. Fail the apply instead of accepting it
+		// unvalidated; the HA appliance image ships sqlite3.
+		return fmt.Errorf("sqlite3 CLI not found; refusing to apply database without PRAGMA integrity_check")
 	}
 	out, err := exec.Command("sqlite3", path, "PRAGMA integrity_check;").CombinedOutput()
 	if err != nil {
@@ -3020,6 +3272,14 @@ func computeFileSha256(path string) string {
 }
 
 func copyFile(src, dst string) error {
+	// BH1-10: refuse to follow a pre-planted symlink at the
+	// destination (O_EXCL via CreateTemp + rename is used by
+	// copyFileAtomic); copyFile keeps its plain-copy semantics for
+	// callers that stage into a fresh temp path, but never truncates
+	// through a symlink.
+	if info, err := os.Lstat(dst); err == nil && (info.Mode()&os.ModeSymlink) != 0 {
+		return fmt.Errorf("refusing to copy through symlink destination: %s", dst)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -3034,4 +3294,34 @@ func copyFile(src, dst string) error {
 
 	_, err = io.Copy(out, in)
 	return err
+}
+
+// copyFileAtomic copies src to dst via a temp file in the destination
+// directory plus rename, so the destination is never truncated in place
+// and a pre-planted symlink at dst cannot redirect the copy (DI-05).
+func copyFileAtomic(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, ".copy-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if fi, err := os.Stat(src); err == nil {
+		_ = os.Chmod(tmpName, fi.Mode().Perm())
+	}
+	preserveFileOwnership(tmpName, dst)
+	return os.Rename(tmpName, dst)
 }

@@ -116,7 +116,13 @@ rule-files:
   for (const rawIface of config.interfaces) {
     const iface = rawIface.split(/[\r\n\s";]/)[0].trim().replace(/[^a-zA-Z0-9_.-]/g, '');
     if (!iface) continue;
-    const queueAction = config.nfqueueBypass ? 'queue num 0-3 bypass' : 'queue num 0-3';
+    // Bughunt 2026-12-21 F11: the stock Debian suricata.service binds
+    // only NFQUEUE 0. Fanning out to 0-3 meant queues 1-3 had no
+    // listener: with `bypass` ~3/4 of traffic skipped inspection
+    // entirely, without it ~3/4 was dropped. Queue everything to 0
+    // (the one bound queue) until a multi-queue service drop-in
+    // (suricata -q 0 -q 1 -q 2 -q 3) lands and is verified live.
+    const queueAction = config.nfqueueBypass ? 'queue num 0 bypass' : 'queue num 0';
     nftRules.push(
       `${loopGuard}iifname "${iface}" ${queueAction} comment "suricata-${modeTag}-inbound"`,
       `${loopGuard}oifname "${iface}" ${queueAction} comment "suricata-${modeTag}-outbound"`

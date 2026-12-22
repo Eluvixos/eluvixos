@@ -1674,13 +1674,21 @@ func isSystemdServiceActive(unit string) bool {
 	return false
 }
 
+// engineServiceActionTimeout bounds systemctl/rc-service invocations
+// made through engineRunServiceAction (bughunt 2026-12-21 BH1-04 —
+// the old plain exec.Command calls could hang the caller forever on a
+// wedged init). Mirrors serviceCommandTimeout in the main package.
+const engineServiceActionTimeout = 90 * time.Second
+
 func engineRunServiceAction(action string, units ...string) ([]byte, error) {
 	if len(units) == 0 {
 		return nil, nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), engineServiceActionTimeout)
+	defer cancel()
 	if engineHasSystemdOrFake() {
 		args := append([]string{"--no-ask-password", action}, units...)
-		return exec.Command("systemctl", args...).CombinedOutput()
+		return exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
 	}
 	rcBin, rcErr := exec.LookPath("rc-service")
 	if rcErr != nil {
@@ -1693,7 +1701,7 @@ func engineRunServiceAction(action string, units ...string) ([]byte, error) {
 	}
 	var lastOut []byte
 	for _, u := range units {
-		out, err := exec.Command(rcBin, resolveOpenRCServiceNameForEngine(u), rcAction).CombinedOutput()
+		out, err := exec.CommandContext(ctx, rcBin, resolveOpenRCServiceNameForEngine(u), rcAction).CombinedOutput()
 		lastOut = out
 		if err != nil {
 			return out, err

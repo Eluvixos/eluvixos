@@ -89,7 +89,7 @@ describe('Axonwall v0.16.2 verified bug fixes', () => {
     expect(withOffload.nftScript).toContain('tcp dport 22 limit rate over 10/second drop comment "Block SSH flood"');
   });
 
-  it('places Suricata IPS in post-filter forward_suricata base chain and avoids policy-route mark bit0 collision', () => {
+  it('places Suricata IPS queueing and egress jumps inside the single forward base chain and avoids policy-route mark bit0 collision', () => {
     const suri = compileSuricata({
       enabled: true,
       mode: 'ips',
@@ -101,7 +101,7 @@ describe('Axonwall v0.16.2 verified bug fixes', () => {
       customRules: '',
     });
     expect(suri.suricataYaml).toContain('mode: repeat');
-    expect(suri.nftRules[0]).toContain('meta mark & 0x1 == 0 iifname "wan" queue num 0-3 bypass');
+    expect(suri.nftRules[0]).toContain('meta mark & 0x1 == 0 iifname "wan" queue num 0 bypass');
 
     const state = DesiredStateSchema.parse({
       interfaces: [
@@ -135,12 +135,26 @@ describe('Axonwall v0.16.2 verified bug fixes', () => {
     });
 
     const nft = compileNftables(state);
-    const forwardChainBody = nft.nftScript.split('  chain forward {')[1]!.split('  }')[0]!;
-    expect(forwardChainBody).not.toContain('queue num');
-    expect(forwardChainBody).not.toContain('jump forward_out_wan');
-    expect(nft.nftScript).toContain('chain forward_egress {\n    type filter hook forward priority filter + 5; policy accept;');
-    expect(nft.nftScript).toContain('oifname "eth0" jump forward_out_wan');
-    expect(nft.nftScript).toContain('chain forward_suricata {\n    type filter hook forward priority filter + 10; policy accept;');
+    // Bughunt 2026-12-21 F-01: the old forward_egress (filter + 5) and
+    // forward_suricata (filter + 10) base chains were unreachable — a
+    // terminal verdict in `forward` ends evaluation — so egress rules
+    // and Suricata queueing now live INSIDE `chain forward {`, before
+    // the ingress dispatcher. The egress jump must precede the
+    // ingress dispatcher jump, and the queue rule must precede it too.
+    expect(nft.nftScript).not.toContain('chain forward_egress {');
+    expect(nft.nftScript).not.toContain('chain forward_suricata {');
+    const forwardChainBody = nft.nftScript.split('  chain forward {')[1]!.split('\n  chain output {')[0]!;
+    expect(forwardChainBody).toContain('oifname "eth0" jump forward_out_wan');
+    // Bughunt 2026-12-21 F11: single queue 0 (stock suricata.service
+    // binds only queue 0); no fan-out to unbound queues 1-3.
+    expect(forwardChainBody).toContain('queue num 0');
+    expect(forwardChainBody).not.toContain('queue num 0-3');
+    expect(forwardChainBody.indexOf('jump forward_out_wan')).toBeLessThan(
+      forwardChainBody.indexOf('jump forward_lan'),
+    );
+    expect(forwardChainBody.indexOf('queue num 0')).toBeLessThan(
+      forwardChainBody.indexOf('jump forward_lan'),
+    );
 
     const markMatch = nft.nftScript.match(/meta mark set (0x[0-9a-f]+)/i);
     expect(markMatch).not.toBeNull();

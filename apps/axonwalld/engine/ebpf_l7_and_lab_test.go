@@ -35,6 +35,15 @@ func TestValidateL7DomainName(t *testing.T) {
 		"has space.com",
 		"bad;cmd.com",
 		strings.Repeat("a", 64),
+		// Bughunt 2026-12-21 F3: 63 chars but 65-66 wire bytes -- the
+		// eBPF DNS parser (63-step loop) cannot consume the full qname.
+		strings.Repeat("a", 63),
+		"a." + strings.Repeat("b", 61),
+		strings.Repeat("a", 62),
+	}
+	// Bughunt 2026-12-21 F3: wire length exactly 63 stays valid.
+	if got, err := ValidateL7DomainName(strings.Repeat("a", 61)); err != nil {
+		t.Fatalf("ValidateL7DomainName(61-char label) failed unexpectedly: %v (got %q)", err, got)
 	}
 	for _, raw := range invalid {
 		if got, err := ValidateL7DomainName(raw); err == nil {

@@ -169,6 +169,50 @@ export function simulatePacket(query: PacketTracerQuery, state: DesiredState): S
   // 4. Firewall Filter Rules Evaluation
   // On WAN interfaces, floating ('any'/'floating') rules only apply to forwarded transit traffic, not local host input.
   const isLocalInputOnWan = isWanIngress && natResult?.type !== 'dnat' && localHostIps.has(currentDstIp.trim().toLowerCase());
+  // Bughunt 2026-12-21 F-01: egress stage. The merged `forward` chain
+  // evaluates `direction: 'out'` rules for the egress interface BEFORE
+  // the ingress dispatcher, so an out-rule can veto traffic an ingress
+  // `pass` would otherwise accept. Mirror that here when the query
+  // names an egress interface and the packet is transit traffic (not
+  // destined for the firewall itself). Without outInterface the trace
+  // keeps its old ingress-only behaviour.
+  let matchedRule: FirewallRule | undefined;
+  const outIface = query.outInterface
+    ? state.interfaces.find((i) => i.name === query.outInterface || i.device === query.outInterface)
+    : undefined;
+  if (outIface?.enabled && outIface.name !== inIface.name && !localHostIps.has(currentDstIp.trim().toLowerCase())) {
+    const egressRules = state.rules
+      .filter((r) => {
+        if (!r.enabled || r.direction !== 'out') return false;
+        return r.interface === outIface.name || r.interface === 'any' || r.interface === 'floating';
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    for (const rule of egressRules) {
+      if (!matchProtocol(rule.protocol, query.protocol)) continue;
+      const ruleHasPorts =
+        (rule.sourcePort && rule.sourcePort !== 'any') || (rule.destinationPort && rule.destinationPort !== 'any');
+      if (ruleHasPorts && !['any', 'tcp', 'udp', 'tcp_udp'].includes(rule.protocol)) continue;
+      if (rule.schedule && !isWithinSchedule(rule.schedule, query.timeOfDay)) continue;
+      if (!matchesEndpointWithInvert(rule.source, query.srcIp, Boolean(rule.invertSource), state.aliases, state.interfaces, localHostIps)) continue;
+      if (!matchesEndpointWithInvert(rule.destination, currentDstIp, Boolean(rule.invertDestination), state.aliases, state.interfaces, localHostIps)) continue;
+      if (!matchPort(rule.sourcePort, query.srcPort, state.aliases)) continue;
+      if (!matchPort(rule.destinationPort, currentDstPort, state.aliases)) continue;
+      matchedRule = rule;
+      steps.push({
+        stage: 'filter',
+        description: `Egress rule "${rule.description || rule.id || 'unnamed'}" matched on ${outIface.name} with action ${rule.action.toUpperCase()} (evaluated before ingress rules)`,
+        matched: true,
+        action: rule.action.toUpperCase(),
+        detail: `Direction: ${rule.direction}, SortOrder: ${rule.sortOrder}`,
+      });
+      if (rule.gateway || rule.gatewayGroup) {
+        policyRoutingResult = { gateway: rule.gateway, gatewayGroup: rule.gatewayGroup };
+      }
+      if (rule.quick) {
+        break;
+      }
+    }
+  }
   const applicableRules = state.rules
     .filter((r) => {
       if (!r.enabled || r.direction === 'out') return false;
@@ -184,9 +228,9 @@ export function simulatePacket(query: PacketTracerQuery, state: DesiredState): S
     })
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
-  let matchedRule: FirewallRule | undefined;
-
-  for (const rule of applicableRules) {
+  // F-01: when the egress stage above matched a rule, its verdict is
+  // terminal — the ingress dispatcher never runs for this packet.
+  for (const rule of matchedRule ? [] : applicableRules) {
     if (!matchProtocol(rule.protocol, query.protocol)) continue;
     // Hunt #2 S5-2/S5-3: mirror the compiler -- port-less protocol with
     // ports is dropped, and scheduled rules only match inside their

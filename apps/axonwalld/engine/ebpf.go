@@ -143,6 +143,13 @@ type XdpSynMeterEntry struct {
 type EbpfDataplaneSnapshot struct {
 	Running            bool                    `json:"running"`
 	AttachedInterfaces []string                `json:"attachedInterfaces"`
+	// Bughunt 2026-12-21 F1/F2: per-interface attach failures and the
+	// degraded flag, so health/status shows which interfaces enforce
+	// and whether XDP is absent or partial instead of presenting a
+	// global block as fully enforced.
+	AttachFailures map[string]string `json:"attachFailures,omitempty"`
+	Degraded       bool              `json:"degraded"`
+	DegradedReason string            `json:"degradedReason,omitempty"`
 	ClickHouseEnabled  bool                    `json:"clickHouseEnabled"`
 	SynFloodLimitPps   uint64                  `json:"synFloodLimitPps"`
 	Stats              XdpVerdictTelemetry     `json:"stats"`
@@ -174,6 +181,12 @@ type EBPFManager struct {
 	activeCfgFlags   atomic.Uint32
 	links            []link.Link
 	attachedIfaces   []string
+	// F1/F2: per-interface XDP attach failures (iface -> error) and
+	// the degraded state recorded when attach fails on all (or some)
+	// interfaces. Guarded by mu.
+	attachFailures   map[string]string
+	attachDegraded    bool
+	attachDegradedErr string
 	ch               driver.Conn
 	stopChan         chan struct{}
 	doneChan         chan struct{}
@@ -528,6 +541,7 @@ func (m *EBPFManager) Start(interfaces []string) error {
 
 	var attached []string
 	var links []link.Link
+	attachFailures := make(map[string]string)
 	seenIf := make(map[string]bool)
 	m.objsMu.RLock()
 	xdpProg := m.objs.XdpFlowTracker
@@ -548,7 +562,11 @@ func (m *EBPFManager) Start(interfaces []string) error {
 			Interface: ifaceObj.Index,
 		})
 		if err != nil {
+			// F2: record the per-interface failure instead of
+			// only logging it, so the snapshot/health shows
+			// which interfaces are unenforced.
 			log.Printf("Warning: could not attach XDP to %s: %v", iface, err)
+			attachFailures[iface] = err.Error()
 			continue
 		}
 		links = append(links, l)
@@ -570,7 +588,18 @@ func (m *EBPFManager) Start(interfaces []string) error {
 		m.objsMu.Unlock()
 		closeCH()
 		clearRunning()
-		return fmt.Errorf("eBPF XDP attach failed on all %d interface(s): no XDP program attached, dataplane not enforced", len(interfaces))
+		// F1: record degraded state on the manager even though it
+		// is not running, so the snapshot/health API surfaces the
+		// total attach failure instead of silently showing an
+		// empty-but-healthy dataplane.
+		err := fmt.Errorf("eBPF XDP attach failed on all %d interface(s): no XDP program attached, dataplane not enforced", len(interfaces))
+		m.mu.Lock()
+		m.attachFailures = attachFailures
+		m.attachDegraded = true
+		m.attachDegradedErr = err.Error()
+		m.mu.Unlock()
+		m.invalidateSnapshotCache()
+		return err
 	}
 
 	m.startRingbufReaders()
@@ -580,6 +609,20 @@ func (m *EBPFManager) Start(interfaces []string) error {
 	m.mu.Lock()
 	m.links = links
 	m.attachedIfaces = attached
+	m.attachFailures = attachFailures
+	// F2: partial attach is degraded, not healthy: blocks recorded
+	// as global would not be enforced on the failed interfaces.
+	m.attachDegraded = len(attachFailures) > 0
+	if len(attachFailures) > 0 {
+		var failed []string
+		for iface := range attachFailures {
+			failed = append(failed, iface)
+		}
+		sort.Strings(failed)
+		m.attachDegradedErr = fmt.Sprintf("XDP attach failed on interface(s): %s", strings.Join(failed, ", "))
+	} else {
+		m.attachDegradedErr = ""
+	}
 	m.stopChan = stopCh
 	m.doneChan = doneCh
 	m.monitorStarted.Store(true)
@@ -589,6 +632,21 @@ func (m *EBPFManager) Start(interfaces []string) error {
 	go m.monitorFlows(stopCh, doneCh)
 
 	return nil
+}
+
+// RecordAttachFailure records a total XDP attach failure that happened
+// before Start could run (e.g. zero interfaces to attach to), so the
+// dataplane snapshot reports degraded state instead of looking healthy
+// (bughunt 2026-12-21 F1/F12).
+func (m *EBPFManager) RecordAttachFailure(err error) {
+	if m == nil || err == nil {
+		return
+	}
+	m.mu.Lock()
+	m.attachDegraded = true
+	m.attachDegradedErr = err.Error()
+	m.mu.Unlock()
+	m.invalidateSnapshotCache()
 }
 
 // SetSynFloodLimitPps configures the Ring-0 XDP TCP SYN-flood per-source PPS rate limiter (0 disables).
@@ -934,9 +992,24 @@ func (m *EBPFManager) requireXdpEnforcing() error {
 	m.mu.Lock()
 	running := m.running
 	attached := len(m.attachedIfaces) > 0
+	var failed []string
+	for iface := range m.attachFailures {
+		failed = append(failed, iface)
+	}
 	m.mu.Unlock()
 	if !running || !attached {
 		return errors.New("XDP dataplane is not enforcing: eBPF manager is not running with an attached interface; refusing to record a block the kernel would not drop")
+	}
+	if len(failed) > 0 {
+		// F2: the block IS enforced on the attached interfaces,
+		// so this stays a hard gate only for zero enforcement —
+		// failing every harvester block because one interface is
+		// down would be worse. But the partial enforcement must
+		// be loud: the block is recorded and NOT enforced on the
+		// failed interfaces, and the snapshot carries the
+		// per-interface attach failures.
+		sort.Strings(failed)
+		log.Printf("WARNING: XDP dataplane is only partially enforcing: attach failed on interface(s) %s; a block recorded now is NOT enforced there", strings.Join(failed, ", "))
 	}
 	return nil
 }
@@ -1446,6 +1519,14 @@ func (m *EBPFManager) GetDataplaneSnapshot(maxFlows int) EbpfDataplaneSnapshot {
 	m.mu.Lock()
 	snap.Running = m.running
 	snap.AttachedInterfaces = append([]string(nil), m.attachedIfaces...)
+	if len(m.attachFailures) > 0 {
+		snap.AttachFailures = make(map[string]string, len(m.attachFailures))
+		for iface, errStr := range m.attachFailures {
+			snap.AttachFailures[iface] = errStr
+		}
+	}
+	snap.Degraded = m.attachDegraded
+	snap.DegradedReason = m.attachDegradedErr
 	snap.ClickHouseEnabled = m.ch != nil
 	m.mu.Unlock()
 	snap.SynFloodLimitPps = m.synFloodLimitPps.Load()

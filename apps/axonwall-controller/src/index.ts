@@ -2267,28 +2267,25 @@ export async function startControllerServer(opts?: {
     const { nftScript } = compileSatelliteNftables(mergedNode);
     // B2-M1 / #218: every outbound command carries a monotonic seq + commandId
     // (and optional revision) so the satellite's COMMAND_ACK correlates to this send.
+    // Bughunt 2026-12-21 DI-07: the revision latches only after EVERY
+    // send succeeds. Previously the nftables send latched the revision
+    // and cleared the retryable marker immediately, while the
+    // interfaces/routes/VRRP sends were fire-and-forget -- a satellite
+    // whose interface sync failed still counted as synced, and the
+    // failed revision became un-retryable (stale rejection).
     const nftSent =
       sendToSatellite(sat, 'SYNC_NFTABLES', { script: nftScript }, { revision }) !== null;
-    if (nftSent && revision !== undefined) {
-      const prevSent = highestSentSyncRevision.get(sat.id);
-      if (prevSent === undefined || revision > prevSent) {
-        highestSentSyncRevision.set(sat.id, revision);
-      }
-      // This dispatch is now pending its ack: a failed revision
-      // being retried (or superseded by a newer one) is no longer
-      // retryable until this send itself fails.
-      const retryable = retryableFailedSyncRevision.get(sat.id);
-      if (retryable !== undefined && retryable <= revision) {
-        retryableFailedSyncRevision.delete(sat.id);
-      }
+    if (!nftSent) {
+      console.error(
+        `[fleet] SYNC_NFTABLES send to satellite ${sat.id} failed; skipping SYNC_INTERFACES/SYNC_ROUTES/SYNC_VRRP for revision ${revision ?? 'unversioned'} -- revision not latched, stays retryable`,
+      );
+      return false;
     }
 
     if (isEdge && localState === null) {
       console.warn(`[fleet] No DesiredState on disk for satellite ${sat.id}; skipping SYNC_INTERFACES/SYNC_ROUTES (nftables sync still sent)`);
-      return nftSent;
-    }
-
-    if (isEdge) {
+      // Only the nftables sync applies here; fall through to the latch below.
+    } else if (isEdge) {
       let interfaces: Array<{
         name: string;
         device: string;
@@ -2388,24 +2385,39 @@ export async function startControllerServer(opts?: {
 
       // Hunt2 S2-5(c): interfaces/routes carry the revision too,
       // so the satellite can reject a stale replay of either.
-      sendToSatellite(sat, 'SYNC_INTERFACES', { interfaces }, { revision });
+      // Bughunt 2026-12-21 DI-07: these sends are no longer
+      // fire-and-forget -- any failure fails the whole sync.
+      let allSendsOk = true;
+      if (sendToSatellite(sat, 'SYNC_INTERFACES', { interfaces }, { revision }) === null) {
+        console.error(
+          `[fleet] SYNC_INTERFACES send to satellite ${sat.id} failed; revision ${revision ?? 'unversioned'} NOT latched -- it stays retryable`,
+        );
+        allSendsOk = false;
+      }
 
       if (fleetNode?.vrrp) {
-        sendToSatellite(
-          sat,
-          'SYNC_VRRP',
-          {
-            enabled: Boolean(fleetNode.vrrp.enabled),
-            vrid: fleetNode.vrrp.vrid ?? 51,
-            interface: fleetNode.vrrp.interface || resolvedWanInterface,
-            priority: fleetNode.vrrp.priority ?? 100,
-            nopreempt: Boolean(fleetNode.vrrp.nopreempt),
-            advertIntSec: fleetNode.vrrp.advertIntSec ?? 1,
-            ...(fleetNode.vrrp.authPassword ? { authPassword: fleetNode.vrrp.authPassword } : {}),
-            virtualIps: fleetNode.vrrp.virtualIps ?? [],
-          },
-          { revision }
-        );
+        if (
+          sendToSatellite(
+            sat,
+            'SYNC_VRRP',
+            {
+              enabled: Boolean(fleetNode.vrrp.enabled),
+              vrid: fleetNode.vrrp.vrid ?? 51,
+              interface: fleetNode.vrrp.interface || resolvedWanInterface,
+              priority: fleetNode.vrrp.priority ?? 100,
+              nopreempt: Boolean(fleetNode.vrrp.nopreempt),
+              advertIntSec: fleetNode.vrrp.advertIntSec ?? 1,
+              ...(fleetNode.vrrp.authPassword ? { authPassword: fleetNode.vrrp.authPassword } : {}),
+              virtualIps: fleetNode.vrrp.virtualIps ?? [],
+            },
+            { revision },
+          ) === null
+        ) {
+          console.error(
+            `[fleet] SYNC_VRRP send to satellite ${sat.id} failed; revision ${revision ?? 'unversioned'} NOT latched -- it stays retryable`,
+          );
+          allSendsOk = false;
+        }
       }
 
       const routesToDelete = computeRoutesToDelete(sat.lastSyncedRoutes ?? [], enabledRoutes);
@@ -2415,9 +2427,30 @@ export async function startControllerServer(opts?: {
         if (!persistSyncedRoutes(persistedSyncedRoutes)) {
           console.error(`[Fleet Manager] Synced-routes record for satellite ${sat.id} was NOT persisted to disk; route deletions for this satellite will be lost on controller restart.`);
         }
+      } else {
+        console.error(
+          `[fleet] SYNC_ROUTES send to satellite ${sat.id} failed; revision ${revision ?? 'unversioned'} NOT latched -- it stays retryable`,
+        );
+        allSendsOk = false;
+      }
+      if (!allSendsOk) return false;
+    }
+
+    // Bughunt 2026-12-21 DI-07: latch only now -- every send for this
+    // revision succeeded. A failed revision being retried (or superseded
+    // by a newer one) is no longer retryable only once this dispatch
+    // itself is fully sent.
+    if (revision !== undefined) {
+      const prevSent = highestSentSyncRevision.get(sat.id);
+      if (prevSent === undefined || revision > prevSent) {
+        highestSentSyncRevision.set(sat.id, revision);
+      }
+      const retryable = retryableFailedSyncRevision.get(sat.id);
+      if (retryable !== undefined && retryable <= revision) {
+        retryableFailedSyncRevision.delete(sat.id);
       }
     }
-    return nftSent;
+    return true;
   }
 
 // Prometheus Metrics Definition

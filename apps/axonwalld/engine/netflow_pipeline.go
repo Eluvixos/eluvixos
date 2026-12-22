@@ -969,10 +969,21 @@ func (m *NetFlowManager) serveUDP(rt *listenerRuntime, conn net.PacketConn) {
 	}
 }
 
+// maxInboundNetflowConns caps concurrent inbound NetFlow TCP
+// connections (bughunt 2026-12-21 BH1-09). Each accepted connection
+// used to spawn a goroutine with no cap at all, so an allowlisted
+// exporter (or a spoofed allowlisted IP) opening many idle
+// connections could exhaust goroutines/file descriptors. Excess
+// connections are closed instead of accepted.
+const maxInboundNetflowConns = 128
+
 func (m *NetFlowManager) registerInboundConn(c net.Conn) bool {
 	m.inboundMu.Lock()
 	defer m.inboundMu.Unlock()
 	if m.inboundClosed {
+		return false
+	}
+	if len(m.inboundConns) >= maxInboundNetflowConns {
 		return false
 	}
 	if m.inboundConns == nil {

@@ -244,47 +244,73 @@ ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
 
 -- RLS Policies
 -- Nodes
+DROP POLICY IF EXISTS "Allow read nodes" ON public.nodes;
 CREATE POLICY "Allow read nodes" ON public.nodes FOR SELECT USING (auth.has_priv('system.status.read'));
+DROP POLICY IF EXISTS "Allow write nodes" ON public.nodes;
 CREATE POLICY "Allow write nodes" ON public.nodes FOR ALL USING (auth.has_priv('system.config.write'));
 
 -- Roles & LDAP mappings
+DROP POLICY IF EXISTS "Allow read roles" ON public.roles;
 CREATE POLICY "Allow read roles" ON public.roles FOR SELECT USING (auth.has_priv('system.users.read'));
+DROP POLICY IF EXISTS "Allow write roles" ON public.roles;
 CREATE POLICY "Allow write roles" ON public.roles FOR ALL USING (auth.has_priv('system.users.write'));
+DROP POLICY IF EXISTS "Allow read role_privileges" ON public.role_privileges;
 CREATE POLICY "Allow read role_privileges" ON public.role_privileges FOR SELECT USING (auth.has_priv('system.users.read'));
+DROP POLICY IF EXISTS "Allow write role_privileges" ON public.role_privileges;
 CREATE POLICY "Allow write role_privileges" ON public.role_privileges FOR ALL USING (auth.has_priv('system.users.write'));
+DROP POLICY IF EXISTS "Allow read ldap_group_mappings" ON public.ldap_group_mappings;
 CREATE POLICY "Allow read ldap_group_mappings" ON public.ldap_group_mappings FOR SELECT USING (auth.has_priv('system.users.read'));
+DROP POLICY IF EXISTS "Allow write ldap_group_mappings" ON public.ldap_group_mappings;
 CREATE POLICY "Allow write ldap_group_mappings" ON public.ldap_group_mappings FOR ALL USING (auth.has_priv('system.users.write'));
 
 -- Interfaces
+DROP POLICY IF EXISTS "Allow read interfaces" ON public.interfaces;
 CREATE POLICY "Allow read interfaces" ON public.interfaces FOR SELECT USING (auth.has_priv('interfaces.read'));
+DROP POLICY IF EXISTS "Allow write interfaces" ON public.interfaces;
 CREATE POLICY "Allow write interfaces" ON public.interfaces FOR ALL USING (auth.has_priv('interfaces.write'));
 
 -- Aliases
+DROP POLICY IF EXISTS "Allow read fw_aliases" ON public.fw_aliases;
 CREATE POLICY "Allow read fw_aliases" ON public.fw_aliases FOR SELECT USING (auth.has_priv('firewall.aliases.read'));
+DROP POLICY IF EXISTS "Allow write fw_aliases" ON public.fw_aliases;
 CREATE POLICY "Allow write fw_aliases" ON public.fw_aliases FOR ALL USING (auth.has_priv('firewall.aliases.write'));
+DROP POLICY IF EXISTS "Allow read fw_alias_entries" ON public.fw_alias_entries;
 CREATE POLICY "Allow read fw_alias_entries" ON public.fw_alias_entries FOR SELECT USING (auth.has_priv('firewall.aliases.read'));
+DROP POLICY IF EXISTS "Allow write fw_alias_entries" ON public.fw_alias_entries;
 CREATE POLICY "Allow write fw_alias_entries" ON public.fw_alias_entries FOR ALL USING (auth.has_priv('firewall.aliases.write'));
 
 -- Rules
+DROP POLICY IF EXISTS "Allow read fw_rules" ON public.fw_rules;
 CREATE POLICY "Allow read fw_rules" ON public.fw_rules FOR SELECT USING (auth.has_priv('firewall.rules.read'));
+DROP POLICY IF EXISTS "Allow write fw_rules" ON public.fw_rules;
 CREATE POLICY "Allow write fw_rules" ON public.fw_rules FOR ALL USING (auth.has_priv('firewall.rules.write'));
 
 -- NAT
+DROP POLICY IF EXISTS "Allow read fw_nat_rules" ON public.fw_nat_rules;
 CREATE POLICY "Allow read fw_nat_rules" ON public.fw_nat_rules FOR SELECT USING (auth.has_priv('firewall.nat.read'));
+DROP POLICY IF EXISTS "Allow write fw_nat_rules" ON public.fw_nat_rules;
 CREATE POLICY "Allow write fw_nat_rules" ON public.fw_nat_rules FOR ALL USING (auth.has_priv('firewall.nat.write'));
 
 -- Gateways
+DROP POLICY IF EXISTS "Allow read gateways" ON public.gateways;
 CREATE POLICY "Allow read gateways" ON public.gateways FOR SELECT USING (auth.has_priv('routing.read'));
+DROP POLICY IF EXISTS "Allow write gateways" ON public.gateways;
 CREATE POLICY "Allow write gateways" ON public.gateways FOR ALL USING (auth.has_priv('routing.write'));
 
 -- Config Revisions & Apply Jobs
+DROP POLICY IF EXISTS "Allow read config_revisions" ON public.config_revisions;
 CREATE POLICY "Allow read config_revisions" ON public.config_revisions FOR SELECT USING (auth.has_priv('system.config.read'));
+DROP POLICY IF EXISTS "Allow write config_revisions" ON public.config_revisions;
 CREATE POLICY "Allow write config_revisions" ON public.config_revisions FOR ALL USING (auth.has_priv('system.config.write'));
+DROP POLICY IF EXISTS "Allow read apply_jobs" ON public.apply_jobs;
 CREATE POLICY "Allow read apply_jobs" ON public.apply_jobs FOR SELECT USING (auth.has_priv('system.config.read'));
+DROP POLICY IF EXISTS "Allow write apply_jobs" ON public.apply_jobs;
 CREATE POLICY "Allow write apply_jobs" ON public.apply_jobs FOR ALL USING (auth.has_priv('firewall.rules.write'));
 
 -- Audit log
+DROP POLICY IF EXISTS "Allow read audit_log" ON public.audit_log;
 CREATE POLICY "Allow read audit_log" ON public.audit_log FOR SELECT USING (auth.has_priv('system.status.read'));
+DROP POLICY IF EXISTS "Allow insert audit_log" ON public.audit_log;
 CREATE POLICY "Allow insert audit_log" ON public.audit_log FOR INSERT WITH CHECK ((auth.jwt_claims()->>'role') = 'service_role' OR (auth.jwt_claims()->>'sub') IS NOT NULL);
 
 -- Seed Initial Data
@@ -338,12 +364,21 @@ INSERT INTO public.interfaces (name, device, type, enabled, description, ipv4_ad
 ON CONFLICT (name) DO NOTHING;
 
 -- Initial Anti-Lockout / Default LAN Rule
-INSERT INTO public.fw_rules (action, direction, interface, quick, protocol, source, destination, destination_port, log, enabled, description, sort_order) VALUES
-  ('pass', 'in', 'lan', true, 'tcp', 'any', 'any', '22, 80, 443, 3000', false, true, 'Anti-Lockout Rule: Web GUI & SSH', 10),
-  ('pass', 'in', 'lan', true, 'any', 'any', 'any', '', false, true, 'Default allow LAN to any', 100)
-ON CONFLICT DO NOTHING;
+-- Bughunt 2026-12-21 DI-13: fw_rules has no UNIQUE constraint, so the
+-- old bare ON CONFLICT DO NOTHING never fired and a re-run inserted
+-- duplicate anti-lockout/default-allow rules. Guard each seed row with
+-- WHERE NOT EXISTS on its description instead (no schema change: user
+-- rules must still be free to share descriptions).
+INSERT INTO public.fw_rules (action, direction, interface, quick, protocol, source, destination, destination_port, log, enabled, description, sort_order)
+SELECT 'pass', 'in', 'lan', true, 'tcp', 'any', 'any', '22, 80, 443, 3000', false, true, 'Anti-Lockout Rule: Web GUI & SSH', 10
+WHERE NOT EXISTS (SELECT 1 FROM public.fw_rules WHERE description = 'Anti-Lockout Rule: Web GUI & SSH');
+INSERT INTO public.fw_rules (action, direction, interface, quick, protocol, source, destination, destination_port, log, enabled, description, sort_order)
+SELECT 'pass', 'in', 'lan', true, 'any', 'any', 'any', '', false, true, 'Default allow LAN to any', 100
+WHERE NOT EXISTS (SELECT 1 FROM public.fw_rules WHERE description = 'Default allow LAN to any');
 
 -- Default WAN Masquerade NAT Rule
-INSERT INTO public.fw_nat_rules (type, interface, protocol, source, destination, enabled, description, sort_order) VALUES
-  ('masquerade', 'wan', 'any', 'any', 'any', true, 'Default Outbound NAT Masquerade', 100)
-ON CONFLICT DO NOTHING;
+-- Bughunt 2026-12-21 DI-13: same as fw_rules above — fw_nat_rules has no
+-- UNIQUE constraint, so guard the seed row with WHERE NOT EXISTS.
+INSERT INTO public.fw_nat_rules (type, interface, protocol, source, destination, enabled, description, sort_order)
+SELECT 'masquerade', 'wan', 'any', 'any', 'any', true, 'Default Outbound NAT Masquerade', 100
+WHERE NOT EXISTS (SELECT 1 FROM public.fw_nat_rules WHERE description = 'Default Outbound NAT Masquerade');

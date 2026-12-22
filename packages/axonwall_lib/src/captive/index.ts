@@ -1,4 +1,5 @@
 import type { CaptivePortalConfig, CaptivePortalZone } from '../schemas/index.js';
+import { DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES } from '../schemas/index.js';
 import { isValidCIDR, isValidIPv4, isValidIPv6, isValidMAC } from '../util/index.js';
 
 export interface CaptiveSession {
@@ -96,9 +97,10 @@ export class CaptiveSessionManager {
     const sessionId = `sess_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const now = Date.now();
     // Audit 2026-12-14 L-34: default session length is 2 hours
-    // (schema default 120); the 720 fallback only covers zones
+    // (shared default, see schemas); the fallback only covers zones
     // compiled without schema parsing.
-    const durationMs = (zone.sessionTimeoutMinutes || 120) * 60 * 1000;
+    const durationMs =
+      (zone.sessionTimeoutMinutes || DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES) * 60 * 1000;
 
     const session: CaptiveSession = {
       sessionId,

@@ -28,6 +28,8 @@ export interface KeaCompileResult {
   keaDhcp4Config: string;
   keaDhcp6Config?: string;
   radvdConfig?: string;
+  /** Bughunt 2026-12-21 F6: subnets dropped by compile-time validation. */
+  warnings?: string[];
 }
 
 function ipToUint32(ip: string): number | null {
@@ -157,8 +159,48 @@ export function compileKeaDhcp4(
           const dev = ifDeviceMap.get(s.interface) || s.interface;
           return isValidDevice(dev);
         });
+  // Bughunt 2026-12-21 F6 (compile-time defense in depth; the schema
+  // rejects these at parse time, but direct compileKeaDhcp4 callers
+  // bypass the schema): drop subnets whose pool is out of order or
+  // outside the subnet, or whose reservations fall outside it, and
+  // warn instead of emitting a config Kea cannot serve.
+  const keaWarnings: string[] = [];
+  const validatedSubnets = activeSubnets.filter((s) => {
+    const start = ipToUint32(s.poolStart);
+    const end = ipToUint32(s.poolEnd);
+    if (start === null || end === null || start > end) {
+      keaWarnings.push(
+        `DHCP subnet ${s.subnet} (${s.interface}) dropped: pool ${s.poolStart} - ${s.poolEnd} is invalid or out of order.`,
+      );
+      return false;
+    }
+    const inSubnet = (ip: string): boolean => {
+      const slash = s.subnet.indexOf('/');
+      if (slash < 0) return false;
+      const netInt = ipToUint32(s.subnet.slice(0, slash));
+      const prefix = Number.parseInt(s.subnet.slice(slash + 1), 10);
+      const ipInt = ipToUint32(ip);
+      if (netInt === null || ipInt === null || Number.isNaN(prefix) || prefix < 0 || prefix > 32) return false;
+      const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
+      return (ipInt & mask) >>> 0 === (netInt & mask) >>> 0;
+    };
+    if (!inSubnet(s.poolStart) || !inSubnet(s.poolEnd)) {
+      keaWarnings.push(
+        `DHCP subnet ${s.subnet} (${s.interface}) dropped: pool ${s.poolStart} - ${s.poolEnd} is outside the subnet.`,
+      );
+      return false;
+    }
+    const outside = s.staticMappings.filter((m) => !inSubnet(m.ip));
+    if (outside.length > 0) {
+      keaWarnings.push(
+        `DHCP subnet ${s.subnet} (${s.interface}) dropped: reservation(s) ${outside.map((m) => m.ip).join(', ')} are outside the subnet.`,
+      );
+      return false;
+    }
+    return true;
+  });
   const activeInterfaces = Array.from(
-    new Set(activeSubnets.map((s) => ifDeviceMap.get(s.interface) || s.interface).filter(isValidDevice))
+    new Set(validatedSubnets.map((s) => ifDeviceMap.get(s.interface) || s.interface).filter(isValidDevice))
   );
 
   const enableLogging = Boolean(options?.logLeases ?? dhcp.logLeases);
@@ -225,7 +267,7 @@ export function compileKeaDhcp4(
             ],
           }
         : {}),
-      'subnet4': activeSubnets.map((sub, idx) => {
+      'subnet4': validatedSubnets.map((sub, idx) => {
         const optionData: Array<{ name: string; data: string }> = [];
 
         // Hunt #2 S5-16: only real IPv4 addresses reach Kea option-data;
@@ -292,6 +334,7 @@ export function compileKeaDhcp4(
     keaDhcp4Config: JSON.stringify(keaConfig, null, 2),
     ...(dhcp6Result.keaDhcp6Config ? { keaDhcp6Config: dhcp6Result.keaDhcp6Config } : {}),
     ...(dhcp6Result.radvdConfig ? { radvdConfig: dhcp6Result.radvdConfig } : {}),
+    ...(keaWarnings.length > 0 ? { warnings: keaWarnings } : {}),
   };
 }
 

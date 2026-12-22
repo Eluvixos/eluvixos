@@ -190,16 +190,32 @@ func (we *WatchdogEngine) getSlotVersionsPath() string {
 }
 
 func (we *WatchdogEngine) loadSlotVersions() (string, string) {
+	// Bughunt 2026-12-21 DI-12: the first parseable copy used to win,
+	// ignoring UpdatedAt, so diverged dual copies (one write failed)
+	// reported stale versions. Pick the copy with the newer valid
+	// UpdatedAt; a missing/unparseable timestamp counts as oldest.
 	primaryPath := we.getSlotVersionsPath()
+	var best PersistedSlotVersions
+	bestTime := time.Time{}
+	found := false
 	for _, p := range []string{primaryPath, "/etc/axonwall/slot_versions.json"} {
-		if data, err := os.ReadFile(p); err == nil {
-			var psv PersistedSlotVersions
-			if err := json.Unmarshal(data, &psv); err == nil {
-				return strings.TrimSpace(psv.SlotA), strings.TrimSpace(psv.SlotB)
-			}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var psv PersistedSlotVersions
+		if err := json.Unmarshal(data, &psv); err != nil {
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339, strings.TrimSpace(psv.UpdatedAt))
+		if !found || t.After(bestTime) {
+			best, bestTime, found = psv, t, true
 		}
 	}
-	return "", ""
+	if !found {
+		return "", ""
+	}
+	return strings.TrimSpace(best.SlotA), strings.TrimSpace(best.SlotB)
 }
 
 func (we *WatchdogEngine) saveSlotVersionsLocked() {
@@ -1974,7 +1990,22 @@ func (we *WatchdogEngine) TriggerRollback() error {
 		return err
 	}
 
+	// Bughunt 2026-12-21 DI-14: the cached InactiveSlot used to be
+	// trusted blindly, but in-memory slot state goes stale after
+	// script-side arming (the same reason GetStatus re-derives the
+	// running slot from cmdline). Re-derive the running slot from
+	// the kernel cmdline and roll back to the other slot; only fall
+	// back to the cached InactiveSlot when the cmdline says nothing.
 	targetSlot := we.status.InactiveSlot
+	if runningSlot, ok := detectRunningSlotFromCmdline(we.cmdlinePath); ok {
+		if runningSlot == "A" {
+			targetSlot = "B"
+		} else if runningSlot == "B" {
+			targetSlot = "A"
+		}
+	} else {
+		log.Printf("[Watchdog] TriggerRollback: could not derive running slot from cmdline; using cached InactiveSlot %s", targetSlot)
+	}
 	log.Printf("[Watchdog] Triggering safe manual rollback to Slot %s...", targetSlot)
 
 	// A-M21: write bootcount BEFORE active_slot, so a bootcount failure

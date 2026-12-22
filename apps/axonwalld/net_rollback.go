@@ -666,6 +666,47 @@ func recordPendingReloadServices(bundleDir string, services []string) {
 	_ = saveExternalBundleMeta(bundleDir, meta)
 }
 
+// reloadServicesForConfigPaths derives the systemd units that must be
+// reloaded after bundle files are written, from the written paths
+// themselves (bughunt 2026-12-21 BH1-01). Apply and rollback used to
+// reload only the services the client named in ReloadServices, so a
+// bundle overwriting e.g. /etc/unbound/unbound.conf.d/x.conf without
+// naming unbound reported success while Unbound kept serving the old
+// config — and a rollback restored the old file while the service kept
+// serving the candidate config. The derived set is merged with the
+// client-supplied set at apply time and recorded in the bundle meta,
+// so rollback replays it too (restoreExternalBundleFiles returns the
+// recorded set). Only the daemon-owned service config dirs are
+// mapped; anything else still needs an explicit ReloadServices entry.
+func reloadServicesForConfigPaths(paths []string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(svc string) {
+		if svc != "" && !seen[svc] {
+			seen[svc] = true
+			out = append(out, svc)
+		}
+	}
+	for _, raw := range paths {
+		cleanPath := filepath.Clean(raw)
+		switch {
+		case strings.HasPrefix(cleanPath, "/etc/unbound/"):
+			add("unbound")
+		case strings.HasPrefix(cleanPath, "/etc/kea/"):
+			add("kea-dhcp4-server")
+		case strings.HasPrefix(cleanPath, "/etc/frr/"):
+			add("frr")
+		case strings.HasPrefix(cleanPath, "/etc/suricata/"):
+			add("suricata")
+		case strings.HasPrefix(cleanPath, "/etc/bind/"):
+			add("bind9")
+		case strings.HasPrefix(cleanPath, "/etc/fail2ban/"):
+			add("fail2ban")
+		}
+	}
+	return out
+}
+
 func unitForAddedConfigPath(cleanPath string) string {
 	cleanPath = filepath.Clean(cleanPath)
 	switch {

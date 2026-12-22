@@ -4,6 +4,8 @@ export * from './sinkhole.js';
 
 export interface UnboundCompileResult {
   unboundConfig: string;
+  /** Bughunt 2026-12-21 F5: warnings (e.g. forward-zone omitted). */
+  warnings?: string[];
 }
 
 export interface UnboundConvergedRecord {
@@ -38,6 +40,7 @@ export function compileUnbound(
   options?: UnboundCompileOptions,
 ): UnboundCompileResult {
   const lines: string[] = [];
+  const warnings: string[] = [];
 
   lines.push('# Axonwall Unbound DNS Configuration');
   lines.push('# Generated automatically by @axonwall/lib');
@@ -152,26 +155,29 @@ export function compileUnbound(
   }
 
   // Upstream Forwarding (DNS-over-TLS or standard)
-  if (dns.dotEnabled && dns.dotUpstreams.length > 0) {
+  // Bughunt 2026-12-21 F5: never emit an empty forward-zone "." --
+  // with zero valid upstreams Unbound would fail every lookup (or
+  // fail to start). Omit the block so Unbound falls back to
+  // recursion, and warn so the operator fixes the upstreams.
+  const validDotUpstreams = dns.dotUpstreams.map(validateDotUpstream).filter(Boolean);
+  const validPlainUpstreams = dns.dotUpstreams
+    .map((upstream) => {
+      const validated = validateDotUpstream(upstream);
+      return validated ? validated.split('@')[0] : '';
+    })
+    .filter(Boolean);
+  const forwardUpstreams = dns.dotEnabled ? validDotUpstreams : validPlainUpstreams;
+  if (forwardUpstreams.length > 0) {
     lines.push('forward-zone:');
     lines.push('  name: "."');
-    lines.push('  forward-tls-upstream: yes');
-    for (const upstream of dns.dotUpstreams) {
-      const safeUpstream = validateDotUpstream(upstream);
-      if (safeUpstream) {
-        lines.push(`  forward-addr: ${safeUpstream}`);
-      }
+    if (dns.dotEnabled) lines.push('  forward-tls-upstream: yes');
+    for (const upstream of forwardUpstreams) {
+      lines.push(`  forward-addr: ${upstream}`);
     }
   } else if (dns.dotUpstreams.length > 0) {
-    lines.push('forward-zone:');
-    lines.push('  name: "."');
-    for (const upstream of dns.dotUpstreams) {
-      const validated = validateDotUpstream(upstream);
-      const plain = validated ? validated.split('@')[0] : '';
-      if (plain) {
-        lines.push(`  forward-addr: ${plain}`);
-      }
-    }
+    warnings.push(
+      `All ${dns.dotUpstreams.length} configured DNS upstream(s) are invalid; forward-zone omitted -- Unbound will recurse directly. Fix the upstream addresses.`,
+    );
   }
 
   // dns-authority forwarding (slice 1.5): internal zones to BIND9's
@@ -224,6 +230,7 @@ export function compileUnbound(
 
   return {
     unboundConfig: lines.join('\n') + '\n',
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

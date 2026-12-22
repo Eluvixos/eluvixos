@@ -1045,6 +1045,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       content: kea.keaDhcp4Config,
       fileMode: 0o644,
     });
+    // Bughunt 2026-12-21 F6: surface Kea compile warnings (subnets
+    // dropped by pool/reservation validation).
+    warnings.push(...(kea.warnings ?? []));
     reloadServices.push('kea-dhcp4-server');
     if (kea.keaDhcp6Config) {
       files.push({
@@ -1083,7 +1086,8 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       if (!iface.enabled) continue;
       if (inferInterfaceRole(iface) === 'wan') continue;
       if (iface.ipv4Address && iface.ipv4Address.includes('/')) {
-        allowedSubnets.push(ipv4ToNetworkCidr(iface.ipv4Address));
+        const lanCidr = ipv4ToNetworkCidr(iface.ipv4Address);
+        if (lanCidr) allowedSubnets.push(lanCidr);
         bindAddresses.push(iface.ipv4Address.split('/')[0]!.trim());
       }
       if (iface.ipv6Address && iface.ipv6Address.includes('/')) {
@@ -1110,6 +1114,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       content: unbound.unboundConfig,
       fileMode: 0o644,
     });
+    // Bughunt 2026-12-21 F5: surface Unbound compile warnings (e.g.
+    // forward-zone omitted because every upstream was invalid).
+    warnings.push(...(unbound.warnings ?? []));
     reloadServices.push('unbound');
   }
 
@@ -2213,6 +2220,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
         for (const lanIf of lanInterfaces) {
           if (!lanIf.ipv4Address) continue;
           const lanCidr = ipv4ToNetworkCidr(lanIf.ipv4Address);
+          if (!lanCidr) continue;
           hairpinPostroutingLines.push(
             `    oifname "${lanIf.device}" ip saddr ${lanCidr} ip daddr ${nat.targetIp} masquerade comment "nat-reflection-snat"`,
           );
@@ -2755,6 +2763,68 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   const hasOutboundRulesFor = (iface: Interface) =>
     state.rules.some((r) => r.enabled && r.direction === 'out' && (matchesInterfaceRule(r, iface) || isFloating(r.interface)));
 
+  // Bughunt 2026-12-21 F-01: egress + Suricata evaluation lives INSIDE
+  // the single `forward` base chain now. The old `forward_egress`
+  // (filter + 5) and `forward_suricata` (filter + 10) base chains were
+  // unreachable: a terminal verdict in `forward` (established accept,
+  // a matching ingress rule, or the policy drop) ends evaluation, so
+  // no forwarded packet ever reached them — every `direction: 'out'`
+  // rule was dead and Suricata IPS never inspected forwarded traffic.
+  //
+  // Order inside `forward` (new flows; established flows are accepted
+  // above, as before): egress policy first, then Suricata queueing,
+  // then the ingress dispatcher. Egress-first matters because an
+  // ingress `pass` is terminal — if the dispatcher ran first, a
+  // default-allow LAN rule would accept LAN->WAN traffic before an
+  // out-rule on WAN could block it, and the out-rule would still be
+  // dead. A matching egress rule decides (pass accepts, block drops,
+  // as before); no matching egress rule returns here and the ingress
+  // dispatcher decides. Suricata queues after egress so the firewall
+  // policy (cheap) runs before IPS inspection; the loop-guard mark
+  // still skips already-inspected (re-injected) packets. The hosted
+  // infra blanket accepts above are unchanged: bridge/pod/VM traffic
+  // they accept never reaches egress/Suricata, exactly as the old
+  // layout intended.
+  //
+  // Known behaviour change: an egress `pass` rule now short-circuits
+  // the ingress dispatcher, so it also skips ingress policy-routing
+  // marks (gateway/gatewayGroup) for the packets it matches. Use
+  // `direction: 'out'` pass rules for allow-listing, not for traffic
+  // that needs a policy-routing mark — put the mark on the ingress
+  // rule instead.
+  for (const iface of state.interfaces) {
+    if (!iface.enabled || !isValidDevice(iface.device)) continue;
+    if (hasOutboundRulesFor(iface)) {
+      const safeChainName = sanitizeIdentifier(iface.name);
+      lines.push(`    oifname "${iface.device}" jump forward_out_${safeChainName}`);
+    }
+  }
+  if (state.wireguard?.enabled && !hasExplicitWg0Interface && hasSharedWgOutboundRules) {
+    lines.push('    oifname "wg0" jump forward_out_wireguard');
+  }
+  for (const inst of unboundExtraWgInstances) {
+    const instOutRules = state.rules.some((r) => r.enabled && r.interface === inst.name && r.direction === 'out');
+    if (instOutRules) {
+      lines.push(`    oifname "${inst.name}" jump forward_out_${inst.name}`);
+    } else if (inst.role !== 'client' && hasSharedWgOutboundRules) {
+      lines.push(`    oifname "${inst.name}" jump forward_out_wireguard`);
+    }
+  }
+  if (state.headscale?.enabled && !hasExplicitTs0Interface && hasExplicitTsOutboundRules) {
+    lines.push('    oifname "tailscale0" jump forward_out_tailscale');
+  }
+  if (suricataNft.rules.length > 0) {
+    if (hostedEdgeWanBridge) {
+      lines.push(`    iifname "${hostedEdgeWanBridge}" oifname "${hostedEdgeWanBridge}" accept comment "hosted-edge-wan-bridge-l2"`);
+    }
+    if (hostedEdgeLanBridge) {
+      lines.push(`    iifname "${hostedEdgeLanBridge}" oifname "${hostedEdgeLanBridge}" accept comment "hosted-edge-lan-bridge-l2"`);
+    }
+    for (const r of suricataNft.rules) {
+      lines.push(`    ${r}`);
+    }
+  }
+
   // Inbound interface dispatcher for forward
   for (const iface of state.interfaces) {
     if (!iface.enabled || !isValidDevice(iface.device)) continue;
@@ -2778,53 +2848,6 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   }
   lines.push('  }');
   lines.push('');
-
-  // Post-ingress Forward Egress base chain (ensures both ingress forward_* AND egress forward_out_* policies enforce on transit traffic)
-  const forwardEgressIfaceLines: string[] = [];
-  for (const iface of state.interfaces) {
-    if (!iface.enabled || !isValidDevice(iface.device)) continue;
-    if (hasOutboundRulesFor(iface)) {
-      const safeChainName = sanitizeIdentifier(iface.name);
-      forwardEgressIfaceLines.push(`    oifname "${iface.device}" jump forward_out_${safeChainName}`);
-    }
-  }
-  if (state.wireguard?.enabled && !hasExplicitWg0Interface && hasSharedWgOutboundRules) {
-    forwardEgressIfaceLines.push(`    oifname "wg0" jump forward_out_wireguard`);
-  }
-  for (const inst of unboundExtraWgInstances) {
-    const instOutRules = state.rules.some((r) => r.enabled && r.interface === inst.name && r.direction === 'out');
-    if (instOutRules) {
-      forwardEgressIfaceLines.push(`    oifname "${inst.name}" jump forward_out_${inst.name}`);
-    } else if (inst.role !== 'client' && hasSharedWgOutboundRules) {
-      forwardEgressIfaceLines.push(`    oifname "${inst.name}" jump forward_out_wireguard`);
-    }
-  }
-  if (state.headscale?.enabled && !hasExplicitTs0Interface && hasExplicitTsOutboundRules) {
-    forwardEgressIfaceLines.push(`    oifname "tailscale0" jump forward_out_tailscale`);
-  }
-  if (forwardEgressIfaceLines.length > 0) {
-    lines.push('  chain forward_egress {');
-    lines.push('    type filter hook forward priority filter + 5; policy accept;');
-    lines.push('    ct state established,related accept');
-    lines.push(...forwardEgressIfaceLines);
-    lines.push('  }');
-    lines.push('');
-  }
-
-  // Dedicated post-filter Suricata IPS base chain (evaluates AFTER forward & forward_egress so NF_ACCEPT / queue bypass never skips firewall policy)
-  if (suricataNft.rules.length > 0) {
-    lines.push('  chain forward_suricata {');
-    lines.push('    type filter hook forward priority filter + 10; policy accept;');
-    if (hostedEdgeWanBridge) {
-      lines.push(`    iifname "${hostedEdgeWanBridge}" oifname "${hostedEdgeWanBridge}" accept comment "hosted-edge-wan-bridge-l2"`);
-    }
-    if (hostedEdgeLanBridge) {
-      lines.push(`    iifname "${hostedEdgeLanBridge}" oifname "${hostedEdgeLanBridge}" accept comment "hosted-edge-lan-bridge-l2"`);
-    }
-    lines.push(...suricataNft.rules.map((r) => `    ${r}`));
-    lines.push('  }');
-    lines.push('');
-  }
 
   // Output chain
   lines.push('  chain output {');
@@ -2900,7 +2923,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
       state.hostedEdge?.lan?.hostAddress,
       state.hostedEdge?.lan?.edgeAddress,
     ].find((candidate) => Boolean(candidate && isValidIPv4(candidate.split('/')[0]?.trim() || '')));
-    const hostedLanCidr = cidrSource ? ipv4ToNetworkCidr(cidrSource) : '';
+    const hostedLanCidr = cidrSource ? ipv4ToNetworkCidr(cidrSource) ?? '' : '';
     const edgeGatewayIps = Array.from(
       new Set(
         [
@@ -3772,12 +3795,16 @@ export function compileSatelliteNftables(node: any): CompileResult {
   };
 }
 
-function ipv4ToNetworkCidr(addrOrCidr: string): string {
+// Bughunt 2026-12-21 F-05: returns null for an unparseable address
+// instead of substituting a phantom 192.168.1.0/24 -- callers must
+// drop the rule/config line (with a warning), never match or block
+// a subnet the operator never configured.
+function ipv4ToNetworkCidr(addrOrCidr: string): string | null {
   const parts = addrOrCidr.trim().split('/');
   const ip = parts[0];
   const parsedPrefix = Number.parseInt(parts[1] ?? '', 10);
   const prefix = Number.isNaN(parsedPrefix) ? 24 : Math.max(0, Math.min(32, parsedPrefix));
-  if (!isValidIPv4(ip)) return '192.168.1.0/24';
+  if (!isValidIPv4(ip)) return null;
   const octets = ip.split('.').map((o) => Number.parseInt(o, 10));
   const num = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
   const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
@@ -3839,7 +3866,11 @@ function resolveEndpointClause(
       interfaces.find((i) => i.enabled && i.name === 'lan' && i.ipv4Address) ||
       interfaces.find((i) => i.enabled && inferInterfaceRole(i) === 'lan' && i.ipv4Address) ||
       interfaces.find((i) => inferInterfaceRole(i) === 'lan' && i.ipv4Address);
-    const lanCidr = lanIface?.ipv4Address ? ipv4ToNetworkCidr(lanIface.ipv4Address) : '192.168.1.0/24';
+    // Bughunt 2026-12-21 F-05: no LAN interface/address resolves
+    // -> return null so the caller drops the rule with a warning,
+    // instead of silently matching/blocking 192.168.1.0/24.
+    const lanCidr = lanIface?.ipv4Address ? ipv4ToNetworkCidr(lanIface.ipv4Address) : null;
+    if (!lanCidr) return null;
     return `ip ${dir} ${op}${lanCidr}`;
   }
 

@@ -2,33 +2,25 @@
 
 import { useState, useEffect } from 'react';
 import { PluginDisabledGate } from '@/components/PluginDisabledGate';
-import { Users, Wifi, Trash2, Plus, CheckCircle2, AlertCircle, Clock, ArrowDown, ArrowUp } from 'lucide-react';
+import { Users, Wifi, Trash2, Plus, CheckCircle2, AlertCircle, ArrowDown, ArrowUp } from 'lucide-react';
 import { getCurrentDesiredState } from '@/server/agent';
 import { useDesiredStateApply } from '@/lib/use-desired-state-apply';
 import { mergeCaptivePortalConfig } from '@/lib/state-preservation';
 import type { DesiredState, CaptivePortalZone } from '@axonwall/lib/schemas';
-
-interface ActiveSessionView {
-  sessionId: string;
-  clientIp: string;
-  clientMac: string;
-  username: string;
-  remainingMinutes: number;
-  downloadMb: number;
-  uploadMb: number;
-}
+import { DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES } from '@axonwall/lib/schemas';
 
 function CaptivePortalPageContent() {
   const { applyState } = useDesiredStateApply();
   const [fullState, setFullState] = useState<DesiredState | null>(null);
   const [zones, setZones] = useState<CaptivePortalZone[]>([]);
-  const [sessions, setSessions] = useState<ActiveSessionView[]>([]);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [newName, setNewName] = useState('');
   const [newIface, setNewIface] = useState('opt1');
-  const [newTimeout, setNewTimeout] = useState(240);
+  // Bughunt 2026-12-21 F-06: form default matches the schema default
+  // (120 min); previously the form silently created 240-minute zones.
+  const [newTimeout, setNewTimeout] = useState(DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES);
 
   useEffect(() => {
     getCurrentDesiredState()
@@ -82,7 +74,12 @@ function CaptivePortalPageContent() {
         enabled: true,
         listenPort: 8999,
         authServers: ['ldap_internal'],
-        sessionTimeoutMinutes: Number(newTimeout) || 240,
+        // Bughunt 2026-12-21 F-06: validate + clamp the input
+        // (min 1, schema) instead of falling back to a stale 240.
+        sessionTimeoutMinutes: Math.max(
+          1,
+          Math.floor(Number(newTimeout) || DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES),
+        ),
         idleTimeoutMinutes: 30,
         enableBandwidthQuotas: true,
         downloadLimitKbps: 25000,
@@ -93,10 +90,6 @@ function CaptivePortalPageContent() {
     ];
     setNewName('');
     await persistZones(nextZones);
-  };
-
-  const handleDisconnect = (id: string) => {
-    setSessions(sessions.filter((s) => s.sessionId !== id));
   };
 
   return (
@@ -204,7 +197,7 @@ function CaptivePortalPageContent() {
             type="number"
             value={newTimeout}
             onChange={(e) => setNewTimeout(Number(e.target.value))}
-            placeholder="Timeout Minutes (240)"
+            placeholder="Timeout Minutes (120)"
             className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white font-mono"
           />
           <button
@@ -218,8 +211,13 @@ function CaptivePortalPageContent() {
         </form>
       </div>
 
-      {/* Active Sessions */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+      {/* Active Sessions -- Bughunt 2026-12-21 F-03: disabled, not dead UI.
+          No live session source exists in-repo (CaptiveSessionManager is
+          only instantiated in lib tests; there is no daemon session store,
+          API route or server action). The old panel always showed an empty
+          list and a Disconnect button that only filtered local state. This
+          notice replaces it until a real session feed is wired. */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm opacity-75">
         <div className="p-4 border-b border-slate-800 flex justify-between items-center">
           <div>
             <h3 className="font-semibold text-white flex items-center gap-2">
@@ -228,61 +226,16 @@ function CaptivePortalPageContent() {
             </h3>
             <p className="text-xs text-slate-400">Real-time authorized IP/MAC leases</p>
           </div>
-          <span className="text-xs text-slate-400 font-mono">{sessions.length} Active Clients</span>
+          <span className="text-xs text-slate-400 font-mono">Unavailable</span>
         </div>
-
-        {sessions.length === 0 ? (
-          <div className="p-8 text-center text-slate-400">
-            <Users className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-            <p className="font-semibold text-slate-300">No Active Guest Sessions</p>
-            <p className="text-xs text-slate-500 mt-1">
-              Active guest logins and authenticated vouchers will appear here in real-time.
-            </p>
-          </div>
-        ) : (
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-950/60 text-slate-400 uppercase text-xs border-b border-slate-800">
-              <tr>
-                <th className="px-4 py-3">Client IP</th>
-                <th className="px-4 py-3">MAC Address</th>
-                <th className="px-4 py-3">Authenticated User / Voucher</th>
-                <th className="px-4 py-3">Remaining Time</th>
-                <th className="px-4 py-3">Data Transferred</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-slate-300">
-              {sessions.map((s) => (
-                <tr key={s.sessionId} className="hover:bg-slate-800/30">
-                  <td className="px-4 py-3 font-mono font-semibold text-white text-xs">{s.clientIp}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-400">{s.clientMac}</td>
-                  <td className="px-4 py-3">
-                    <span className="text-xs font-semibold text-emerald-400">{s.username}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="inline-flex items-center gap-1 font-mono text-xs text-slate-300">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
-                      {Math.floor(s.remainingMinutes / 60)}h {s.remainingMinutes % 60}m
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-300">
-                    ↓ {s.downloadMb} MB &nbsp; ↑ {s.uploadMb} MB
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleDisconnect(s.sessionId)}
-                      className="text-slate-500 hover:text-red-400 transition"
-                      title="Disconnect Session"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <div className="p-8 text-center text-slate-400">
+          <Users className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+          <p className="font-semibold text-slate-300">Live session listing is not available yet</p>
+          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+            The captive-portal daemon does not expose a session feed to the console yet, so this panel shows
+            no data rather than an empty list that looks live. Zone configuration above is unaffected.
+          </p>
+        </div>
       </div>
     </div>
   );

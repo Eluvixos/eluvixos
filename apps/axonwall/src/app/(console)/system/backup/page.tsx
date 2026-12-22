@@ -63,6 +63,16 @@ export default function BackupPage() {
     // the restore result — the stored v1 copy is still in use until
     // the operator saves the v2 archive and deletes it.
     legacyV1Warning?: boolean;
+    // Bughunt 2026-12-21 DI-10: pending-confirmation job id from a
+    // staged restore, and stale-restore details when the server
+    // refused a stale backup until explicitly confirmed.
+    status?: string;
+    jobId?: string | null;
+    stale?: boolean;
+    backupTimestamp?: string | null;
+    liveModifiedAt?: string | null;
+    backupHostname?: string | null;
+    liveHostname?: string | null;
   } | null>(null);
 
   // Cloud S3 states
@@ -242,7 +252,10 @@ export default function BackupPage() {
     }
   }
 
-  async function handleRestore(e: React.FormEvent) {
+  // Bughunt 2026-12-21 DI-10: `confirmed` resubmits after the
+  // server refused a stale backup (409) -- the operator saw what
+  // would be lost and explicitly chose to restore it anyway.
+  async function handleRestore(e: React.FormEvent, confirmed = false) {
     e.preventDefault();
     if (!restoreFile || !restorePassphrase) {
       alert('Please provide both the backup file (.axb) and decryption passphrase');
@@ -256,6 +269,7 @@ export default function BackupPage() {
       const formData = new FormData();
       formData.append('file', restoreFile);
       formData.append('passphrase', restorePassphrase);
+      if (confirmed) formData.append('confirmStaleRestore', 'true');
 
       const res = await fetch('/api/system/backup/restore', {
         method: 'POST',
@@ -273,11 +287,18 @@ export default function BackupPage() {
           reencryptedBackupFilename:
             typeof data.reencryptedBackupFilename === 'string' ? data.reencryptedBackupFilename : undefined,
           legacyV1Warning: data.legacyV1Warning === true,
+          status: typeof data.status === 'string' ? data.status : undefined,
+          jobId: typeof data.jobId === 'string' ? data.jobId : data.jobId ?? null,
         });
       } else {
         setRestoreStatus({
           success: false,
           message: data.error || 'Decryption verification failed',
+          stale: data.stale === true,
+          backupTimestamp: typeof data.backupTimestamp === 'string' ? data.backupTimestamp : null,
+          liveModifiedAt: typeof data.liveModifiedAt === 'string' ? data.liveModifiedAt : null,
+          backupHostname: typeof data.backupHostname === 'string' ? data.backupHostname : null,
+          liveHostname: typeof data.liveHostname === 'string' ? data.liveHostname : null,
         });
       }
     } catch (err: any) {
@@ -728,6 +749,29 @@ export default function BackupPage() {
                 )}
                 <span>{restoreStatus.message}</span>
               </div>
+
+              {/* Bughunt 2026-12-21 DI-10: stale backup refused until
+                  explicitly confirmed -- show what would be lost and
+                  let the operator confirm the backwards restore. */}
+              {restoreStatus.stale && (
+                <div className="p-3 rounded-lg border bg-amber-500/10 border-amber-500/30 text-amber-200 text-xs space-y-2">
+                  <p>
+                    Backup created: {restoreStatus.backupTimestamp ?? 'unknown'}
+                    {restoreStatus.backupHostname ? ` (host ${restoreStatus.backupHostname})` : ''}
+                    <br />
+                    Live configuration last modified: {restoreStatus.liveModifiedAt ?? 'unknown'}
+                    {restoreStatus.liveHostname ? ` (host ${restoreStatus.liveHostname})` : ''}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isRestoring}
+                    onClick={(e) => handleRestore(e, true)}
+                    className="bg-amber-600 hover:bg-amber-500 text-white rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
+                  >
+                    Restore stale backup anyway
+                  </button>
+                </div>
+              )}
 
               {restoreStatus.success && restoreStatus.wasV1 && (
                 <div className="p-3 rounded-lg border bg-amber-500/10 border-amber-500/30 text-amber-200 text-xs space-y-2">

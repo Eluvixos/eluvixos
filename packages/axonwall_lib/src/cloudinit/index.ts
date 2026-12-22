@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { DesiredStateBaseSchema, inferInterfaceRole, type DesiredState } from '../schemas/index.js';
+import { isValidIPv4, isValidIPv6 } from '../util/index.js';
 import {
   BUILTIN_PLUGINS,
   enableStarterPack,
@@ -649,6 +650,9 @@ export interface ParsedCloudInitNetworkConfig {
   }>;
   dnsServers: string[];
   searchDomain?: string;
+  // Non-fatal import notes (bughunt 2026-12-21 F-04/F-07): e.g. the WAN
+  // role was guessed positionally, or nameserver entries were skipped.
+  warnings?: string[];
 }
 
 function netmaskToPrefix(netmask: string): number {
@@ -696,6 +700,7 @@ export function parseCloudInitNetworkConfig(
       mtu?: number;
     }> = [];
     const dnsServers: string[] = [];
+    const skippedNameservers: string[] = [];
     let searchDomain: string | undefined;
 
     if (raw.version === 1 && Array.isArray(raw.config)) {
@@ -722,7 +727,15 @@ export function parseCloudInitNetworkConfig(
               }
               if (Array.isArray(sub.dns_nameservers)) {
                 for (const d of sub.dns_nameservers) {
-                  if (typeof d === 'string' && d.trim() && !d.includes(':')) dnsServers.push(d.trim());
+                  // F-07: accept valid IPv6 nameservers too — the old
+                  // `!d.includes(':')` filter silently dropped every
+                  // v6 resolver, leaving v6-only DNS imports with no
+                  // DNS at all. Invalid entries are skipped + warned.
+                  if (typeof d === 'string' && d.trim()) {
+                    const v = d.trim();
+                    if (isValidIPv4(v) || isValidIPv6(v)) dnsServers.push(v);
+                    else skippedNameservers.push(v);
+                  }
                 }
               }
               if (Array.isArray(sub.dns_search) && sub.dns_search[0]) {
@@ -740,7 +753,12 @@ export function parseCloudInitNetworkConfig(
         } else if (item.type === 'nameserver') {
           const addrs = Array.isArray(item.address) ? item.address : item.address ? [item.address] : [];
           for (const d of addrs) {
-            if (typeof d === 'string' && d.trim() && !d.includes(':')) dnsServers.push(d.trim());
+            // F-07: see above — accept valid IPv6 nameservers.
+            if (typeof d === 'string' && d.trim()) {
+              const v = d.trim();
+              if (isValidIPv4(v) || isValidIPv6(v)) dnsServers.push(v);
+              else skippedNameservers.push(v);
+            }
           }
           const srch = Array.isArray(item.search) ? item.search : item.search ? [item.search] : [];
           if (srch[0] && typeof srch[0] === 'string') {
@@ -775,7 +793,12 @@ export function parseCloudInitNetworkConfig(
         if (spec.nameservers && typeof spec.nameservers === 'object') {
           if (Array.isArray(spec.nameservers.addresses)) {
             for (const d of spec.nameservers.addresses) {
-              if (typeof d === 'string' && d.trim() && !d.includes(':')) dnsServers.push(d.trim());
+              // F-07: see above — accept valid IPv6 nameservers.
+              if (typeof d === 'string' && d.trim()) {
+                const v = d.trim();
+                if (isValidIPv4(v) || isValidIPv6(v)) dnsServers.push(v);
+                else skippedNameservers.push(v);
+              }
             }
           }
           if (Array.isArray(spec.nameservers.search) && spec.nameservers.search[0]) {
@@ -794,6 +817,38 @@ export function parseCloudInitNetworkConfig(
 
     if (rawIfaces.length === 0 && dnsServers.length === 0) return null;
 
+    // Bughunt 2026-12-21 F-04: WAN/LAN used to be assigned purely by
+    // file order (first interface = WAN), so a netplan/ENI file
+    // listing LAN first swapped the roles — WAN policy, NAT and
+    // anti-lockout applied to the wrong physical interface. Infer WAN
+    // from the default gateway instead: the interface carrying one is
+    // the uplink. DHCP interfaces carry no gateway in the YAML (it
+    // arrives via DHCP), so when no interface declares a gateway the
+    // positional guess is kept — but flagged in warnings so the
+    // operator can confirm it.
+    const warnings: string[] = [];
+    const gatewayIdxs = rawIfaces
+      .map((ri, idx) => (ri.ipv4Gateway ? idx : -1))
+      .filter((idx) => idx >= 0);
+    let wanIdx = 0;
+    if (gatewayIdxs.length === 1) {
+      wanIdx = gatewayIdxs[0]!;
+    } else if (gatewayIdxs.length > 1) {
+      wanIdx = gatewayIdxs[0]!;
+      warnings.push(
+        `Multiple interfaces declare a default gateway (${gatewayIdxs.map((i) => rawIfaces[i]!.origName).join(', ')}); treating ${rawIfaces[wanIdx]!.origName} as WAN — confirm the roles before applying.`,
+      );
+    } else {
+      warnings.push(
+        'No interface declares a default gateway; WAN was guessed positionally as the first interface — confirm the WAN/LAN roles before applying.',
+      );
+    }
+    if (skippedNameservers.length > 0) {
+      warnings.push(
+        `Skipped ${skippedNameservers.length} invalid nameserver entr${skippedNameservers.length === 1 ? 'y' : 'ies'}: ${skippedNameservers.join(', ')}`,
+      );
+    }
+    let nonWanCount = 0;
     const interfaces = rawIfaces.map((ri, idx) => {
       let device = ri.origName;
       if (physicalNics.length > 0 && !physicalNics.includes(device)) {
@@ -803,8 +858,9 @@ export function parseCloudInitNetworkConfig(
           device = physicalNics[mappedIdx]!;
         }
       }
-      const isWan = idx === 0;
-      const name = idx === 0 ? 'wan' : idx === 1 ? 'lan' : `opt${idx - 1}`;
+      const isWan = idx === wanIdx;
+      const name = isWan ? 'wan' : nonWanCount === 0 ? 'lan' : `opt${nonWanCount}`;
+      if (!isWan) nonWanCount += 1;
       const role: 'wan' | 'lan' = isWan ? 'wan' : 'lan';
       return {
         name,
@@ -824,6 +880,7 @@ export function parseCloudInitNetworkConfig(
       interfaces,
       dnsServers: Array.from(new Set(dnsServers)),
       searchDomain,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   } catch {
     return null;

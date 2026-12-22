@@ -264,7 +264,7 @@ describe('Axonwall nftables Compiler', () => {
     const res = compileNftables(advState);
     expect(res.nftScript).toContain('set set_v6_hosts {\n    type ipv6_addr;\n    flags interval;');
     expect(res.nftScript).toContain('set set_app_ports {\n    type inet_service;\n    flags interval;');
-    expect(res.nftScript).toContain('iifname "eth0" queue num 0-3 bypass comment "suricata-ips-inbound"');
+    expect(res.nftScript).toContain('iifname "eth0" queue num 0 bypass comment "suricata-ips-inbound"');
     expect(res.nftScript).toContain('ip6 saddr 2001:db8::1/128 ip6 daddr @set_v6_hosts tcp dport { 80, 443 } accept');
     expect(res.nftScript).toContain('meta l4proto ipv6-icmp accept');
     expect(res.nftScript).toContain('iifname "eth0" meta l4proto { tcp, udp } th dport 8080 dnat ip to 192.168.100.50:80');

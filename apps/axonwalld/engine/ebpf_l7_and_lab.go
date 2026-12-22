@@ -178,6 +178,21 @@ func ValidateL7DomainName(raw string) (string, error) {
 	if len(s) == 0 || len(s) > 63 {
 		return "", fmt.Errorf("domain must be 1..63 characters")
 	}
+	// Bughunt 2026-12-21 F3: the eBPF DNS parser (rust_l7_guard) walks
+	// the qname with a 63-step loop, so it can only consume a qname
+	// whose wire encoding is at most 63 bytes. A 63-character domain
+	// is longer on the wire (one length octet per label plus the root
+	// zero, e.g. a 63-char label encodes to 65 bytes) and would evade
+	// the blocklist -- the parser stops mid-name and never matches it.
+	// Reject such names here so a blocklist entry is never admitted
+	// that the data plane cannot enforce. (Raising the Rust loop bound
+	// is deferred: it needs eBPF verifier care and no cargo toolchain
+	// exists in this VM to build/verify it.)
+	labels := strings.Split(s, ".")
+	wireLen := len(s) + len(labels) + 1
+	if wireLen > 63 {
+		return "", fmt.Errorf("domain %q encodes to %d DNS wire bytes, exceeding the 63-byte limit the eBPF parser can consume", s, wireLen)
+	}
 	if strings.Contains(s, "*") || strings.Contains(s, "..") {
 		return "", fmt.Errorf("wildcards and empty labels are not allowed")
 	}
@@ -753,7 +768,9 @@ func BuildSyntheticEthernetPacket(req XdpPacketSimRequest) ([]byte, string, erro
 	if target == "" {
 		switch preset {
 		case "dns_tunnel":
-			target = "0123456789abcdef0123456789abcdef0123456789abcdef.exfil.example"
+			// Bughunt 2026-12-21 F3: kept under the 63-byte DNS wire limit
+			// (40-char label -> 55 chars, 59 wire bytes).
+			target = "0123456789abcdef0123456789abcdef01234567.exfil.example"
 		default:
 			target = "axonwall.com"
 		}

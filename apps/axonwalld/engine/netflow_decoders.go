@@ -343,11 +343,31 @@ func (d *FlowDecoder) decodeNetFlowV9(exporterIP string, raw []byte, recvTime ti
 		case fsID >= 256:
 			key := netflowTemplateKey{exporterIP: exporterIP, sourceID: sourceID, version: "netflow9", templateID: fsID}
 			tmpl := d.lookupTemplate(key)
-			if tmpl == nil || tmpl.fixedLen <= 0 {
+			if tmpl == nil || len(tmpl.fields) == 0 {
 				continue
 			}
 			if tmpl.isOptions {
 				d.parseOptionsData(exporterIP, sourceID, tmpl, body)
+				continue
+			}
+			// F7: mirror the IPFIX data path — a template with a
+			// variable-length field has no fixed record size, so
+			// decode with decodeVariableOrFixedRecord instead of
+			// striding by fixedLen (which used to include 0xFFFF
+			// and yield zero records, silently).
+			if tmpl.hasVarLen {
+				recOff := 0
+				for recOff < len(body) {
+					if len(body)-recOff <= 3 && allZeroBytes(body[recOff:]) {
+						break // trailing zero padding on varlen set
+					}
+					rec, nextOff, ok := decodeVariableOrFixedRecord(tmpl, body, recOff, exporterIP, sourceID, "netflow9", baseTime, sysUptimeMs, d.GetExporterSampling(exporterIP))
+					if !ok || nextOff <= recOff {
+						break
+					}
+					recOff = nextOff
+					flows = append(flows, rec)
+				}
 				continue
 			}
 			for recOff := 0; recOff+tmpl.fixedLen <= len(body); recOff += tmpl.fixedLen {
@@ -365,11 +385,27 @@ func (d *FlowDecoder) parseV9Templates(exporterIP string, sourceID uint32, body 
 		tid := binary.BigEndian.Uint16(body[off : off+2])
 		fCount := int(binary.BigEndian.Uint16(body[off+2 : off+4]))
 		off += 4
-		if fCount == 0 || off+fCount*4 > len(body) {
+		// F8: RFC 3954 — a template with zero fields withdraws
+		// that template ID. The old code just broke out of the
+		// set and left the stale template cached, so flows kept
+		// decoding with the old layout after an exporter
+		// reconfigured. Withdraw and keep parsing the rest of
+		// the set.
+		if fCount == 0 {
+			d.withdrawV9Template(exporterIP, sourceID, tid)
+			continue
+		}
+		if off+fCount*4 > len(body) {
 			break
 		}
 		fields := make([]TemplateFieldSpec, 0, fCount)
 		totalLen := 0
+		// F7: mirror the IPFIX handling — a variable-length
+		// field (length 0xFFFF) sets hasVarLen and contributes
+		// nothing to fixedLen. The old code added 0xFFFF into
+		// fixedLen, so any template with a variable-length
+		// field decoded zero records, silently.
+		hasVarLen := false
 		for i := 0; i < fCount; i++ {
 			ft := binary.BigEndian.Uint16(body[off : off+2])
 			fl := binary.BigEndian.Uint16(body[off+2 : off+4])
@@ -379,15 +415,32 @@ func (d *FlowDecoder) parseV9Templates(exporterIP string, sourceID uint32, body 
 				FieldName: ieName(0, ft),
 				Length:    fl,
 			})
-			totalLen += int(fl)
+			if fl == 0xFFFF {
+				hasVarLen = true
+			} else {
+				totalLen += int(fl)
+			}
 		}
 		d.storeTemplate(&cachedTemplate{
 			key:        netflowTemplateKey{exporterIP: exporterIP, sourceID: sourceID, version: "netflow9", templateID: tid},
 			fields:     fields,
 			fixedLen:   totalLen,
+			hasVarLen:  hasVarLen,
 			updatedAt:  now,
 			lastUsedAt: now,
 		})
+	}
+}
+
+// withdrawV9Template deletes one cached NetFlow v9 template (RFC 3954
+// fieldCount-0 withdrawal), mirroring withdrawIPFIXTemplates.
+func (d *FlowDecoder) withdrawV9Template(exporterIP string, sourceID uint32, tid uint16) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	key := netflowTemplateKey{exporterIP: exporterIP, sourceID: sourceID, version: "netflow9", templateID: tid}
+	if _, ok := d.templates[key]; ok {
+		delete(d.templates, key)
+		d.templateCountByExporter[exporterIP]--
 	}
 }
 

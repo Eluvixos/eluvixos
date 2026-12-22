@@ -4561,6 +4561,13 @@ func (pm *PluginManager) ListPlugins() []PluginStatus {
 }
 
 func (pm *PluginManager) EnablePlugin(pluginID string) PluginActionResponse {
+	// BH1-02: Enable/Disable used to run without actionMu while
+	// Install/Uninstall/Reconfigure held it, so a concurrent
+	// enable+disable could interleave and leave disabledMap
+	// disagreeing with the actual unit state. Serialize the whole
+	// toggle on actionMu.
+	pm.actionMu.Lock()
+	defer pm.actionMu.Unlock()
 	if pluginID == "cli-workstation" {
 		_ = os.Remove("/etc/axonwall/workstation.disabled")
 		if err := pm.provisionWorkstationConfigs(); err != nil {
@@ -4594,7 +4601,7 @@ func (pm *PluginManager) EnablePlugin(pluginID string) PluginActionResponse {
 	// order ran "systemctl enable --now" before ReconfigurePlugin
 	// wrote the unit, so a first enable always failed — silently —
 	// for plugins like rosenpass whose unit is written by reconfigure.
-	resp := pm.ReconfigurePlugin(pluginID)
+	resp := pm.reconfigurePluginLocked(pluginID)
 	if !resp.Success {
 		return resp
 	}
@@ -4679,6 +4686,10 @@ func undeployK3sManifest(filename string) error {
 }
 
 func (pm *PluginManager) DisablePlugin(pluginID string) PluginActionResponse {
+	// BH1-02: see EnablePlugin — serialize the whole toggle on
+	// actionMu so concurrent enable+disable cannot interleave.
+	pm.actionMu.Lock()
+	defer pm.actionMu.Unlock()
 	// Dependency guard: refuse while any other currently-enabled
 	// plugin depends on this one — disabling it would break the
 	// dependent. Runs before the cli-workstation special case.
@@ -4890,12 +4901,18 @@ func (pm *PluginManager) enablePluginUnits(def PluginDefinition) error {
 		}
 		return nil
 	}
-	_ = exec.Command("systemctl", "--no-ask-password", "daemon-reload").Run()
+	// BH1-04: every systemctl invocation here used to run with no
+	// timeout, so a wedged systemd/dbus hung the plugin-action
+	// handler goroutine indefinitely. Bound by
+	// engineServiceActionTimeout like reloadOrRestartService.
+	svcCtx, svcCancel := context.WithTimeout(context.Background(), engineServiceActionTimeout)
+	defer svcCancel()
+	_ = exec.CommandContext(svcCtx, "systemctl", "--no-ask-password", "daemon-reload").Run()
 	for _, unit := range def.SystemdUnits {
-		if out, err := exec.Command("systemctl", "--no-ask-password", "enable", "--now", unit).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(svcCtx, "systemctl", "--no-ask-password", "enable", "--now", unit).CombinedOutput(); err != nil {
 			return fmt.Errorf("failed to enable unit %s: %w (output: %s)", unit, err, strings.TrimSpace(string(out)))
 		}
-		if err := exec.Command("systemctl", "is-active", "--quiet", unit).Run(); err != nil {
+		if err := exec.CommandContext(svcCtx, "systemctl", "is-active", "--quiet", unit).Run(); err != nil {
 			return fmt.Errorf("unit %s is not active after enable", unit)
 		}
 	}
@@ -4936,10 +4953,13 @@ func disablePluginUnits(def PluginDefinition) error {
 		}
 		return errors.Join(errs...)
 	}
+	// BH1-04: bound by engineServiceActionTimeout (see enablePluginUnits).
+	svcCtx, svcCancel := context.WithTimeout(context.Background(), engineServiceActionTimeout)
+	defer svcCancel()
 	var errs []error
 	for _, unit := range def.SystemdUnits {
-		_ = exec.Command("systemctl", "--no-ask-password", "disable", "--now", unit).Run()
-		if err := exec.Command("systemctl", "is-active", "--quiet", unit).Run(); err == nil {
+		_ = exec.CommandContext(svcCtx, "systemctl", "--no-ask-password", "disable", "--now", unit).Run()
+		if err := exec.CommandContext(svcCtx, "systemctl", "is-active", "--quiet", unit).Run(); err == nil {
 			errs = append(errs, fmt.Errorf("unit %s is still active after disable", unit))
 		}
 	}
@@ -7170,6 +7190,14 @@ func (pm *PluginManager) resolveDirectoryBootstrapParams() (string, int) {
 func (pm *PluginManager) ReconfigurePlugin(pluginID string) PluginActionResponse {
 	pm.actionMu.Lock()
 	defer pm.actionMu.Unlock()
+	return pm.reconfigurePluginLocked(pluginID)
+}
+
+// reconfigurePluginLocked is ReconfigurePlugin with actionMu already
+// held (bughunt 2026-12-21 BH1-02). EnablePlugin holds actionMu for
+// its whole run and calls this directly; calling the public wrapper
+// from there would deadlock on the non-reentrant mutex.
+func (pm *PluginManager) reconfigurePluginLocked(pluginID string) PluginActionResponse {
 	if pluginID == "core-k3s" {
 		// Core-k3s install/ensure flow. InstallPlugin's core-*
 		// branch funnels here, and so does EnablePlugin (via

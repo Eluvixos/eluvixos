@@ -763,6 +763,14 @@ sync_static_etc_axonwall() {
   mkdir -p "$dst_etc" 2>/dev/null || true
   for item in nvim yara branding starship.toml; do
     if [ -e "${src_etc}/${item}" ]; then
+      # Bughunt 2026-12-21 DI-15: union mode is add-only pre-commit
+      # for every item, not just the signing anchors — the old code
+      # overwrote the LIVE yara rules / nvim / branding during
+      # standby staging, so a failed/aborted staging left the live
+      # tree at the new version with no rollback restoring it.
+      if [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/${item}" ]; then
+        continue
+      fi
       cp -af "${src_etc}/${item}" "${dst_etc}/" 2>/dev/null || true
     fi
   done
@@ -829,8 +837,33 @@ apply_staged_tree() {
     if command -v rsync >/dev/null 2>&1; then
       rsync -a --delete "${pkg_stage}/opt/axonwall/" "${dest_root}/opt/axonwall/" 2>/dev/null || _apply_failed=1
     else
-      rm -rf "${dest_root}/opt/axonwall"
-      cp -a "${pkg_stage}/opt/axonwall" "${dest_root}/opt/axonwall" 2>/dev/null || _apply_failed=1
+      # Bughunt 2026-12-21 DI-15: the old fallback did
+      # `rm -rf <live tree>` BEFORE `cp -a`, so a failed copy left
+      # /opt/axonwall deleted. Stage the new tree beside the live
+      # one, swap it in, and only then remove the old tree; on any
+      # failure the old tree is moved back.
+      _opt_new="${dest_root}/opt/.axonwall-update-new.$$"
+      _opt_old="${dest_root}/opt/.axonwall-update-old.$$"
+      rm -rf "$_opt_new" "$_opt_old" 2>/dev/null || true
+      if cp -a "${pkg_stage}/opt/axonwall" "$_opt_new" 2>/dev/null; then
+        if [ -e "${dest_root}/opt/axonwall" ] || [ -L "${dest_root}/opt/axonwall" ]; then
+          mv "${dest_root}/opt/axonwall" "$_opt_old" 2>/dev/null || { _apply_failed=1; rm -rf "$_opt_new" 2>/dev/null || true; }
+        fi
+        if [ "$_apply_failed" = "0" ]; then
+          if mv "$_opt_new" "${dest_root}/opt/axonwall" 2>/dev/null; then
+            rm -rf "$_opt_old" 2>/dev/null || true
+          else
+            _apply_failed=1
+            if [ -e "$_opt_old" ] || [ -L "$_opt_old" ]; then
+              mv "$_opt_old" "${dest_root}/opt/axonwall" 2>/dev/null || true
+            fi
+            rm -rf "$_opt_new" 2>/dev/null || true
+          fi
+        fi
+      else
+        _apply_failed=1
+        rm -rf "$_opt_new" 2>/dev/null || true
+      fi
     fi
     chown -R root:root "${dest_root}/opt/axonwall" 2>/dev/null || true
     chmod -R go-w "${dest_root}/opt/axonwall" 2>/dev/null || true
@@ -2074,14 +2107,20 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
         if [ "$RUNNING_ACTIVE_SLOT" = "B" ]; then
           SV_B="$RUNNING_VER"
         else
-          SV_B="${EXISTING_SV_B:-$RUNNING_VER}"
+          # Bughunt 2026-12-21 DI-12: when the untouched slot has no
+          # recorded version, stamp "Unknown" — the old fallback
+          # stamped the RUNNING version onto a slot that was never
+          # updated, so the UI/updater downgrade checks believed the
+          # standby slot was current and misidentified the rollback
+          # target.
+          SV_B="${EXISTING_SV_B:-Unknown}"
         fi
       else
         SV_B="$CLEAN_VER"
         if [ "$RUNNING_ACTIVE_SLOT" = "A" ]; then
           SV_A="$RUNNING_VER"
         else
-          SV_A="${EXISTING_SV_A:-$RUNNING_VER}"
+          SV_A="${EXISTING_SV_A:-Unknown}"
         fi
       fi
 
@@ -2380,14 +2419,46 @@ else
       rm -rf "${PKG_STAGE}"
       exit 1
     fi
+    # Bughunt 2026-12-21 DI-09: the Rolling branch used to go straight
+    # to apply_staged_tree with no snapshot and no rollback — a
+    # disk-full failure mid-overlay left a half-old/half-new live root
+    # with no way back (the Btrfs branch aborts unless it can take a
+    # pre-update snapshot). Back up /opt/axonwall and /usr/local/bin
+    # first and refuse the update if the backup itself fails; restore
+    # both trees when the overlay fails.
+    ROLLING_BACKUP_DIR="${WORK_DIR}/rolling-pre-update-backup"
+    rm -rf "${ROLLING_BACKUP_DIR}"
+    mkdir -p "${ROLLING_BACKUP_DIR}" || { echo "[-] ERROR: Cannot create Rolling pre-update backup dir; aborting update before modifying the live root." >&2; rm -rf "${PKG_STAGE}"; exit 1; }
+    if [ -d /opt/axonwall ]; then
+      if ! cp -a /opt/axonwall "${ROLLING_BACKUP_DIR}/opt-axonwall" 2>/dev/null; then
+        echo "[-] ERROR: Failed to back up /opt/axonwall before the Rolling in-place update; aborting before modifying the live root." >&2
+        rm -rf "${PKG_STAGE}" "${ROLLING_BACKUP_DIR}"
+        exit 1
+      fi
+    fi
+    if [ -d /usr/local/bin ]; then
+      if ! cp -a /usr/local/bin "${ROLLING_BACKUP_DIR}/usr-local-bin" 2>/dev/null; then
+        echo "[-] ERROR: Failed to back up /usr/local/bin before the Rolling in-place update; aborting before modifying the live root." >&2
+        rm -rf "${PKG_STAGE}" "${ROLLING_BACKUP_DIR}"
+        exit 1
+      fi
+    fi
     # E2-2: a failed in-place overlay must fail the update, not
     # print success for a half-updated live root.
     if ! apply_staged_tree "${PKG_STAGE}" "/"; then
-      echo "[-] ERROR: Failed to apply firmware payload in place (staged copy failed); the update did NOT complete." >&2
+      echo "[-] ERROR: Failed to apply firmware payload in place (staged copy failed); restoring pre-update /opt/axonwall and /usr/local/bin from backup." >&2
+      if [ -d "${ROLLING_BACKUP_DIR}/opt-axonwall" ]; then
+        rm -rf /opt/axonwall
+        cp -a "${ROLLING_BACKUP_DIR}/opt-axonwall" /opt/axonwall 2>/dev/null || echo "[-] ERROR: Failed to restore /opt/axonwall from pre-update backup; live root may be mixed. Backup kept at ${ROLLING_BACKUP_DIR}/opt-axonwall." >&2
+      fi
+      if [ -d "${ROLLING_BACKUP_DIR}/usr-local-bin" ]; then
+        rm -rf /usr/local/bin
+        cp -a "${ROLLING_BACKUP_DIR}/usr-local-bin" /usr/local/bin 2>/dev/null || echo "[-] ERROR: Failed to restore /usr/local/bin from pre-update backup; live root may be mixed. Backup kept at ${ROLLING_BACKUP_DIR}/usr-local-bin." >&2
+      fi
       rm -rf "${PKG_STAGE}"
       exit 1
     fi
-    rm -rf "${PKG_STAGE}"
+    rm -rf "${PKG_STAGE}" "${ROLLING_BACKUP_DIR}"
 
     # Schedule asynchronous service restart after HTTP response finishes so we do not kill axonwall-ui mid-request
     reload_edition_services

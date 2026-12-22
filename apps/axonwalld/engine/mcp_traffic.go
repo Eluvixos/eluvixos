@@ -860,8 +860,25 @@ func (m *McpTrafficManager) reconcileDnsSinkholes(leases []*McpTacticalLease) er
 		if err := os.MkdirAll(filepath.Dir(unboundMcpSinkholePath), 0755); err != nil {
 			return fmt.Errorf("failed to create unbound config dir %s: %w", filepath.Dir(unboundMcpSinkholePath), err)
 		}
-		if err := os.WriteFile(unboundMcpSinkholePath, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		// BH1-07: write atomically (tmp+rename) and validate with
+		// unbound-checkconf before reloading; on validation
+		// failure the previous file is restored so a torn or bad
+		// generated config can never leave Unbound unable to
+		// reload. The old direct os.WriteFile left a bad file on
+		// disk after a failed reload, re-read on every later
+		// reconcile/restart.
+		prevSinkhole, _ := os.ReadFile(unboundMcpSinkholePath)
+		if err := WriteUnboundConfigAtomic(unboundMcpSinkholePath, []byte(strings.Join(lines, "\n")+"\n")); err != nil {
 			return fmt.Errorf("failed to write dns sinkhole config %s: %w", unboundMcpSinkholePath, err)
+		}
+		if err := ValidateUnboundConfig(); err != nil {
+			restore := prevSinkhole
+			if restore == nil {
+				_ = os.Remove(unboundMcpSinkholePath)
+			} else if rerr := WriteUnboundConfigAtomic(unboundMcpSinkholePath, restore); rerr != nil {
+				return fmt.Errorf("unbound-checkconf rejected the new sinkhole config (%v) and restoring the previous file also failed (%v); Unbound config may be invalid", err, rerr)
+			}
+			return fmt.Errorf("unbound-checkconf rejected the new sinkhole config; previous config restored: %w", err)
 		}
 	}
 	if _, lookErr := exec.LookPath(unboundControlBinary); lookErr != nil {
@@ -872,6 +889,49 @@ func (m *McpTrafficManager) reconcileDnsSinkholes(leases []*McpTacticalLease) er
 	}
 	if out, err := exec.Command(unboundControlBinary, "reload").CombinedOutput(); err != nil {
 		return fmt.Errorf("unbound-control reload failed: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// WriteUnboundConfigAtomic writes Unbound config via tmp+rename so a
+// crash or disk-full mid-write can never leave a torn file behind
+// (bughunt 2026-12-21 BH1-07).
+func WriteUnboundConfigAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".unbound-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+// ValidateUnboundConfig runs unbound-checkconf against the live
+// config (including drop-ins) before a reload. It returns nil when
+// the binary is absent (dev hosts without Unbound) so validation
+// never blocks non-appliance runs; on an appliance the binary is
+// present and a bad config fails closed here instead of at reload.
+func ValidateUnboundConfig() error {
+	if _, err := exec.LookPath("unbound-checkconf"); err != nil {
+		return nil
+	}
+	if out, err := exec.Command("unbound-checkconf").CombinedOutput(); err != nil {
+		return fmt.Errorf("unbound-checkconf failed: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

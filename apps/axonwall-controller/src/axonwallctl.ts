@@ -2082,6 +2082,12 @@ async function cmdCloudInit(userArgs: string[]) {
         const parsedNet = parseCloudInitNetworkConfig(netRaw, physicalNics);
         if (parsedNet) {
           console.log(`[+] Found Cloud-Init network-config at ${ncPath} (${parsedNet.interfaces.length} interface(s)).`);
+          // Bughunt 2026-12-21 F-04/F-07: surface import warnings (e.g. WAN
+          // guessed positionally, skipped nameservers) so the operator
+          // confirms the roles before the import is applied.
+          for (const w of parsedNet.warnings ?? []) {
+            console.log(`[!] Cloud-Init network-config warning: ${w}`);
+          }
           if (!Array.isArray(mergedDesiredState.interfaces) || mergedDesiredState.interfaces.length === 0) {
             if (parsedNet.interfaces.length > 0) {
               mergedDesiredState.interfaces = parsedNet.interfaces;

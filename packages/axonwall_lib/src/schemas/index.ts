@@ -350,6 +350,42 @@ export const SystemSettingsSchema = z.object({
   mcpEnabled: z.boolean().optional(),
 });
 
+/** Bughunt 2026-12-21 F6: IPv4 math for DHCP pool/reservation validation. */
+function schemaIpv4ToUint32(ip: string): number | null {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return null;
+  let val = 0;
+  for (const p of parts) {
+    if (!/^\d+$/.test(p)) return null;
+    const n = Number.parseInt(p, 10);
+    if (Number.isNaN(n) || n < 0 || n > 255) return null;
+    val = ((val << 8) | n) >>> 0;
+  }
+  return val >>> 0;
+}
+
+function schemaIpv4InCidr(ip: string, cidr: string): boolean {
+  const slash = cidr.indexOf('/');
+  if (slash < 0) return false;
+  const ipInt = schemaIpv4ToUint32(ip);
+  const netInt = schemaIpv4ToUint32(cidr.slice(0, slash));
+  const prefix = Number.parseInt(cidr.slice(slash + 1), 10);
+  if (ipInt === null || netInt === null || Number.isNaN(prefix) || prefix < 0 || prefix > 32) return false;
+  const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
+  return (ipInt & mask) >>> 0 === (netInt & mask) >>> 0;
+}
+
+function isValidDotUpstream(raw: string): boolean {
+  const m = /^([^@#\s]+)(?:@(\d{1,5}))?(?:#([A-Za-z0-9.-]+))?$/.exec(raw.trim());
+  if (!m) return false;
+  if (!isValidIPv4(m[1]!) && !isValidIPv6(m[1]!)) return false;
+  if (m[2] !== undefined) {
+    const port = Number.parseInt(m[2], 10);
+    if (port < 1 || port > 65535) return false;
+  }
+  return true;
+}
+
 export const DhcpStaticMappingSchema = z.object({
   id: z.string().uuid().optional(),
   mac: z.string().refine(isValidMAC, { message: 'Invalid MAC address' }),
@@ -359,17 +395,55 @@ export const DhcpStaticMappingSchema = z.object({
 });
 export type DhcpStaticMapping = z.infer<typeof DhcpStaticMappingSchema>;
 
-export const DhcpSubnetSchema = z.object({
-  id: z.string().uuid().optional(),
-  interface: z.string().min(1),
-  subnet: z.string().refine(isValidCIDR, { message: 'Invalid subnet CIDR' }),
-  poolStart: z.string().refine(isValidIPv4, { message: 'Invalid pool start IPv4' }),
-  poolEnd: z.string().refine(isValidIPv4, { message: 'Invalid pool end IPv4' }),
-  routers: z.array(z.string().refine(isValidIPv4, { message: 'Invalid IPv4 router' })).default([]),
-  dnsServers: z.array(z.string().refine(isValidIPv4, { message: 'Invalid IPv4 DNS server' })).default([]),
-  staticMappings: z.array(DhcpStaticMappingSchema).default([]),
-  enabled: z.boolean().default(true),
-});
+export const DhcpSubnetSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    interface: z.string().min(1),
+    subnet: z.string().refine(isValidCIDR, { message: 'Invalid subnet CIDR' }),
+    poolStart: z.string().refine(isValidIPv4, { message: 'Invalid pool start IPv4' }),
+    poolEnd: z.string().refine(isValidIPv4, { message: 'Invalid pool end IPv4' }),
+    routers: z.array(z.string().refine(isValidIPv4, { message: 'Invalid IPv4 router' })).default([]),
+    dnsServers: z.array(z.string().refine(isValidIPv4, { message: 'Invalid IPv4 DNS server' })).default([]),
+    staticMappings: z.array(DhcpStaticMappingSchema).default([]),
+    enabled: z.boolean().default(true),
+  })
+  .superRefine((sub, ctx) => {
+    // Bughunt 2026-12-21 F6: Kea silently accepts a pool outside its
+    // subnet (or start > end), then hands out unusable leases or
+    // fails to start. Fail closed at parse time with a clear error.
+    const start = schemaIpv4ToUint32(sub.poolStart);
+    const end = schemaIpv4ToUint32(sub.poolEnd);
+    if (start !== null && end !== null && start > end) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['poolEnd'],
+        message: `DHCP pool end ${sub.poolEnd} is before pool start ${sub.poolStart}`,
+      });
+    }
+    if (!schemaIpv4InCidr(sub.poolStart, sub.subnet)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['poolStart'],
+        message: `DHCP pool start ${sub.poolStart} is outside subnet ${sub.subnet}`,
+      });
+    }
+    if (!schemaIpv4InCidr(sub.poolEnd, sub.subnet)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['poolEnd'],
+        message: `DHCP pool end ${sub.poolEnd} is outside subnet ${sub.subnet}`,
+      });
+    }
+    sub.staticMappings.forEach((m, i) => {
+      if (!schemaIpv4InCidr(m.ip, sub.subnet)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['staticMappings', i, 'ip'],
+          message: `DHCP reservation ${m.ip} is outside subnet ${sub.subnet}`,
+        });
+      }
+    });
+  });
 export type DhcpSubnet = z.infer<typeof DhcpSubnetSchema>;
 
 export const Dhcp6StaticMappingSchema = z.object({
@@ -401,13 +475,31 @@ export const Dhcp6SubnetSchema = z.object({
 });
 export type Dhcp6Subnet = z.infer<typeof Dhcp6SubnetSchema>;
 
-export const DhcpConfigSchema = z.object({
-  enabled: z.boolean().default(true),
-  subnets: z.array(DhcpSubnetSchema).default([]),
-  dhcp6Enabled: z.boolean().default(false).optional(),
-  subnets6: z.array(Dhcp6SubnetSchema).default([]).optional(),
-  logLeases: z.boolean().default(false).optional(),
-});
+export const DhcpConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    subnets: z.array(DhcpSubnetSchema).default([]),
+    dhcp6Enabled: z.boolean().default(false).optional(),
+    subnets6: z.array(Dhcp6SubnetSchema).default([]).optional(),
+    logLeases: z.boolean().default(false).optional(),
+  })
+  .superRefine((cfg, ctx) => {
+    // Bughunt 2026-12-21 F6: duplicate subnet CIDRs make Kea refuse
+    // to start (two subnets with the same prefix).
+    const seen = new Map<string, number>();
+    cfg.subnets.forEach((s, i) => {
+      const key = s.subnet.trim();
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['subnets', i, 'subnet'],
+          message: `Duplicate DHCP subnet ${key} (also at index ${seen.get(key)})`,
+        });
+      } else {
+        seen.set(key, i);
+      }
+    });
+  });
 export type DhcpConfig = z.infer<typeof DhcpConfigSchema>;
 
 export const DnsHostOverrideSchema = z.object({
@@ -442,7 +534,16 @@ export const DnsConfigSchema = z.object({
   listenPort: z.number().int().min(1).max(65535).default(53),
   dnssec: z.boolean().default(true),
   dotEnabled: z.boolean().default(true),
-  dotUpstreams: z.array(z.string()).default(['1.1.1.1@853#cloudflare-dns.com', '9.9.9.9@853#dns.quad9.net']),
+  // Bughunt 2026-12-21 F5: reject invalid upstreams at parse time
+  // (IP[@port][#tls-server-name]) instead of silently emitting an
+  // empty forward-zone "." that breaks all DNS resolution.
+  dotUpstreams: z
+    .array(
+      z.string().refine(isValidDotUpstream, {
+        message: 'Invalid DoT upstream (expected IP[@port][#tls-server-name], e.g. 1.1.1.1@853#cloudflare-dns.com)',
+      }),
+    )
+    .default(['1.1.1.1@853#cloudflare-dns.com', '9.9.9.9@853#dns.quad9.net']),
   hostOverrides: z.array(DnsHostOverrideSchema).default([]),
   blocklist: DnsBlocklistConfigSchema.optional(),
   autoRegisterVirtHosts: z.boolean().default(true).optional(),
@@ -777,6 +878,11 @@ export const PacketTracerQuerySchema = z.object({
   // Optional local time-of-day for evaluating scheduled rules (S5-3);
   // defaults to the current local time in the simulator.
   timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  // Optional egress interface for forwarded transit traffic (bughunt
+  // 2026-12-21 F-01). When set, the simulator evaluates `direction:
+  // 'out'` rules for it BEFORE the ingress rules, mirroring the
+  // merged `forward` chain. Omit it to keep the old ingress-only trace.
+  outInterface: z.string().min(1).optional(),
 });
 export type PacketTracerQuery = z.infer<typeof PacketTracerQuerySchema>;
 
@@ -815,6 +921,12 @@ export const SuricataConfigSchema = z.object({
 });
 export type SuricataConfig = z.infer<typeof SuricataConfigSchema>;
 
+// Bughunt 2026-12-21 F-06: the single source of truth for the
+// captive-portal session timeout. The schema, the lib session
+// manager and the console form must agree; previously the form
+// defaulted new zones to 240 while the schema defaulted to 120.
+export const DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES = 120;
+
 export const CaptivePortalZoneSchema = z.object({
   id: z.string().uuid().optional(),
   name: z.string().min(1).regex(/^[a-zA-Z0-9_-]+$/),
@@ -825,7 +937,7 @@ export const CaptivePortalZoneSchema = z.object({
   // Audit 2026-12-14 L-34: captive sessions default to 2 hours, not
   // 12 — a 12-hour window lets a later DHCP reassignment inherit a
   // stranger's authenticated session.
-  sessionTimeoutMinutes: z.number().int().min(1).default(120),
+  sessionTimeoutMinutes: z.number().int().min(1).default(DEFAULT_CAPTIVE_PORTAL_SESSION_TIMEOUT_MINUTES),
   idleTimeoutMinutes: z.number().int().min(1).default(60),
   passThroughMacs: z.array(z.string()).default([]),
   passThroughIps: z.array(z.string()).default([]),

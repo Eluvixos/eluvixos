@@ -3,6 +3,7 @@ import { getSession } from '@/server/auth';
 import { assertActionPermitted, assertInteractiveSession } from '@/server/auth-guard';
 import { restoreEncryptedBackup, sanitizeBackupId } from '@/server/backup';
 import { applyDesiredState } from '@/server/agent';
+import { getDesiredStateInternal, getLiveConfigModifiedAt } from '@/server/desired-state-internal';
 import { DesiredStateSchema } from '@axonwall/lib/schemas';
 
 export async function POST(request: NextRequest) {
@@ -64,18 +65,73 @@ export async function POST(request: NextRequest) {
       legacyV1Warning,
     } = await restoreEncryptedBackup(buffer, passphrase);
     const parsedState = DesiredStateSchema.parse(state);
-    await applyDesiredState(parsedState, 120);
+
+    // Bughunt 2026-12-21 DI-10: staleness guard. A restore silently
+    // rolling the live configuration backwards (backup predates the
+    // current config, or came from a different host) now needs an
+    // explicit confirmation -- the client resubmits with
+    // confirmStaleRestore=true after showing the operator what would
+    // be lost.
+    const confirmStaleRestore = formData.get('confirmStaleRestore') === 'true';
+    if (!confirmStaleRestore) {
+      const backupTime = metadata?.timestamp ? new Date(metadata.timestamp) : null;
+      const liveModifiedAt = getLiveConfigModifiedAt();
+      const liveState = await getDesiredStateInternal().catch(() => null);
+      const liveHostname = liveState?.system?.hostname;
+      const backupIsOlder =
+        backupTime !== null &&
+        !Number.isNaN(backupTime.getTime()) &&
+        liveModifiedAt !== null &&
+        liveModifiedAt.getTime() > backupTime.getTime();
+      const hostnameMismatch =
+        Boolean(metadata?.hostname) && Boolean(liveHostname) && metadata.hostname !== liveHostname;
+      if (backupIsOlder || hostnameMismatch) {
+        const reasons: string[] = [];
+        if (backupIsOlder) {
+          reasons.push(
+            `this backup was created at ${backupTime!.toISOString()} but the live configuration was modified later at ${liveModifiedAt!.toISOString()}`,
+          );
+        }
+        if (hostnameMismatch) {
+          reasons.push(
+            `this backup is from host '${metadata.hostname}' but the live host is '${liveHostname}'`,
+          );
+        }
+        return NextResponse.json(
+          {
+            success: false,
+            stale: true,
+            error: `Stale backup restore refused: ${reasons.join('; ')}. Restoring would roll the live configuration backwards. Confirm explicitly to restore it anyway.`,
+            backupTimestamp: metadata?.timestamp ?? null,
+            liveModifiedAt: liveModifiedAt?.toISOString() ?? null,
+            backupHostname: metadata?.hostname ?? null,
+            liveHostname: liveHostname ?? null,
+          },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+    }
+
+    const applyResult = await applyDesiredState(parsedState, 120);
 
     const safeBackupId = sanitizeBackupId(reencryptedBackupId ?? metadata?.id);
+    // Bughunt 2026-12-21 DI-10: applyDesiredState only stages the
+    // bundle -- the daemon holds it in a 120s commit-confirm window
+    // and rolls back if nobody confirms. Do NOT report "applied":
+    // report pending-confirmation with the job id so the operator
+    // confirms it (console header / lobby pending-confirm banner).
     return NextResponse.json(
       {
         success: true,
+        status: 'pending-confirmation',
+        jobId: applyResult.jobId ?? null,
+        confirmTimeoutSeconds: 120,
         message:
           wasV1 === true
-            ? `Successfully decrypted, validated, and applied backup ${metadata.id}. ` +
+            ? `Backup ${metadata.id} decrypted and validated; restore staged and awaiting confirmation (job ${applyResult.jobId ?? 'unknown'}). Confirm within 120s in the pending-confirm banner or the firewall rolls back to the previous configuration. ` +
               'This was a deprecated v1 (100k PBKDF2) archive; a re-encrypted v2 (600k) replacement is ready to download. ' +
               'Save the v2 backup and delete the legacy v1 copy.'
-            : `Successfully decrypted, validated, and applied backup ${metadata.id}.`,
+            : `Backup ${metadata.id} decrypted and validated; restore staged and awaiting confirmation (job ${applyResult.jobId ?? 'unknown'}). Confirm within 120s in the pending-confirm banner or the firewall rolls back to the previous configuration.`,
         metadata,
         wasV1: wasV1 === true,
         // Audit 2026-12-14 L-29: persistent legacy-v1 warning flag —

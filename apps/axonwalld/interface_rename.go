@@ -81,12 +81,38 @@ func saveInterfaceMacMap(dir string, m map[string]string) {
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
+		log.Printf("[Interfaces] failed to encode learned device->MAC map: %v", err)
 		return
 	}
-	_ = os.MkdirAll(dir, 0755)
-	tmp := filepath.Join(dir, interfaceMacMapFile+".tmp")
-	if os.WriteFile(tmp, append(raw, '\n'), 0644) == nil {
-		_ = os.Rename(tmp, filepath.Join(dir, interfaceMacMapFile))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		log.Printf("[Interfaces] failed to create state dir %s for device->MAC map: %v", dir, err)
+		return
+	}
+	// Bughunt 2026-12-21 DI-16: the old fixed ".tmp" name with all
+	// errors ignored silently lost the learned map on any persist
+	// failure (and a pre-planted .tmp could redirect the write).
+	// Use os.CreateTemp (O_EXCL) and log failures loudly: a lost
+	// map silently degrades the next MAC-based rename to
+	// unresolvable.
+	tmp, err := os.CreateTemp(dir, ".interface-mac-map-*.tmp")
+	if err != nil {
+		log.Printf("[Interfaces] failed to create temp file for device->MAC map: %v", err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		_ = tmp.Close()
+		log.Printf("[Interfaces] failed to write device->MAC map temp file: %v", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		log.Printf("[Interfaces] failed to close device->MAC map temp file: %v", err)
+		return
+	}
+	if err := os.Rename(tmpName, filepath.Join(dir, interfaceMacMapFile)); err != nil {
+		log.Printf("[Interfaces] failed to persist device->MAC map: %v", err)
+		return
 	}
 }
 
