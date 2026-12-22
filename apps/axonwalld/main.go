@@ -965,10 +965,10 @@ func reloadBundleServices(services []string) []error {
 		}
 		if svc == "unbound" {
 			ensureUnboundDropInInclude()
-			log.Printf("[Agent] Restarting system service: unbound (so newly assigned interface IPs are bound)")
-			if out, err := exec.Command("systemctl", "--no-ask-password", "restart", "unbound").CombinedOutput(); err != nil {
-				log.Printf("[Agent] ERROR: Failed to restart unbound: %v (%s)", err, strings.TrimSpace(string(out)))
-				errs = append(errs, fmt.Errorf("failed to restart service unbound: %w", err))
+			log.Printf("[Agent] Reloading system service: unbound (so newly assigned interface IPs are bound)")
+			if _, err := reloadOrRestartService("unbound"); err != nil {
+				log.Printf("[Agent] ERROR: Failed to reload system service unbound: %v", err)
+				errs = append(errs, fmt.Errorf("failed to reload service unbound: %w", err))
 			}
 			continue
 		}
