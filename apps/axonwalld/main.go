@@ -972,6 +972,18 @@ func reloadBundleServices(services []string) []error {
 			}
 			continue
 		}
+		if bundleServiceNeedsRestart(svc) {
+			// snmpd: reload-or-restart is SIGHUP on Debian, and
+			// net-snmp does not rebind agentAddress sockets on
+			// SIGHUP — a daemon started with the distro loopback
+			// config would keep 127.0.0.1:161 forever. Restart.
+			log.Printf("[Agent] Restarting system service: %s (reload does not rebind listening sockets)", svc)
+			if err := restartSnmpdService(); err != nil {
+				log.Printf("[Agent] ERROR: %v", err)
+				errs = append(errs, err)
+			}
+			continue
+		}
 		// Lab 2026-12-15: 'caddy' reloads must never start the
 		// stock caddy.service — the daemon IAP caddy is a child
 		// process reloaded by its subsystem apply. Mask the stock
@@ -1428,6 +1440,18 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 					log.Printf("[Agent] ERROR: Failed to mirror state.json to %s: %v", filepath.Join(axonwallStateDir(), "state.json"), err)
 					applyWarnings = append(applyWarnings, fmt.Sprintf("mirror write failed for state.json: %v", err))
 				}
+			}
+		}
+
+		// Mirror managed snmp configs to the persistent partition:
+		// they live outside /etc/axonwall, so without this an A/B
+		// slot switch boots the standby slot's distro-default
+		// loopback snmpd.conf and LibreNMS polling dies. Boot-apply
+		// restores from this mirror (see snmp_bind.go).
+		if mirrorPath, mirrorMode, ok := snmpConfigMirrorPath(axonwallStateDir(), cleanPath); ok {
+			if err := mirrorBundleFile(mirrorPath, mirrorMode, []byte(f.Content), false); err != nil {
+				log.Printf("[Agent] ERROR: Failed to mirror bundle file %s to %s: %v; the live config is applied but will not survive an A/B slot switch", cleanPath, mirrorPath, err)
+				applyWarnings = append(applyWarnings, fmt.Sprintf("mirror write failed for %s: %v", cleanPath, err))
 			}
 		}
 
@@ -4594,6 +4618,16 @@ func main() {
 				if unboundHasManagedConfig() {
 					ensureUnboundDropInInclude()
 					_, _ = reloadOrRestartService("unbound")
+				}
+				// SNMP: restore managed configs lost to an A/B slot
+				// switch, then restart (never reload — SIGHUP does
+				// not rebind agentAddress) now that boot interfaces
+				// are assigned, mirroring kea/unbound above.
+				restoreManagedSnmpConfigs(axonwallStateDir())
+				if snmpHasManagedConfigAt("/etc/snmp/snmpd.conf") {
+					if err := restartSnmpdService(); err != nil {
+						log.Printf("[Agent] Boot-apply: snmpd restart warning: %v", err)
+					}
 				}
 				startBootWireGuardServices()
 			}
