@@ -262,16 +262,31 @@ describe('PR #262 audit follow-up regressions (#192, #196)', () => {
       'StrongPass#1234'
     );
 
-    const form = new FormData();
-    form.append('file', new File([new Uint8Array(evilV1)], 'legacy.axb', { type: 'application/octet-stream' }));
-    form.append('passphrase', 'StrongPass#1234');
+    // Bughunt 2026-12-21 DI-10: this backup (2025-01-01) predates the
+    // live config, so an unconfirmed restore is refused 409 stale;
+    // the operator resubmits with confirmStaleRestore=true.
+    fs.writeFileSync(path.join(etcDir, 'firewall.yaml'), 'rules: []\n', 'utf8');
+    const submitRestore = async (confirmStaleRestore: boolean) => {
+      const form = new FormData();
+      form.append('file', new File([new Uint8Array(evilV1)], 'legacy.axb', { type: 'application/octet-stream' }));
+      form.append('passphrase', 'StrongPass#1234');
+      if (confirmStaleRestore) form.append('confirmStaleRestore', 'true');
+      const req = new NextRequest('http://localhost/api/system/backup/restore', {
+        method: 'POST',
+        body: form,
+      });
+      const res = await backupRestorePost(req);
+      return { res, json: await res.json() };
+    };
 
-    const req = new NextRequest('http://localhost/api/system/backup/restore', {
-      method: 'POST',
-      body: form,
-    });
-    const res = await backupRestorePost(req);
-    const json = await res.json();
+    const stale = await submitRestore(false);
+    expect(stale.res.status).toBe(409);
+    expect(stale.res.headers.get('cache-control')).toBe('no-store');
+    expect(stale.json.success).toBe(false);
+    expect(stale.json.stale).toBe(true);
+    expect(hoisted.applyDesiredStateMock).not.toHaveBeenCalled();
+
+    const { res, json } = await submitRestore(true);
 
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
