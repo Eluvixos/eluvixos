@@ -69,6 +69,24 @@ export interface NetBoxPlannedVirtualMachine {
   comments: string;
 }
 
+export interface NetBoxPlannedExtraDevice {
+  name: string;
+  role: string;
+  primaryIp?: string;
+  status: 'active' | 'offline' | 'staged';
+  comments: string;
+}
+
+export interface NetBoxPlannedCable {
+  aDevice: string;
+  aInterface: string;
+  bDevice: string;
+  bInterface: string;
+  type: string;
+  status: 'connected' | 'planned';
+  label: string;
+}
+
 export interface NetBoxSyncPlan {
   site: {
     name: string;
@@ -86,6 +104,8 @@ export interface NetBoxSyncPlan {
   prefixes: NetBoxPlannedPrefix[];
   ipAddresses: NetBoxPlannedIpAddress[];
   virtualMachines: NetBoxPlannedVirtualMachine[];
+  extraDevices?: NetBoxPlannedExtraDevice[];
+  cables?: NetBoxPlannedCable[];
   k3sCluster: {
     enabled: boolean;
     cniPlugin: string;
@@ -421,6 +441,199 @@ export function buildNetBoxSyncPlan(state: Partial<DesiredState>): NetBoxSyncPla
     }
   }
 
+  const extraDevices: NetBoxPlannedExtraDevice[] = [];
+  const cables: NetBoxPlannedCable[] = [];
+  const sitePrefixSlug = (config.siteSlug || hostname || 'axonwall').toLowerCase();
+  const wanUplinkName = `${sitePrefixSlug}-wan-uplink`;
+  const enabledIfaces = (state.interfaces ?? []).filter((i) => i.enabled !== false);
+  const lanIf = enabledIfaces.find((i) => i.role === 'lan') || enabledIfaces.find((i) => i.role === 'opt');
+  const lanDevName = lanIf?.device || lanIf?.name || 'eth0';
+  const wanIf = enabledIfaces.find((i) => i.role === 'wan' || i.role === 'wan-delegated');
+  const localLanIps = new Set<string>();
+  for (const li of enabledIfaces) {
+    if (li.role === 'lan' || li.role === 'opt') {
+      const bare = (li.ipv4Address || '').split('/')[0]?.trim();
+      if (bare) localLanIps.add(bare);
+    }
+  }
+  for (const vi of state.ha?.vrrpInstances ?? []) {
+    for (const vip of vi.virtualIps ?? []) {
+      const bare = vip.split('/')[0]?.trim();
+      if (bare) localLanIps.add(bare);
+    }
+  }
+
+  const borderFleetEdges = (state.fleet?.nodes ?? []).filter((sat) => {
+    if (sat.role !== 'edge-ngfw') return false;
+    if (sat.edgePlacement === 'dedicated' || sat.edgePlacement === 'hosted') return true;
+    if (sat.portForwards?.some((pf) => localLanIps.has(pf.targetIp?.trim() || ''))) return true;
+    return false;
+  });
+
+  let addedWanNode = false;
+  const ensureWanUplink = () => {
+    if (addedWanNode) return;
+    addedWanNode = true;
+    extraDevices.push({
+      name: wanUplinkName,
+      role: 'WAN Uplink',
+      status: 'active',
+      comments: `Auto-detected ISP WAN uplink for ${config.siteName}`,
+    });
+    interfaces.push({
+      name: 'wan0',
+      device: wanUplinkName,
+      type: 'other',
+      enabled: true,
+      mtu: 1500,
+      role: 'wan',
+      description: 'ISP WAN Hand-off',
+    });
+  };
+
+  for (const edge of borderFleetEdges) {
+    ensureWanUplink();
+    const edgeName = edge.name || edge.id;
+    const edgeWanIf = edge.wanInterface || 'eth1';
+    const edgeLanIf = edge.lanInterface || 'eth0';
+    const isBreakGlass = edge.edgeRole === 'break-glass';
+    extraDevices.push({
+      name: edgeName,
+      role: 'Edge UKI',
+      primaryIp: edge.lanAddress || edge.wanAddress || edge.ip,
+      status: isBreakGlass ? 'staged' : 'active',
+      comments: `Zero-Shell Edge UKI (${edge.edgePlacement || 'dedicated'}${edge.edgeRole ? ` / ${edge.edgeRole}` : ''})`,
+    });
+    if (syncCfg.syncInterfaces) {
+      interfaces.push(
+        {
+          name: edgeWanIf,
+          device: edgeName,
+          type: 'other',
+          enabled: true,
+          mtu: 1500,
+          role: 'wan',
+          ipv4Address: edge.wanAddress,
+          description: `Edge UKI WAN (${edge.edgeRole || 'border'})`,
+        },
+        {
+          name: edgeLanIf,
+          device: edgeName,
+          type: 'other',
+          enabled: true,
+          mtu: 1500,
+          role: 'lan',
+          ipv4Address: edge.lanAddress,
+          description: 'Edge UKI LAN Transit',
+        },
+      );
+      if (edge.syncInterface) {
+        interfaces.push({
+          name: edge.syncInterface,
+          device: edgeName,
+          type: 'other',
+          enabled: true,
+          mtu: 1500,
+          role: 'sync',
+          ipv4Address: edge.syncAddress,
+          description: 'Edge UKI VRRP/Sync',
+        });
+      }
+    }
+    cables.push(
+      {
+        aDevice: wanUplinkName,
+        aInterface: 'wan0',
+        bDevice: edgeName,
+        bInterface: edgeWanIf,
+        type: 'smf-os2',
+        status: isBreakGlass ? 'planned' : 'connected',
+        label: `ISP WAN → ${edgeName}`,
+      },
+      {
+        aDevice: edgeName,
+        aInterface: edgeLanIf,
+        bDevice: hostname,
+        bInterface: lanDevName,
+        type: 'cat6a',
+        status: isBreakGlass ? 'planned' : 'connected',
+        label: `LAN Transit (${edgeName} → ${hostname})`,
+      },
+    );
+  }
+
+  if (state.hostedEdge?.enabled) {
+    const heName = state.hostedEdge.hostname?.trim() || `${hostname}-edge`;
+    const alreadyAdded = extraDevices.some((d) => d.name.toLowerCase() === heName.toLowerCase());
+    if (!alreadyAdded) {
+      ensureWanUplink();
+      const heWanIf = state.hostedEdge.wan?.bridgeName || state.hostedEdge.wan?.hostDevice || 'br-wan';
+      const heLanIf = state.hostedEdge.lan?.bridgeName || 'br-lan';
+      extraDevices.push({
+        name: heName,
+        role: 'Edge UKI',
+        primaryIp: state.hostedEdge.lan?.edgeAddress || state.hostedEdge.wan?.ipv4Address,
+        status: 'active',
+        comments: `Hosted Edge UKI VM (${state.hostedEdge.runtime || 'libvirt'}) on ${hostname}`,
+      });
+      if (syncCfg.syncInterfaces) {
+        interfaces.push(
+          {
+            name: heWanIf,
+            device: heName,
+            type: 'bridge',
+            enabled: true,
+            mtu: 1500,
+            role: 'wan',
+            ipv4Address: state.hostedEdge.wan?.ipv4Address,
+            description: 'Hosted Edge WAN Bridge',
+          },
+          {
+            name: heLanIf,
+            device: heName,
+            type: 'bridge',
+            enabled: true,
+            mtu: 1500,
+            role: 'lan',
+            ipv4Address: state.hostedEdge.lan?.edgeAddress,
+            description: 'Hosted Edge LAN Bridge',
+          },
+        );
+      }
+      cables.push(
+        {
+          aDevice: wanUplinkName,
+          aInterface: 'wan0',
+          bDevice: heName,
+          bInterface: heWanIf,
+          type: 'smf-os2',
+          status: 'connected',
+          label: `ISP WAN → ${heName}`,
+        },
+        {
+          aDevice: heName,
+          aInterface: heLanIf,
+          bDevice: hostname,
+          bInterface: lanDevName,
+          type: 'cat6a',
+          status: 'connected',
+          label: `LAN Transit (${heName} → ${hostname})`,
+        },
+      );
+    }
+  } else if (borderFleetEdges.length === 0 && wanIf) {
+    ensureWanUplink();
+    cables.push({
+      aDevice: wanUplinkName,
+      aInterface: 'wan0',
+      bDevice: hostname,
+      bInterface: wanIf.device || wanIf.name,
+      type: 'smf-os2',
+      status: 'connected',
+      label: `ISP WAN → ${hostname}`,
+    });
+  }
+
   const prefixes = Array.from(prefixMap.values());
   const ipAddresses = Array.from(ipMap.values());
   const totalObjects =
@@ -430,6 +643,8 @@ export function buildNetBoxSyncPlan(state: Partial<DesiredState>): NetBoxSyncPla
     prefixes.length +
     ipAddresses.length +
     virtualMachines.length +
+    extraDevices.length +
+    cables.length +
     1; // appliance device
 
   return {
@@ -449,6 +664,8 @@ export function buildNetBoxSyncPlan(state: Partial<DesiredState>): NetBoxSyncPla
     prefixes,
     ipAddresses,
     virtualMachines,
+    ...(extraDevices.length > 0 ? { extraDevices } : {}),
+    ...(cables.length > 0 ? { cables } : {}),
     k3sCluster: {
       enabled: Boolean(state.k3s?.enabled),
       cniPlugin: state.k3s?.cniPlugin ?? 'flannel',

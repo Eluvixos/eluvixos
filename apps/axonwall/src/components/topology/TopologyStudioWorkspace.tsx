@@ -10,14 +10,19 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useStore,
   type Connection,
   type NodeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
+  Activity,
   AlertTriangle,
+  Bookmark,
   Check,
+  Crosshair,
   FileSpreadsheet,
+  FolderTree,
   GitCommit,
   Globe,
   Layers,
@@ -31,12 +36,19 @@ import {
   RefreshCw,
   Route,
   Save,
+  Scissors,
   Search,
+  SlidersHorizontal,
+  Trash2,
   Undo2,
+  ZoomIn,
 } from 'lucide-react';
 import {
   analyzeTopologyDiagnostics,
+  canonicalDcLabel,
   evaluateFabricHealth,
+  type DcTopologySummary,
+  type MultiDcNetBoxInventoryInput,
   type TopologyDiagnostic,
 } from '@axonwall/lib/compile/topology';
 import {
@@ -46,7 +58,7 @@ import {
   type TopologyCanvasNode,
   type TopologyLayer,
 } from '@axonwall/lib/schemas';
-import { getCurrentDesiredState } from '@/server/agent';
+import { getCurrentDesiredState, syncMultiDcNetBoxAction } from '@/server/agent';
 import { useDesiredStateApply } from '@/lib/use-desired-state-apply';
 import { autoLayoutTopologyNodes, computeDcZoneBounds } from './autoLayout';
 import { CableCutSheetDrawer } from './drawers/CableCutSheetDrawer';
@@ -63,14 +75,36 @@ import { TOPOLOGY_EDGE_TYPES } from './edges/FabricEdge';
 import { buildProbeSnapshotForEval, hydrateFabricGraph } from './hydrateFabric';
 import { TOPOLOGY_NODE_TYPES } from './nodes/TopologyNodes';
 import {
+  applyK3sNamespaceGrouping,
+  BUILT_IN_BOOKMARKS,
+  evaluateFailureSimulation,
+  inferEdgeTrafficClass,
+  loadCustomBookmarks,
+  loadViewPrefs,
+  saveCustomBookmarks,
+  saveViewPrefs,
+  TRAFFIC_CLASS_STYLE,
+  type EdgeColorMode,
+  type SavedViewBookmark,
+} from './topologyEnhancements';
+import {
+  computeFocusNeighborhood,
+  DEFAULT_TIER_VISIBILITY,
   NODE_KIND_CATALOG,
   type AnyTopologyFlowNode,
   type DcZoneFlowNode,
+  type EdgeLabelMode,
+  type EffectiveLodTier,
+  type FocusDepthMode,
+  type PortDisplayMode,
   type StagedK3sEdit,
   type StagedPeerEdit,
   type TopologyFilterLayer,
   type TopologyFlowEdge,
   type TopologyFlowNode,
+  type TopologyLodMode,
+  type TopologyTierVisibility,
+  type TrafficAnimMode,
 } from './types';
 import { useFabricTelemetry } from './useFabricTelemetry';
 import { useGraphHistory } from './useGraphHistory';
@@ -105,8 +139,194 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
 
   const [activeScenarioId, setActiveScenarioId] = useState<string | undefined>(undefined);
   const [layerFilter, setLayerFilter] = useState<TopologyFilterLayer>('all');
+  const [densityMode, setDensityMode] = useState<'full' | 'infra'>('full');
   const [dcFilter, setDcFilter] = useState<string>('all');
+  const [lodMode, setLodMode] = useState<TopologyLodMode>('auto');
+  const [portDisplayMode, setPortDisplayMode] = useState<PortDisplayMode>('auto');
+  const [alwaysShowSpecs, setAlwaysShowSpecs] = useState(false);
+  const [pinLegibility, setPinLegibility] = useState(true);
+  const [edgeLabelMode, setEdgeLabelMode] = useState<EdgeLabelMode>('auto');
+  const [edgeColorMode, setEdgeColorMode] = useState<EdgeColorMode>('health');
+  const [trafficAnimMode, setTrafficAnimMode] = useState<TrafficAnimMode>('live');
+  const [focusDepth, setFocusDepth] = useState<FocusDepthMode>('off');
+  const [focusIsolate, setFocusIsolate] = useState(false);
+  const [tierVisibility, setTierVisibility] = useState<TopologyTierVisibility>(DEFAULT_TIER_VISIBILITY);
+  const [groupK3sByNamespace, setGroupK3sByNamespace] = useState(false);
+  const [expandedNamespaces, setExpandedNamespaces] = useState<Set<string>>(() => new Set());
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+  const [customBookmarks, setCustomBookmarks] = useState<SavedViewBookmark[]>([]);
+  const [newBookmarkName, setNewBookmarkName] = useState('');
+  const [simMode, setSimMode] = useState(false);
+  const [simDownNodes, setSimDownNodes] = useState<Set<string>>(() => new Set());
+  const [simDownCables, setSimDownCables] = useState<Set<string>>(() => new Set());
+  const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
   const [showAddPalette, setShowAddPalette] = useState(true);
+
+  // Hydrate persisted view preferences & custom bookmarks on client mount
+  useEffect(() => {
+    const p = loadViewPrefs();
+    setLodMode(p.lodMode);
+    setPortDisplayMode(p.portDisplayMode);
+    setAlwaysShowSpecs(p.alwaysShowSpecs);
+    setPinLegibility(p.pinLegibility);
+    setEdgeLabelMode(p.edgeLabelMode);
+    setEdgeColorMode(p.edgeColorMode);
+    setTrafficAnimMode(p.trafficAnimMode);
+    setFocusDepth(p.focusDepth);
+    setFocusIsolate(p.focusIsolate);
+    setDensityMode(p.densityMode);
+    setTierVisibility(p.tierVisibility);
+    setGroupK3sByNamespace(p.groupK3sByNamespace);
+    setExpandedNamespaces(new Set(p.expandedNamespaces));
+    setCustomBookmarks(loadCustomBookmarks());
+    setPrefsHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveViewPrefs({
+      lodMode,
+      portDisplayMode,
+      alwaysShowSpecs,
+      pinLegibility,
+      edgeLabelMode,
+      edgeColorMode,
+      trafficAnimMode,
+      focusDepth,
+      focusIsolate,
+      densityMode,
+      tierVisibility,
+      groupK3sByNamespace,
+      expandedNamespaces: Array.from(expandedNamespaces),
+    });
+  }, [
+    prefsHydrated,
+    lodMode,
+    portDisplayMode,
+    alwaysShowSpecs,
+    pinLegibility,
+    edgeLabelMode,
+    edgeColorMode,
+    trafficAnimMode,
+    focusDepth,
+    focusIsolate,
+    densityMode,
+    tierVisibility,
+    groupK3sByNamespace,
+    expandedNamespaces,
+  ]);
+
+  const toggleSimNode = useCallback((nodeId: string) => {
+    setSimDownNodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }, []);
+
+  const toggleSimCable = useCallback((cableId: string) => {
+    setSimDownCables((prev) => {
+      const next = new Set(prev);
+      if (next.has(cableId)) next.delete(cableId);
+      else next.add(cableId);
+      return next;
+    });
+  }, []);
+
+  const toggleNamespaceExpand = useCallback((nsKey: string) => {
+    setExpandedNamespaces((prev) => {
+      const next = new Set(prev);
+      if (next.has(nsKey)) next.delete(nsKey);
+      else next.add(nsKey);
+      return next;
+    });
+  }, []);
+
+  const applyBookmark = useCallback((bm: SavedViewBookmark) => {
+    if (bm.prefs.lodMode) setLodMode(bm.prefs.lodMode);
+    if (bm.prefs.portDisplayMode) setPortDisplayMode(bm.prefs.portDisplayMode);
+    if (bm.prefs.alwaysShowSpecs !== undefined) setAlwaysShowSpecs(bm.prefs.alwaysShowSpecs);
+    if (bm.prefs.pinLegibility !== undefined) setPinLegibility(bm.prefs.pinLegibility);
+    if (bm.prefs.edgeLabelMode) setEdgeLabelMode(bm.prefs.edgeLabelMode);
+    if (bm.prefs.edgeColorMode) setEdgeColorMode(bm.prefs.edgeColorMode);
+    if (bm.prefs.trafficAnimMode) setTrafficAnimMode(bm.prefs.trafficAnimMode);
+    if (bm.prefs.focusDepth) setFocusDepth(bm.prefs.focusDepth);
+    if (bm.prefs.focusIsolate !== undefined) setFocusIsolate(bm.prefs.focusIsolate);
+    if (bm.prefs.densityMode) setDensityMode(bm.prefs.densityMode);
+    if (bm.prefs.tierVisibility) setTierVisibility(bm.prefs.tierVisibility);
+    if (bm.prefs.groupK3sByNamespace !== undefined) setGroupK3sByNamespace(bm.prefs.groupK3sByNamespace);
+    if (bm.layerFilter) setLayerFilter(bm.layerFilter);
+    if (bm.dcFilter) {
+      pendingFitRef.current = bm.dcFilter === 'all' ? { mode: 'all' } : { mode: 'dc', dc: bm.dcFilter };
+      setDcFilter(bm.dcFilter);
+    }
+    setBanner({ kind: 'ok', text: `Applied view bookmark "${bm.name}".` });
+  }, []);
+
+  const handleSaveBookmark = useCallback(() => {
+    const name = newBookmarkName.trim();
+    if (!name) return;
+    const bm: SavedViewBookmark = {
+      id: `custom-${Date.now().toString(36)}`,
+      name,
+      dcFilter,
+      layerFilter,
+      prefs: {
+        lodMode,
+        portDisplayMode,
+        alwaysShowSpecs,
+        pinLegibility,
+        edgeLabelMode,
+        edgeColorMode,
+        trafficAnimMode,
+        focusDepth,
+        focusIsolate,
+        densityMode,
+        tierVisibility,
+        groupK3sByNamespace,
+      },
+    };
+    const next = [...customBookmarks, bm];
+    setCustomBookmarks(next);
+    saveCustomBookmarks(next);
+    setNewBookmarkName('');
+    setBanner({ kind: 'ok', text: `Saved bookmark "${name}".` });
+  }, [newBookmarkName, dcFilter, layerFilter, lodMode, portDisplayMode, alwaysShowSpecs, pinLegibility, edgeLabelMode, edgeColorMode, trafficAnimMode, focusDepth, focusIsolate, densityMode, tierVisibility, groupK3sByNamespace, customBookmarks]);
+
+  const handleDeleteBookmark = useCallback((id: string) => {
+    const next = customBookmarks.filter((b) => b.id !== id);
+    setCustomBookmarks(next);
+    saveCustomBookmarks(next);
+  }, [customBookmarks]);
+
+  const zoomBucket = useStore((s) => {
+    const z = s.transform[2];
+    if (z < 0.58) return 'far';
+    if (z < 0.95) return 'mid';
+    return 'near';
+  });
+  const quantizedZoom = useStore((s) =>
+    s.transform[2] < 0.78 ? Math.max(0.35, Math.round(s.transform[2] * 20) / 20) : 1,
+  );
+  const effectiveLodTier: EffectiveLodTier = useMemo(() => {
+    if (lodMode !== 'auto') return lodMode;
+    if (zoomBucket === 'far') return 'compact';
+    if (zoomBucket === 'mid') return 'standard';
+    return 'detailed';
+  }, [lodMode, zoomBucket]);
+  const effectiveShowPorts =
+    portDisplayMode === 'expanded'
+      ? true
+      : portDisplayMode === 'collapsed'
+        ? false
+        : effectiveLodTier !== 'compact';
+  const effectiveShowMetadata = alwaysShowSpecs || effectiveLodTier === 'detailed';
+  const legibilityScale =
+    pinLegibility && quantizedZoom < 0.78 ? Math.min(1.55, 0.78 / quantizedZoom) : 1;
+  const [multiDcInventories, setMultiDcInventories] = useState<MultiDcNetBoxInventoryInput[]>([]);
+  const [multiDcSummaries, setMultiDcSummaries] = useState<DcTopologySummary[]>([]);
+  const [syncingMultiDc, setSyncingMultiDc] = useState(false);
 
   const [rightPanel, setRightPanel] = useState<RightPanelMode>('none');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -131,6 +351,9 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
 
   const history = useGraphHistory();
   const initialFitDone = useRef(false);
+  const multiDcFitDone = useRef(false);
+  const pendingFitRef = useRef<{ mode: 'all' } | { mode: 'dc'; dc: string } | null>(null);
+  const multiDcInFlightRef = useRef(false);
 
   const loadDesiredState = useCallback(async () => {
     setLoadingState(true);
@@ -164,7 +387,84 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     [draftState?.topology?.polling],
   );
 
-  const { fabric, probing, paused, setPaused, lastUpdated, probeError, probeNow } = useFabricTelemetry(pollingCfg);
+  const { fabric, nicHistory, probing, paused, setPaused, lastUpdated, probeError, probeNow } = useFabricTelemetry(pollingCfg);
+
+  const refreshMultiDcNetBox = useCallback(async (silent = false) => {
+    if (multiDcInFlightRef.current) return;
+    multiDcInFlightRef.current = true;
+    setSyncingMultiDc(true);
+    try {
+      const res = await syncMultiDcNetBoxAction({ action: 'pull-all' });
+      const snapSources = res.snapshot?.sources ?? [];
+      if (snapSources.length > 0) {
+        const invs: MultiDcNetBoxInventoryInput[] = snapSources.map((s) => ({
+          sourceId: s.sourceId,
+          name: s.name,
+          datacenter: canonicalDcLabel(s.datacenter),
+          color: s.color,
+          endpoint: s.inventory.endpoint,
+          available: s.inventory.available,
+          error: s.inventory.error,
+          sites: s.inventory.sites ?? [],
+          racks: s.inventory.racks ?? [],
+          devices: s.inventory.devices ?? [],
+          interfaces: s.inventory.interfaces ?? [],
+          cables: s.inventory.cables ?? [],
+          prefixes: s.inventory.prefixes ?? [],
+          vlans: s.inventory.vlans ?? [],
+        }));
+        setMultiDcInventories(invs);
+        setMultiDcSummaries(
+          invs.map((inv) => ({
+            sourceId: inv.sourceId,
+            name: inv.name,
+            datacenter: inv.datacenter,
+            color: inv.color || '#38bdf8',
+            available: inv.available,
+            error: inv.error,
+            endpoint: inv.endpoint,
+            devices: inv.devices.length,
+            cables: inv.cables.length,
+            prefixes: inv.prefixes.length,
+            vlans: inv.vlans.length,
+            interDcLinks: 0,
+            sites: inv.sites,
+          })),
+        );
+        if (!silent) {
+          const okCount = invs.filter((i) => i.available).length;
+          setBanner({
+            kind: okCount === invs.length ? 'ok' : 'err',
+            text: `Synced ${okCount}/${invs.length} NetBox DC(s).`,
+          });
+        }
+      } else if (!silent && res.error) {
+        setBanner({ kind: 'err', text: res.error });
+      }
+    } catch (err) {
+      if (!silent) {
+        setBanner({
+          kind: 'err',
+          text: err instanceof Error ? err.message : 'Failed to sync multi-DC NetBox inventories',
+        });
+      }
+    } finally {
+      multiDcInFlightRef.current = false;
+      setSyncingMultiDc(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draftState) return;
+    void refreshMultiDcNetBox(true);
+    if (paused) return;
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void refreshMultiDcNetBox(true);
+      }
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [Boolean(draftState), paused, refreshMultiDcNetBox]);
 
   const activeScenario = useMemo(
     () =>
@@ -184,16 +484,31 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
   );
 
   const hydrated = useMemo(
-    () => hydrateFabricGraph(draftState, fabric, savedNodes, savedCables),
-    [draftState, fabric, savedNodes, savedCables],
+    () => hydrateFabricGraph(draftState, fabric, savedNodes, savedCables, multiDcInventories),
+    [draftState, fabric, savedNodes, savedCables, multiDcInventories],
   );
 
   const probeEval = useMemo(() => buildProbeSnapshotForEval(fabric, draftState), [fabric, draftState]);
 
-  const health = useMemo(
+  const baseHealth = useMemo(
     () => evaluateFabricHealth(hydrated.nodes, hydrated.cables, probeEval),
     [hydrated.nodes, hydrated.cables, probeEval],
   );
+
+  const grouped = useMemo(
+    () => applyK3sNamespaceGrouping(hydrated.nodes, hydrated.cables, baseHealth, groupK3sByNamespace, expandedNamespaces),
+    [hydrated.nodes, hydrated.cables, baseHealth, groupK3sByNamespace, expandedNamespaces],
+  );
+
+  const workingNodes = grouped.nodes;
+  const workingCables = grouped.cables;
+  const health = grouped.health;
+
+  const simResult = useMemo(
+    () => evaluateFailureSimulation(workingNodes, workingCables, simDownNodes, simDownCables),
+    [workingNodes, workingCables, simDownNodes, simDownCables],
+  );
+  const hasSimActive = simDownNodes.size > 0 || simDownCables.size > 0;
 
   const diagnostics = useMemo(
     () => analyzeTopologyDiagnostics(hydrated.nodes, hydrated.cables, health, probeEval),
@@ -250,51 +565,203 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     [activeScenarioId, history, savedCables, savedNodes],
   );
 
-  // Distinct Data Centers present on canvas (for zone headers & filter pills)
+  // Distinct Data Centers present on canvas (for zone headers, counts & filter pills)
   const dcList = useMemo(() => {
-    const map = new Map<string, { datacenter: string; color: string; count: number }>();
-    const palette = ['#38bdf8', '#10b981', '#a78bfa', '#f59e0b', '#fb7185', '#2dd4bf'];
+    const map = new Map<
+      string,
+      { datacenter: string; color: string; count: number; infraCount: number; k3sCount: number; vmCount: number; available?: boolean; error?: string }
+    >();
+    const palette = ['#38bdf8', '#a78bfa', '#34d399', '#f59e0b', '#fb7185', '#2dd4bf'];
     for (const n of hydrated.nodes) {
       if (!n.datacenter) continue;
       const existing = map.get(n.datacenter);
+      const isK3s = n.layer === 'k3s';
+      const isVm = n.layer === 'virt';
       if (existing) {
         existing.count++;
+        if (isK3s) existing.k3sCount++;
+        else if (isVm) existing.vmCount++;
+        else existing.infraCount++;
       } else {
         const col =
           typeof n.metadata?.dcColor === 'string'
             ? n.metadata.dcColor
             : palette[map.size % palette.length]!;
-        map.set(n.datacenter, { datacenter: n.datacenter, color: col, count: 1 });
+        const summary = multiDcSummaries.find(
+          (s) => s.datacenter.toLowerCase() === n.datacenter!.toLowerCase(),
+        );
+        map.set(n.datacenter, {
+          datacenter: n.datacenter,
+          color: col,
+          count: 1,
+          infraCount: !isK3s && !isVm ? 1 : 0,
+          k3sCount: isK3s ? 1 : 0,
+          vmCount: isVm ? 1 : 0,
+          available: summary?.available,
+          error: summary?.error,
+        });
       }
     }
-    return Array.from(map.values());
-  }, [hydrated.nodes]);
+    return Array.from(map.values()).sort((a, b) => {
+      const aLocal = hydrated.nodes.some((n) => n.datacenter === a.datacenter && n.metadata?.isLocalDc === true);
+      const bLocal = hydrated.nodes.some((n) => n.datacenter === b.datacenter && n.metadata?.isLocalDc === true);
+      if (aLocal !== bLocal) return aLocal ? -1 : 1;
+      return a.datacenter.localeCompare(b.datacenter);
+    });
+  }, [hydrated.nodes, multiDcSummaries]);
 
-  // Filtered nodes & cables for canvas display
-  const visibleNodeModels = useMemo(() => {
-    return hydrated.nodes.filter((n) => {
+  const isInfraHiddenKind = (kind: TopologyCanvasNode['kind']) =>
+    kind === 'k3s-ingress' ||
+    kind === 'k3s-crd' ||
+    kind === 'k3s-netpol' ||
+    kind === 'k3s-service' ||
+    kind === 'k3s-workload' ||
+    kind === 'k3s-pvc';
+
+  const passesTierVisibility = useCallback(
+    (n: TopologyCanvasNode) => {
+      if (n.kind === 'k3s-node') return tierVisibility.k3sNodes;
+      if (n.kind === 'k3s-ingress' || n.kind === 'k3s-crd' || n.kind === 'k3s-netpol' || n.kind === 'k3s-service') {
+        return tierVisibility.k3sNetworking;
+      }
+      if (n.kind === 'k3s-workload' || n.kind === 'k3s-pvc') return tierVisibility.k3sWorkloads;
+      if (n.kind === 'kvm-vm' || n.kind === 'lxc-container') return tierVisibility.virt;
+      return true;
+    },
+    [tierVisibility],
+  );
+
+  // Filtered nodes & cables for canvas display (with Inter-DC peer gateway stubs & optional neighborhood focus isolation)
+  const { visibleNodeModels, visibleCableModels, focusSet } = useMemo(() => {
+    const coreCandidates = workingNodes.filter((n) => {
       if (dcFilter !== 'all' && n.datacenter !== dcFilter) return false;
+      if (densityMode === 'infra' && layerFilter === 'all' && isInfraHiddenKind(n.kind)) return false;
+      if (!passesTierVisibility(n)) return false;
       if (layerFilter === 'all') return true;
       return n.layer === layerFilter || n.kind === 'wan' || n.kind === 'edge-ngfw';
     });
-  }, [hydrated.nodes, layerFilter, dcFilter]);
 
-  const visibleNodeIdSet = useMemo(() => new Set(visibleNodeModels.map((n) => n.id)), [visibleNodeModels]);
+    const candidateIds = new Set(coreCandidates.map((n) => n.id));
+    const candidateCables = workingCables.filter(
+      (c) => candidateIds.has(c.sourceNodeId) && candidateIds.has(c.targetNodeId),
+    );
+    const hasFocusSelection =
+      focusDepth !== 'off' && Boolean(selectedNodeId || selectedEdgeId);
+    const computedFocus = hasFocusSelection
+      ? computeFocusNeighborhood(
+          selectedNodeId,
+          selectedEdgeId,
+          candidateCables,
+          focusDepth === '2-hop' ? 2 : 1,
+        )
+      : { nodes: new Set<string>(), cables: new Set<string>() };
 
-  const visibleCableModels = useMemo(
-    () =>
-      hydrated.cables.filter(
-        (c) =>
-          (layerFilter === 'all' || c.interDc || c.layer === layerFilter || c.layer === 'physical') &&
-          visibleNodeIdSet.has(c.sourceNodeId) &&
-          visibleNodeIdSet.has(c.targetNodeId),
-      ),
-    [hydrated.cables, layerFilter, visibleNodeIdSet],
+    const coreVisible =
+      hasFocusSelection && focusIsolate && computedFocus.nodes.size > 0
+        ? coreCandidates.filter((n) => computedFocus.nodes.has(n.id))
+        : coreCandidates;
+    const coreIdSet = new Set(coreVisible.map((n) => n.id));
+    const stubNodes: TopologyCanvasNode[] = [];
+    const stubEdges: TopologyCableEdge[] = [];
+
+    if (dcFilter !== 'all') {
+      let maxRightX = 600;
+      let baseY = 120;
+      for (const n of coreVisible) {
+        maxRightX = Math.max(maxRightX, n.position.x + 340);
+        if (n.kind === 'edge-ngfw') baseY = Math.min(baseY, n.position.y);
+      }
+      const seenStubByRemote = new Map<string, TopologyCanvasNode>();
+      let stubIdx = 0;
+
+      for (const c of workingCables) {
+        if (!c.interDc) continue;
+        const srcIn = coreIdSet.has(c.sourceNodeId);
+        const dstIn = coreIdSet.has(c.targetNodeId);
+        if (srcIn === dstIn) continue;
+        const remoteId = srcIn ? c.targetNodeId : c.sourceNodeId;
+        const remotePort = srcIn ? c.targetPortId : c.sourcePortId;
+        const remoteNode = workingNodes.find((n) => n.id === remoteId);
+        if (!remoteNode || !remoteNode.datacenter) continue;
+
+        let stub = seenStubByRemote.get(remoteNode.id);
+        if (!stub) {
+          stub = {
+            id: `stub-interdc-${remoteNode.id}`,
+            kind: 'vpn-overlay',
+            label: `${remoteNode.label} (${remoteNode.datacenter})`,
+            hostRef: remoteNode.hostRef,
+            datacenter: remoteNode.datacenter,
+            netboxSourceId: remoteNode.netboxSourceId,
+            layer: 'vpn',
+            managed: false,
+            position: { x: maxRightX + 120, y: Math.max(110, baseY) + stubIdx * 175 },
+            ports: [{ id: remotePort, name: remotePort, kind: 'tunnel', vlanIds: [], planned: false }],
+            metadata: {
+              dcColor: remoteNode.metadata?.dcColor,
+              isInterDcStub: true,
+              jumpToDc: remoteNode.datacenter,
+            },
+          };
+          seenStubByRemote.set(remoteNode.id, stub);
+          stubNodes.push(stub);
+          stubIdx++;
+        } else if (!stub.ports.some((p) => p.id === remotePort)) {
+          stub.ports = [
+            ...stub.ports,
+            { id: remotePort, name: remotePort, kind: 'tunnel', vlanIds: [], planned: false },
+          ];
+        }
+        stubEdges.push({
+          ...c,
+          sourceNodeId: srcIn ? c.sourceNodeId : stub.id,
+          targetNodeId: dstIn ? c.targetNodeId : stub.id,
+        });
+      }
+    }
+
+    const baseCables = workingCables.filter(
+      (c) =>
+        (layerFilter === 'all' || c.interDc || c.layer === layerFilter || c.layer === 'physical') &&
+        coreIdSet.has(c.sourceNodeId) &&
+        coreIdSet.has(c.targetNodeId),
+    );
+
+    return {
+      visibleNodeModels: [...coreVisible, ...stubNodes],
+      visibleCableModels: [...baseCables, ...stubEdges],
+      focusSet: hasFocusSelection ? computedFocus : null,
+    };
+  }, [workingNodes, workingCables, layerFilter, densityMode, dcFilter, passesTierVisibility, focusDepth, focusIsolate, selectedNodeId, selectedEdgeId]);
+
+  const handleZoomToDc = useCallback(
+    (dc: string) => {
+      if (dcFilter !== 'all') {
+        pendingFitRef.current = { mode: 'dc', dc };
+        setDcFilter('all');
+        return;
+      }
+      const targetIds = visibleNodeModels
+        .filter((n) => n.datacenter === dc && n.metadata?.isInterDcStub !== true)
+        .map((n) => ({ id: n.id }));
+      if (targetIds.length > 0) {
+        void fitView({ nodes: targetIds, padding: 0.14, duration: 380, maxZoom: 1.25 });
+      }
+    },
+    [dcFilter, fitView, visibleNodeModels],
   );
+
+  const handleIsolateDc = useCallback((dc: string) => {
+    setDcFilter((cur) => {
+      const next = cur === dc ? 'all' : dc;
+      pendingFitRef.current = next === 'all' ? { mode: 'all' } : { mode: 'dc', dc: next };
+      return next;
+    });
+  }, []);
 
   const derivedRfNodes: AnyTopologyFlowNode[] = useMemo(() => {
     const zoneNodes: DcZoneFlowNode[] =
-      dcList.length >= 2 || (dcList.length === 1 && dcFilter !== 'all')
+      dcList.length >= 1
         ? computeDcZoneBounds(visibleNodeModels).map((zb) => ({
             id: `dc-zone-${zb.datacenter}`,
             type: 'dcZone',
@@ -306,10 +773,14 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
               datacenter: zb.datacenter,
               color: zb.color,
               nodeCount: zb.nodeCount,
+              infraCount: zb.infraCount,
+              k3sCount: zb.k3sCount,
+              vmCount: zb.vmCount,
               width: zb.width,
               height: zb.height,
               isFocused: dcFilter === zb.datacenter,
-              onFocusToggle: (dc: string) => setDcFilter((cur) => (cur === dc ? 'all' : dc)),
+              onFocusToggle: handleIsolateDc,
+              onZoomDc: handleZoomToDc,
             },
           }))
         : [];
@@ -332,6 +803,21 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             portHealth: portHealthMap,
             activeAlertsCount: activeAlertCountByNode.get(model.id) ?? 0,
             isTraced: tracedHighlight.nodes.has(model.id),
+            lodTier: effectiveLodTier,
+            showPorts: effectiveShowPorts,
+            showMetadata: effectiveShowMetadata,
+            legibilityScale,
+            isDimmed: Boolean(focusSet && !focusIsolate && focusSet.nodes.size > 0 && !focusSet.nodes.has(model.id)),
+            isFocusRoot: Boolean(focusSet && model.id === selectedNodeId),
+            simState: simResult.severedNodes.has(model.id)
+              ? 'severed'
+              : simResult.impactedNodes.has(model.id)
+                ? 'impacted'
+                : simResult.haProtectedNodes.has(model.id)
+                  ? 'ha-protected'
+                  : undefined,
+            onToggleNamespaceExpand: toggleNamespaceExpand,
+            onToggleSimDown: toggleSimNode,
             onSelectPort: (nid, pid) => {
               setSelectedNodeId(nid);
               setSelectedPortId(pid);
@@ -342,7 +828,7 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
         };
       });
     return [...zoneNodes, ...deviceNodes];
-  }, [dcList, dcFilter, visibleNodeModels, health, selectedNodeId, activeAlertCountByNode, tracedHighlight.nodes]);
+  }, [dcList, dcFilter, visibleNodeModels, health, selectedNodeId, activeAlertCountByNode, tracedHighlight.nodes, handleIsolateDc, handleZoomToDc, effectiveLodTier, effectiveShowPorts, effectiveShowMetadata, legibilityScale, focusSet, focusIsolate, simResult, toggleNamespaceExpand, toggleSimNode]);
 
   const [rfNodes, setRfNodes] = useState<AnyTopologyFlowNode[]>([]);
 
@@ -378,26 +864,75 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
       setTimeout(() => {
         void fitView({ padding: 0.14, duration: 250 });
       }, 60);
+    } else if (!multiDcFitDone.current && dcList.length >= 2 && dcFilter === 'all' && !selectedNodeId) {
+      multiDcFitDone.current = true;
+      setTimeout(() => {
+        void fitView({ padding: 0.12, duration: 320 });
+      }, 80);
+    } else if (pendingFitRef.current) {
+      const req = pendingFitRef.current;
+      pendingFitRef.current = null;
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          if (req.mode === 'all') {
+            void fitView({ padding: 0.12, duration: 360 });
+          } else {
+            const ids = derivedRfNodes
+              .filter(
+                (rn) =>
+                  rn.type === 'fabricNode' &&
+                  rn.data.model.datacenter === req.dc &&
+                  rn.data.model.metadata?.isInterDcStub !== true,
+              )
+              .map((rn) => ({ id: rn.id }));
+            if (ids.length > 0) {
+              void fitView({ nodes: ids, padding: 0.14, duration: 360, maxZoom: 1.2 });
+            } else {
+              void fitView({ padding: 0.16, duration: 360 });
+            }
+          }
+        }, 40);
+      });
     }
-  }, [derivedRfNodes, fitView, focusQuery, hydrated.nodes]);
+  }, [derivedRfNodes, dcList.length, dcFilter, selectedNodeId, fitView, focusQuery, hydrated.nodes]);
 
-  const rfEdges: TopologyFlowEdge[] = useMemo(
+  const rfEdges: TopologyFlowEdge[] = useMemo(() => {
+    const nodeById = new Map(workingNodes.map((n) => [n.id, n]));
+    return visibleCableModels.map((model) => ({
+      id: model.id,
+      type: 'fabricEdge',
+      source: model.sourceNodeId,
+      sourceHandle: model.sourcePortId,
+      target: model.targetNodeId,
+      targetHandle: model.targetPortId,
+      selected: model.id === selectedEdgeId,
+      data: {
+        model,
+        health: health.cableHealth[model.id],
+        isTraced: tracedHighlight.cables.has(model.id),
+        labelMode: edgeLabelMode,
+        lodTier: effectiveLodTier,
+        trafficAnimMode,
+        edgeColorMode,
+        trafficClass: inferEdgeTrafficClass(model, fabric?.netflow, nodeById.get(model.sourceNodeId), nodeById.get(model.targetNodeId)),
+        simState: simResult.severedCables.has(model.id)
+          ? 'severed'
+          : simResult.backupEdges.has(model.id)
+            ? 'backup'
+            : undefined,
+        legibilityScale,
+        isDimmed: Boolean(focusSet && !focusIsolate && focusSet.cables.size > 0 && !focusSet.cables.has(model.id)),
+      },
+    }));
+  }, [visibleCableModels, workingNodes, health.cableHealth, selectedEdgeId, tracedHighlight.cables, edgeLabelMode, effectiveLodTier, trafficAnimMode, edgeColorMode, fabric?.netflow, simResult, legibilityScale, focusSet, focusIsolate]);
+
+  const activeTrafficLinkCount = useMemo(
     () =>
-      visibleCableModels.map((model) => ({
-        id: model.id,
-        type: 'fabricEdge',
-        source: model.sourceNodeId,
-        sourceHandle: model.sourcePortId,
-        target: model.targetNodeId,
-        targetHandle: model.targetPortId,
-        selected: model.id === selectedEdgeId,
-        data: {
-          model,
-          health: health.cableHealth[model.id],
-          isTraced: tracedHighlight.cables.has(model.id),
-        },
-      })),
-    [visibleCableModels, health.cableHealth, selectedEdgeId, tracedHighlight.cables],
+      visibleCableModels.filter((c) => {
+        const ch = health.cableHealth[c.id];
+        return (ch?.rxBps ?? 0) + (ch?.txBps ?? 0) > 0;
+      }).length,
+    [visibleCableModels, health.cableHealth],
   );
 
   const handleNodesChange = useCallback((changes: NodeChange<AnyTopologyFlowNode>[]) => {
@@ -606,6 +1141,54 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
         return;
       }
       if (inInput) return;
+      if (e.key === 'Escape' && dcFilter !== 'all' && !stagedModalOpen && !triadModalOpen && !multiDcModalOpen && !paletteModalOpen && !scenarioModalOpen && !settingsModalOpen) {
+        e.preventDefault();
+        pendingFitRef.current = { mode: 'all' };
+        setDcFilter('all');
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !stagedModalOpen && !triadModalOpen && !multiDcModalOpen && !paletteModalOpen && !scenarioModalOpen && !settingsModalOpen) {
+        if (e.key === '0') {
+          pendingFitRef.current = { mode: 'all' };
+          setDcFilter('all');
+          return;
+        }
+        const lower = e.key.toLowerCase();
+        if (lower === 'd') {
+          const order: TopologyLodMode[] = ['auto', 'compact', 'standard', 'detailed'];
+          setLodMode((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+          return;
+        }
+        if (lower === 't') {
+          const order: TrafficAnimMode[] = ['live', 'all', 'off'];
+          setTrafficAnimMode((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+          return;
+        }
+        if (lower === 'f') {
+          const order: FocusDepthMode[] = ['off', '1-hop', '2-hop'];
+          setFocusDepth((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+          return;
+        }
+        if (lower === 'h') {
+          const order: EdgeColorMode[] = ['health', 'heatmap', 'protocol'];
+          setEdgeColorMode((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+          return;
+        }
+        if (lower === 'g') {
+          setGroupK3sByNamespace((cur) => !cur);
+          return;
+        }
+        if (lower === 'x') {
+          setSimMode((cur) => !cur);
+          return;
+        }
+        const digitIdx = Number.parseInt(e.key, 10);
+        if (digitIdx >= 1 && digitIdx <= dcList.length) {
+          const targetDc = dcList[digitIdx - 1]!.datacenter;
+          handleIsolateDc(targetDc);
+          return;
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -623,7 +1206,7 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleDeleteEdge, handleDeleteNode, handleRedo, handleUndo, hydrated.nodes, savedCables, selectedEdgeId, selectedNodeId]);
+  }, [handleDeleteEdge, handleDeleteNode, handleRedo, handleUndo, handleIsolateDc, hydrated.nodes, savedCables, selectedEdgeId, selectedNodeId, dcFilter, dcList, stagedModalOpen, triadModalOpen, multiDcModalOpen, paletteModalOpen, scenarioModalOpen, settingsModalOpen]);
 
   const handleQuickFix = useCallback(
     (diag: TopologyDiagnostic) => {
@@ -700,12 +1283,12 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
   );
 
   const selectedNode = useMemo(
-    () => (selectedNodeId ? hydrated.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
-    [hydrated.nodes, selectedNodeId],
+    () => (selectedNodeId ? workingNodes.find((n) => n.id === selectedNodeId) ?? hydrated.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
+    [workingNodes, hydrated.nodes, selectedNodeId],
   );
   const selectedEdge = useMemo(
-    () => (selectedEdgeId ? hydrated.cables.find((c) => c.id === selectedEdgeId) ?? null : null),
-    [hydrated.cables, selectedEdgeId],
+    () => (selectedEdgeId ? workingCables.find((c) => c.id === selectedEdgeId) ?? hydrated.cables.find((c) => c.id === selectedEdgeId) ?? null : null),
+    [workingCables, hydrated.cables, selectedEdgeId],
   );
 
   if (loadingState) {
@@ -924,43 +1507,405 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
         </div>
       </header>
 
-      {/* Multi-DC Filter & Summary Bar */}
+      {/* Multi-DC Navigator & Zoom Bar */}
       {dcList.length > 0 && (
-        <div className="px-3 py-1.5 border-b border-slate-800 bg-slate-950/90 flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
-          <span className="text-slate-400 font-mono uppercase tracking-wider mr-1">Data Centers:</span>
-          <button
-            type="button"
-            onClick={() => {
-              setDcFilter('all');
-              setTimeout(() => void fitView({ padding: 0.14, duration: 250 }), 40);
-            }}
-            className={`px-2 py-0.5 rounded-full border font-mono ${
-              dcFilter === 'all'
-                ? 'bg-sky-600/25 border-sky-400 text-white'
-                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
-            }`}
-          >
-            All DCs (Stitched · {hydrated.cables.filter((c) => c.interDc).length} inter-DC)
-          </button>
-          {dcList.map((dc) => (
+        <div className="px-3 py-1.5 border-b border-slate-800 bg-slate-950/90 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-400 font-mono uppercase tracking-wider mr-0.5">DCs:</span>
             <button
-              key={dc.datacenter}
               type="button"
               onClick={() => {
-                setDcFilter(dc.datacenter);
-                setTimeout(() => void fitView({ padding: 0.18, duration: 250 }), 40);
+                pendingFitRef.current = { mode: 'all' };
+                setDcFilter('all');
               }}
-              className={`px-2 py-0.5 rounded-full border font-mono flex items-center gap-1.5 ${
-                dcFilter === dc.datacenter
-                  ? 'bg-slate-800 border-white/60 text-white'
-                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+              className={`px-2.5 py-1 rounded-full border font-mono transition ${
+                dcFilter === 'all'
+                  ? 'bg-sky-600/25 border-sky-400 text-white'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'
               }`}
+              title="Shortcut: 0 or Esc"
             >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: dc.color }} />
-              <span>{dc.datacenter}</span>
-              <span className="text-slate-400">({dc.count})</span>
+              All {dcList.length} DCs · {hydrated.cables.filter((c) => c.interDc).length} inter-DC
             </button>
-          ))}
+            {dcList.map((dc, idx) => (
+              <div
+                key={dc.datacenter}
+                className={`flex items-center rounded-full border font-mono overflow-hidden transition ${
+                  dcFilter === dc.datacenter
+                    ? 'bg-slate-800 border-white/70 text-white'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleIsolateDc(dc.datacenter)}
+                  className="px-2.5 py-1 flex items-center gap-1.5 hover:bg-white/5"
+                  title={`Click to isolate ${dc.datacenter} (shortcut: ${idx + 1})${dc.error ? ` — ${dc.error}` : ''}`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${dc.available === false ? 'ring-2 ring-rose-500/80' : ''}`}
+                    style={{ backgroundColor: dc.color }}
+                  />
+                  <span className="font-semibold">{dc.datacenter}</span>
+                  <span className="text-slate-400 text-[10px]">
+                    {dc.infraCount}i{dc.k3sCount > 0 ? ` · ${dc.k3sCount}k` : ''}{dc.vmCount > 0 ? ` · ${dc.vmCount}v` : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleZoomToDc(dc.datacenter)}
+                  className="px-1.5 py-1 border-l border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-700/60"
+                  title={`Zoom camera to ${dc.datacenter} (keeps all DCs visible)`}
+                >
+                  <ZoomIn className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 relative">
+            {/* Detail LOD Segmented Control (decoupled from camera zoom) */}
+            <div
+              className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5 font-mono text-[10px]"
+              title="Card detail level — decoupled from zoom (shortcut: D)"
+            >
+              {(['auto', 'compact', 'standard', 'detailed'] as TopologyLodMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setLodMode(mode)}
+                  className={`px-2 py-0.5 rounded capitalize transition ${
+                    lodMode === mode
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {mode === 'auto' ? `Auto (${effectiveLodTier.slice(0, 3)})` : mode}
+                </button>
+              ))}
+            </div>
+
+            {/* Traffic Flow Animation Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                const order: TrafficAnimMode[] = ['live', 'all', 'off'];
+                setTrafficAnimMode((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+              }}
+              className={`px-2 py-1 rounded-lg border font-mono text-[10px] flex items-center gap-1 transition ${
+                trafficAnimMode === 'off'
+                  ? 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                  : trafficAnimMode === 'all'
+                    ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200'
+                    : 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
+              }`}
+              title="Cycle traffic flow animation mode: Live / All Links / Off (shortcut: T)"
+            >
+              <Activity className={`w-3 h-3 ${trafficAnimMode !== 'off' ? 'animate-pulse' : ''}`} />
+              <span>
+                Traffic: {trafficAnimMode === 'live' ? `Live (${activeTrafficLinkCount})` : trafficAnimMode === 'all' ? 'All' : 'Off'}
+              </span>
+            </button>
+
+            {/* Edge Color Mode (Health / Heatmap / Protocol) */}
+            <button
+              type="button"
+              onClick={() => {
+                const order: EdgeColorMode[] = ['health', 'heatmap', 'protocol'];
+                setEdgeColorMode((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+              }}
+              className={`px-2 py-1 rounded-lg border font-mono text-[10px] capitalize transition ${
+                edgeColorMode === 'heatmap'
+                  ? 'bg-orange-500/15 border-orange-400/60 text-orange-200'
+                  : edgeColorMode === 'protocol'
+                    ? 'bg-violet-500/15 border-violet-400/60 text-violet-200'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+              }`}
+              title="Cycle edge color mode: Health / Heatmap / Protocol (shortcut: H)"
+            >
+              Color: {edgeColorMode}
+            </button>
+
+            {/* K3s Namespace Grouping Toggle */}
+            <button
+              type="button"
+              onClick={() => setGroupK3sByNamespace((g) => !g)}
+              className={`px-2 py-1 rounded-lg border font-mono text-[10px] flex items-center gap-1 transition ${
+                groupK3sByNamespace
+                  ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+              title="Collapse K3s resources into expandable per-namespace super-nodes (shortcut: G)"
+            >
+              <FolderTree className="w-3 h-3" />
+              <span>NS Group</span>
+            </button>
+
+            {/* Failure Simulation ("Pull the Cable") Toggle */}
+            <button
+              type="button"
+              onClick={() => setSimMode((s) => !s)}
+              className={`px-2 py-1 rounded-lg border font-mono text-[10px] flex items-center gap-1 transition ${
+                simMode || hasSimActive
+                  ? 'bg-rose-500/20 border-rose-400/70 text-rose-200'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+              title="Failure Simulation: click or right-click any cable/node to sever it and preview blast radius (shortcut: X)"
+            >
+              <Scissors className="w-3 h-3" />
+              <span>Sim{hasSimActive ? ` (${simDownNodes.size + simDownCables.size})` : ''}</span>
+            </button>
+
+            {/* Focus Spotlight Control */}
+            <button
+              type="button"
+              onClick={() => {
+                const order: FocusDepthMode[] = ['off', '1-hop', '2-hop'];
+                setFocusDepth((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+              }}
+              className={`px-2 py-1 rounded-lg border font-mono text-[10px] flex items-center gap-1 transition ${
+                focusDepth !== 'off'
+                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+              title="Highlight 1-hop or 2-hop neighborhood around selected node/edge (shortcut: F)"
+            >
+              <Crosshair className="w-3 h-3" />
+              <span>Focus: {focusDepth === 'off' ? 'Off' : focusDepth}</span>
+            </button>
+
+            {/* Stack Density Presets */}
+            <div className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5 font-mono text-[10px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setDensityMode('full');
+                  setTierVisibility(DEFAULT_TIER_VISIBILITY);
+                  pendingFitRef.current = dcFilter === 'all' ? { mode: 'all' } : { mode: 'dc', dc: dcFilter };
+                }}
+                className={`px-2 py-0.5 rounded ${densityMode === 'full' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDensityMode('full');
+                  setTierVisibility({ k3sNodes: true, k3sNetworking: false, k3sWorkloads: false, virt: true });
+                  pendingFitRef.current = dcFilter === 'all' ? { mode: 'all' } : { mode: 'dc', dc: dcFilter };
+                }}
+                className={`px-2 py-0.5 rounded ${
+                  densityMode === 'full' && !tierVisibility.k3sNetworking && !tierVisibility.k3sWorkloads
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Infra+K3s
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDensityMode('infra');
+                  setTierVisibility({ k3sNodes: false, k3sNetworking: false, k3sWorkloads: false, virt: false });
+                  pendingFitRef.current = dcFilter === 'all' ? { mode: 'all' } : { mode: 'dc', dc: dcFilter };
+                }}
+                className={`px-2 py-0.5 rounded ${densityMode === 'infra' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                Core
+              </button>
+            </div>
+
+            {/* Granular View Options Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setViewOptionsOpen((v) => !v)}
+                className={`px-2 py-1 rounded-lg border font-mono text-[10px] flex items-center gap-1 transition ${
+                  viewOptionsOpen
+                    ? 'bg-slate-800 border-sky-400 text-white'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+                }`}
+                title="Fine-grained visibility, port row, edge label, and spotlight controls"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>View</span>
+              </button>
+              {viewOptionsOpen && (
+                <div className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-xl bg-slate-900/98 border border-slate-700 shadow-2xl p-3 space-y-3 text-[11px] font-sans">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                    <span className="font-semibold text-white">View &amp; Detail Controls</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLodMode('auto');
+                        setPortDisplayMode('auto');
+                        setAlwaysShowSpecs(false);
+                        setPinLegibility(true);
+                        setEdgeLabelMode('auto');
+                        setTrafficAnimMode('live');
+                        setFocusDepth('off');
+                        setFocusIsolate(false);
+                        setDensityMode('full');
+                        setTierVisibility(DEFAULT_TIER_VISIBILITY);
+                      }}
+                      className="text-[10px] text-sky-400 hover:text-sky-300 underline"
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Node Tiers</div>
+                    {(
+                      [
+                        ['k3sNodes', 'K3s Nodes'],
+                        ['k3sNetworking', 'K3s Ingresses & Services'],
+                        ['k3sWorkloads', 'K3s Workloads & PVCs'],
+                        ['virt', 'KVM VMs & LXC Containers'],
+                      ] as Array<[keyof TopologyTierVisibility, string]>
+                    ).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tierVisibility[key]}
+                          onChange={(e) => {
+                            setDensityMode('full');
+                            setTierVisibility((prev) => ({ ...prev, [key]: e.target.checked }));
+                          }}
+                          className="rounded border-slate-600 bg-slate-950 text-sky-500"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-slate-800 pt-2">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Card Details</div>
+                    <div className="flex items-center gap-1 rounded bg-slate-950 p-0.5 border border-slate-800 text-[10px] font-mono">
+                      {(['auto', 'expanded', 'collapsed'] as PortDisplayMode[]).map((pm) => (
+                        <button
+                          key={pm}
+                          type="button"
+                          onClick={() => setPortDisplayMode(pm)}
+                          className={`flex-1 py-0.5 rounded capitalize ${
+                            portDisplayMode === pm ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {pm === 'expanded' ? 'Ports+' : pm === 'collapsed' ? 'Ports-' : 'Auto'}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={alwaysShowSpecs}
+                        onChange={(e) => setAlwaysShowSpecs(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-950 text-sky-500"
+                      />
+                      <span>Always show IPs, specs &amp; bps</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pinLegibility}
+                        onChange={(e) => setPinLegibility(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-950 text-sky-500"
+                      />
+                      <span>Zoom-out legibility boost</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-slate-800 pt-2">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Edge Pills</div>
+                    <select
+                      value={edgeLabelMode}
+                      onChange={(e) => setEdgeLabelMode(e.target.value as EdgeLabelMode)}
+                      className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-200 text-[11px]"
+                    >
+                      <option value="auto">Auto (by detail level)</option>
+                      <option value="all">Always show all pills</option>
+                      <option value="active">Active traffic &amp; Inter-DC only</option>
+                      <option value="selected">Selected / traced only</option>
+                      <option value="none">Hide all edge pills</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-slate-800 pt-2">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Focus Spotlight</div>
+                    <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={focusIsolate}
+                        onChange={(e) => setFocusIsolate(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-950 text-sky-500"
+                      />
+                      <span>Hide non-neighbor nodes (vs dim)</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-slate-800 pt-2">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                      <Bookmark className="w-3 h-3 text-sky-400" />
+                      Saved View Bookmarks
+                    </div>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {[...BUILT_IN_BOOKMARKS, ...customBookmarks].map((bm) => (
+                        <div key={bm.id} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => applyBookmark(bm)}
+                            className="flex-1 text-left px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-[10px] font-mono truncate"
+                          >
+                            {bm.name}
+                          </button>
+                          {!bm.builtIn && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBookmark(bm.id)}
+                              className="p-1 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-300"
+                              title="Delete bookmark"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1 pt-1">
+                      <input
+                        type="text"
+                        value={newBookmarkName}
+                        onChange={(e) => setNewBookmarkName(e.target.value)}
+                        placeholder="Bookmark current view..."
+                        className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-200 text-[10px] font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveBookmark}
+                        className="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-mono"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={syncingMultiDc}
+              onClick={() => {
+                void probeNow();
+                void refreshMultiDcNetBox(false);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-sky-600/20 border border-sky-500/40 hover:bg-sky-600/30 text-sky-200 font-mono flex items-center gap-1 disabled:opacity-50"
+              title="Pull fresh inventory & telemetry from all 3 DCs"
+            >
+              <RefreshCw className={`w-3 h-3 ${syncingMultiDc ? 'animate-spin' : ''}`} />
+              <span>Sync All DCs</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1042,16 +1987,40 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             onNodeDragStop={handleNodeDragStop}
             onConnect={handleConnect}
             onNodeClick={(_e, node) => {
+              if (node.type === 'dcZone') return;
+              if (simMode) {
+                toggleSimNode(node.id);
+                return;
+              }
+              const jumpDc = node.data?.model?.metadata?.jumpToDc;
+              if (typeof jumpDc === 'string' && jumpDc) {
+                pendingFitRef.current = { mode: 'dc', dc: jumpDc };
+                setDcFilter(jumpDc);
+                return;
+              }
               setSelectedNodeId(node.id);
               setSelectedPortId(null);
               setSelectedEdgeId(null);
               setRightPanel('inspector');
             }}
+            onNodeContextMenu={(e, node) => {
+              if (node.type === 'dcZone') return;
+              e.preventDefault();
+              toggleSimNode(node.id);
+            }}
             onEdgeClick={(_e, edge) => {
+              if (simMode) {
+                toggleSimCable(edge.id);
+                return;
+              }
               setSelectedEdgeId(edge.id);
               setSelectedNodeId(null);
               setSelectedPortId(null);
               setRightPanel('inspector');
+            }}
+            onEdgeContextMenu={(e, edge) => {
+              e.preventDefault();
+              toggleSimCable(edge.id);
             }}
             onPaneClick={() => {
               setSelectedNodeId(null);
@@ -1073,21 +2042,125 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             />
           </ReactFlow>
 
-          {/* Compact Health Legend Overlay */}
-          <div className="absolute bottom-3 left-3 z-10 px-3 py-1.5 rounded-lg bg-slate-900/95 border border-slate-800 text-[11px] flex items-center gap-3 pointer-events-none">
-            <span className="flex items-center gap-1.5 text-emerald-300">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              Verified Up
+          {/* Isolated-DC Breadcrumb Overlay */}
+          {dcFilter !== 'all' && (
+            <div className="absolute top-3 left-3 z-10 px-3 py-1.5 rounded-lg bg-slate-900/95 border border-slate-700 shadow-lg text-xs flex items-center gap-2 font-mono">
+              <button
+                type="button"
+                onClick={() => {
+                  pendingFitRef.current = { mode: 'all' };
+                  setDcFilter('all');
+                }}
+                className="text-sky-400 hover:text-sky-300 underline"
+              >
+                All {dcList.length} DCs
+              </button>
+              <span className="text-slate-500">/</span>
+              <span className="text-white font-semibold">{dcFilter}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  pendingFitRef.current = { mode: 'all' };
+                  setDcFilter('all');
+                }}
+                className="ml-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
+              >
+                Esc
+              </button>
+            </div>
+          )}
+
+          {/* Failure Simulation Blast-Radius Banner */}
+          {(simMode || hasSimActive) && (
+            <div className="absolute top-3 right-3 z-20 max-w-md px-3 py-2 rounded-lg bg-rose-950/95 border border-rose-500/70 shadow-xl text-[11px] font-mono text-rose-100 space-y-1">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Scissors className="w-3.5 h-3.5 text-rose-300" />
+                  Failure Simulation {hasSimActive ? 'Active' : '(click/right-click any node or cable)'}
+                </span>
+                {hasSimActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimDownNodes(new Set());
+                      setSimDownCables(new Set());
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-rose-800/80 hover:bg-rose-700 text-[10px] text-white"
+                  >
+                    Restore All
+                  </button>
+                )}
+              </div>
+              {hasSimActive && (
+                <div className="text-[10px] text-rose-200 flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>{simResult.impactedNodes.size} isolated</span>
+                  <span>{simResult.impactedK3sServices.length} k3s impacted</span>
+                  <span className="text-cyan-300">{simResult.haProtectedNodes.size} HA-protected</span>
+                  {simResult.impactedDcs.length > 0 && (
+                    <span>DCs: {simResult.impactedDcs.join(', ')}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Compact Health & Flow Legend Overlay */}
+          <div className="absolute bottom-3 left-3 z-10 px-3 py-1.5 rounded-lg bg-slate-900/95 border border-slate-800 text-[11px] flex flex-wrap items-center gap-3 pointer-events-none">
+            {edgeColorMode === 'heatmap' ? (
+              <span className="flex items-center gap-1.5 font-mono text-[10px] text-slate-300">
+                <span>Util:</span>
+                <span className="w-2.5 h-2 rounded-sm bg-sky-400" title="<10%" />
+                <span className="w-2.5 h-2 rounded-sm bg-emerald-500" title="10-35%" />
+                <span className="w-2.5 h-2 rounded-sm bg-amber-500" title="35-65%" />
+                <span className="w-2.5 h-2 rounded-sm bg-orange-500" title="65-85%" />
+                <span className="w-2.5 h-2 rounded-sm bg-rose-500" title=">=85%" />
+                <span>0% → 100%</span>
+              </span>
+            ) : edgeColorMode === 'protocol' ? (
+              <span className="flex items-center gap-2 font-mono text-[10px]">
+                {(['https', 'vpn', 'k3s', 'dns', 'ha'] as const).map((cls) => (
+                  <span key={cls} className="flex items-center gap-1 text-slate-300">
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: TRAFFIC_CLASS_STYLE[cls].color }} />
+                    {TRAFFIC_CLASS_STYLE[cls].label}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <>
+                <span className="flex items-center gap-1.5 text-emerald-300">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Verified Up
+                </span>
+                <span className="flex items-center gap-1.5 text-amber-300">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  Planned / Unverified
+                </span>
+                <span className="flex items-center gap-1.5 text-rose-300">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" />
+                  Faulty / Down
+                </span>
+              </>
+            )}
+            <span className="h-3 w-px bg-slate-700" />
+            <span className="font-mono text-[10px] text-slate-300">
+              LOD: <strong className="text-sky-300 capitalize">{effectiveLodTier}</strong>
+              {lodMode === 'auto' ? ' (auto)' : ' (pinned)'}
             </span>
-            <span className="flex items-center gap-1.5 text-amber-300">
-              <span className="w-2 h-2 rounded-full bg-amber-400" />
-              Planned / Unverified
-            </span>
-            <span className="flex items-center gap-1.5 text-rose-300">
-              <span className="w-2 h-2 rounded-full bg-rose-500" />
-              Faulty / Down
+            <span className="font-mono text-[10px] text-emerald-300">
+              ⚡ {activeTrafficLinkCount} active flow{activeTrafficLinkCount === 1 ? '' : 's'}
             </span>
           </div>
+          <style>{`
+            @keyframes axonwallDashFlow {
+              from { stroke-dashoffset: 40; }
+              to { stroke-dashoffset: 0; }
+            }
+            .axonwall-edge-flow {
+              animation-name: axonwallDashFlow;
+              animation-timing-function: linear;
+              animation-iteration-count: infinite;
+            }
+          `}</style>
         </div>
 
         {/* Context Right Drawer */}
@@ -1099,6 +2172,11 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             nodes={hydrated.nodes}
             health={health}
             fabric={fabric}
+            nicHistory={nicHistory}
+            simDownNodes={simDownNodes}
+            simDownCables={simDownCables}
+            onToggleSimNode={toggleSimNode}
+            onToggleSimCable={toggleSimCable}
             draftState={draftState}
             onUpdateNode={handleUpdateNode}
             onDeleteNode={handleDeleteNode}

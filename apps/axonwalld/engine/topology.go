@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,6 +126,10 @@ type HostNicProbe struct {
 	DomAlarm      bool                  `json:"domAlarm,omitempty"`
 	RxErrors      int64                 `json:"rxErrors,omitempty"`
 	TxErrors      int64                 `json:"txErrors,omitempty"`
+	RxBytes       int64                 `json:"rxBytes,omitempty"`
+	TxBytes       int64                 `json:"txBytes,omitempty"`
+	RxBps         int64                 `json:"rxBps,omitempty"`
+	TxBps         int64                 `json:"txBps,omitempty"`
 	LLDPNeighbors []HostNicLLDPNeighbor `json:"lldpNeighbors,omitempty"`
 }
 
@@ -216,15 +222,22 @@ type PeerHostProbeResult struct {
 	PeerID    string `json:"peerId"`
 	Name      string `json:"name"`
 	Role      string `json:"role"`
+	Site      string `json:"site,omitempty"`
+	LocalHostID string `json:"localHostId,omitempty"`
 	Reachable bool   `json:"reachable"`
 	AuthError string `json:"authError,omitempty"`
 	Error     string `json:"error,omitempty"`
 	// R5-E-L1: set when the peer API URL is plaintext http:// — the peer
 	// API token is sent unencrypted. Surfaced so the Topology Studio UI
 	// can show the warning alongside the peer's probe result.
-	PlaintextWarning string            `json:"plaintextWarning,omitempty"`
-	NICs             []HostNicProbe    `json:"nics"`
-	Tunnels          []HostTunnelProbe `json:"tunnels"`
+	PlaintextWarning string                    `json:"plaintextWarning,omitempty"`
+	LatencyMs        float64                   `json:"latencyMs,omitempty"`
+	LossPct          float64                   `json:"lossPct,omitempty"`
+	NICs             []HostNicProbe            `json:"nics"`
+	Tunnels          []HostTunnelProbe         `json:"tunnels"`
+	VMs              []VMStatus                `json:"vms,omitempty"`
+	Containers       []ContainerStatus         `json:"containers,omitempty"`
+	K3s              *K3sResourceProbeSnapshot `json:"k3s,omitempty"`
 }
 
 type TopologyFabricSnapshot struct {
@@ -283,8 +296,19 @@ type TopologyApplyResult struct {
 	Error                 string                      `json:"error,omitempty"`
 }
 
+type nicByteSample struct {
+	rxBytes int64
+	txBytes int64
+	rxBps   int64
+	txBps   int64
+	at      time.Time
+}
+
 type TopologyManager struct {
 	mu                 sync.Mutex
+	nicRateMu          sync.Mutex
+	nicSamples         map[string]nicByteSample
+	peerProbeStats     map[string][]bool
 	configDir          string
 	k3sManager         *K3sManager
 	virtManager        *VirtManager
@@ -375,6 +399,9 @@ func (m *TopologyManager) ApplyConfig(rawJSON []byte) error {
 		p.APIToken = ""
 		sanitized.Config.Peers = append(sanitized.Config.Peers, p)
 	}
+	if len(bundle.Config.Peers) == 0 && len(existingSecrets) > 0 {
+		nextSecrets = existingSecrets
+	}
 
 	if secBytes, err := json.MarshalIndent(nextSecrets, "", "  "); err == nil {
 		if err := writeFilesAtomic([]atomicFileWrite{
@@ -406,6 +433,9 @@ func (m *TopologyManager) ApplyConfig(rawJSON []byte) error {
 		}
 		s.APIToken = ""
 		sanitized.Config.NetBoxSources = append(sanitized.Config.NetBoxSources, s)
+	}
+	if len(bundle.Config.NetBoxSources) == 0 && len(existingNbSecrets) > 0 {
+		nextNbSecrets = existingNbSecrets
 	}
 	if nbSecBytes, err := json.MarshalIndent(nextNbSecrets, "", "  "); err == nil {
 		if err := writeFilesAtomic([]atomicFileWrite{
@@ -681,9 +711,39 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 		return runPluginKubectl(kCtx, m.kubectlRunner, args...)
 	}
 
+	type kFetch struct {
+		raw []byte
+		err error
+	}
+	var epRes, svcRes, ingRes, depRes, stsRes, pvcRes, npRes, irRes, hrRes, cnpRes kFetch
+	var kWg sync.WaitGroup
+	fetchAll := []struct {
+		dst *kFetch
+		res string
+	}{
+		{&epRes, "endpoints"},
+		{&svcRes, "services"},
+		{&ingRes, "ingress"},
+		{&depRes, "deployments"},
+		{&stsRes, "statefulsets"},
+		{&pvcRes, "pvc"},
+		{&npRes, "networkpolicies"},
+		{&irRes, "ingressroutes.traefik.io"},
+		{&hrRes, "httproutes.gateway.networking.k8s.io"},
+		{&cnpRes, "ciliumnetworkpolicies.cilium.io"},
+	}
+	for _, f := range fetchAll {
+		kWg.Add(1)
+		go func(dst *kFetch, resource string) {
+			defer kWg.Done()
+			dst.raw, dst.err = runK("get", resource, "-A", "-o", "json")
+		}(f.dst, f.res)
+	}
+	kWg.Wait()
+
 	// Endpoints readiness count per namespace/name
 	endpointReadyCount := map[string]int{}
-	if epRaw, err := runK("get", "endpoints", "-A", "-o", "json"); err == nil {
+	if epRaw, err := epRes.raw, epRes.err; err == nil {
 		var epDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -707,7 +767,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 	}
 
 	// Services
-	if svcRaw, err := runK("get", "services", "-A", "-o", "json"); err == nil {
+	if svcRaw, err := svcRes.raw, svcRes.err; err == nil {
 		var svcDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -748,7 +808,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 	}
 
 	// Standard Ingresses
-	if ingRaw, err := runK("get", "ingress", "-A", "-o", "json"); err == nil {
+	if ingRaw, err := ingRes.raw, ingRes.err; err == nil {
 		var ingDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -813,8 +873,11 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 	}
 
 	// Workloads (Deployments + StatefulSets)
-	for _, resKind := range []struct{ arg, label string }{{"deployments", "Deployment"}, {"statefulsets", "StatefulSet"}} {
-		if wlRaw, err := runK("get", resKind.arg, "-A", "-o", "json"); err == nil {
+	for _, resKind := range []struct {
+		res   kFetch
+		label string
+	}{{depRes, "Deployment"}, {stsRes, "StatefulSet"}} {
+		if wlRaw, err := resKind.res.raw, resKind.res.err; err == nil {
 			var wlDoc struct {
 				Items []struct {
 					Metadata struct {
@@ -848,7 +911,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 	}
 
 	// PVCs
-	if pvcRaw, err := runK("get", "pvc", "-A", "-o", "json"); err == nil {
+	if pvcRaw, err := pvcRes.raw, pvcRes.err; err == nil {
 		var pvcDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -878,7 +941,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 	}
 
 	// NetworkPolicies
-	if npRaw, err := runK("get", "networkpolicies", "-A", "-o", "json"); err == nil {
+	if npRaw, err := npRes.raw, npRes.err; err == nil {
 		var npDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -899,7 +962,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 	}
 
 	// CRD auto-discovery: Traefik IngressRoute, Gateway API HTTPRoute, CiliumNetworkPolicy
-	if irRaw, err := runK("get", "ingressroutes.traefik.io", "-A", "-o", "json"); err == nil {
+	if irRaw, err := irRes.raw, irRes.err; err == nil {
 		var irDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -942,7 +1005,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 		}
 	}
 
-	if hrRaw, err := runK("get", "httproutes.gateway.networking.k8s.io", "-A", "-o", "json"); err == nil {
+	if hrRaw, err := hrRes.raw, hrRes.err; err == nil {
 		var hrDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -981,7 +1044,7 @@ func (m *TopologyManager) inspectK3sTopology(ctx context.Context) *K3sResourcePr
 		}
 	}
 
-	if cnpRaw, err := runK("get", "ciliumnetworkpolicies.cilium.io", "-A", "-o", "json"); err == nil {
+	if cnpRaw, err := cnpRes.raw, cnpRes.err; err == nil {
 		var cnpDoc struct {
 			Items []struct {
 				Metadata struct {
@@ -1061,6 +1124,9 @@ func (m *TopologyManager) ProbeLocal(ctx context.Context) *LocalTopologyProbe {
 			}
 			rxErr := readSysfsInt64(filepath.Join(sysNet, ifc.Name, "statistics", "rx_errors"))
 			txErr := readSysfsInt64(filepath.Join(sysNet, ifc.Name, "statistics", "tx_errors"))
+			rxBytes := readSysfsInt64(filepath.Join(sysNet, ifc.Name, "statistics", "rx_bytes"))
+			txBytes := readSysfsInt64(filepath.Join(sysNet, ifc.Name, "statistics", "tx_bytes"))
+			rxBps, txBps := m.computeNicRate(ifc.Name, rxBytes, txBytes, time.Now())
 			var ips []string
 			if addrs, aErr := ifc.Addrs(); aErr == nil {
 				for _, addr := range addrs {
@@ -1083,12 +1149,93 @@ func (m *TopologyManager) ProbeLocal(ctx context.Context) *LocalTopologyProbe {
 				DomAlarm:      domAlarmByIf[ifc.Name],
 				RxErrors:      rxErr,
 				TxErrors:      txErr,
+				RxBytes:       rxBytes,
+				TxBytes:       txBytes,
+				RxBps:         rxBps,
+				TxBps:         txBps,
 				LLDPNeighbors: lldpNeighbors[ifc.Name],
 			})
 		}
 	}
 
 	return probe
+}
+
+func (m *TopologyManager) computeNicRate(dev string, rxBytes, txBytes int64, now time.Time) (int64, int64) {
+	m.nicRateMu.Lock()
+	defer m.nicRateMu.Unlock()
+	if m.nicSamples == nil {
+		m.nicSamples = make(map[string]nicByteSample)
+	}
+	prev, ok := m.nicSamples[dev]
+	if !ok {
+		m.nicSamples[dev] = nicByteSample{rxBytes: rxBytes, txBytes: txBytes, at: now}
+		return 0, 0
+	}
+	dt := now.Sub(prev.at)
+	if dt < 500*time.Millisecond {
+		return prev.rxBps, prev.txBps
+	}
+	var rxBps, txBps int64
+	if dRx := rxBytes - prev.rxBytes; dRx >= 0 {
+		rxBps = int64(float64(dRx) * 8.0 / dt.Seconds())
+	}
+	if dTx := txBytes - prev.txBytes; dTx >= 0 {
+		txBps = int64(float64(dTx) * 8.0 / dt.Seconds())
+	}
+	m.nicSamples[dev] = nicByteSample{
+		rxBytes: rxBytes,
+		txBytes: txBytes,
+		rxBps:   rxBps,
+		txBps:   txBps,
+		at:      now,
+	}
+	return rxBps, txBps
+}
+
+func (m *TopologyManager) recordPeerProbeOutcome(peerID string, ok bool) float64 {
+	m.nicRateMu.Lock()
+	defer m.nicRateMu.Unlock()
+	if m.peerProbeStats == nil {
+		m.peerProbeStats = make(map[string][]bool)
+	}
+	hist := append(m.peerProbeStats[peerID], ok)
+	if len(hist) > 10 {
+		hist = hist[len(hist)-10:]
+	}
+	m.peerProbeStats[peerID] = hist
+	lost := 0
+	for _, h := range hist {
+		if !h {
+			lost++
+		}
+	}
+	return math.Round((float64(lost)/float64(len(hist)))*1000) / 10
+}
+
+func measurePeerTCPConnectRTT(ctx context.Context, rawURL string) (float64, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return 0, false
+	}
+	port := u.Port()
+	if port == "" {
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dialCtx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	if err != nil {
+		return 0, false
+	}
+	_ = conn.Close()
+	ms := float64(time.Since(start).Microseconds()) / 1000.0
+	return math.Round(ms*10) / 10, true
 }
 
 func (m *TopologyManager) BuildPeerHTTPClient(peer TopologyPeerHostPayload) (*http.Client, error) {
@@ -1122,7 +1269,7 @@ func (m *TopologyManager) ListNetBoxSourcesWithTokens() ([]TopologyNetBoxSourceP
 }
 
 func (m *TopologyManager) BuildNetBoxSourceHTTPClient(src TopologyNetBoxSourcePayload) (*http.Client, error) {
-	return m.buildPeerHTTPClient(TopologyPeerHostPayload{
+	client, err := m.buildPeerHTTPClient(TopologyPeerHostPayload{
 		ID:            src.ID,
 		Name:          src.Name,
 		APIURL:        src.APIURL,
@@ -1130,6 +1277,13 @@ func (m *TopologyManager) BuildNetBoxSourceHTTPClient(src TopologyNetBoxSourcePa
 		TLSCertSha256: src.TLSCertSha256,
 		Enabled:       src.Enabled,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if client != nil {
+		client.Timeout = 20 * time.Second
+	}
+	return client, nil
 }
 
 func (m *TopologyManager) buildPeerHTTPClient(peer TopologyPeerHostPayload) (*http.Client, error) {
@@ -1246,6 +1400,7 @@ func (m *TopologyManager) ProbeFabric(ctx context.Context) *TopologyFabricSnapsh
 				PeerID:    peer.ID,
 				Name:      peer.Name,
 				Role:      peer.Role,
+				Site:      peer.Site,
 				Reachable: false,
 				Error:     "Disabled in topology.yaml",
 				NICs:      []HostNicProbe{},
@@ -1260,6 +1415,7 @@ func (m *TopologyManager) ProbeFabric(ctx context.Context) *TopologyFabricSnapsh
 				PeerID:  p.ID,
 				Name:    p.Name,
 				Role:    p.Role,
+				Site:    p.Site,
 				NICs:    []HostNicProbe{},
 				Tunnels: []HostTunnelProbe{},
 			}
@@ -1282,12 +1438,20 @@ func (m *TopologyManager) ProbeFabric(ctx context.Context) *TopologyFabricSnapsh
 				peerResults[idx] = res
 				return
 			}
-			pCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			if client != nil {
+				client.Timeout = 22 * time.Second
+			}
+			pCtx, cancel := context.WithTimeout(ctx, 22*time.Second)
 			defer cancel()
+
+			if rttMs, rttOk := measurePeerTCPConnectRTT(pCtx, validURL); rttOk {
+				res.LatencyMs = rttMs
+			}
 
 			req, err := http.NewRequestWithContext(pCtx, http.MethodGet, validURL+"/api/v1/topology/probe", nil)
 			if err != nil {
 				res.Error = err.Error()
+				res.LossPct = m.recordPeerProbeOutcome(p.ID, false)
 				peerResults[idx] = res
 				return
 			}
@@ -1297,6 +1461,7 @@ func (m *TopologyManager) ProbeFabric(ctx context.Context) *TopologyFabricSnapsh
 			resp, err := client.Do(req)
 			if err != nil {
 				res.Error = err.Error()
+				res.LossPct = m.recordPeerProbeOutcome(p.ID, false)
 				peerResults[idx] = res
 				return
 			}
@@ -1305,11 +1470,13 @@ func (m *TopologyManager) ProbeFabric(ctx context.Context) *TopologyFabricSnapsh
 			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				res.AuthError = fmt.Sprintf("HTTP %d unauthorized probing %s", resp.StatusCode, p.Name)
+				res.LossPct = m.recordPeerProbeOutcome(p.ID, false)
 				peerResults[idx] = res
 				return
 			}
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				res.Error = fmt.Sprintf("HTTP %d from %s", resp.StatusCode, p.Name)
+				res.LossPct = m.recordPeerProbeOutcome(p.ID, false)
 				peerResults[idx] = res
 				return
 			}
@@ -1318,18 +1485,27 @@ func (m *TopologyManager) ProbeFabric(ctx context.Context) *TopologyFabricSnapsh
 			}
 			if json.Unmarshal(bodyBytes, &envelope) == nil && envelope.Data != nil {
 				res.Reachable = true
+				res.LocalHostID = envelope.Data.LocalHostID
 				res.NICs = envelope.Data.NICs
 				res.Tunnels = envelope.Data.Tunnels
+				res.VMs = envelope.Data.VMs
+				res.Containers = envelope.Data.Containers
+				res.K3s = envelope.Data.K3s
 			} else {
 				var direct LocalTopologyProbe
 				if json.Unmarshal(bodyBytes, &direct) == nil && direct.LocalHostID != "" {
 					res.Reachable = true
+					res.LocalHostID = direct.LocalHostID
 					res.NICs = direct.NICs
 					res.Tunnels = direct.Tunnels
+					res.VMs = direct.VMs
+					res.Containers = direct.Containers
+					res.K3s = direct.K3s
 				} else {
 					res.Error = "Unexpected probe response shape"
 				}
 			}
+			res.LossPct = m.recordPeerProbeOutcome(p.ID, res.Reachable)
 			peerResults[idx] = res
 		}(i, peer)
 	}

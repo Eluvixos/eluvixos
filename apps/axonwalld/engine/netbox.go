@@ -111,6 +111,24 @@ type NetBoxSyncPlanSummary struct {
 	TotalObjects         int `json:"totalObjects"`
 }
 
+type NetBoxPlannedExtraDevice struct {
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	PrimaryIP string `json:"primaryIp,omitempty"`
+	Status    string `json:"status"`
+	Comments  string `json:"comments"`
+}
+
+type NetBoxPlannedCable struct {
+	ADevice    string `json:"aDevice"`
+	AInterface string `json:"aInterface"`
+	BDevice    string `json:"bDevice"`
+	BInterface string `json:"bInterface"`
+	Type       string `json:"type"`
+	Status     string `json:"status"`
+	Label      string `json:"label"`
+}
+
 type NetBoxSyncPlan struct {
 	Site struct {
 		Name string `json:"name"`
@@ -128,6 +146,8 @@ type NetBoxSyncPlan struct {
 	Prefixes        []NetBoxPlannedPrefix         `json:"prefixes"`
 	IPAddresses     []NetBoxPlannedIpAddress      `json:"ipAddresses"`
 	VirtualMachines []NetBoxPlannedVirtualMachine `json:"virtualMachines"`
+	ExtraDevices    []NetBoxPlannedExtraDevice    `json:"extraDevices,omitempty"`
+	Cables          []NetBoxPlannedCable          `json:"cables,omitempty"`
 	Summary         NetBoxSyncPlanSummary         `json:"summary"`
 }
 
@@ -596,7 +616,21 @@ func (m *NetBoxManager) resolveReachableBaseURL(ctx context.Context, bundle *Net
 	return "http://netbox.netbox.svc.cluster.local:8080/netbox"
 }
 
-func (m *NetBoxManager) probeNetBoxAPI(ctx context.Context, baseURL, token string) (bool, string, error) {
+func localNetBoxHostHeader(endpoint string, bundle *NetBoxRuntimeBundle, clusterIP string) string {
+	if strings.TrimSpace(clusterIP) == "" {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || u.Hostname() != strings.TrimSpace(clusterIP) {
+		return ""
+	}
+	if bundle != nil && strings.TrimSpace(bundle.Domain) != "" {
+		return strings.TrimSpace(bundle.Domain)
+	}
+	return "127.0.0.1"
+}
+
+func (m *NetBoxManager) probeNetBoxAPI(ctx context.Context, baseURL, hostHeader, token string) (bool, string, error) {
 	validBase, err := validateNetBoxEndpointURL(baseURL)
 	if err != nil {
 		return false, "", err
@@ -607,6 +641,9 @@ func (m *NetBoxManager) probeNetBoxAPI(ctx context.Context, baseURL, token strin
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, validBase+"/api/status/", nil)
 	if err != nil {
 		return false, "", err
+	}
+	if hostHeader != "" {
+		req.Host = hostHeader
 	}
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -711,11 +748,11 @@ func (m *NetBoxManager) GetStatus(ctx context.Context) NetBoxStatus {
 			}
 		}
 		probeBase := m.resolveReachableBaseURL(ctx, bundle, clusterIP)
-		if ok, ver, err := m.probeNetBoxAPI(ctx, probeBase, token); ok {
+		if ok, ver, err := m.probeNetBoxAPI(ctx, probeBase, localNetBoxHostHeader(probeBase, bundle, clusterIP), token); ok {
 			st.APIReachable = true
 			st.NetBoxVersion = ver
 		} else if bundle.EndpointURL != "" && probeBase != bundle.EndpointURL {
-			if ok2, ver2, err2 := m.probeNetBoxAPI(ctx, bundle.EndpointURL, token); ok2 {
+			if ok2, ver2, err2 := m.probeNetBoxAPI(ctx, bundle.EndpointURL, "", token); ok2 {
 				st.APIReachable = true
 				st.NetBoxVersion = ver2
 			} else if err2 != nil {
@@ -855,6 +892,7 @@ func toNetBoxSlug(s string) string {
 
 type netBoxAPIClient struct {
 	baseURL    string
+	hostHeader string
 	token      string
 	httpClient *http.Client
 }
@@ -871,6 +909,9 @@ func (c *netBoxAPIClient) doJSON(ctx context.Context, method, path string, paylo
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
 		return 0, nil, err
+	}
+	if c.hostHeader != "" {
+		req.Host = c.hostHeader
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
@@ -1065,6 +1106,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 
 	client := &netBoxAPIClient{
 		baseURL:    validEndpoint,
+		hostHeader: localNetBoxHostHeader(validEndpoint, bundle, clusterIP),
 		token:      netboxToken,
 		httpClient: m.httpClient,
 	}
@@ -1146,6 +1188,46 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 	}
 	res.DevicesSynced++
 
+	devIDByName := map[string]int{
+		strings.ToLower(deviceName): primaryDevID,
+	}
+
+	for _, extra := range plan.ExtraDevices {
+		eName := strings.TrimSpace(extra.Name)
+		if eName == "" || strings.EqualFold(eName, deviceName) {
+			continue
+		}
+		roleID := fwRoleID
+		if strings.TrimSpace(extra.Role) != "" {
+			rSlug := toNetBoxSlug(extra.Role)
+			if rID, rErr := client.ensureObject(ctx, "/api/dcim/device-roles/", "slug", rSlug, map[string]any{
+				"name":    extra.Role,
+				"slug":    rSlug,
+				"color":   "38bdf8",
+				"vm_role": false,
+			}, nil); rErr == nil && rID > 0 {
+				roleID = rID
+			}
+		}
+		status := extra.Status
+		if status == "" {
+			status = "active"
+		}
+		if dID, eErr := client.ensureObject(ctx, "/api/dcim/devices/", "name", eName, map[string]any{
+			"name":        eName,
+			"device_type": devTypeID,
+			"role":        roleID,
+			"site":        siteID,
+			"status":      status,
+			"comments":    extra.Comments,
+		}, nil); eErr != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("Extra device %s: %v", eName, eErr))
+		} else {
+			devIDByName[strings.ToLower(eName)] = dID
+			res.DevicesSynced++
+		}
+	}
+
 	for _, node := range k3sNodes {
 		if node.Name == "" || node.Name == deviceName {
 			continue
@@ -1226,12 +1308,21 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 
 	// 5. Device Interfaces
 	ifaceIDs := map[string]int{}
+	ifaceIDsByDev := map[string]int{}
 	for _, iface := range plan.Interfaces {
-		if iface.Name == "" || primaryDevID == 0 {
+		targetDevID := primaryDevID
+		targetDevName := deviceName
+		if d := strings.TrimSpace(iface.Device); d != "" {
+			if id, ok := devIDByName[strings.ToLower(d)]; ok && id > 0 {
+				targetDevID = id
+				targetDevName = d
+			}
+		}
+		if iface.Name == "" || targetDevID == 0 {
 			continue
 		}
 		q := url.Values{}
-		q.Set("device_id", strconv.Itoa(primaryDevID))
+		q.Set("device_id", strconv.Itoa(targetDevID))
 		q.Set("name", iface.Name)
 		q.Set("limit", "1")
 		nbType := "other"
@@ -1240,7 +1331,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 			nbType = iface.Type
 		}
 		payload := map[string]any{
-			"device":      primaryDevID,
+			"device":      targetDevID,
 			"name":        iface.Name,
 			"type":        nbType,
 			"enabled":     iface.Enabled,
@@ -1249,6 +1340,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 		if iface.MTU > 0 {
 			payload["mtu"] = iface.MTU
 		}
+		devIfKey := strings.ToLower(targetDevName) + ":" + strings.ToLower(iface.Name)
 		_, existingData, listErr := client.doJSON(ctx, http.MethodGet, "/api/dcim/interfaces/?"+q.Encode(), nil)
 		if listErr == nil {
 			if results, _ := existingData["results"].([]any); len(results) > 0 {
@@ -1259,7 +1351,10 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 						res.Warnings = append(res.Warnings, fmt.Sprintf("Interface %s: %v", iface.Name, pErr))
 					} else {
 						res.Interfaces.Updated++
-						ifaceIDs[iface.Name] = id
+						ifaceIDsByDev[devIfKey] = id
+						if targetDevID == primaryDevID {
+							ifaceIDs[iface.Name] = id
+						}
 					}
 					continue
 				}
@@ -1271,7 +1366,11 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 		} else {
 			res.Interfaces.Created++
 			if idF, ok := created["id"].(float64); ok {
-				ifaceIDs[iface.Name] = int(idF)
+				id := int(idF)
+				ifaceIDsByDev[devIfKey] = id
+				if targetDevID == primaryDevID {
+					ifaceIDs[iface.Name] = id
+				}
 			}
 		}
 	}
@@ -1349,6 +1448,52 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 						res.Warnings = append(res.Warnings, fmt.Sprintf("VM %s: %v", vm.Name, vmErr))
 					}
 				}
+			}
+		}
+	}
+
+	// 9. Auto-detected intra-DC cables (WAN -> Edge UKI -> Host)
+	if len(plan.Cables) > 0 {
+		existingCables := map[string]bool{}
+		if rawCables, cErr := client.listAllResults(ctx, "/api/dcim/cables/"); cErr == nil {
+			for _, c := range rawCables {
+				aDev, aIf, _ := extractNetBoxCableTermination(c["a_terminations"])
+				bDev, bIf, _ := extractNetBoxCableTermination(c["b_terminations"])
+				if aDev != "" && bDev != "" {
+					existingCables[canonicalCableKey(aDev, aIf, bDev, bIf)] = true
+				}
+			}
+		}
+		for _, c := range plan.Cables {
+			if c.ADevice == "" || c.AInterface == "" || c.BDevice == "" || c.BInterface == "" {
+				continue
+			}
+			cKey := canonicalCableKey(c.ADevice, c.AInterface, c.BDevice, c.BInterface)
+			if existingCables[cKey] {
+				continue
+			}
+			aID := ifaceIDsByDev[strings.ToLower(c.ADevice)+":"+strings.ToLower(c.AInterface)]
+			bID := ifaceIDsByDev[strings.ToLower(c.BDevice)+":"+strings.ToLower(c.BInterface)]
+			if aID == 0 || bID == 0 || aID == bID {
+				continue
+			}
+			status := c.Status
+			if status == "" {
+				status = "connected"
+			}
+			payload := map[string]any{
+				"a_terminations": []map[string]any{{"object_type": "dcim.interface", "object_id": aID}},
+				"b_terminations": []map[string]any{{"object_type": "dcim.interface", "object_id": bID}},
+				"status":         status,
+				"label":          c.Label,
+			}
+			if c.Type != "" {
+				payload["type"] = c.Type
+			}
+			if _, _, cErr := client.doJSON(ctx, http.MethodPost, "/api/dcim/cables/", payload); cErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("Cable %s: %v", c.Label, cErr))
+			} else {
+				existingCables[cKey] = true
 			}
 		}
 	}
@@ -1471,6 +1616,7 @@ func (m *NetBoxManager) resolveClient(ctx context.Context, endpointOverride stri
 	tok := tokenIfSameOrigin(endpointOverride, configuredBases, secrets.APIToken)
 	return &netBoxAPIClient{
 		baseURL:    validEndpoint,
+		hostHeader: localNetBoxHostHeader(validEndpoint, bundle, clusterIP),
 		token:      tok,
 		httpClient: m.httpClient,
 	}, bundle, nil

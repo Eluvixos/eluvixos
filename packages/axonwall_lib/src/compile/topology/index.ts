@@ -27,6 +27,10 @@ export interface HostNicProbe {
   domAlarm?: boolean;
   rxErrors?: number;
   txErrors?: number;
+  rxBytes?: number;
+  txBytes?: number;
+  rxBps?: number;
+  txBps?: number;
   lldpNeighbors?: Array<{
     chassisName: string;
     portId: string;
@@ -104,11 +108,18 @@ export interface PeerHostProbe {
   peerId: string;
   name: string;
   role: string;
+  site?: string;
+  localHostId?: string;
   reachable: boolean;
   authError?: string;
   error?: string;
+  latencyMs?: number;
+  lossPct?: number;
   nics: HostNicProbe[];
   tunnels?: HostTunnelProbe[];
+  vms?: Array<{ vmid: number; name: string; status: string; cores?: number; memoryMb?: number }>;
+  containers?: Array<{ ctid: number; name: string; status: string; ipAddress?: string }>;
+  k3s?: K3sResourceProbe;
 }
 
 export interface LibreNmsOverlayProbe {
@@ -173,6 +184,9 @@ export interface CableHealthResult {
   verifiedBy?: 'lldp' | 'librenms' | 'tunnel' | 'k3s';
   rxBps?: number;
   txBps?: number;
+  speedMbps?: number;
+  latencyMs?: number;
+  lossPct?: number;
 }
 
 export interface FabricHealthEvaluation {
@@ -569,12 +583,18 @@ export function evaluateFabricHealth(
         }
       } else if (node.kind === 'vpn-overlay') {
         const tun = probe?.tunnels.find((t) => normId(t.name) === normId(node.hostRef || port.name || node.label));
+        const nic = findMatchingNic(node, port.name, probe);
+        const lPort = findLibreNmsPort(node, port.name, probe?.librenms);
+        const rxBps = lPort?.inRateBps ?? nic?.rxBps;
+        const txBps = lPort?.outRateBps ?? nic?.txBps;
         if (tun) {
           if (!tun.up || (tun.kind === 'wireguard' && (tun.handshakeAgeSec ?? 0) > 180)) {
-            res = { status: 'red', reason: `${tun.kind} tunnel down / stale handshake` };
+            res = { status: 'red', reason: `${tun.kind} tunnel down / stale handshake`, rxBps, txBps };
           } else {
-            res = { status: 'green', reason: `${tun.kind} tunnel healthy` };
+            res = { status: 'green', reason: `${tun.kind} tunnel healthy`, rxBps, txBps };
           }
+        } else if (rxBps || txBps) {
+          res = { status: 'green', reason: 'Tunnel traffic active', rxBps, txBps };
         }
       } else {
         const nic = findMatchingNic(node, port.name, probe);
@@ -592,8 +612,8 @@ export function evaluateFabricHealth(
                     : 'Interface RX/TX errors detected',
               speedMbps: nic.speedMbps,
               mtu: nic.mtu,
-              rxBps: lPort?.inRateBps,
-              txBps: lPort?.outRateBps,
+              rxBps: lPort?.inRateBps ?? nic.rxBps,
+              txBps: lPort?.outRateBps ?? nic.txBps,
             };
           } else {
             res = {
@@ -603,8 +623,8 @@ export function evaluateFabricHealth(
                 : `Carrier up (${nic.speedMbps ?? 'link'}Mbps)`,
               speedMbps: nic.speedMbps,
               mtu: nic.mtu,
-              rxBps: lPort?.inRateBps,
-              txBps: lPort?.outRateBps,
+              rxBps: lPort?.inRateBps ?? nic.rxBps,
+              txBps: lPort?.outRateBps ?? nic.txBps,
             };
           }
         } else if (lPort) {
@@ -649,8 +669,10 @@ export function evaluateFabricHealth(
     const srcPortSpec = srcNode?.ports.find((p) => p.id === cable.sourcePortId);
     const dstPortSpec = dstNode?.ports.find((p) => p.id === cable.targetPortId);
 
-    const rxBps = srcPortHealth?.rxBps ?? dstPortHealth?.rxBps;
-    const txBps = srcPortHealth?.txBps ?? dstPortHealth?.txBps;
+    const rawRxBps = Math.max(srcPortHealth?.rxBps ?? 0, dstPortHealth?.txBps ?? 0) || srcPortHealth?.rxBps || dstPortHealth?.rxBps || 0;
+    const rawTxBps = Math.max(srcPortHealth?.txBps ?? 0, dstPortHealth?.rxBps ?? 0) || srcPortHealth?.txBps || dstPortHealth?.txBps || 0;
+    const rxBps = rawRxBps > 0 ? rawRxBps : undefined;
+    const txBps = rawTxBps > 0 ? rawTxBps : undefined;
 
     if (srcPortHealth?.status === 'red' || dstPortHealth?.status === 'red') {
       cableHealth[cable.id] = {
@@ -796,6 +818,39 @@ export function evaluateFabricHealth(
         rxBps,
         txBps,
       };
+    }
+  }
+
+  // Attach link speedMbps + peer TCP RTT latency/loss to evaluated cables
+  for (const cable of cables) {
+    const ch = cableHealth[cable.id];
+    if (!ch) continue;
+    const srcNode = nodeMap.get(cable.sourceNodeId);
+    const dstNode = nodeMap.get(cable.targetNodeId);
+    const srcPortHealth = portHealth[`${cable.sourceNodeId}:${cable.sourcePortId}`];
+    const dstPortHealth = portHealth[`${cable.targetNodeId}:${cable.targetPortId}`];
+    const srcPortSpec = srcNode?.ports.find((p) => p.id === cable.sourcePortId);
+    const dstPortSpec = dstNode?.ports.find((p) => p.id === cable.targetPortId);
+    const speedMbps =
+      srcPortHealth?.speedMbps ||
+      srcPortSpec?.speedMbps ||
+      dstPortHealth?.speedMbps ||
+      dstPortSpec?.speedMbps;
+    if (speedMbps && speedMbps > 0) ch.speedMbps = speedMbps;
+
+    const peerMatch = (probe?.peers ?? []).find((p) => {
+      const pid = normId(p.name || p.peerId);
+      const srcHost = normId(srcNode?.hostRef || srcNode?.label);
+      const dstHost = normId(dstNode?.hostRef || dstNode?.label);
+      return pid && (pid === srcHost || pid === dstHost);
+    });
+    if (peerMatch) {
+      if (typeof peerMatch.latencyMs === 'number' && peerMatch.latencyMs > 0) {
+        ch.latencyMs = peerMatch.latencyMs;
+      }
+      if (typeof peerMatch.lossPct === 'number') {
+        ch.lossPct = peerMatch.lossPct;
+      }
     }
   }
 

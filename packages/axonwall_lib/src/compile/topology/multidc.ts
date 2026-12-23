@@ -130,6 +130,19 @@ function slug(raw: string): string {
     .replace(/^-+|-+$/g, '') || 'item';
 }
 
+export function canonicalDcLabel(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^[a-z0-9_-]+$/.test(trimmed)) {
+    return trimmed
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  return trimmed;
+}
+
 function stripCidrIp(raw?: string): string {
   if (!raw) return '';
   return raw.trim().split('/')[0]!.trim();
@@ -137,7 +150,8 @@ function stripCidrIp(raw?: string): string {
 
 function mapNetBoxRoleToKind(role?: string, devName?: string): TopologyCanvasNode['kind'] {
   const r = `${role || ''} ${devName || ''}`.toLowerCase();
-  if (/(firewall|edge|ngfw|router|gateway|opnsense|pfsense)/.test(r)) return 'edge-ngfw';
+  if (/(wan-uplink|isp-uplink|wan uplink|\bwan\b)/.test(r) && !/(firewall|edge|ngfw|uki)/.test(r)) return 'wan';
+  if (/(firewall|edge|ngfw|router|gateway|opnsense|pfsense|uki)/.test(r)) return 'edge-ngfw';
   if (/(switch|tor-|spine|leaf)/.test(r)) return 'switch';
   if (/patch/.test(r)) return 'patch-panel';
   if (/(nas|storage|zfs|truenas|san)/.test(r)) return 'nas';
@@ -162,7 +176,11 @@ function canonicalInterDcKey(aDc: string, aNode: string, bDc: string, bNode: str
 }
 
 function pickBorderNode(dcNodes: TopologyCanvasNode[]): TopologyCanvasNode | undefined {
+  const hasWg = (n: TopologyCanvasNode) =>
+    n.ports.some((p) => p.kind === 'tunnel' || p.name.toLowerCase().startsWith('wg'));
   return (
+    dcNodes.find((n) => n.kind === 'edge-ngfw' && hasWg(n)) ||
+    dcNodes.find((n) => n.kind === 'edge-ngfw' && n.metadata?.isBorderEdge !== true) ||
     dcNodes.find((n) => n.kind === 'edge-ngfw') ||
     dcNodes.find((n) => n.kind === 'satellite') ||
     dcNodes.find((n) => n.kind === 'switch') ||
@@ -280,12 +298,15 @@ export function stitchMultiDcNetBoxInventories(opts: StitchMultiDcOptions): Stit
         return Array.from(map.values());
       })();
 
+      const metaText = `${devMeta?.role || ''} ${devMeta?.deviceType || ''} ${devMeta?.comments || ''}`;
+      const isBorderEdge = /(edge[-_\s]?uki|hosted edge|dedicated edge)/i.test(metaText);
+      const isCoreAppliance = !isBorderEdge && /(core[-_\s]?firewall|axonwall[-_\s]?appliance)/i.test(metaText);
       const node: TopologyCanvasNode = {
         id,
         kind: existingMatch?.kind || mapNetBoxRoleToKind(devMeta?.role, devName),
         label: existingMatch?.label || devName,
         hostRef: devName,
-        datacenter: inv.datacenter,
+        datacenter: canonicalDcLabel(inv.datacenter),
         netboxSourceId: inv.sourceId,
         layer: existingMatch?.layer || 'physical',
         managed: existingMatch?.managed ?? false,
@@ -295,6 +316,8 @@ export function stitchMultiDcNetBoxInventories(opts: StitchMultiDcOptions): Stit
           ...(existingMatch?.metadata ?? {}),
           dcColor: color,
           netboxSourceName: inv.name,
+          ...(isBorderEdge ? { isBorderEdge: true, tierRole: 'border-edge' } : {}),
+          ...(isCoreAppliance ? { isBorderEdge: false, tierRole: 'core-appliance' } : {}),
           ...(devMeta?.id ? { netboxDeviceId: devMeta.id } : {}),
           ...(devMeta?.role ? { netboxRole: devMeta.role } : {}),
           ...(devMeta?.site ? { netboxSite: devMeta.site } : {}),
@@ -549,13 +572,28 @@ export function partitionCanvasByNetBoxSource(
     .map((src) => {
       const dcNodes = nodes.filter((n) => n.netboxSourceId === src.id && physicalKinds.has(n.kind));
       const dcNodeIds = new Set(dcNodes.map((n) => n.id));
-      const devices = dcNodes.map((n) => ({
-        name: n.hostRef || n.label,
-        role: typeof n.metadata?.netboxRole === 'string' ? n.metadata.netboxRole : n.kind,
-        primaryIp: typeof n.metadata?.primaryIp === 'string' ? n.metadata.primaryIp : undefined,
-        status: 'active',
-        comments: `Synced from Axonwall Multi-DC Topology Studio (${src.datacenter})`,
-      }));
+      const devices = dcNodes.map((n) => {
+        const edgeRole = typeof n.metadata?.edgeRole === 'string' ? n.metadata.edgeRole : '';
+        const isBorderEdge = n.metadata?.isBorderEdge === true;
+        const role =
+          typeof n.metadata?.netboxRole === 'string'
+            ? n.metadata.netboxRole
+            : isBorderEdge
+              ? 'Edge UKI'
+              : n.kind;
+        const commentSuffix = isBorderEdge
+          ? ` — Edge UKI${edgeRole ? ` (${edgeRole})` : ''}`
+          : n.metadata?.tierRole === 'core-appliance'
+            ? ' — Core Firewall / Router'
+            : '';
+        return {
+          name: n.hostRef || n.label,
+          role,
+          primaryIp: typeof n.metadata?.primaryIp === 'string' ? n.metadata.primaryIp : undefined,
+          status: 'active',
+          comments: `Synced from Axonwall Multi-DC Topology Studio (${src.datacenter})${commentSuffix}`,
+        };
+      });
       const dcCables = cables
         .filter((c) => !c.interDc && dcNodeIds.has(c.sourceNodeId) && dcNodeIds.has(c.targetNodeId))
         .map((c) => {

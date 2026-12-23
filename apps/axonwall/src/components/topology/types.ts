@@ -12,6 +12,80 @@ import type {
 } from '@axonwall/lib/schemas';
 
 export type TopologyFilterLayer = 'all' | TopologyLayer;
+export type TopologyLodMode = 'auto' | 'compact' | 'standard' | 'detailed';
+export type EffectiveLodTier = 'compact' | 'standard' | 'detailed';
+export type PortDisplayMode = 'auto' | 'expanded' | 'collapsed';
+export type EdgeLabelMode = 'auto' | 'all' | 'active' | 'selected' | 'none';
+export type TrafficAnimMode = 'live' | 'all' | 'off';
+export type FocusDepthMode = 'off' | '1-hop' | '2-hop';
+export type { EdgeColorMode, TrafficClass } from './topologyEnhancements';
+
+export interface TopologyTierVisibility {
+  k3sNodes: boolean;
+  k3sNetworking: boolean;
+  k3sWorkloads: boolean;
+  virt: boolean;
+}
+
+export const DEFAULT_TIER_VISIBILITY: TopologyTierVisibility = {
+  k3sNodes: true,
+  k3sNetworking: true,
+  k3sWorkloads: true,
+  virt: true,
+};
+
+/**
+ * Computes the 1-hop or 2-hop graph neighborhood around a selected node or edge
+ * for spotlight dimming / subgraph isolation.
+ */
+export function computeFocusNeighborhood(
+  rootNodeId: string | null,
+  rootEdgeId: string | null,
+  cables: TopologyCableEdge[],
+  hops: 1 | 2,
+): { nodes: Set<string>; cables: Set<string> } {
+  const nodes = new Set<string>();
+  const matchedCables = new Set<string>();
+  if (!rootNodeId && !rootEdgeId) return { nodes, cables: matchedCables };
+
+  let frontier = new Set<string>();
+  if (rootNodeId) {
+    nodes.add(rootNodeId);
+    frontier.add(rootNodeId);
+  }
+  if (rootEdgeId) {
+    const edge = cables.find((c) => c.id === rootEdgeId);
+    if (edge) {
+      matchedCables.add(edge.id);
+      nodes.add(edge.sourceNodeId);
+      nodes.add(edge.targetNodeId);
+      frontier.add(edge.sourceNodeId);
+      frontier.add(edge.targetNodeId);
+    }
+  }
+
+  for (let depth = 0; depth < hops; depth++) {
+    const nextFrontier = new Set<string>();
+    for (const c of cables) {
+      const srcIn = frontier.has(c.sourceNodeId);
+      const dstIn = frontier.has(c.targetNodeId);
+      if (!srcIn && !dstIn) continue;
+      matchedCables.add(c.id);
+      if (!nodes.has(c.sourceNodeId)) {
+        nodes.add(c.sourceNodeId);
+        nextFrontier.add(c.sourceNodeId);
+      }
+      if (!nodes.has(c.targetNodeId)) {
+        nodes.add(c.targetNodeId);
+        nextFrontier.add(c.targetNodeId);
+      }
+    }
+    frontier = nextFrontier;
+    if (frontier.size === 0) break;
+  }
+
+  return { nodes, cables: matchedCables };
+}
 
 export interface TopologyFlowNodeData extends Record<string, unknown> {
   model: TopologyCanvasNode;
@@ -19,13 +93,30 @@ export interface TopologyFlowNodeData extends Record<string, unknown> {
   portHealth?: Record<string, EndpointHealthResult>;
   activeAlertsCount?: number;
   isTraced?: boolean;
+  lodTier?: EffectiveLodTier;
+  showPorts?: boolean;
+  showMetadata?: boolean;
+  legibilityScale?: number;
+  isDimmed?: boolean;
+  isFocusRoot?: boolean;
+  simState?: 'severed' | 'impacted' | 'ha-protected';
   onSelectPort?: (nodeId: string, portId: string) => void;
+  onToggleNamespaceExpand?: (nsKey: string) => void;
+  onToggleSimDown?: (nodeId: string) => void;
 }
 
 export interface TopologyFlowEdgeData extends Record<string, unknown> {
   model: TopologyCableEdge;
   health?: CableHealthResult;
   isTraced?: boolean;
+  labelMode?: EdgeLabelMode;
+  lodTier?: EffectiveLodTier;
+  trafficAnimMode?: TrafficAnimMode;
+  edgeColorMode?: import('./topologyEnhancements').EdgeColorMode;
+  trafficClass?: import('./topologyEnhancements').TrafficClass;
+  simState?: 'severed' | 'backup' | 'impacted';
+  legibilityScale?: number;
+  isDimmed?: boolean;
 }
 
 export type TopologyFlowNode = Node<TopologyFlowNodeData, 'fabricNode'>;
@@ -35,10 +126,14 @@ export interface DcZoneNodeData extends Record<string, unknown> {
   datacenter: string;
   color: string;
   nodeCount: number;
+  infraCount?: number;
+  k3sCount?: number;
+  vmCount?: number;
   width: number;
   height: number;
   isFocused?: boolean;
   onFocusToggle?: (dc: string) => void;
+  onZoomDc?: (dc: string) => void;
 }
 export type DcZoneFlowNode = Node<DcZoneNodeData, 'dcZone'>;
 export type AnyTopologyFlowNode = TopologyFlowNode | DcZoneFlowNode;

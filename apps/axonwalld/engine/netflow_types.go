@@ -631,12 +631,23 @@ type BaselineSummaryEntry struct {
 	LastSeenSec int64   `json:"lastSeenSec"`
 }
 
+type NetFlowTopologyTalker struct {
+	SrcIP    string  `json:"srcIp"`
+	DstIP    string  `json:"dstIp"`
+	Protocol string  `json:"protocol"`
+	DstPort  int     `json:"dstPort"`
+	Bps      float64 `json:"bps"`
+	Flows    int     `json:"flows"`
+}
+
 type NetFlowTopologyInterfaceRate struct {
-	ExporterIP string  `json:"exporterIp"`
-	Device     string  `json:"device"`
-	RxBps      float64 `json:"rxBps"`
-	TxBps      float64 `json:"txBps"`
-	Flows      int     `json:"flows"`
+	ExporterIP       string                  `json:"exporterIp"`
+	Device           string                  `json:"device"`
+	RxBps            float64                 `json:"rxBps"`
+	TxBps            float64                 `json:"txBps"`
+	Flows            int                     `json:"flows"`
+	DominantProtocol string                  `json:"dominantProtocol,omitempty"`
+	TopTalkers       []NetFlowTopologyTalker `json:"topTalkers,omitempty"`
 }
 
 type NetFlowTopologyOverlay struct {

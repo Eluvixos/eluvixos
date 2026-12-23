@@ -15,6 +15,6 @@ export default defineConfig({
     testTimeout: 20000,
     teardownTimeout: 3000,
     setupFiles: ['./vitest.setup.ts'],
-    include: ['src/server/__tests__/**/*.test.ts', 'src/lib/__tests__/**/*.test.ts'],
+    include: ['src/server/__tests__/**/*.test.ts', 'src/lib/__tests__/**/*.test.ts', 'src/components/**/__tests__/**/*.test.ts'],
   },
 });

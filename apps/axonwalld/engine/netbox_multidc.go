@@ -73,6 +73,20 @@ func (m *NetBoxManager) exportInventoryWithClient(ctx context.Context, client *n
 	}
 
 	sites, err := client.listAllResults(ctx, "/api/dcim/sites/")
+	if err != nil && !strings.HasSuffix(strings.TrimRight(client.baseURL, "/"), "/netbox") && strings.Contains(err.Error(), "HTTP 404") {
+		netboxClient := &netBoxAPIClient{
+			baseURL:    strings.TrimRight(client.baseURL, "/") + "/netbox",
+			hostHeader: client.hostHeader,
+			token:      client.token,
+			httpClient: client.httpClient,
+		}
+		if retrySites, retryErr := netboxClient.listAllResults(ctx, "/api/dcim/sites/"); retryErr == nil {
+			client = netboxClient
+			out.Endpoint = client.baseURL
+			sites = retrySites
+			err = nil
+		}
+	}
 	if err != nil {
 		out.Error = fmt.Sprintf("NetBox unreachable (%v)", err)
 		return out

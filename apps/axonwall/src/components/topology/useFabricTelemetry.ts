@@ -3,6 +3,7 @@ import {
   getFabricTopologyAction,
   getLocalTopologyProbeAction,
   type TopologyFabricSnapshot,
+  type TopologyLocalProbeSnapshot,
 } from '@/server/agent';
 
 /**
@@ -10,6 +11,14 @@ import {
  * and full multi-host + LibreNMS/NetBox fabric probe at `peerIntervalSec` (default 10s),
  * automatically pausing when the browser tab is hidden.
  */
+export interface NicRateSample {
+  ts: number;
+  rxBps: number;
+  txBps: number;
+}
+
+const MAX_HISTORY_SAMPLES = 60;
+
 export function useFabricTelemetry(options: {
   localIntervalSec?: number;
   peerIntervalSec?: number;
@@ -20,11 +29,56 @@ export function useFabricTelemetry(options: {
   const pauseHidden = options.pauseWhenHidden !== false;
 
   const [fabric, setFabric] = useState<TopologyFabricSnapshot | null>(null);
+  const [nicHistory, setNicHistory] = useState<Record<string, NicRateSample[]>>({});
   const [probing, setProbing] = useState(false);
   const [paused, setPaused] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [probeError, setProbeError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+  const nicSamplesRef = useRef<Map<string, { rxBytes: number; txBytes: number; rxBps: number; txBps: number; at: number }>>(new Map());
+
+  const recordNicHistory = useCallback((nics: TopologyLocalProbeSnapshot['nics']) => {
+    if (nics.length === 0) return;
+    const ts = Date.now();
+    setNicHistory((prev) => {
+      let next: Record<string, NicRateSample[]> | null = null;
+      for (const nic of nics) {
+        const rx = nic.rxBps ?? 0;
+        const tx = nic.txBps ?? 0;
+        if (rx <= 0 && tx <= 0 && !prev[`${nic.hostId}:${nic.device}`]) continue;
+        const key = `${nic.hostId}:${nic.device}`;
+        if (!next) next = { ...prev };
+        const arr = prev[key] ? prev[key]!.slice(-(MAX_HISTORY_SAMPLES - 1)) : [];
+        arr.push({ ts, rxBps: rx, txBps: tx });
+        next[key] = arr;
+      }
+      return next ?? prev;
+    });
+  }, []);
+
+  const enrichNicRates = useCallback((nics: TopologyLocalProbeSnapshot['nics']) => {
+    const now = Date.now();
+    return nics.map((nic) => {
+      if ((nic.rxBps ?? 0) > 0 || (nic.txBps ?? 0) > 0) return nic;
+      if (nic.rxBytes === undefined && nic.txBytes === undefined) return nic;
+      const key = `${nic.hostId}:${nic.device}`;
+      const rx = nic.rxBytes ?? 0;
+      const tx = nic.txBytes ?? 0;
+      const prev = nicSamplesRef.current.get(key);
+      if (!prev) {
+        nicSamplesRef.current.set(key, { rxBytes: rx, txBytes: tx, rxBps: 0, txBps: 0, at: now });
+        return nic;
+      }
+      const dtSec = (now - prev.at) / 1000;
+      if (dtSec < 0.5) {
+        return { ...nic, rxBps: prev.rxBps || undefined, txBps: prev.txBps || undefined };
+      }
+      const rxBps = rx >= prev.rxBytes ? Math.round(((rx - prev.rxBytes) * 8) / dtSec) : 0;
+      const txBps = tx >= prev.txBytes ? Math.round(((tx - prev.txBytes) * 8) / dtSec) : 0;
+      nicSamplesRef.current.set(key, { rxBytes: rx, txBytes: tx, rxBps, txBps, at: now });
+      return { ...nic, rxBps: rxBps || undefined, txBps: txBps || undefined };
+    });
+  }, []);
 
   const probeFullFabric = useCallback(async () => {
     if (inFlightRef.current) return;
@@ -32,16 +86,32 @@ export function useFabricTelemetry(options: {
     setProbing(true);
     try {
       const snap = await getFabricTopologyAction();
-      setFabric(snap);
-      setLastUpdated(snap.timestamp || new Date().toISOString());
-      setProbeError(snap.daemonDown ? snap.error || 'Daemon unreachable' : null);
+      const localNics = snap.local ? enrichNicRates(snap.local.nics ?? []) : [];
+      const peerEntries = (snap.peers ?? []).map((p) => ({
+        ...p,
+        nics: enrichNicRates(p.nics ?? []),
+      }));
+      const enriched: TopologyFabricSnapshot = {
+        ...snap,
+        local: snap.local
+          ? {
+              ...snap.local,
+              nics: localNics,
+            }
+          : null,
+        peers: peerEntries,
+      };
+      recordNicHistory([...localNics, ...peerEntries.flatMap((p) => p.nics)]);
+      setFabric(enriched);
+      setLastUpdated(enriched.timestamp || new Date().toISOString());
+      setProbeError(enriched.daemonDown ? enriched.error || 'Daemon unreachable' : null);
     } catch (err) {
       setProbeError(err instanceof Error ? err.message : 'Fabric probe failed');
     } finally {
       inFlightRef.current = false;
       setProbing(false);
     }
-  }, []);
+  }, [enrichNicRates, recordNicHistory]);
 
   const probeLocalFast = useCallback(async () => {
     if (inFlightRef.current) return;
@@ -55,14 +125,16 @@ export function useFabricTelemetry(options: {
         setProbeError(localSnap.error || 'Daemon unreachable');
         return;
       }
+      const enrichedLocal = { ...localSnap, nics: enrichNicRates(localSnap.nics ?? []) };
+      recordNicHistory(enrichedLocal.nics);
       setFabric((prev) =>
         prev
-          ? { ...prev, timestamp: localSnap.timestamp, local: localSnap }
-          : { timestamp: localSnap.timestamp, local: localSnap, peers: [] },
+          ? { ...prev, timestamp: enrichedLocal.timestamp, local: enrichedLocal }
+          : { timestamp: enrichedLocal.timestamp, local: enrichedLocal, peers: [] },
       );
-      setLastUpdated(localSnap.timestamp || new Date().toISOString());
+      setLastUpdated(enrichedLocal.timestamp || new Date().toISOString());
     } catch {}
-  }, []);
+  }, [enrichNicRates, recordNicHistory]);
 
   useEffect(() => {
     void probeFullFabric();
@@ -99,6 +171,7 @@ export function useFabricTelemetry(options: {
 
   return {
     fabric,
+    nicHistory,
     probing,
     paused,
     setPaused,

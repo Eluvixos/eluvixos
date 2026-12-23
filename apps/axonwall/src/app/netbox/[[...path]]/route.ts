@@ -250,20 +250,27 @@ function rewriteSetCookie(cookie: string, isHttps: boolean): string {
 }
 
 async function proxyNetBox(request: NextRequest): Promise<NextResponse> {
-  const session = await getSession();
-  if (!session) {
-    const accept = (request.headers.get('accept') || '').toLowerCase();
-    if (request.method === 'GET' && accept.includes('text/html')) {
-      return NextResponse.redirect(new URL('/login', request.url));
-    }
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const { pathname, search, protocol } = request.nextUrl;
+  const authHeader = request.headers.get('authorization')?.trim() || '';
+  const hasNetBoxApiToken =
+    pathname.startsWith('/netbox/api/') && /^Token\s+\S+/i.test(authHeader);
 
-  if (session.passwordChangeRequired) {
-    return NextResponse.json(
-      { error: 'Forbidden: password change required before accessing NetBox.' },
-      { status: 403 },
-    );
+  if (!hasNetBoxApiToken) {
+    const session = await getSession();
+    if (!session) {
+      const accept = (request.headers.get('accept') || '').toLowerCase();
+      if (request.method === 'GET' && accept.includes('text/html')) {
+        return NextResponse.redirect(new URL('/login', request.url));
+      }
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (session.passwordChangeRequired) {
+      return NextResponse.json(
+        { error: 'Forbidden: password change required before accessing NetBox.' },
+        { status: 403 },
+      );
+    }
   }
 
   const target = await resolveNetBoxTarget();
@@ -273,7 +280,6 @@ async function proxyNetBox(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const { pathname, search, protocol } = request.nextUrl;
   const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
   const incomingProto = (forwardedProto || protocol.replace(':', '') || 'https').toLowerCase();
   const isHttps = incomingProto === 'https';

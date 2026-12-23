@@ -58,6 +58,36 @@ describe('/netbox reverse proxy route', () => {
     expect(res.status).toBe(401);
   });
 
+  it('forwards /netbox/api/* requests with Authorization: Token without a portal session', async () => {
+    let seenAuth = '';
+    let seenPath = '';
+    const { port } = await startUpstreamServer((req, res) => {
+      seenAuth = String(req.headers.authorization || '');
+      seenPath = req.url || '';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ count: 1, results: [] }));
+    });
+    mockGetSession.mockResolvedValue(null);
+    mockCallAgentApiDetailed.mockResolvedValue({
+      kind: 'ok',
+      data: {
+        enabled: true,
+        clusterIp: '127.0.0.1',
+        internalServiceUrl: `http://127.0.0.1:${port}`,
+      },
+    });
+    const req = new NextRequest('https://portal.axonwall.com/netbox/api/dcim/sites/', {
+      headers: {
+        accept: 'application/json',
+        authorization: 'Token nbt_cross_dc_secret',
+      },
+    });
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    expect(seenAuth).toBe('Token nbt_cross_dc_secret');
+    expect(seenPath).toBe('/netbox/api/dcim/sites/');
+  });
+
   it('redirects unauthenticated HTML GET requests to /login', async () => {
     mockGetSession.mockResolvedValue(null);
     const req = new NextRequest('https://portal.axonwall.com/netbox/', {

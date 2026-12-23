@@ -9367,6 +9367,10 @@ export interface TopologyLocalProbeSnapshot {
     domAlarm?: boolean;
     rxErrors?: number;
     txErrors?: number;
+    rxBytes?: number;
+    txBytes?: number;
+    rxBps?: number;
+    txBps?: number;
     lldpNeighbors?: Array<{ chassisName: string; portId: string; portDescr?: string }>;
   }>;
   tunnels: Array<{
@@ -9441,11 +9445,18 @@ export interface TopologyFabricSnapshot {
     peerId: string;
     name: string;
     role: string;
+    site?: string;
+    localHostId?: string;
     reachable: boolean;
     authError?: string;
     error?: string;
+    latencyMs?: number;
+    lossPct?: number;
     nics: TopologyLocalProbeSnapshot['nics'];
     tunnels: TopologyLocalProbeSnapshot['tunnels'];
+    vms?: TopologyLocalProbeSnapshot['vms'];
+    containers?: TopologyLocalProbeSnapshot['containers'];
+    k3s?: TopologyLocalProbeSnapshot['k3s'];
   }>;
   librenms?: LibreNmsTopologySnapshot;
   netbox?: {
@@ -9490,7 +9501,7 @@ export async function getLocalTopologyProbeAction(): Promise<TopologyLocalProbeS
   assertActionPermitted(session);
   await assertPluginEnabled('topology-studio');
 
-  const res = await callAgentApiDetailed<TopologyLocalProbeSnapshot>('/v1/topology/probe', 'GET', undefined, 8_000);
+  const res = await callAgentApiDetailed<TopologyLocalProbeSnapshot>('/v1/topology/probe', 'GET', undefined, 20_000);
   if (res.kind === 'ok' && res.data) {
     return {
       ...res.data,
@@ -9853,6 +9864,15 @@ export interface NetFlowTopologyOverlaySnapshot {
     rxBps: number;
     txBps: number;
     flows: number;
+    dominantProtocol?: string;
+    topTalkers?: Array<{
+      srcIp: string;
+      dstIp: string;
+      protocol: string;
+      dstPort: number;
+      bps: number;
+      flows: number;
+    }>;
   }>;
 }
 

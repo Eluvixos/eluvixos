@@ -564,8 +564,14 @@ export function compileLibreNmsBundle(state?: Partial<DesiredState> | null): Com
         `  namespace: ${yamlStr(namespace)}`,
         'spec:',
         '  accessModes:',
-        '    - ReadWriteMany',
-        `  storageClassName: ${yamlStr(config.storageClass === 'axonwall-zfs-local' ? 'axonwall-zfs-rwx' : config.storageClass)}`,
+        ...(() => {
+          const effSc = config.storageClass === 'axonwall-zfs-local' ? 'axonwall-zfs-rwx' : config.storageClass;
+          const isRwx = /rwx|nfs|cephfs/i.test(effSc);
+          return [
+            `    - ${isRwx ? 'ReadWriteMany' : 'ReadWriteOnce'}`,
+            `  storageClassName: ${yamlStr(effSc)}`,
+          ];
+        })(),
         '  resources:',
         '    requests:',
         `      storage: ${yamlStr(`${config.dataVolumeSizeGb}Gi`)}`,

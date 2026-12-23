@@ -3,10 +3,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  Activity,
   AlertTriangle,
   Cable,
   ExternalLink,
   Plus,
+  Scissors,
   Server,
   Shield,
   Trash2,
@@ -24,12 +26,66 @@ import {
 } from '@axonwall/lib/schemas';
 import type { TopologyFabricSnapshot } from '@/server/agent';
 import { parseCsvVlanIds } from '@/lib/state-preservation';
+import type { NicRateSample } from '../useFabricTelemetry';
 import {
   HEALTH_TONE_CLASSES,
   type FabricHealthEvaluation,
   type StagedK3sEdit,
   type StagedPeerEdit,
 } from '../types';
+
+function formatRateShort(bps: number): string {
+  if (!bps || bps <= 0) return '0';
+  if (bps >= 1_000_000_000) return `${(bps / 1_000_000_000).toFixed(1)}G`;
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(1)}M`;
+  if (bps >= 1_000) return `${(bps / 1_000).toFixed(0)}K`;
+  return `${Math.round(bps)}b`;
+}
+
+function ThroughputSparkline({ samples }: { samples: NicRateSample[] }) {
+  if (samples.length === 0) {
+    return (
+      <div className="px-3 py-2 rounded-lg border border-slate-800 bg-slate-900/60 text-[11px] font-mono text-slate-500">
+        Waiting for live throughput samples...
+      </div>
+    );
+  }
+  const w = 310;
+  const h = 58;
+  const peak = Math.max(1, ...samples.map((s) => Math.max(s.rxBps, s.txBps)));
+  const last = samples[samples.length - 1]!;
+  const avgRx = samples.reduce((acc, s) => acc + s.rxBps, 0) / samples.length;
+  const avgTx = samples.reduce((acc, s) => acc + s.txBps, 0) / samples.length;
+  const buildPts = (fn: (s: NicRateSample) => number) =>
+    samples
+      .map((s, i) => {
+        const x = samples.length === 1 ? w : (i / (samples.length - 1)) * w;
+        const y = h - 4 - (fn(s) / peak) * (h - 8);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+
+  return (
+    <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/80 space-y-1.5">
+      <div className="flex items-center justify-between text-[10px] font-mono">
+        <span className="text-slate-300 flex items-center gap-1">
+          <Activity className="w-3 h-3 text-emerald-400" />
+          Live Throughput ({samples.length}s)
+        </span>
+        <span className="text-slate-400">peak {formatRateShort(peak)}bps</span>
+      </div>
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-14 overflow-visible">
+        <line x1="0" y1={h - 4} x2={w} y2={h - 4} stroke="#1e293b" strokeWidth="1" />
+        <polyline fill="none" stroke="#10b981" strokeWidth="1.8" points={buildPts((s) => s.rxBps)} />
+        <polyline fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeDasharray="3 2" points={buildPts((s) => s.txBps)} />
+      </svg>
+      <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+        <div className="text-emerald-300">↓ RX {formatRateShort(last.rxBps)} <span className="text-slate-500">(avg {formatRateShort(avgRx)})</span></div>
+        <div className="text-sky-300 text-right">↑ TX {formatRateShort(last.txBps)} <span className="text-slate-500">(avg {formatRateShort(avgTx)})</span></div>
+      </div>
+    </div>
+  );
+}
 
 interface InspectorDrawerProps {
   selectedNode: TopologyCanvasNode | null;
@@ -38,6 +94,11 @@ interface InspectorDrawerProps {
   nodes: TopologyCanvasNode[];
   health: FabricHealthEvaluation;
   fabric: TopologyFabricSnapshot | null;
+  nicHistory?: Record<string, NicRateSample[]>;
+  simDownNodes?: Set<string>;
+  simDownCables?: Set<string>;
+  onToggleSimNode?: (nodeId: string) => void;
+  onToggleSimCable?: (cableId: string) => void;
   draftState: DesiredState | null;
   onUpdateNode: (node: TopologyCanvasNode) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -56,6 +117,11 @@ export function InspectorDrawer({
   nodes,
   health,
   fabric,
+  nicHistory,
+  simDownNodes,
+  simDownCables,
+  onToggleSimNode,
+  onToggleSimCable,
   draftState,
   onUpdateNode,
   onDeleteNode,
@@ -123,6 +189,29 @@ export function InspectorDrawer({
     const toneStyle = HEALTH_TONE_CLASSES[tone];
     const srcNode = nodes.find((n) => n.id === selectedEdge.sourceNodeId);
     const dstNode = nodes.find((n) => n.id === selectedEdge.targetNodeId);
+    const isEdgeSevered = Boolean(simDownCables?.has(selectedEdge.id));
+
+    const srcHostKey = (srcNode?.hostRef || srcNode?.label || '').toLowerCase();
+    const dstHostKey = (dstNode?.hostRef || dstNode?.label || '').toLowerCase();
+    const historySamples =
+      nicHistory?.[`${srcHostKey}:${selectedEdge.sourcePortId}`] ??
+      nicHistory?.[`${dstHostKey}:${selectedEdge.targetPortId}`] ??
+      Object.entries(nicHistory ?? {}).find(
+        ([k]) =>
+          k.toLowerCase() === `${srcHostKey}:${selectedEdge.sourcePortId}`.toLowerCase() ||
+          k.toLowerCase() === `${dstHostKey}:${selectedEdge.targetPortId}`.toLowerCase(),
+      )?.[1] ??
+      [];
+
+    const topTalkers = (fabric?.netflow?.interfaces ?? [])
+      .filter(
+        (inf) =>
+          inf.device.toLowerCase() === selectedEdge.sourcePortId.toLowerCase() ||
+          inf.device.toLowerCase() === selectedEdge.targetPortId.toLowerCase(),
+      )
+      .flatMap((inf) => inf.topTalkers ?? [])
+      .sort((a, b) => b.bps - a.bps)
+      .slice(0, 6);
 
     return (
       <aside className="w-[380px] shrink-0 h-full bg-slate-950 border-l border-slate-800 flex flex-col overflow-hidden">
@@ -151,11 +240,51 @@ export function InspectorDrawer({
 
         <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
           <div className={`px-3 py-2 rounded-lg border ${toneStyle.border} ${toneStyle.badgeBg}`}>
-            <div className={`font-semibold uppercase tracking-wide text-[11px] ${toneStyle.text}`}>
-              {tone} {ch?.verifiedBy ? `(${ch.verifiedBy})` : ''}
+            <div className={`font-semibold uppercase tracking-wide text-[11px] flex items-center justify-between ${toneStyle.text}`}>
+              <span>{tone} {ch?.verifiedBy ? `(${ch.verifiedBy})` : ''}</span>
+              {typeof ch?.latencyMs === 'number' && ch.latencyMs > 0 && (
+                <span className="font-mono text-[10px] text-amber-200">
+                  {ch.latencyMs.toFixed(1)}ms{typeof ch.lossPct === 'number' ? ` · ${ch.lossPct}% loss` : ''}
+                </span>
+              )}
             </div>
             <div className="text-slate-300 mt-0.5">{ch?.reason || 'No telemetry check recorded'}</div>
           </div>
+
+          {onToggleSimCable && (
+            <button
+              type="button"
+              onClick={() => onToggleSimCable(selectedEdge.id)}
+              className={`w-full px-3 py-1.5 rounded-lg border text-xs font-mono flex items-center justify-center gap-1.5 transition ${
+                isEdgeSevered
+                  ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
+                  : 'bg-rose-600/15 border-rose-500/40 text-rose-200 hover:bg-rose-600/25'
+              }`}
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              {isEdgeSevered ? 'Restore Simulated Cable' : 'Simulate Pull This Cable'}
+            </button>
+          )}
+
+          <ThroughputSparkline samples={historySamples} />
+
+          {topTalkers.length > 0 && (
+            <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/70 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Top Talkers (NetFlow)</div>
+              <div className="space-y-1">
+                {topTalkers.map((t, i) => (
+                  <div key={`${t.srcIp}-${t.dstIp}-${t.dstPort}-${i}`} className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                    <span className="text-slate-200 truncate">
+                      {t.srcIp} → {t.dstIp}:{t.dstPort}
+                    </span>
+                    <span className="text-sky-300 shrink-0">
+                      {t.protocol} · {formatRateShort(t.bps)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-3">
             <label className="block">
@@ -418,6 +547,21 @@ export function InspectorDrawer({
           </div>
           <div className="text-slate-300 mt-0.5">{nh?.reason || 'No telemetry probe yet'}</div>
         </div>
+
+        {onToggleSimNode && (
+          <button
+            type="button"
+            onClick={() => onToggleSimNode(selectedNode.id)}
+            className={`w-full px-3 py-1.5 rounded-lg border text-xs font-mono flex items-center justify-center gap-1.5 transition ${
+              simDownNodes?.has(selectedNode.id)
+                ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
+                : 'bg-rose-600/15 border-rose-500/40 text-rose-200 hover:bg-rose-600/25'
+            }`}
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            {simDownNodes?.has(selectedNode.id) ? 'Restore Simulated Node' : 'Simulate Node Outage'}
+          </button>
+        )}
 
         {/* Active LibreNMS Alerts on Node */}
         {matchingLibreAlerts.length > 0 && (

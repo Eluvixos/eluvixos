@@ -2991,7 +2991,31 @@ func (m *NetFlowManager) GetTopologyOverlay() *NetFlowTopologyOverlay {
 		Limit:   1000,
 	})
 	type ifKey struct{ exp, dev string }
+	type talkerKey struct {
+		src, dst, proto string
+		dport           int
+	}
 	agg := make(map[ifKey]*NetFlowTopologyInterfaceRate)
+	protoBytes := make(map[ifKey]map[string]uint64)
+	talkerAgg := make(map[ifKey]map[talkerKey]*NetFlowTopologyTalker)
+	classifyFlow := func(proto string, dstPort int) string {
+		switch {
+		case dstPort == 443 || dstPort == 8443 || dstPort == 8444:
+			return "https"
+		case (dstPort >= 51820 && dstPort <= 51830) || dstPort == 41641:
+			return "vpn"
+		case dstPort == 53 || dstPort == 853:
+			return "dns"
+		case dstPort == 6443 || dstPort == 10250 || dstPort == 2379 || dstPort == 2380 || dstPort == 8472:
+			return "k3s"
+		case dstPort == 22:
+			return "ssh"
+		case proto != "":
+			return strings.ToLower(proto)
+		default:
+			return "general"
+		}
+	}
 	for _, f := range res.Flows {
 		dev := firstNonEmpty(f.OutIfName, f.InIfName)
 		if dev == "" {
@@ -3002,6 +3026,8 @@ func (m *NetFlowManager) GetTopologyOverlay() *NetFlowTopologyOverlay {
 		if ent == nil {
 			ent = &NetFlowTopologyInterfaceRate{ExporterIP: f.ExporterIP, Device: dev}
 			agg[k] = ent
+			protoBytes[k] = make(map[string]uint64)
+			talkerAgg[k] = make(map[talkerKey]*NetFlowTopologyTalker)
 		}
 		if f.InIfName != "" {
 			ent.RxBps += float64(f.Bytes*8) / float64(winSec)
@@ -3013,9 +3039,42 @@ func (m *NetFlowManager) GetTopologyOverlay() *NetFlowTopologyOverlay {
 			ent.RxBps += float64(f.Bytes*8) / float64(winSec)
 		}
 		ent.Flows++
+
+		cls := classifyFlow(f.ProtocolName, int(f.DstPort))
+		protoBytes[k][cls] += f.Bytes
+
+		tk := talkerKey{src: f.SrcIP, dst: f.DstIP, proto: firstNonEmpty(f.ProtocolName, cls), dport: int(f.DstPort)}
+		tEnt := talkerAgg[k][tk]
+		if tEnt == nil {
+			tEnt = &NetFlowTopologyTalker{SrcIP: f.SrcIP, DstIP: f.DstIP, Protocol: tk.proto, DstPort: int(f.DstPort)}
+			talkerAgg[k][tk] = tEnt
+		}
+		tEnt.Bps += float64(f.Bytes*8) / float64(winSec)
+		tEnt.Flows++
 	}
 	rates := make([]NetFlowTopologyInterfaceRate, 0, len(agg))
-	for _, v := range agg {
+	for k, v := range agg {
+		var bestProto string
+		var bestBytes uint64
+		for p, b := range protoBytes[k] {
+			if b > bestBytes {
+				bestBytes = b
+				bestProto = p
+			}
+		}
+		v.DominantProtocol = bestProto
+
+		talkers := make([]NetFlowTopologyTalker, 0, len(talkerAgg[k]))
+		for _, t := range talkerAgg[k] {
+			talkers = append(talkers, *t)
+		}
+		sort.Slice(talkers, func(i, j int) bool {
+			return talkers[i].Bps > talkers[j].Bps
+		})
+		if len(talkers) > 8 {
+			talkers = talkers[:8]
+		}
+		v.TopTalkers = talkers
 		rates = append(rates, *v)
 	}
 	return &NetFlowTopologyOverlay{
