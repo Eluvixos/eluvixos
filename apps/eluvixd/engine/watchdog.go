@@ -416,7 +416,7 @@ func findMountPointForDevice(dev string) string {
 }
 
 func readVersionFromDirectory(dir string) string {
-	for _, sub := range []string{"etc/axonwall/version", "opt/axonwall/apps/axonwall/package.json", "opt/axonwall/package.json"} {
+	for _, sub := range []string{"etc/eluvixos/version", "opt/eluvixos/apps/eluvixos/package.json", "opt/eluvixos/package.json", "etc/axonwall/version", "opt/axonwall/apps/axonwall/package.json", "opt/axonwall/package.json"} {
 		fpath := filepath.Join(dir, sub)
 		if data, err := os.ReadFile(fpath); err == nil {
 			trimmed := strings.TrimSpace(string(data))
@@ -784,7 +784,7 @@ func (we *WatchdogEngine) detectInitialState() {
 
 func readInstalledVersion() string {
 	appVer := "0.27.0"
-	for _, vpath := range []string{"/etc/eluvixos/version", "/opt/eluvixos/apps/axonwall/package.json", "/opt/eluvixos/package.json", "./package.json", "../package.json"} {
+	for _, vpath := range []string{"/etc/eluvixos/version", "/opt/eluvixos/apps/eluvixos/package.json", "/opt/eluvixos/package.json", "./package.json", "../package.json"} {
 		if data, err := os.ReadFile(vpath); err == nil {
 			trimmed := strings.TrimSpace(string(data))
 			if strings.HasPrefix(trimmed, "{") {

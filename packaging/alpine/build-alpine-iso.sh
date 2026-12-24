@@ -658,7 +658,7 @@ mkdir -p \
   "${OVL}/usr/local/bin" \
   "${OVL}/usr/sbin" \
   "${OVL}/usr/share/eluvixos/satellites" \
-  "${OVL}/opt/eluvixos/apps/axonwall" \
+  "${OVL}/opt/eluvixos/apps/eluvixos" \
   "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist" \
   "${OVL}/var/lib/eluvixos/home" \
   "${OVL}/var/lib/eluvixos/ldap/config" \
@@ -1269,8 +1269,8 @@ fi # EDITION != edge: ZFSBootMenu is ZFS-specific
 
 # Copy Next.js standalone UI & Controller (axonwall & minimal editions)
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
-  if [[ -d "${REPO_ROOT}/apps/axonwall/.next/standalone" ]]; then
-    cp -a "${REPO_ROOT}/apps/axonwall/.next/standalone/"* "${OVL}/opt/eluvixos/"
+  if [[ -d "${REPO_ROOT}/apps/eluvixos/.next/standalone" ]]; then
+    cp -a "${REPO_ROOT}/apps/eluvixos/.next/standalone/"* "${OVL}/opt/eluvixos/"
     # Strip build-only dependencies and unused glibc native binaries from standalone bundle
     rm -rf \
       "${OVL}/opt/eluvixos/node_modules/.pnpm/"@img+sharp* \
@@ -1295,15 +1295,15 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
         fi
       done
     done
-    mkdir -p "${OVL}/opt/eluvixos/apps/axonwall/.next" "${OVL}/opt/eluvixos/.next"
-    if [[ -d "${REPO_ROOT}/apps/axonwall/.next/static" ]]; then
-      cp -a "${REPO_ROOT}/apps/axonwall/.next/static" "${OVL}/opt/eluvixos/apps/axonwall/.next/"
+    mkdir -p "${OVL}/opt/eluvixos/apps/eluvixos/.next" "${OVL}/opt/eluvixos/.next"
+    if [[ -d "${REPO_ROOT}/apps/eluvixos/.next/static" ]]; then
+      cp -a "${REPO_ROOT}/apps/eluvixos/.next/static" "${OVL}/opt/eluvixos/apps/eluvixos/.next/"
     fi
-    if [[ -d "${REPO_ROOT}/apps/axonwall/public" ]]; then
-      cp -a "${REPO_ROOT}/apps/axonwall/public" "${OVL}/opt/eluvixos/apps/axonwall/"
+    if [[ -d "${REPO_ROOT}/apps/eluvixos/public" ]]; then
+      cp -a "${REPO_ROOT}/apps/eluvixos/public" "${OVL}/opt/eluvixos/apps/eluvixos/"
     fi
   else
-    echo "[!] ERROR: apps/axonwall/.next/standalone is missing (run the Next.js production build first); cannot build Alpine ISO without the web console." >&2
+    echo "[!] ERROR: apps/eluvixos/.next/standalone is missing (run the Next.js production build first); cannot build Alpine ISO without the web console." >&2
     exit 1
   fi
 
@@ -1314,15 +1314,11 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
     echo "[!] ERROR: apps/eluvixos-controller/dist/index.js is missing (run the controller build first); cannot build Alpine ISO without the controller." >&2
     exit 1
   fi
-  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwallctl.js" ]]; then
-    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwallctl.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
-  fi
-  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-mcp.js" ]]; then
-    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-mcp.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
-  fi
-  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
-    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-tui.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
-  fi
+  for _cdist in axonwallctl.js axonwall-mcp.js axonwall-tui.js eluvixctl.js eluvixos-mcp.js eluvixos-tui.js headscale.js; do
+    if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/${_cdist}" ]]; then
+      cp "${REPO_ROOT}/apps/eluvixos-controller/dist/${_cdist}" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
+    fi
+  done
 fi
 fi # EDITION != vault payload (daemons, headscale, UI, controller)
 

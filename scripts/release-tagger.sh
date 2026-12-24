@@ -162,7 +162,7 @@ echo ">> Updating VERSION file..."
 echo "${NEW_VERSION}" > "${VERSION_FILE}"
 
 echo ">> Updating package.json files..."
-for pkg in package.json            apps/axonwall/package.json            apps/eluvixos-controller/package.json            packages/eluvixos_lib/package.json; do
+for pkg in package.json            apps/eluvixos/package.json            apps/eluvixos-controller/package.json            packages/eluvixos_lib/package.json; do
   if [ -f "${pkg}" ]; then
     node -e '
       const fs = require("fs");
@@ -196,25 +196,25 @@ if [ -f packaging/debian/build-deb.sh ]; then
 fi
 
 echo ">> Updating UI and Agent references..."
-if [ -f apps/axonwall/src/components/ConsoleHeader.tsx ]; then
-  sed -i -E "s/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/v${NEW_VERSION}/" apps/axonwall/src/components/ConsoleHeader.tsx
+if [ -f apps/eluvixos/src/components/ConsoleHeader.tsx ]; then
+  sed -i -E "s/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/v${NEW_VERSION}/" apps/eluvixos/src/components/ConsoleHeader.tsx
 fi
 
-if [ -f apps/axonwall/src/components/ConsoleSidebar.tsx ]; then
-  sed -i -E "s/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/v${NEW_VERSION}/" apps/axonwall/src/components/ConsoleSidebar.tsx
+if [ -f apps/eluvixos/src/components/ConsoleSidebar.tsx ]; then
+  sed -i -E "s/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/v${NEW_VERSION}/" apps/eluvixos/src/components/ConsoleSidebar.tsx
 fi
 
-if [ -f apps/axonwall/src/app/api/v1/openapi.json/route.ts ]; then
-  sed -i -E "s/version: '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'/version: '${NEW_VERSION}'/" apps/axonwall/src/app/api/v1/openapi.json/route.ts
+if [ -f apps/eluvixos/src/app/api/v1/openapi.json/route.ts ]; then
+  sed -i -E "s/version: '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'/version: '${NEW_VERSION}'/" apps/eluvixos/src/app/api/v1/openapi.json/route.ts
 fi
 
-UPDATES_PAGE="apps/axonwall/src/app/(console)/system/updates/page.tsx"
+UPDATES_PAGE="apps/eluvixos/src/app/(console)/system/updates/page.tsx"
 if [ -f "${UPDATES_PAGE}" ]; then
   sed -i -E "s/version: '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?( \(Standby\))?'/version: '${NEW_VERSION}\2'/g" "${UPDATES_PAGE}"
   sed -i -E "s/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/v${NEW_VERSION}/g" "${UPDATES_PAGE}"
 fi
 
-AGENT_FILE="apps/axonwall/src/server/agent.ts"
+AGENT_FILE="apps/eluvixos/src/server/agent.ts"
 if [ -f "${AGENT_FILE}" ]; then
   sed -i -E "s/Axonwall-Appliance-Updater\/[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/Axonwall-Appliance-Updater\/${NEW_VERSION}/g" "${AGENT_FILE}"
   sed -i -E "s/version: daemonStatus\.version \|\| '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'/version: daemonStatus.version || '${NEW_VERSION}'/" "${AGENT_FILE}"
@@ -317,7 +317,7 @@ STAGE_FILES=()
 for cand in \
   VERSION \
   package.json \
-  apps/axonwall/package.json \
+  apps/eluvixos/package.json \
   apps/eluvixos-controller/package.json \
   packages/eluvixos_lib/package.json \
   apps/axonwall-satellite/Makefile \
@@ -325,11 +325,11 @@ for cand in \
   apps/eluvixd/main.go \
   apps/eluvixd/engine/watchdog.go \
   packaging/debian/build-deb.sh \
-  apps/axonwall/src/components/ConsoleHeader.tsx \
-  apps/axonwall/src/components/ConsoleSidebar.tsx \
-  apps/axonwall/src/app/api/v1/openapi.json/route.ts \
-  "apps/axonwall/src/app/(console)/system/updates/page.tsx" \
-  apps/axonwall/src/server/agent.ts \
+  apps/eluvixos/src/components/ConsoleHeader.tsx \
+  apps/eluvixos/src/components/ConsoleSidebar.tsx \
+  apps/eluvixos/src/app/api/v1/openapi.json/route.ts \
+  "apps/eluvixos/src/app/(console)/system/updates/page.tsx" \
+  apps/eluvixos/src/server/agent.ts \
   deploy/k8s/daemonset.yaml \
   deploy/k8s/router-pod.yaml \
   deploy/k8s/helm/axonwall/Chart.yaml \

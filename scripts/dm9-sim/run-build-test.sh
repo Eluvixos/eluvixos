@@ -172,13 +172,13 @@ echo "EXIT:$?" >> "${OUTDIR}/build-out-help.txt"
 
 NGFW_DEB="${OUTDIR}/build-test-work/output/axonwall_${VER}_amd64.deb"
 # The NGFW build has two acceptable outcomes, depending on the tree:
-# it SUCCEEDS when apps/axonwall/.next/standalone exists (a next build
+# it SUCCEEDS when apps/eluvixos/.next/standalone exists (a next build
 # was run in this worktree), and it FAILS at the section-7 UI-bundle
 # gate when it does not. Anything else (an earlier failure, a success
 # with no .deb) is a real failure.
 if grep -q 'EXIT:0' "${OUTDIR}/build-out-ngfw.txt" && [ -f "$NGFW_DEB" ]; then
   NGFW_OK="built"
-elif grep -q 'apps/axonwall/.next/standalone is missing' "${OUTDIR}/build-out-ngfw.txt" && grep -q 'EXIT:1' "${OUTDIR}/build-out-ngfw.txt"; then
+elif grep -q 'apps/eluvixos/.next/standalone is missing' "${OUTDIR}/build-out-ngfw.txt" && grep -q 'EXIT:1' "${OUTDIR}/build-out-ngfw.txt"; then
   NGFW_OK="ui-gate"
 else
   NGFW_OK="bad"

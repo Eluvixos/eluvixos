@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Build the standalone, on-demand Offline Documentation Portal tarball
 # (axonwall-docs-<version>.tar.gz + axonwall-docs-latest.tar.gz + .sha256)
-# from the axonwall.com submodule in a clean temporary directory without
-# ever modifying the axonwall.com git working tree.
+# from the eluvix.com submodule in a clean temporary directory without
+# ever modifying the eluvix.com git working tree.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -43,14 +43,14 @@ if [[ -z "${VERSION}" ]]; then
 fi
 VERSION="${VERSION#v}"
 
-SITE_DIR="${REPO_ROOT}/axonwall.com"
+SITE_DIR="${REPO_ROOT}/eluvix.com"
 if [[ ! -d "${SITE_DIR}/src/app/docs" ]]; then
-  echo "ERROR: axonwall.com submodule documentation source not found at ${SITE_DIR}/src/app/docs" >&2
+  echo "ERROR: eluvix.com submodule documentation source not found at ${SITE_DIR}/src/app/docs" >&2
   exit 1
 fi
 
 if [[ ! -d "${SITE_DIR}/node_modules" ]]; then
-  echo "[docs-bundle] Installing axonwall.com dependencies..."
+  echo "[docs-bundle] Installing eluvix.com dependencies..."
   pnpm --dir "${SITE_DIR}" install --frozen-lockfile
 fi
 
@@ -166,16 +166,16 @@ if (fs.existsSync(docsLayoutPath)) {
   const externalNavLinks = [
     {
       path: "/",
-      url: "https://axonwall.com",
+      url: "https://eluvix.com",
       rewriteBody: (body) => {
         const arrowRe = /<ArrowLeft\b([^>]*)\/>\s*Back to Home/;
         return arrowRe.test(body)
-          ? body.replace(arrowRe, `<ExternalLink$1/> axonwall.com`)
+          ? body.replace(arrowRe, `<ExternalLink$1/> eluvix.com`)
           : body;
       },
     },
-    { path: "/architecture", url: "https://axonwall.com/architecture" },
-    { path: "/releases", url: "https://axonwall.com/releases" },
+    { path: "/architecture", url: "https://eluvix.com/architecture" },
+    { path: "/releases", url: "https://eluvix.com/releases" },
   ];
   for (const item of externalNavLinks) {
     const esc = item.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

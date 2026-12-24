@@ -25,7 +25,7 @@ COPY packages/nastymap ./packages/nastymap
 
 COPY packages/vigilante_lib ./packages/vigilante_lib
 
-COPY apps/axonwall/package.json ./apps/axonwall/package.json
+COPY apps/eluvixos/package.json ./apps/eluvixos/package.json
 
 COPY apps/eluvixos-controller ./apps/eluvixos-controller
 

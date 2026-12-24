@@ -23,7 +23,7 @@ on:
       - 'packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update'
       - 'packaging/debian/**'
       - 'apps/eluvixd/**'
-      - 'apps/axonwall/**'
+      - 'apps/eluvixos/**'
       - 'package.json'
       - '.github/workflows/dm9-sim.yml'
   pull_request:
@@ -33,7 +33,7 @@ on:
       - 'packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update'
       - 'packaging/debian/**'
       - 'apps/eluvixd/**'
-      - 'apps/axonwall/**'
+      - 'apps/eluvixos/**'
       - 'package.json'
       - '.github/workflows/dm9-sim.yml'
   workflow_dispatch:
@@ -122,7 +122,7 @@ jobs:
         run: go version
 
       # The build test's NGFW leg only builds -- and only then runs its 5
-      # ngfw-deb content checks -- when apps/axonwall/.next/standalone
+      # ngfw-deb content checks -- when apps/eluvixos/.next/standalone
       # exists; without it the harness takes its documented ui-gate
       # outcome and those 5 checks do not run. Building the JS apps
       # first -- the same step build-iso.yml runs -- keeps all 71 checks

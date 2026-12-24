@@ -14,7 +14,7 @@ Type=simple
 User=axonwall
 Group=axonwall
 SupplementaryGroups=axonwall-api
-WorkingDirectory=/opt/eluvixos/apps/axonwall
+WorkingDirectory=/opt/eluvixos/apps/eluvixos
 EnvironmentFile=-/etc/eluvixos/axonwall.env
 EnvironmentFile=-/etc/eluvixos/admin.env
 Environment=NODE_ENV=production

@@ -676,7 +676,7 @@ def main() -> int:
     parser.add_argument(
         "--hero",
         type=Path,
-        default=repo_root / "axonwall.com" / "public" / "hero-axonwall.png",
+        default=repo_root / "eluvix.com" / "public" / "hero-axonwall.png",
         help="Path to master hero artwork PNG",
     )
     parser.add_argument(

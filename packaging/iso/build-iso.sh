@@ -874,23 +874,23 @@ fi
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
 # Bundle Axonwall Web Console (Next.js standalone) and Controller into /opt/eluvixos/
 echo "[+] Bundling Axonwall Web Console & Controller into /opt/eluvixos..."
-mkdir -p config/includes.chroot/opt/eluvixos/apps/axonwall
+mkdir -p config/includes.chroot/opt/eluvixos/apps/eluvixos
 mkdir -p config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist
 
-if [[ -d "${SCRIPT_DIR}/../../apps/axonwall/.next/standalone" ]]; then
-  cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/standalone/"* config/includes.chroot/opt/eluvixos/
-  mkdir -p config/includes.chroot/opt/eluvixos/apps/axonwall/.next/
+if [[ -d "${SCRIPT_DIR}/../../apps/eluvixos/.next/standalone" ]]; then
+  cp -r "${SCRIPT_DIR}/../../apps/eluvixos/.next/standalone/"* config/includes.chroot/opt/eluvixos/
+  mkdir -p config/includes.chroot/opt/eluvixos/apps/eluvixos/.next/
   mkdir -p config/includes.chroot/opt/eluvixos/.next/
-  if [[ -d "${SCRIPT_DIR}/../../apps/axonwall/.next/static" ]]; then
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/static" config/includes.chroot/opt/eluvixos/apps/axonwall/.next/
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/static" config/includes.chroot/opt/eluvixos/.next/
+  if [[ -d "${SCRIPT_DIR}/../../apps/eluvixos/.next/static" ]]; then
+    cp -r "${SCRIPT_DIR}/../../apps/eluvixos/.next/static" config/includes.chroot/opt/eluvixos/apps/eluvixos/.next/
+    cp -r "${SCRIPT_DIR}/../../apps/eluvixos/.next/static" config/includes.chroot/opt/eluvixos/.next/
   fi
-  if [[ -d "${SCRIPT_DIR}/../../apps/axonwall/public" ]]; then
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/public" config/includes.chroot/opt/eluvixos/apps/axonwall/
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/public" config/includes.chroot/opt/eluvixos/
+  if [[ -d "${SCRIPT_DIR}/../../apps/eluvixos/public" ]]; then
+    cp -r "${SCRIPT_DIR}/../../apps/eluvixos/public" config/includes.chroot/opt/eluvixos/apps/eluvixos/
+    cp -r "${SCRIPT_DIR}/../../apps/eluvixos/public" config/includes.chroot/opt/eluvixos/
   fi
 else
-  echo "[!] ERROR: apps/axonwall/.next/standalone is missing (run the Next.js production build first); cannot build ISO without the web console." >&2
+  echo "[!] ERROR: apps/eluvixos/.next/standalone is missing (run the Next.js production build first); cannot build ISO without the web console." >&2
   exit 1
 fi
 
@@ -901,15 +901,11 @@ else
   echo "[!] ERROR: apps/eluvixos-controller/dist/index.js is missing (run the controller build first); cannot build ISO without the controller." >&2
   exit 1
 fi
-if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwallctl.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwallctl.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
-fi
-if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-mcp.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-mcp.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
-fi
-if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-tui.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
-fi
+for _cdist in axonwallctl.js axonwall-mcp.js axonwall-tui.js eluvixctl.js eluvixos-mcp.js eluvixos-tui.js headscale.js; do
+  if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/${_cdist}" ]]; then
+    cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/${_cdist}" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
+  fi
+done
 if [[ -f config/includes.chroot/usr/local/bin/axonwallctl ]]; then
   chmod +x config/includes.chroot/usr/local/bin/axonwallctl
 fi

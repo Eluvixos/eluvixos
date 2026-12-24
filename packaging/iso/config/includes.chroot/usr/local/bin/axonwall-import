@@ -140,7 +140,7 @@ const libCandidates = [
   ...(devLibOverride ? [path.resolve(devLibOverride)] : []),
   "/opt/eluvixos/packages/eluvixos_lib",
   "/opt/eluvixos/node_modules/@eluvixos/lib",
-  "/opt/eluvixos/apps/axonwall/node_modules/@eluvixos/lib",
+  "/opt/eluvixos/apps/eluvixos/node_modules/@eluvixos/lib",
 ];
 
 async function loadLib() {
@@ -155,7 +155,7 @@ async function loadLib() {
   const pnpmRoot = "/opt/eluvixos/node_modules/.pnpm";
   if (fs.existsSync(pnpmRoot)) {
     for (const ent of fs.readdirSync(pnpmRoot)) {
-      if (ent.startsWith("@axonwall+lib")) {
+      if (ent.startsWith("@eluvixos+lib") || ent.startsWith("@axonwall+lib")) {
         const pkgDir = path.join(pnpmRoot, ent, "node_modules/@eluvixos/lib");
         try {
           const imp = await import(path.join(pkgDir, "dist/import/index.js"));

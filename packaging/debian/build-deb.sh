@@ -131,7 +131,7 @@ Maintainer: Axonwall Core Team <ops@axonwall.io>
 Depends: ${PKG_DEPENDS}
 Recommends: ${PKG_RECOMMENDS}
 Conflicts: ${PKG_CONFLICTS}
-Homepage: https://axonwall.com
+Homepage: https://eluvix.com
 Description: ${PKG_DESC}
 ${PKG_DESC_LONG}
 EOF
@@ -164,7 +164,7 @@ fi
 # D-M9: the /opt/eluvixos tree (web console + controller) ships in
 # axonwall and minimal only; vault and k3s-storage never ship it.
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
-  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/axonwall"
+  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/eluvixos"
   mkdir -p "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist"
 fi
 
@@ -620,6 +620,11 @@ if [[ -f "${SCRIPT_DIR}/axonwall-archive-keyring.gpg" ]]; then
   cp "${SCRIPT_DIR}/axonwall-archive-keyring.gpg" "${WORK_DIR}/usr/share/keyrings/axonwall-archive-keyring.gpg"
   chmod 0644 "${WORK_DIR}/usr/share/keyrings/axonwall-archive-keyring.gpg"
 fi
+if [[ -f "${SCRIPT_DIR}/eluvixos-archive-keyring.gpg" ]]; then
+  mkdir -p "${WORK_DIR}/usr/share/keyrings"
+  cp "${SCRIPT_DIR}/eluvixos-archive-keyring.gpg" "${WORK_DIR}/usr/share/keyrings/eluvixos-archive-keyring.gpg"
+  chmod 0644 "${WORK_DIR}/usr/share/keyrings/eluvixos-archive-keyring.gpg"
+fi
 if [[ "${EDITION}" != "minimal" ]]; then
   if [[ -f "${CHROOT_SRC}/etc/zsh/axonwall.zsh" ]]; then
     cp "${CHROOT_SRC}/etc/zsh/axonwall.zsh" "${WORK_DIR}/etc/zsh/axonwall.zsh"
@@ -800,26 +805,26 @@ fi
 # vault and k3s-storage deliberately omit /opt/eluvixos entirely.
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
 echo "[+] Bundling Next.js Web Console and Controller..."
-if [[ -d "${ROOT_DIR}/apps/axonwall/.next/standalone" ]]; then
-  cp -r "${ROOT_DIR}/apps/axonwall/.next/standalone/"* "${WORK_DIR}/opt/eluvixos/"
+if [[ -d "${ROOT_DIR}/apps/eluvixos/.next/standalone" ]]; then
+  cp -r "${ROOT_DIR}/apps/eluvixos/.next/standalone/"* "${WORK_DIR}/opt/eluvixos/"
   # Hunt S4 suspected: the standalone tree is copied wholesale, so a
   # build-tree .env (or key material) in a subdirectory would ship
   # in the .deb. Prune env/secret-shaped files from the staged copy.
   find "${WORK_DIR}/opt/eluvixos" \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' \) -type f -print -delete 2>/dev/null | while IFS= read -r _pruned; do
     echo "[!] Pruned secret-shaped file from .next standalone copy: ${_pruned}" >&2
   done
-  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/axonwall/.next/"
+  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/eluvixos/.next/"
   mkdir -p "${WORK_DIR}/opt/eluvixos/.next/"
-  if [[ -d "${ROOT_DIR}/apps/axonwall/.next/static" ]]; then
-    cp -r "${ROOT_DIR}/apps/axonwall/.next/static" "${WORK_DIR}/opt/eluvixos/apps/axonwall/.next/"
-    cp -r "${ROOT_DIR}/apps/axonwall/.next/static" "${WORK_DIR}/opt/eluvixos/.next/"
+  if [[ -d "${ROOT_DIR}/apps/eluvixos/.next/static" ]]; then
+    cp -r "${ROOT_DIR}/apps/eluvixos/.next/static" "${WORK_DIR}/opt/eluvixos/apps/eluvixos/.next/"
+    cp -r "${ROOT_DIR}/apps/eluvixos/.next/static" "${WORK_DIR}/opt/eluvixos/.next/"
   fi
-  if [[ -d "${ROOT_DIR}/apps/axonwall/public" ]]; then
-    cp -r "${ROOT_DIR}/apps/axonwall/public" "${WORK_DIR}/opt/eluvixos/apps/axonwall/"
-    cp -r "${ROOT_DIR}/apps/axonwall/public" "${WORK_DIR}/opt/eluvixos/"
+  if [[ -d "${ROOT_DIR}/apps/eluvixos/public" ]]; then
+    cp -r "${ROOT_DIR}/apps/eluvixos/public" "${WORK_DIR}/opt/eluvixos/apps/eluvixos/"
+    cp -r "${ROOT_DIR}/apps/eluvixos/public" "${WORK_DIR}/opt/eluvixos/"
   fi
 else
-  echo "[!] ERROR: apps/axonwall/.next/standalone is missing (run the Next.js production build first); cannot build deb without the web console." >&2
+  echo "[!] ERROR: apps/eluvixos/.next/standalone is missing (run the Next.js production build first); cannot build deb without the web console." >&2
   exit 1
 fi
 
@@ -830,15 +835,11 @@ else
   echo "[!] ERROR: apps/eluvixos-controller/dist/index.js is missing (run the controller build first); cannot build deb without the controller." >&2
   exit 1
 fi
-if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwallctl.js" ]]; then
-  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwallctl.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
-fi
-if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-mcp.js" ]]; then
-  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-mcp.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
-fi
-if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
-  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-tui.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
-fi
+for _cdist in axonwallctl.js axonwall-mcp.js axonwall-tui.js eluvixctl.js eluvixos-mcp.js eluvixos-tui.js headscale.js; do
+  if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/${_cdist}" ]]; then
+    cp "${ROOT_DIR}/apps/eluvixos-controller/dist/${_cdist}" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
+  fi
+done
 # Stage bundled Vigilante Helm charts locally so K3s HelmChart deployments never rely on external charts.vigilante.local DNS
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   for _vchart in "${ROOT_DIR}"/packages/vigilante_lib/src/modules/*/charts/*; do
@@ -916,11 +917,11 @@ elif [[ "${EDITION}" == "minimal" ]]; then
     usr/local/bin/axonwall-hunt-rootkits usr/local/bin/hunt-io-uring-implants.sh \
     usr/local/bin/hunt-ebpf-rootkits.sh usr/local/bin/audit_hidden_bpf_prog_idr.py \
     lib/systemd/system/headscale.service lib/systemd/system/k3s.service \
-    etc/headscale/config.yaml etc/rkhunter.conf.local etc/axonwall/starship.toml \
+    etc/headscale/config.yaml etc/rkhunter.conf.local etc/eluvixos/starship.toml \
     etc/zsh/axonwall.zsh usr/share/eluvixos/zshenv etc/skel/.zshrc \
     etc/vim/vimrc.local etc/tmux.conf \
-    var/lib/axonwall/core-k3s/bin/k3s var/lib/axonwall/core-k3s/bin/k9s \
-    usr/share/oh-my-zsh/oh-my-zsh.sh etc/axonwall/yara/ghost_in_the_ring.yar; do
+    var/lib/eluvixos/core-k3s/bin/k3s var/lib/eluvixos/core-k3s/bin/k9s \
+    usr/share/oh-my-zsh/oh-my-zsh.sh etc/eluvixos/yara/ghost_in_the_ring.yar; do
     if [[ -e "${WORK_DIR}/${_min_forbidden}" ]]; then
       echo "[!] ERROR: minimal package '${PKG_NAME}' contains stripped payload '${_min_forbidden}'; refusing to build." >&2
       exit 1
@@ -933,9 +934,9 @@ elif [[ "${EDITION}" == "minimal" ]]; then
     fi
   done
   for _min_req in \
-    etc/axonwall/.minimal-edition etc/axonwall/workstation.disabled \
+    etc/eluvixos/.minimal-edition etc/eluvixos/workstation.disabled \
     usr/sbin/axonwalld usr/sbin/axonwall-console \
-    opt/axonwall/apps/eluvixos-controller/dist/index.js \
+    opt/eluvixos/apps/eluvixos-controller/dist/index.js \
     lib/systemd/system/axonwalld.service \
     lib/systemd/system/axonwall-ui.service \
     lib/systemd/system/axonwall-controller.service \
