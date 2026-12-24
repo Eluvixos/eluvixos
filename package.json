@@ -1,6 +1,6 @@
 {
   "name": "eluvixos",
-  "version": "0.28.2",
+  "version": "0.29.0",
   "private": true,
   "license": "GPL-2.0-or-later",
   "packageManager": "pnpm@12.9.1",
