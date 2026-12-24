@@ -33,6 +33,13 @@ var (
 	satID             = flag.String("id", "", "Satellite Hardware ID (MAC or Serial)")
 	watchdogTimeout   = flag.Int("watchdog", 60, "Watchdog timeout in seconds before rolling back nftables")
 	pid1Mode          = flag.Bool("pid1", false, "Force Super-Slim Edge NGFW PID 1 (/init) bootstrap mode")
+	apiListen         = flag.String("api-listen", "", "Bind address (<ip>:<port>) for inbound TLS 1.3 UKI REST/OpenAPI v1 API")
+	apiCert           = flag.String("api-cert", "/etc/axonwall/certs/api.crt", "TLS server certificate for inbound UKI API")
+	apiKey            = flag.String("api-key", "/etc/axonwall/certs/api.key", "TLS server private key for inbound UKI API")
+	apiCA             = flag.String("api-ca", "", "Client CA PEM for mutual TLS authentication on inbound UKI API")
+	apiToken          = flag.String("api-token", "", "Bearer token for inbound UKI API (or AXONWALL_API_TOKEN / /etc/axonwall/api.token)")
+	apiAllowAny       = flag.Bool("api-allow-any", false, "Permit wildcard api-listen bindings (0.0.0.0 / ::)")
+	standaloneMode    = flag.Bool("standalone", false, "Run as standalone Axonwall UKI appliance without dialing a Hub WebSocket")
 	insecureBootstrap = flag.Bool("insecure-bootstrap", false, "INSECURE, provisioning only: skip hub TLS verification when no CA certificate is provisioned. Anyone able to intercept the connection can impersonate the hub, receive the ZTP token, and push arbitrary firewall/WireGuard commands that execute as root.")
 )
 
@@ -335,6 +342,28 @@ func main() {
 	if bootCfg.HubURL != "" && *coreURL == defaultCoreURL {
 		*coreURL = bootCfg.HubURL
 	}
+	if bootCfg.APIListen != "" && *apiListen == "" {
+		*apiListen = bootCfg.APIListen
+	}
+	if bootCfg.Standalone {
+		*standaloneMode = true
+	}
+	if strings.EqualFold(*coreURL, "standalone") || strings.EqualFold(*coreURL, "none") {
+		*standaloneMode = true
+	}
+	if *apiToken == "" {
+		*apiToken = strings.TrimSpace(os.Getenv("AXONWALL_API_TOKEN"))
+	}
+	if *apiToken == "" {
+		if raw, err := os.ReadFile("/etc/axonwall/api.token"); err == nil {
+			*apiToken = strings.TrimSpace(string(raw))
+		}
+	}
+	if *apiCA == "" {
+		if _, err := os.Stat("/etc/axonwall/certs/ca.crt"); err == nil {
+			*apiCA = "/etc/axonwall/certs/ca.crt"
+		}
+	}
 	if *satID == "" && bootCfg.SatelliteID != "" {
 		*satID = bootCfg.SatelliteID
 	}
@@ -384,12 +413,15 @@ func main() {
 
 	slog.Info("Starting Axonwall Satellite / Edge NGFW Agent", "version", "0.27.0", "id", *satID, "pid1", engine.IsPID1() || *pid1Mode)
 
-	if *satID == "" || *token == "" {
+	if !*standaloneMode && (*satID == "" || *token == "") {
 		slog.Error("Missing required ZTP parameters. Must provide -id and -token (or axonwall.id / axonwall.token on kernel cmdline).")
 		if engine.IsPID1() {
 			engine.HaltForever("missing ZTP parameters")
 		}
 		exitOrHalt(1)
+	}
+	if *standaloneMode && *satID == "" {
+		*satID = "axonwall-standalone"
 	}
 
 	interrupt := make(chan os.Signal, 1)
@@ -475,6 +507,56 @@ func main() {
 	}
 	kexecEngine := engine.NewKexecEngine(tlsConfig)
 	var kexecInProgress atomic.Bool
+
+	ukiAPI := engine.NewUkiAPIServer(engine.UkiAPIDeps{
+		NodeID:     *satID,
+		Version:    "0.27.0",
+		SkuProfile: bootCfg.SkuProfile,
+		Pid1Mode:   engine.IsPID1() || *pid1Mode,
+		APIToken:   *apiToken,
+		Net:        netEngine,
+		Nft:        nftEngine,
+		WG:         wgEngine,
+		WiFi:       wifiEngine,
+		HA:         haEngine,
+		Vrrp:       vrrpEngine,
+		Kexec:      kexecEngine,
+		Companions: companionSup,
+		Harvester:  harvesterSensor,
+		Flows:      flowStreamer,
+		OnKexecExecute: func() {
+			companionSup.Stop()
+		},
+	})
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = ukiAPI.Shutdown(ctx)
+	}()
+	if strings.TrimSpace(*apiListen) != "" {
+		certFile := *apiCert
+		keyFile := *apiKey
+		if _, err := os.Stat(certFile); os.IsNotExist(err) {
+			if _, sErr := os.Stat(certPath); sErr == nil {
+				certFile, keyFile = certPath, keyPath
+			}
+		}
+		if err := ukiAPI.StartTLS(*apiListen, certFile, keyFile, *apiCA, *apiAllowAny); err != nil {
+			slog.Error("Failed to start inbound UKI API server", "addr", *apiListen, "error", err)
+			exitOrHalt(1)
+		}
+	}
+
+	if *standaloneMode {
+		if strings.TrimSpace(*apiListen) == "" {
+			slog.Error("Standalone mode requires -api-listen (or axonwall.api=<ip>:<port>)")
+			exitOrHalt(1)
+		}
+		slog.Info("Running in standalone Axonwall UKI mode (Hub WebSocket disabled)", "id", *satID, "apiListen", *apiListen)
+		<-interrupt
+		slog.Info("Interrupt received, shutting down standalone Axonwall UKI...")
+		return
+	}
 
 	u, err := url.Parse(*coreURL)
 	if err != nil {
@@ -1012,6 +1094,15 @@ func main() {
 					} else {
 						cErr := companionSup.ApplyDesiredEnabled(cp.Enable, cp.Disable)
 						sendAck(env.Type, env.CommandID, cErr)
+					}
+
+				case "UKI_API_REQUEST":
+					var req engine.UkiTunnelRequest
+					if err := json.Unmarshal(env.Payload, &req); err != nil {
+						sendAck(env.Type, env.CommandID, err)
+					} else {
+						resp := ukiAPI.DispatchTunnelRequest(req)
+						sendAckWithData(env.Type, env.CommandID, nil, resp)
 					}
 
 				case "PING":

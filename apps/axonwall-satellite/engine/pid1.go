@@ -51,7 +51,9 @@ type EdgeBootConfig struct {
 	InsecureBootstrap bool                `json:"insecureBootstrap,omitempty"`
 	IMDSEnabled       bool                `json:"imdsEnabled,omitempty"`
 	IMDSDisabled      bool                `json:"imdsDisabled,omitempty"`
-	CloudInitSource   string              `json:"cloudInitSource,omitempty"`
+	CloudInitSource    string              `json:"cloudInitSource,omitempty"`
+	APIListen          string              `json:"apiListen,omitempty"`
+	Standalone         bool                `json:"standalone,omitempty"`
 	Interfaces         []EdgeInterfaceSpec `json:"interfaces,omitempty"`
 	Routes             []EdgeRouteSpec     `json:"routes,omitempty"`
 	Vrrp               *EdgeVrrpSpec       `json:"vrrp,omitempty"`
@@ -115,7 +117,14 @@ func ParseKernelCmdline(cmdline string) EdgeBootConfig {
 
 		switch key {
 		case "axonwall.hub":
-			cfg.HubURL = val
+			if strings.EqualFold(val, "standalone") || strings.EqualFold(val, "none") {
+				cfg.Standalone = true
+				cfg.HubURL = ""
+			} else {
+				cfg.HubURL = val
+			}
+		case "axonwall.api":
+			cfg.APIListen = val
 		case "axonwall.id":
 			cfg.SatelliteID = val
 		case "axonwall.token":

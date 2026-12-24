@@ -132,6 +132,56 @@ func NewCompanionSupervisor(manifest *UkiEmbeddedManifest) *CompanionSupervisor 
 	}
 }
 
+// UkiCompanionStatus describes one manifest-declared companion daemon and its live state.
+type UkiCompanionStatus struct {
+	ID        string   `json:"id"`
+	Binary    string   `json:"binary"`
+	Args      []string `json:"args,omitempty"`
+	Restart   string   `json:"restart,omitempty"`
+	AutoStart bool     `json:"autoStart"`
+	PluginID  string   `json:"pluginId,omitempty"`
+	Running   bool     `json:"running"`
+}
+
+// Manifest returns a shallow copy of the loaded UKI embedded manifest (or nil if absent).
+func (cs *CompanionSupervisor) Manifest() *UkiEmbeddedManifest {
+	if cs == nil || cs.manifest == nil {
+		return nil
+	}
+	copyMan := *cs.manifest
+	return &copyMan
+}
+
+// StatusList reports every manifest-declared companion service with its live running state.
+func (cs *CompanionSupervisor) StatusList() []UkiCompanionStatus {
+	if cs == nil || cs.manifest == nil || len(cs.manifest.Services) == 0 {
+		return []UkiCompanionStatus{}
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	out := make([]UkiCompanionStatus, 0, len(cs.manifest.Services))
+	for _, svc := range cs.manifest.Services {
+		running := false
+		if mc, ok := cs.services[svc.ID]; ok {
+			running = mc.running
+		}
+		restart := strings.TrimSpace(svc.Restart)
+		if restart == "" {
+			restart = "on-failure"
+		}
+		out = append(out, UkiCompanionStatus{
+			ID:        svc.ID,
+			Binary:    svc.Binary,
+			Args:      svc.Args,
+			Restart:   restart,
+			AutoStart: svc.AutoStart,
+			PluginID:  svc.PluginID,
+			Running:   running,
+		})
+	}
+	return out
+}
+
 // EmbeddedPlugins returns the plugin IDs declared in the loaded UKI manifest.
 func (cs *CompanionSupervisor) EmbeddedPlugins() []string {
 	if cs == nil || cs.manifest == nil || len(cs.manifest.Plugins) == 0 {

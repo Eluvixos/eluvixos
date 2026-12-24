@@ -705,3 +705,38 @@ export async function revokeFleetPairSessionAction(id: string): Promise<FleetPai
   }
   return res.data.session;
 }
+
+export async function invokeUkiApiAction(payload: {
+  satelliteId?: string;
+  targetUrl?: string;
+  bearerToken?: string;
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  body?: unknown;
+}): Promise<FleetApiEnvelope<Record<string, unknown>>> {
+  const session = await getSession();
+  const isReadOrCompile =
+    payload.method === 'GET' || (payload.method === 'POST' && payload.path === '/api/v1/config/compile');
+  assertActionPermitted(session, isReadOrCompile ? 'operator' : 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<Record<string, unknown>>(
+    baseUrl,
+    token,
+    'POST',
+    '/api/v1/fleet/uki-api',
+    payload,
+  );
+}
+
+export async function translateCurrentStateToUkiConfigAction(satelliteId?: string) {
+  const session = await getSession();
+  assertActionPermitted(session, 'operator');
+  await assertPluginEnabled('fleet-controller');
+  const { translateDesiredStateToUkiConfig } = await import('@axonwall/lib/uki-api');
+  const state = await getDesiredStateInternal();
+  return translateDesiredStateToUkiConfig(state, {
+    satelliteId: satelliteId || undefined,
+    confirmTimeoutSec: 60,
+  });
+}

@@ -1415,15 +1415,25 @@ export const HaProxyAclGroupSchema = z.object({
 });
 export type HaProxyAclGroup = z.infer<typeof HaProxyAclGroupSchema>;
 
+export const HaProxyRestrictedHostSubdomainSchema = z.object({
+  domainSuffix: z.string().min(1),
+  allowedSrcCidrs: z.array(z.string().min(1)).min(1),
+});
+export type HaProxyRestrictedHostSubdomain = z.infer<typeof HaProxyRestrictedHostSubdomainSchema>;
+
 export const HaProxyFrontendSchema = z.object({
   name: z.string().min(1),
   bindPort: z.number().int().min(1).max(65535),
+  acceptProxy: z.boolean().optional(),
   ssl: z.boolean().default(false),
+  alpnH2: z.boolean().optional(),
   hsts: z.boolean().optional(),
   defaultBackend: z.string().min(1),
   certName: z.string().optional(),
   certNames: z.array(z.string()).default([]).optional(),
   redirectHttpToHttps: z.boolean().default(false).optional(),
+  acmeChallengeBackend: z.string().optional(),
+  restrictedHostSubdomains: z.array(HaProxyRestrictedHostSubdomainSchema).optional(),
   hostRules: z.array(HaProxyHostRuleSchema).default([]).optional(),
   strictHost: z.string().optional(),
   pathRules: z.array(HaProxyPathRuleSchema).optional(),
@@ -1438,6 +1448,7 @@ export const HaProxyBackendServerSchema = z.object({
   address: z.string().min(1),
   port: z.number().int().min(1).max(65535),
   check: z.boolean().default(true),
+  sendProxyV2: z.boolean().optional(),
   ssl: z.boolean().optional(),
   sslVerify: z.enum(['none', 'required']).optional(),
 });
@@ -1448,6 +1459,8 @@ export const HaProxyBackendSchema = z.object({
   mode: z.enum(['http', 'tcp']).default('http'),
   balance: z.enum(['roundrobin', 'leastconn', 'source']).default('roundrobin'),
   healthCheckPath: z.string().optional(),
+  serverTimeoutMs: z.number().int().min(1000).max(86400000).optional(),
+  tunnelTimeoutMs: z.number().int().min(1000).max(86400000).optional(),
   basicAuthUsers: z.array(z.object({ username: z.string().min(1), password: z.string().min(1) })).optional(),
   servers: z.array(HaProxyBackendServerSchema).default([]),
 });
@@ -1456,6 +1469,9 @@ export type HaProxyBackend = z.infer<typeof HaProxyBackendSchema>;
 export const HaProxyPluginConfigSchema = z.object({
   enabled: z.boolean().default(false),
   mode: z.enum(['http', 'tcp']).default('http'),
+  clientTimeoutMs: z.number().int().min(1000).max(86400000).optional(),
+  serverTimeoutMs: z.number().int().min(1000).max(86400000).optional(),
+  tunnelTimeoutMs: z.number().int().min(1000).max(86400000).optional(),
   frontends: z.array(HaProxyFrontendSchema).default([]),
   backends: z.array(HaProxyBackendSchema).default([]),
 });

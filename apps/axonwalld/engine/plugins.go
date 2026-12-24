@@ -1501,6 +1501,17 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			AlpinePackages:   []string{"bpftool", "zstd"},
 			ArchPackages:     []string{"bpf", "zstd"},
 			RequiredBinaries: []string{},
+			EdgeUki: &PluginEdgeUkiSpec{
+				Description: "Opt-in Ring-0 TCX wire-flow & process lineage sensor for Zero-Shell Edge UKIs (streams bounded event batches over mTLS to host axonwalld).",
+				Kconfig: []string{
+					"CONFIG_NET_CLS_ACT=y",
+					"CONFIG_NET_SCHED=y",
+					"CONFIG_BPF_SYSCALL=y",
+					"CONFIG_BPF_JIT=y",
+					"CONFIG_BPF_JIT_ALWAYS_ON=y",
+					"CONFIG_DEBUG_INFO_BTF=y",
+				},
+			},
 		},
 		{
 			ID:               "netbox",
@@ -1912,7 +1923,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 		},
 		{
 			ID:               "custom-kernel-studio",
-			Name:             "Custom Hardened Kernel Builder & Studio (KSPP)",
+			Name:             "Axonwall Studio (Custom UKI & Hardened Kernel Builder)",
 			Version:          "1.0.0",
 			Category:         "extension",
 			DefaultEnabled:   false,

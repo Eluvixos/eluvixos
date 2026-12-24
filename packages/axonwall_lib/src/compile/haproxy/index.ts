@@ -3,6 +3,24 @@ import type { HaProxyPluginConfig } from '../../schemas/index.js';
 /**
  * Compiles HAProxy configuration (/etc/haproxy/haproxy.cfg).
  */
+function sanitizeHaProxySrcCidr(raw: string): string {
+  const clean = raw.trim();
+  if (!clean || /[\s"'`;{}()\\]/.test(clean)) return '';
+  const parts = clean.split('/');
+  if (parts.length > 2) return '';
+  const ip = parts[0];
+  const isV4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((o) => Number(o) >= 0 && Number(o) <= 255);
+  const isV6 = ip.includes(':') && /^[0-9a-fA-F:]+$/.test(ip);
+  if (!isV4 && !isV6) return '';
+  if (parts.length === 2) {
+    if (!/^\d{1,3}$/.test(parts[1])) return '';
+    const prefix = Number(parts[1]);
+    const max = isV4 ? 32 : 128;
+    if (prefix < 0 || prefix > max) return '';
+  }
+  return clean;
+}
+
 function safeIdentifier(str: string): string {
   return str.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
@@ -81,9 +99,9 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
   lines.push(`    option ${safeConfigMode === 'tcp' ? 'tcplog' : 'httplog'}`);
   lines.push('    option dontlognull');
   lines.push('    timeout connect 5000ms');
-  lines.push('    timeout client  50000ms');
-  lines.push('    timeout server  50000ms');
-  lines.push('    timeout tunnel 3600s');
+  lines.push(`    timeout client  ${config.clientTimeoutMs ?? 50000}ms`);
+  lines.push(`    timeout server  ${config.serverTimeoutMs ?? 50000}ms`);
+  lines.push(`    timeout tunnel ${config.tunnelTimeoutMs !== undefined ? `${config.tunnelTimeoutMs}ms` : '3600s'}`);
   lines.push('');
 
   for (const be of config.backends) {
@@ -105,6 +123,9 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
     const feMode = backendMode === 'tcp' || backendMode === 'http' ? backendMode : safeConfigMode;
     lines.push(`frontend ${safeFeName}`);
     let bindLine = `    bind *:${fe.bindPort}`;
+    if (fe.acceptProxy === true) {
+      bindLine += ' accept-proxy';
+    }
     const allCerts: string[] = [];
     const seenCerts = new Set<string>();
     for (const c of [fe.certName, ...(fe.certNames ?? [])]) {
@@ -119,6 +140,9 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
     }
     if (fe.ssl && allCerts.length > 0) {
       bindLine += ` ssl crt ${allCerts.join(' crt ')}`;
+      if (fe.alpnH2 === true) {
+        bindLine += ' alpn h2,http/1.1';
+      }
     }
     lines.push(bindLine);
     lines.push(`    mode ${feMode}`);
@@ -202,6 +226,21 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
         }
       }
 
+      (fe.restrictedHostSubdomains ?? []).forEach((item, idx) => {
+        const stripped = item.domainSuffix.trim().replace(/^\*\./, '').replace(/^\./, '');
+        const cleanHost = sanitizeHaProxyHostname(stripped);
+        const validCidrs = item.allowedSrcCidrs.map(sanitizeHaProxySrcCidr).filter(Boolean);
+        if (!cleanHost || validCidrs.length === 0) return;
+        lines.push(`    acl restricted_dom_${idx} req.hdr(host),field(1,:) -i ${cleanHost}`);
+        lines.push(`    acl restricted_dom_${idx} req.hdr(host),field(1,:) -m end -i .${cleanHost}`);
+        lines.push(`    acl restricted_src_${idx} src ${validCidrs.join(' ')}`);
+        lines.push(`    http-request deny deny_status 403 if restricted_dom_${idx} !restricted_src_${idx}`);
+      });
+
+      if (fe.acmeChallengeBackend) {
+        lines.push(`    use_backend ${safeIdentifier(fe.acmeChallengeBackend)} if { path_beg /.well-known/acme-challenge/ }`);
+      }
+
       if (fe.redirectHttpToHttps && !fe.ssl) {
         lines.push('    http-request set-var(txn.redirect_bypass) int(1) if { path_beg /.well-known/acme-challenge/ }');
         lines.push('    http-request redirect scheme https code 301 if !{ ssl_fc } !{ var(txn.redirect_bypass) -m int eq 1 }');
@@ -282,6 +321,12 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
     lines.push(`backend ${safeBeName}`);
     lines.push(`    mode ${safeIdentifier(be.mode)}`);
     lines.push(`    balance ${safeIdentifier(be.balance)}`);
+    if (be.serverTimeoutMs !== undefined) {
+      lines.push(`    timeout server ${be.serverTimeoutMs}ms`);
+    }
+    if (be.tunnelTimeoutMs !== undefined) {
+      lines.push(`    timeout tunnel ${be.tunnelTimeoutMs}ms`);
+    }
     if (be.mode === 'http') {
       const checkPath = be.healthCheckPath ? safeHaProxyPath(be.healthCheckPath) || '/' : '/';
       lines.push(`    option httpchk GET ${checkPath}`);
@@ -303,6 +348,9 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
         } else {
           srvLine += ' verify required ca-file /etc/ssl/certs/ca-certificates.crt';
         }
+      }
+      if (srv.sendProxyV2 === true) {
+        srvLine += ' send-proxy-v2';
       }
       if (srv.check) {
         srvLine += ' check';

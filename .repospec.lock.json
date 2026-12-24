@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-22T03:52:35.576Z",
+  "generatedAt": "2026-12-23T15:32:59.807Z",
   "mode": "code",
-  "specCommitSha": "a5568b24261487f8641ec42a7aa04c0212eb3efa",
+  "specCommitSha": "d1bb579de1c4d2c7a407144e6ab56134203ad258",
   "files": {
     "CODEOWNERS": {
       "sha256": "40345e4a3cfd2cf43350637843a93f265a1142e617ed0f59ff6517afb6571cc9",
@@ -43,6 +43,10 @@
     "specs/005-uki-threat-harvester/spec.md": {
       "sha256": "12ad244a84b60091035702a258d903299b9d7ce8038c859c567785173b2e6bab",
       "bytes": 6294
+    },
+    "specs/006-axonwall-uki-api-and-studio/spec.md": {
+      "sha256": "7c17cb30fe099790bd410da14c32e840594184b3515184039807592b13c64c3d",
+      "bytes": 8230
     }
   },
   "symlinks": {

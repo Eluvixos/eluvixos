@@ -372,7 +372,7 @@ function CustomKernelStudioPageContent() {
             <Cpu className="w-3.5 h-3.5" /> KSPP + Talos / CoreOS + OpenZFS + CO-RE eBPF
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-            Custom Kernel & Hardware Hardening Studio
+            Axonwall Studio — Host Kernel Hardening
           </h1>
           <p className="text-sm text-slate-400 max-w-3xl">
             Audit your running kernel against Axonwall&apos;s Kubernetes + OpenZFS + nftables + eBPF hardening baseline,
@@ -398,8 +398,8 @@ function CustomKernelStudioPageContent() {
             Hardening Guide
           </PluginAwareLink>
           <PluginAwareLink pluginId="fleet-controller" href="/fleet/uki-builder"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-400 text-xs font-medium border border-slate-700 transition">
-            UKI Builder
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-semibold border border-emerald-500/30 transition">
+            Axonwall Studio (UKI Builder & API)
           </PluginAwareLink>
           <button type="button" onClick={() => { try{window.localStorage.removeItem('axonwall-kernel-studio-spec');}catch{} if(studio) refreshPreview(studio.defaultSpec); }}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-700 cursor-pointer">

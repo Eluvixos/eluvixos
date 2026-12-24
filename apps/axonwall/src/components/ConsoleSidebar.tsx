@@ -94,7 +94,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'High Availability (HA)', href: '/ha', icon: ArrowRightLeft, pluginId: 'high-availability' },
       { name: 'Backup & Recovery', href: '/system/backup', icon: HardDrive },
       { name: 'A/B System Updates', href: '/system/updates', icon: RefreshCw },
-      { name: 'Custom Kernel Studio', href: '/system/kernel', icon: Cpu, badge: 'KSPP', pluginId: 'custom-kernel-studio' },
+      { name: 'Axonwall Studio (Kernel)', href: '/system/kernel', icon: Cpu, badge: 'KSPP', pluginId: 'custom-kernel-studio' },
       { name: 'Service Supervisor', href: '/system/services', icon: Server },
       { name: 'Plugin Store & Roles', href: '/system/plugins', icon: Boxes, badge: 'Core' },
       { name: 'MCP Security AI Control', href: '/system/mcp', icon: KeyRound, badge: 'AuthZ', pluginId: 'mcp-ai-control' },
@@ -275,7 +275,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'Eluvix AI Router & DLP', href: '/ai/eluvix', icon: Sparkles, badge: 'Tokenomics', pluginId: 'eluvix' },
       { name: 'Fleet & Satellites', href: '/fleet', icon: Wifi, pluginId: 'fleet-controller' },
       { name: 'UKI Exposure Matrix', href: '/fleet/exposure-matrix', icon: Layers, badge: 'Edge HA', pluginId: 'fleet-controller' },
-      { name: 'UKI Kernel & Image Studio', href: '/fleet/uki-builder', icon: Cpu, badge: 'Modular', pluginId: 'fleet-controller' },
+      { name: 'Axonwall Studio (UKI)', href: '/fleet/uki-builder', icon: Cpu, badge: 'Studio', pluginId: 'fleet-controller' },
     ],
   },
   {

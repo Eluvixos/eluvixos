@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { PluginDisabledGate } from '@/components/PluginDisabledGate';
 import { FleetUkiPairModal } from '@/components/FleetUkiPairModal';
+import { UkiApiConfigurator } from '@/components/UkiApiConfigurator';
 import type { UkiBuildRequestPayload } from '@/server/uki-studio';
 
 interface UkiStudioCatalog {
@@ -79,6 +80,15 @@ function UkiBuilderContent() {
   const [newBinName, setNewBinName] = useState('');
   const [newBinHostPath, setNewBinHostPath] = useState('');
   const [newBinDestPath, setNewBinDestPath] = useState('/usr/bin/');
+  const [extraFiles, setExtraFiles] = useState<NonNullable<UkiBuildRequestPayload['extraFiles']>>([]);
+  const [newFileDest, setNewFileDest] = useState('/etc/my-app/config.json');
+  const [newFileContent, setNewFileContent] = useState('');
+  const [extraServices, setExtraServices] = useState<NonNullable<UkiBuildRequestPayload['extraServices']>>([]);
+  const [newSvcId, setNewSvcId] = useState('');
+  const [newSvcBinary, setNewSvcBinary] = useState('/usr/bin/');
+  const [newSvcArgs, setNewSvcArgs] = useState('');
+  const [newSvcAutoStart, setNewSvcAutoStart] = useState(true);
+  const [studioTab, setStudioTab] = useState<'builder' | 'api'>('builder');
 
   const [preview, setPreview] = useState<{ kconfig: string; cliCommand: string; recipeJson: string } | null>(null);
   const [activeUpid, setActiveUpid] = useState<string | null>(null);
@@ -127,6 +137,8 @@ function UkiBuilderContent() {
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#')),
     extraBinaries: extraBins,
+    extraFiles,
+    extraServices,
     extraCmdline: extraCmdline.trim() || undefined,
   });
 
@@ -190,7 +202,7 @@ function UkiBuilderContent() {
     return (
       <div className="p-8 text-slate-400 text-sm flex items-center gap-2">
         <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-        Loading Modular UKI Kernel & Image Studio...
+        Loading Axonwall Studio (Custom UKI & API Configurator)...
       </div>
     );
   }
@@ -209,14 +221,14 @@ function UkiBuilderContent() {
             </Link>
             <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
               <Cpu className="w-6 h-6 text-emerald-400" />
-              Modular Edge UKI Kernel & Image Studio
+              Axonwall Studio
             </h1>
             <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              Zero-Shell Monolithic Builder
+              Custom UKI Builder & API Configurator
             </span>
           </div>
           <p className="text-sm text-slate-400 mt-1">
-            Customize monolithic Linux 6.12 UKI images with extra hardware drivers, AxonWall plugin contributions, and static PID 1 companion daemons, then deploy via 6-digit cluster pairing or USB/ISO media.
+            Build standalone Zero-Shell Axonwall UKI images with custom static binaries, configs, and companion daemons, or configure live UKIs via the dual-mode Axonwall UKI API v1.
           </p>
         </div>
 
@@ -247,6 +259,36 @@ function UkiBuilderContent() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => setStudioTab('builder')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+            studioTab === 'builder' ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+          }`}
+        >
+          Custom UKI & Companion Builder
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioTab('api')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+            studioTab === 'api' ? 'bg-sky-500/20 border-sky-500/50 text-sky-300' : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+          }`}
+        >
+          Live UKI API Configurator
+        </button>
+        <Link
+          href="/system/kernel"
+          className="px-3.5 py-1.5 rounded-lg text-xs font-medium border bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+        >
+          Host Kernel Hardening →
+        </Link>
+      </div>
+
+      {studioTab === 'api' ? (
+        <UkiApiConfigurator />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           {/* Core Identity & SKU */}
@@ -467,6 +509,92 @@ function UkiBuilderContent() {
                 </div>
               ))}
             </div>
+
+            <div className="space-y-2 pt-3 border-t border-slate-800">
+              <div className="text-xs text-slate-400">
+                Custom Config Files (embedded under `/etc/` or `/usr/share/`)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  value={newFileDest}
+                  onChange={(e) => setNewFileDest(e.target.value)}
+                  placeholder="/etc/my-app/config.json"
+                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+                <input
+                  value={newFileContent}
+                  onChange={(e) => setNewFileContent(e.target.value)}
+                  placeholder='{"listen":":9100"}'
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newFileDest.trim()) return;
+                    setExtraFiles((prev) => [...prev, { destPath: newFileDest.trim(), content: newFileContent, mode: '0644' }]);
+                    setNewFileContent('');
+                  }}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-slate-800 border border-slate-700 text-xs text-white hover:bg-slate-700 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add File
+                </button>
+              </div>
+              {extraFiles.map((f, idx) => (
+                <div key={`${f.destPath}-${idx}`} className="flex items-center justify-between px-3 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300">
+                  <span>{f.destPath} ({(f.content || '').length} B)</span>
+                  <button type="button" onClick={() => setExtraFiles((prev) => prev.filter((_, i) => i !== idx))} className="text-rose-400 hover:text-rose-300 cursor-pointer">Remove</button>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2 pt-3 border-t border-slate-800">
+              <div className="text-xs text-slate-400">
+                Supervised Zero-Shell Companion Services (PID 1 exec under `/usr/bin/` or `/usr/libexec/axonwall/`)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                <input
+                  value={newSvcId}
+                  onChange={(e) => setNewSvcId(e.target.value)}
+                  placeholder="id (my-agent)"
+                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+                <input
+                  value={newSvcBinary}
+                  onChange={(e) => setNewSvcBinary(e.target.value)}
+                  placeholder="/usr/bin/my-agent"
+                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+                <input
+                  value={newSvcArgs}
+                  onChange={(e) => setNewSvcArgs(e.target.value)}
+                  placeholder="--flag val"
+                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+                <label className="flex items-center gap-1.5 text-xs text-slate-300 px-2">
+                  <input type="checkbox" checked={newSvcAutoStart} onChange={(e) => setNewSvcAutoStart(e.target.checked)} />
+                  autoStart
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newSvcId.trim() || !newSvcBinary.trim()) return;
+                    const args = newSvcArgs.trim() ? newSvcArgs.trim().split(/\s+/) : [];
+                    setExtraServices((prev) => [...prev, { id: newSvcId.trim(), binary: newSvcBinary.trim(), args, restart: 'on-failure', autoStart: newSvcAutoStart }]);
+                    setNewSvcId('');
+                    setNewSvcArgs('');
+                  }}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-slate-800 border border-slate-700 text-xs text-white hover:bg-slate-700 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Service
+                </button>
+              </div>
+              {extraServices.map((s, idx) => (
+                <div key={`${s.id}-${idx}`} className="flex items-center justify-between px-3 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300">
+                  <span>{s.id}: {s.binary} {(s.args || []).join(' ')} {s.autoStart ? '[autoStart]' : ''}</span>
+                  <button type="button" onClick={() => setExtraServices((prev) => prev.filter((_, i) => i !== idx))} className="text-rose-400 hover:text-rose-300 cursor-pointer">Remove</button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -568,6 +696,7 @@ function UkiBuilderContent() {
           </div>
         </div>
       </div>
+      )}
 
       <FleetUkiPairModal
         open={pairOpen}
@@ -583,7 +712,7 @@ export default function FleetUkiBuilderPage() {
     <PluginDisabledGate
       pluginId="fleet-controller"
       title="SD-Branch Fleet Controller"
-      description="Modular Edge UKI Kernel & Image Studio requires the fleet-controller plugin."
+      description="Axonwall Studio (Custom UKI & API Configurator) requires the fleet-controller plugin."
     >
       <UkiBuilderContent />
     </PluginDisabledGate>

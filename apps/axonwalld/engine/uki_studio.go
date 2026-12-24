@@ -35,8 +35,9 @@ var allowedUkiFeatureNames = map[string]string{
 	"storage-nvme-sata": "NVMe & AHCI SATA Local Disks (ESP + cidata)",
 	"storage-usb":      "USB Flash / Rescue Media & UAS",
 	"ebpf-btf":         "eBPF Syscall, JIT Hardening, CO-RE BTF & XDP Sockets",
-	"watchdog-hw":      "Hardware Watchdogs (iTCO_wdt, sp5100_tco, softdog)",
+	"watchdog-hw":       "Hardware Watchdogs (iTCO_wdt, sp5100_tco, softdog)",
 	"routing-vlan-bond": "VLAN 802.1Q, Linux Bridges, LACP Bonding & Multi-Table VRF",
+	"threat-harvester":  "Opt-In eBPF Threat Harvester (TCX + Ringbuf)",
 }
 
 type UkiSkuInfo struct {

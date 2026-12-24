@@ -172,6 +172,13 @@ func (e *NftablesEngine) Status() (hasActive bool, hasConfirmed bool, activeByte
 	return
 }
 
+// CurrentScript returns the currently tracked nftables ruleset text.
+func (e *NftablesEngine) CurrentScript() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.currentScript
+}
+
 // ReapplyBestKnown re-loads the current or last-known-good nftables script into
 // the kernel during subordinate self-repair when no fresh script was supplied.
 func (e *NftablesEngine) ReapplyBestKnown() error {

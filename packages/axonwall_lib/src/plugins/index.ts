@@ -1645,12 +1645,12 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   {
     id: 'custom-kernel-studio',
-    name: 'Custom Hardened Kernel Builder & Studio (KSPP)',
+    name: 'Axonwall Studio (Custom UKI & Hardened Kernel Builder)',
     version: '1.0.0',
     category: 'extension',
     defaultEnabled: false,
     description:
-      'In-appliance Linux kernel compiler studio generating KSPP-hardened, eBPF/XDP-tuned, or minimal UKI kernels directly from curated profiles.',
+      'Axonwall Studio combines custom Zero-Shell UKI image building (with static binaries, configs, and companion services), live UKI API configuration, and KSPP-hardened host kernel compilation.',
     author: 'Axonwall Core',
     systemdUnits: [],
     privileges: ['system.hardware', 'system.config.write'],
@@ -1661,7 +1661,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     },
     cliBinaries: ['make', 'pahole'],
     menuEntry: {
-      title: 'Custom Kernel Studio',
+      title: 'Axonwall Studio',
       path: '/system/kernel',
       icon: 'Cpu',
     },

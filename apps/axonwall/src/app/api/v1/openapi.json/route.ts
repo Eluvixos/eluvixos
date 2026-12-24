@@ -239,7 +239,7 @@ export async function GET() {
       },
       '/system/kernel': {
         get: {
-          summary: 'Inspect Custom Kernel Studio hardware inventory & running kernel posture',
+          summary: 'Inspect Axonwall Studio host hardware inventory & running kernel posture',
           description:
             'Returns detected CPU flags, IOMMU/TPM2/watchdog/PCIe/NIC/storage hardware, loaded modules, compiled Kconfig fragment, and 25-check kernel hardening audit.',
           responses: {

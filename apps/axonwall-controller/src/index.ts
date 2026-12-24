@@ -3,6 +3,8 @@ import { compileNftables, compileSatelliteNftables } from '@axonwall/lib/compile
 import { buildHostedEdgeSyncPlan } from '@axonwall/lib/compile/virt';
 import { lintRuleset } from '@axonwall/lib/lint';
 import { DesiredStateSchema, type DesiredState } from '@axonwall/lib/schemas';
+import { UkiTunnelRequestSchema } from '@axonwall/lib/uki-api';
+import { requestDirectUkiApi } from './uki-client.js';
 import * as crypto from 'node:crypto';
 
 export interface CompiledBundle {
@@ -3325,6 +3327,96 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           res.writeHead(ok ? 200 : 502, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: ok, satelliteId: certSatId, accepted: Math.min(events.length, 256) }));
         });
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/fleet/uki-api' && req.method === 'POST') {
+      if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
+      let body = '';
+      let aborted = false;
+      req.on('data', (chunk: any) => {
+        if (aborted) return;
+        body += chunk.toString();
+        if (Buffer.byteLength(body, 'utf8') > 1024 * 1024) {
+          aborted = true;
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'Payload too large' }));
+          req.destroy();
+        }
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        let raw: any = null;
+        try {
+          raw = JSON.parse(body || '{}');
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'Invalid JSON' }));
+          return;
+        }
+        const parsed = UkiTunnelRequestSchema.safeParse(raw);
+        if (!parsed.success) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: parsed.error.issues[0]?.message || 'Invalid UKI API request' }));
+          return;
+        }
+        const ukiReq = parsed.data;
+        if (ukiReq.satelliteId) {
+          const target = findSubordinateEdgeSatellite(ukiReq.satelliteId);
+          if (!target || !target.ws || target.ws.readyState !== WebSocket.OPEN) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: `Satellite "${ukiReq.satelliteId}" is not connected` }));
+            return;
+          }
+          void sendAndAwaitSatelliteAck(
+            target,
+            'UKI_API_REQUEST',
+            {
+              method: ukiReq.method,
+              path: ukiReq.path,
+              ...(ukiReq.body !== undefined ? { body: ukiReq.body } : {}),
+            },
+            15000,
+          ).then((ack) => {
+            if (!ack.success || !ack.data || typeof ack.data !== 'object') {
+              res.writeHead(502, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: ack.error || 'UKI tunnel request failed' }));
+              return;
+            }
+            const tResp = ack.data as { status?: number; body?: unknown };
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, mode: 'tunnel', satelliteId: target.id, status: tResp.status ?? 200, body: tResp.body ?? null }));
+          });
+          return;
+        }
+        if (ukiReq.targetUrl) {
+          const dirs = resolveControllerDirs();
+          const caPath = path.join(dirs.etcDir, 'certs', 'fleet-ca.crt');
+          const hubCert = path.join(dirs.etcDir, 'certs', 'hub.crt');
+          const hubKey = path.join(dirs.etcDir, 'certs', 'hub.key');
+          void requestDirectUkiApi({
+            targetUrl: ukiReq.targetUrl,
+            method: ukiReq.method,
+            path: ukiReq.path,
+            body: ukiReq.body,
+            caCertPath: fs.existsSync(caPath) ? caPath : undefined,
+            clientCertPath: fs.existsSync(hubCert) ? hubCert : undefined,
+            clientKeyPath: fs.existsSync(hubKey) ? hubKey : undefined,
+            bearerToken: ukiReq.bearerToken,
+          })
+            .then((result) => {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: true, mode: 'direct', targetUrl: ukiReq.targetUrl, status: result.status, body: result.body }));
+            })
+            .catch((err) => {
+              res.writeHead(502, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: err?.message || 'Direct UKI API call failed' }));
+            });
+          return;
+        }
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Either satelliteId or targetUrl is required' }));
       });
       return;
     }

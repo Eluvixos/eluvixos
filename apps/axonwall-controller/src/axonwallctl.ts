@@ -7,6 +7,7 @@ import * as tty from 'node:tty';
 import * as zlib from 'node:zlib';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { detectHostOSFamily, findWorkspaceRoot, readAgentToken, resolveControllerDirs, resolveHostedEdgeCompileOptions } from './dev-paths.js';
+import { requestDirectUkiApi } from './uki-client.js';
 import {
   AXONWALL_YAML_DOMAINS,
   AXONWALL_YAML_FILENAMES,
@@ -5305,6 +5306,73 @@ function deriveLanIpsFromCidr(cidr: string): { edgeCidr: string; hostCidr: strin
   };
 }
 
+async function cmdUki(args: string[]): Promise<void> {
+  const sub = (args[0] || 'status').toLowerCase();
+  const getFlag = (flag: string): string | undefined => {
+    const idx = args.indexOf(flag);
+    return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined;
+  };
+  const directUrl = getFlag('--url');
+  const satelliteId = getFlag('--satellite');
+  const token = getFlag('--token') || process.env.AXONWALL_API_TOKEN;
+  const filePath = getFlag('--file');
+
+  const routeMap: Record<string, { method: 'GET' | 'POST' | 'PUT'; path: string }> = {
+    status: { method: 'GET', path: '/api/v1/status' },
+    manifest: { method: 'GET', path: '/api/v1/manifest' },
+    config: { method: 'GET', path: '/api/v1/config' },
+    compile: { method: 'POST', path: '/api/v1/config/compile' },
+    apply: { method: 'PUT', path: '/api/v1/config' },
+    confirm: { method: 'POST', path: '/api/v1/config/confirm' },
+    rollback: { method: 'POST', path: '/api/v1/config/rollback' },
+    companions: { method: 'GET', path: '/api/v1/companions' },
+    diagnose: { method: 'GET', path: '/api/v1/diagnostics' },
+    openapi: { method: 'GET', path: '/openapi.json' },
+  };
+  const route = routeMap[sub];
+  if (!route) {
+    console.error(`${cRed}Unknown uki subcommand '${sub}'. Expected: ${Object.keys(routeMap).join(' | ')}${cReset}`);
+    process.exit(1);
+  }
+  let body: unknown;
+  if (filePath) {
+    body = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  }
+  if (directUrl) {
+    const dirs = resolveControllerDirs();
+    const res = await requestDirectUkiApi({
+      targetUrl: directUrl,
+      method: route.method,
+      path: route.path,
+      body,
+      caCertPath: fs.existsSync(path.join(dirs.etcDir, 'certs', 'fleet-ca.crt'))
+        ? path.join(dirs.etcDir, 'certs', 'fleet-ca.crt')
+        : undefined,
+      clientCertPath: path.join(dirs.etcDir, 'certs', 'hub.crt'),
+      clientKeyPath: path.join(dirs.etcDir, 'certs', 'hub.key'),
+      bearerToken: token,
+    });
+    console.log(JSON.stringify({ status: res.status, body: res.body }, null, 2));
+    if (res.status >= 400) process.exit(1);
+    return;
+  }
+  if (satelliteId) {
+    const adminToken = process.env.AXONWALL_FLEET_ADMIN_TOKEN || token || '';
+    const res = await requestDirectUkiApi({
+      targetUrl: process.env.AXONWALL_HUB_URL || 'https://127.0.0.1:2966',
+      method: 'POST',
+      path: '/api/v1/fleet/uki-api',
+      bearerToken: adminToken,
+      body: { satelliteId, method: route.method, path: route.path, ...(body !== undefined ? { body } : {}) },
+    });
+    console.log(JSON.stringify(res.body, null, 2));
+    if (res.status >= 400) process.exit(1);
+    return;
+  }
+  console.error(`${cRed}Must specify --url https://<ip>:8443 or --satellite <id>${cReset}`);
+  process.exit(1);
+}
+
 async function cmdEdge(args: string[]) {
   const sub = (args[0] || 'preflight').toLowerCase();
 
@@ -5493,6 +5561,7 @@ ${cBold}COMMANDS:${cReset}
   nas <cmd> [args]    Manage OpenZFS pools, Special VDEVs, snapshots, rollback, scrub, TRIM, checkpoints, AES-256-GCM keys & SMART
   virt <cmd> [args]   Manage KVM VMs, LXC containers, ZFS clones, snapshots, QGA IPs, live migration & Libvirt XML export
   edge <cmd> [args]   Initialize or preflight-check Hosted Edge UKI cutover (init, preflight)
+  uki <cmd> [args]    Interact with standalone or tunneled Axonwall UKI API v1 (status, manifest, config, compile, apply, confirm, rollback, companions, diagnose, openapi)
   k3s <cmd> [args]    Inspect K3s HA cluster, manage etcd snapshots & 6-digit node pairing (status, pair, pair-revoke, pair-list)
   import <file>       Import & audit OPNsense, pfSense, Proxmox VE 8.x, TrueNAS SCALE, VyOS, MikroTik, Cisco, iptables or firewalld configs
   kubeconfig [args]   Synchronize K3s cluster credentials into ~/.kube/config (local or remote)
@@ -5582,6 +5651,9 @@ async function main() {
       break;
     case 'edge':
       await cmdEdge(args.slice(1));
+      break;
+    case 'uki':
+      await cmdUki(args.slice(1));
       break;
     case 'k3s':
       await cmdK3s(args.slice(1));

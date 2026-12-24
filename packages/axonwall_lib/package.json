@@ -235,6 +235,10 @@
       "types": "./dist/kernel/index.d.ts",
       "default": "./dist/kernel/index.js"
     },
+    "./uki-api": {
+      "types": "./dist/uki-api/index.d.ts",
+      "default": "./dist/uki-api/index.js"
+    },
     "./os": {
       "types": "./dist/os/index.d.ts",
       "default": "./dist/os/index.js"

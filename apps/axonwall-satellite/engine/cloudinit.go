@@ -1162,7 +1162,24 @@ func applyScalarConfigKVWithOpts(cfg *EdgeBootConfig, rawKey, val string, fromIM
 			slog.Warn("Ignoring IMDS attempt to set HubURL")
 			return
 		}
-		cfg.HubURL = val
+		if strings.EqualFold(val, "standalone") || strings.EqualFold(val, "none") {
+			cfg.Standalone = true
+			cfg.HubURL = ""
+		} else {
+			cfg.HubURL = val
+		}
+	case "api_listen", "apilisten", "api":
+		if fromIMDS {
+			slog.Warn("Ignoring IMDS attempt to set APIListen")
+			return
+		}
+		cfg.APIListen = val
+	case "standalone":
+		if fromIMDS {
+			slog.Warn("Ignoring IMDS attempt to set Standalone")
+			return
+		}
+		cfg.Standalone = (val == "1" || strings.EqualFold(val, "true") || strings.EqualFold(val, "yes"))
 	case "id", "satellite_id", "satelliteid", "hostname", "fqdn":
 		cleanID := sanitizeIdentifier(val)
 		if key == "hostname" || key == "fqdn" {
