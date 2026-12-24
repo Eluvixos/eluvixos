@@ -213,7 +213,7 @@ services:
       start_period: 30s
 
   supabase-db:
-    image: supabase/postgres:17.12.0.008@sha256:8a533c32c5387276d31945cc57e0dfb9687c42c8e94cf7106f26431444d688e8
+    image: supabase/postgres:17.12.0.011@sha256:ed778b864e3eb428ca8f55f0926e954a2a008901eb69c50d42e38ab5786bb009
     container_name: axonwall-supabase
     restart: unless-stopped
     security_opt:
