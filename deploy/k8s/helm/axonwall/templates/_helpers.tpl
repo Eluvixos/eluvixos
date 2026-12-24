@@ -13,11 +13,11 @@ is enabled.
 {{- define "axonwall.requireImageDigests" -}}
 {{- if not .Values.allowUnpinnedImages -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.image.digest | default "")) -}}
-{{- fail "axonwall: .Values.image.digest must be a sha256:<64-hex> digest for the Axonwall UI image (ghcr.io/axonwall/axonwall-ui) before deploying to production" -}}
+{{- fail "axonwall: .Values.image.digest must be a sha256:<64-hex> digest for the Axonwall UI image (ghcr.io/eluvixos/axonwall-ui) before deploying to production" -}}
 {{- end -}}
 {{- if .Values.nodeFirewall.enabled -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.nodeFirewall.image.digest | default "")) -}}
-{{- fail "axonwall: .Values.nodeFirewall.image.digest must be a sha256:<64-hex> digest for the axonwalld image (ghcr.io/axonwall/axonwalld) before deploying to production" -}}
+{{- fail "axonwall: .Values.nodeFirewall.image.digest must be a sha256:<64-hex> digest for the axonwalld image (ghcr.io/eluvixos/axonwalld) before deploying to production" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

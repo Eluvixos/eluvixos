@@ -1,4 +1,4 @@
-name: Build Axonwall Appliance ISOs
+name: Build EluvixOS Appliance ISOs
 
 on:
   push:

@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🛡️ Axonwall
+# 🛡️ EluvixOS
 
 ### The Sovereign Linux Next-Generation Firewall, OpenZFS NAS, Hypervisor & Autonomous AI SecOps Platform
 
 *Reimagining perimeter & infrastructure security: from legacy FreeBSD `pf` & PHP to **Linux 6.12+ LTS `nftables`**, **Hardened KSPP Universal & Hardware-Locked Kernels**, **Zero-Shell UEFI UKIs**, **Post-Quantum Dual-KEM & Hardened WAN Mesh Invites**, **CO-RE BPF-LSM & Blackbox Threat-LLM Harvesting**, **Edge-to-Central NetFlow/Prometheus/VictoriaLogs Offload**, **OpenZFS**, **Btrfs + Snapper**, **K3s**, **KVM/LXC**, and **Guardrailed MCP AI**.*
 
-[![Release](https://img.shields.io/github/v/release/axonwall/axonwall?sort=semver&label=Release&color=10b981)](https://github.com/Eluvixos/eluvixos/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Eluvixos/eluvixos?sort=semver&label=Release&color=10b981)](https://github.com/Eluvixos/eluvixos/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Kernel](https://img.shields.io/badge/Kernel-Linux_6.12+_LTS-orange.svg)](https://www.kernel.org/)
 [![Engine](https://img.shields.io/badge/Firewall-nftables_1.1+%20%26%20eBPF%2FXDP-red.svg)](https://netfilter.org/projects/nftables/)
@@ -20,7 +20,7 @@
 
 ---
 
-## ⚡ Why Axonwall?
+## ⚡ Why EluvixOS?
 
 For more than two decades, open-source firewalls relied on FreeBSD (`m0n0wall`, `pfSense®`, `OPNsense®`) and server-rendered PHP scripts. In modern 10G/25G/100G, cloud-native, and AI-assisted environments, that legacy stack creates severe bottlenecks: single-core `pf` state-table contention, multi-year NIC/Wi-Fi 7 driver lag, instant-lockout applies, and zero native container or hypervisor coexistence.
 
@@ -182,7 +182,7 @@ sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fs
 - **Zero-Shell Edge NGFW UKI:** [`axonwall-edge-sku-vm-virtio.efi`](https://github.com/Eluvixos/eluvixos/releases/latest/download/axonwall-edge-sku-vm-virtio.efi)
 - **Debian 12/13 & Ubuntu 24.04 Packages:** (`.deb` asset names embed the version, so resolve the latest tag first)
   ```bash
-  VERSION="$(curl -fsSL https://api.github.com/repos/axonwall/axonwall/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
+  VERSION="$(curl -fsSL https://api.github.com/repos/Eluvixos/eluvixos/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
   wget "https://github.com/Eluvixos/eluvixos/releases/download/v${VERSION}/axonwall_${VERSION}_amd64.deb"
   sudo apt-get update && sudo apt-get install -y "./axonwall_${VERSION}_amd64.deb"
   # Edition packages also published per release:

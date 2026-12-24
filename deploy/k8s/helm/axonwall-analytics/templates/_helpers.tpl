@@ -55,17 +55,17 @@ then even if controller.enabled=false (previously undocumented coupling).
 {{- if not .Values.allowUnpinnedImages -}}
 {{- if .Values.collector.enabled -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.collector.axonwalld.image.digest | default "")) -}}
-{{- fail "axonwall-analytics: .Values.collector.axonwalld.image.digest must be a sha256:<64-hex> digest for ghcr.io/axonwall/axonwalld before deploying to production" -}}
+{{- fail "axonwall-analytics: .Values.collector.axonwalld.image.digest must be a sha256:<64-hex> digest for ghcr.io/eluvixos/axonwalld before deploying to production" -}}
 {{- end -}}
 {{- if .Values.collector.ui.enabled -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.collector.ui.image.digest | default "")) -}}
-{{- fail "axonwall-analytics: .Values.collector.ui.image.digest must be a sha256:<64-hex> digest for ghcr.io/axonwall/axonwall-ui before deploying to production" -}}
+{{- fail "axonwall-analytics: .Values.collector.ui.image.digest must be a sha256:<64-hex> digest for ghcr.io/eluvixos/axonwall-ui before deploying to production" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if or .Values.controller.enabled (and .Values.ingress.enabled (or .Values.victoriametrics.enabled .Values.victorialogs.enabled)) -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.controller.image.digest | default "")) -}}
-{{- fail "axonwall-analytics: .Values.controller.image.digest must be a sha256:<64-hex> digest for ghcr.io/axonwall/axonwall-controller (also used by the observability proxy) before deploying to production" -}}
+{{- fail "axonwall-analytics: .Values.controller.image.digest must be a sha256:<64-hex> digest for ghcr.io/eluvixos/axonwall-controller (also used by the observability proxy) before deploying to production" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

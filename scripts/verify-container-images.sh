@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hunt S6-15: cosign/SBOM/provenance were produced in CI but never
 # verified anywhere in-repo. This script verifies the keyless cosign
-# signature of each published Axonwall image and Helm chart against
+# signature of each published EluvixOS image and Helm chart against
 # the containers.yml workflow identity, then prints digest-pinned
 # references to use in Helm values / raw manifests.
 #
@@ -12,13 +12,16 @@
 set -euo pipefail
 
 ref="${1:?usage: verify-container-images.sh <vX.Y.Z|main> [owner]}"
-owner="${2:-axonwall}"
+owner="${2:-Eluvixos}"
+# GHCR references must be lowercase; the cosign certificate identity
+# below keeps the owner case GitHub issued it with.
+owner_lc="$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')"
 issuer="https://token.actions.githubusercontent.com"
 if [ "$ref" = "main" ]; then
-  identity="https://github.com/${owner}/axonwall/.github/workflows/containers.yml@refs/heads/main"
+  identity="https://github.com/${owner}/eluvixos/.github/workflows/containers.yml@refs/heads/main"
   image_tag="sha-$(git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
 else
-  identity="https://github.com/${owner}/axonwall/.github/workflows/containers.yml@refs/tags/${ref}"
+  identity="https://github.com/${owner}/eluvixos/.github/workflows/containers.yml@refs/tags/${ref}"
   image_tag="$ref"
 fi
 
@@ -37,13 +40,13 @@ resolve_digest() {
 
 fail=0
 for component in axonwalld axonwall-ui axonwall-controller; do
-  image="ghcr.io/${owner}/${component}:${image_tag}"
+  image="ghcr.io/${owner_lc}/${component}:${image_tag}"
   echo "== $image"
   if cosign verify "$image" \
       --certificate-identity "$identity" \
       --certificate-oidc-issuer "$issuer" >/dev/null; then
     digest="$(resolve_digest "$image")"
-    echo "   signature OK${digest:+  pin: ghcr.io/${owner}/${component}:${image_tag}@${digest}}"
+    echo "   signature OK${digest:+  pin: ghcr.io/${owner_lc}/${component}:${image_tag}@${digest}}"
   else
     echo "   SIGNATURE VERIFICATION FAILED" >&2
     fail=1
@@ -51,7 +54,7 @@ for component in axonwalld axonwall-ui axonwall-controller; do
 done
 
 for chart in axonwall axonwall-analytics decknexus; do
-  chart_ref="ghcr.io/${owner}/charts/${chart}"
+  chart_ref="ghcr.io/${owner_lc}/charts/${chart}"
   digest="$(resolve_digest "${chart_ref}:${ref#v}")"
   target="${chart_ref}${digest:+@${digest}}"
   echo "== $target"

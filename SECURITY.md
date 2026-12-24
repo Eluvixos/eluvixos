@@ -47,9 +47,9 @@ investigating.
 
 ## Verifying container images and Helm charts
 
-Release images (`ghcr.io/axonwall/axonwalld`, `axonwall-ui`,
+Release images (`ghcr.io/eluvixos/axonwalld`, `axonwall-ui`,
 `axonwall-controller`) and OCI Helm charts
-(`ghcr.io/axonwall/charts/*`) are signed keylessly with cosign in
+(`ghcr.io/eluvixos/charts/*`) are signed keylessly with cosign in
 GitHub Actions and carry SBOM/provenance attestations. Signing is
 only a control if you verify before deploying — pin the digest you
 verified, never deploy a bare tag:

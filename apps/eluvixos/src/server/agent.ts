@@ -3045,7 +3045,7 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
       activeChannel = chInfo.channel;
     }
     const resolvedChannel = chInfo.channel;
-    const res = await fetch('https://api.github.com/repos/axonwall/axonwall/releases?per_page=20', {
+    const res = await fetch('https://api.github.com/repos/Eluvixos/eluvixos/releases?per_page=20', {
       headers: {
         'User-Agent': `Axonwall-Appliance-Updater/${currentVersion}`,
         Accept: 'application/vnd.github.v3+json',
@@ -3074,7 +3074,7 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
       // Fallback: Check tags
       const tagController = new AbortController();
       const tagTimeoutId = setTimeout(() => tagController.abort(), 12000);
-      const tagRes = await fetch('https://api.github.com/repos/axonwall/axonwall/tags?per_page=10', {
+      const tagRes = await fetch('https://api.github.com/repos/Eluvixos/eluvixos/tags?per_page=10', {
         headers: {
           'User-Agent': `Axonwall-Appliance-Updater/${currentVersion}`,
           Accept: 'application/vnd.github.v3+json',
@@ -3117,7 +3117,7 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
           `User-Agent: Axonwall-Appliance-Updater/${currentVersion}`,
           '-H',
           'Accept: application/vnd.github.v3+json',
-          'https://api.github.com/repos/axonwall/axonwall/releases/latest',
+          'https://api.github.com/repos/Eluvixos/eluvixos/releases/latest',
         ],
         { encoding: 'utf8', timeout: 14000, stdio: ['ignore', 'pipe', 'ignore'] }
       );
