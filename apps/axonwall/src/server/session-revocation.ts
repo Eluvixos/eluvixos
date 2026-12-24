@@ -4,6 +4,12 @@ import path from 'node:path';
 import { getEtcConfigDir, getStateDir } from './dev-paths';
 
 import type { UserSession } from '@axonwall/lib/rbac';
+import {
+  isSessionRevokedAgainst,
+  normalizeEpochUserKey,
+  parseRevokedJtis,
+  parseUserSessionEpochs,
+} from '@axonwall/lib/session-revocation';
 
 /**
  * Server-side session revocation (audit B-09). Session JWTs are
@@ -90,29 +96,12 @@ function writeRevocationFileAtomic(filePath: string, content: string, mode = 0o6
   }
 }
 
-function normalizeEpochUserKey(username: string, source?: string): string {
-  const cleanUser = username.trim().toLowerCase();
-  if (!cleanUser) return '';
-  if (source === 'oidc' && !cleanUser.startsWith('oidc:')) {
-    return `oidc:${cleanUser}`;
-  }
-  if (source === 'ldap' && !cleanUser.startsWith('ldap:')) {
-    return `ldap:${cleanUser}`;
-  }
-  return cleanUser;
-}
-
 function readUserEpochMap(): Map<string, number> {
   const combined = new Map<string, number>(memoryUserEpochs);
   for (const p of getUserEpochPaths()) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(p, 'utf-8')) as Record<string, unknown>;
-      if (!parsed || typeof parsed !== 'object') continue;
-      for (const [k, v] of Object.entries(parsed)) {
-        const num = Number(v);
-        if (Number.isFinite(num) && num > (combined.get(k) ?? 0)) {
-          combined.set(k, num);
-        }
+      for (const [k, v] of parseUserSessionEpochs(fs.readFileSync(p, 'utf-8'))) {
+        if (v > (combined.get(k) ?? 0)) combined.set(k, v);
       }
     } catch {}
   }
@@ -231,25 +220,7 @@ function readRevokedJtiMap(nowSec = Math.floor(Date.now() / 1000)): Map<string, 
       const st = fs.statSync(p);
       let cached = revokedFileCache.get(p);
       if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
-        const entries: Array<[string, number]> = [];
-        const lines = fs
-          .readFileSync(p, 'utf-8')
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        for (const line of lines) {
-          const lastColon = line.lastIndexOf(':');
-          let jti = line;
-          let exp = nowSec + DEFAULT_REVOKED_TTL_SEC;
-          if (lastColon > 0) {
-            const maybeExp = line.slice(lastColon + 1);
-            if (/^\d+$/.test(maybeExp)) {
-              jti = line.slice(0, lastColon);
-              exp = Number(maybeExp);
-            }
-          }
-          if (jti) entries.push([jti, exp]);
-        }
+        const entries = Array.from(parseRevokedJtis(fs.readFileSync(p, 'utf-8'), nowSec));
         cached = { mtimeMs: st.mtimeMs, size: st.size, entries };
         revokedFileCache.set(p, cached);
       }
@@ -291,17 +262,16 @@ export function revokeTokenJti(jti: string, expSec?: number): void {
   }
 }
 
-/** True when a decoded session has been revoked or predates the epoch. */
+/**
+ * True when a decoded session has been revoked or predates the epoch.
+ * The decision itself is the shared @axonwall/lib/session-revocation
+ * check (audit 2026-12-24 #6) so the controller's console WebSocket
+ * upgrade cannot diverge from the web console again.
+ */
 export function isSessionRevoked(session: UserSession): boolean {
-  if ((session.sessionEpoch ?? 0) !== currentSessionEpoch()) return true;
-  const stampedUserEpoch = session.userSessionEpoch ?? 0;
-  const currentUserEpoch = currentUserSessionEpoch(session.username, session.source);
-  if (stampedUserEpoch < currentUserEpoch) return true;
-  // Hunt S1A-3 fail-closed: a token stamped with a nonzero per-user
-  // epoch whose key has since vanished (eviction, lost/corrupt epoch
-  // file) was minted after a revocation bump we can no longer see —
-  // reject it rather than treating the user as never-revoked.
-  if (stampedUserEpoch > 0 && currentUserEpoch === 0) return true;
-  if (session.jti && readRevokedJtiMap().has(session.jti)) return true;
-  return false;
+  return isSessionRevokedAgainst(session, {
+    globalEpoch: currentSessionEpoch(),
+    userEpochs: readUserEpochMap(),
+    revokedJtis: readRevokedJtiMap(),
+  });
 }

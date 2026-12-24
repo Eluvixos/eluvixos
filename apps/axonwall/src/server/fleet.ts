@@ -649,7 +649,9 @@ function extractAgentErr(res: { kind: string; message?: string }, fallback: stri
 
 export async function listFleetPairSessionsAction(): Promise<FleetPairSessionView[]> {
   const session = await getSession();
-  assertActionPermitted(session);
+  // Audit 2026-12-24 #1: pairing sessions are admin-only (create/revoke
+  // already were); readonly/operator must not enumerate them.
+  assertActionPermitted(session, 'admin');
   await assertPluginEnabled('fleet-controller');
   const res = await callAgentApiDetailed<{ sessions?: FleetPairSessionView[] }>(
     '/v1/fleet/pair/sessions',
@@ -660,7 +662,10 @@ export async function listFleetPairSessionsAction(): Promise<FleetPairSessionVie
   if (res.kind !== 'ok') {
     throw new Error(extractAgentErr(res, 'Failed to load Edge UKI pairing sessions'));
   }
-  return res.data.sessions ?? [];
+  // Defense in depth: never hand a pending (redeemable) code to the
+  // browser from a list, even if an older daemon still returns one.
+  // The create action is the only reveal.
+  return (res.data.sessions ?? []).map((s) => ({ ...s, code: '•••-•••' }));
 }
 
 export async function createFleetPairSessionAction(

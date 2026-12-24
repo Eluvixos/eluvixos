@@ -58,7 +58,7 @@ describe('/netbox reverse proxy route', () => {
     expect(res.status).toBe(401);
   });
 
-  it('forwards /netbox/api/* requests with Authorization: Token without a portal session', async () => {
+  it('rejects /netbox/api/* Token requests without a console session, forwards with one (audit #13)', async () => {
     let seenAuth = '';
     let seenPath = '';
     const { port } = await startUpstreamServer((req, res) => {
@@ -82,10 +82,62 @@ describe('/netbox reverse proxy route', () => {
         authorization: 'Token nbt_cross_dc_secret',
       },
     });
+    // No console session: the NetBox token alone no longer suffices.
+    const denied = await GET(req);
+    expect(denied.status).toBe(401);
+    expect(seenAuth).toBe('');
+
+    // With a console session the Token still reaches NetBox upstream.
+    mockGetSession.mockResolvedValue({
+      username: 'admin',
+      roles: ['admin'],
+      privileges: ['*'],
+      source: 'local',
+      passwordChangeRequired: false,
+    });
     const res = await GET(req);
     expect(res.status).toBe(200);
     expect(seenAuth).toBe('Token nbt_cross_dc_secret');
     expect(seenPath).toBe('/netbox/api/dcim/sites/');
+  });
+
+  it('rejects non-console sessions (vpn_user, service token) with 403 (audit #13)', async () => {
+    for (const session of [
+      { username: 'vpnuser', roles: ['vpn_user'], privileges: [], source: 'local', passwordChangeRequired: false },
+      { username: 'svc:x', roles: ['admin'], privileges: ['*'], source: 'service_token', scopes: ['*'], passwordChangeRequired: false },
+    ]) {
+      mockGetSession.mockResolvedValue(session);
+      const req = new NextRequest('https://portal.axonwall.com/netbox/api/dcim/sites/', {
+        headers: { accept: 'application/json' },
+      });
+      const res = await GET(req);
+      expect(res.status).toBe(403);
+    }
+  });
+
+  it('requires same-origin proof for mutations (CSRF, audit #13)', async () => {
+    mockGetSession.mockResolvedValue({
+      username: 'admin',
+      roles: ['admin'],
+      privileges: ['*'],
+      source: 'local',
+      passwordChangeRequired: false,
+    });
+    // Cross-origin POST: rejected before any upstream call.
+    const crossOrigin = new NextRequest('https://portal.axonwall.com/netbox/api/dcim/sites/', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'HQ' }),
+    });
+    expect((await POST(crossOrigin)).status).toBe(403);
+    // No origin/referer/sec-fetch proof at all: also rejected.
+    const noProof = new NextRequest('https://portal.axonwall.com/netbox/api/dcim/sites/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'HQ' }),
+    });
+    expect((await POST(noProof)).status).toBe(403);
+    expect(mockCallAgentApiDetailed).not.toHaveBeenCalled();
   });
 
   it('redirects unauthenticated HTML GET requests to /login', async () => {
@@ -127,7 +179,7 @@ describe('/netbox reverse proxy route', () => {
       res.end('<html>ok</html>');
     });
 
-    mockGetSession.mockResolvedValue({ username: 'admin', role: 'admin', passwordChangeRequired: false });
+    mockGetSession.mockResolvedValue({ username: 'admin', roles: ['admin'], privileges: ['*'], source: 'local', passwordChangeRequired: false });
     mockCallAgentApiDetailed.mockResolvedValue({
       kind: 'ok',
       data: {
@@ -169,7 +221,7 @@ describe('/netbox reverse proxy route', () => {
   });
 
   it('blocks mutations when passwordChangeRequired is true', async () => {
-    mockGetSession.mockResolvedValue({ username: 'admin', role: 'admin', passwordChangeRequired: true });
+    mockGetSession.mockResolvedValue({ username: 'admin', roles: ['admin'], privileges: ['*'], source: 'local', passwordChangeRequired: true });
     const req = new NextRequest('https://portal.axonwall.com/netbox/api/dcim/sites/', {
       method: 'POST',
       body: JSON.stringify({ name: 'HQ' }),
@@ -186,7 +238,7 @@ describe('/netbox reverse proxy route', () => {
       res.end('ok');
     });
 
-    mockGetSession.mockResolvedValue({ username: 'admin', role: 'admin', passwordChangeRequired: false });
+    mockGetSession.mockResolvedValue({ username: 'admin', roles: ['admin'], privileges: ['*'], source: 'local', passwordChangeRequired: false });
     mockCallAgentApiDetailed.mockImplementation(
       () =>
         new Promise((resolve) =>
@@ -222,7 +274,7 @@ describe('/netbox reverse proxy route', () => {
       res.end();
     });
 
-    mockGetSession.mockResolvedValue({ username: 'admin', role: 'admin', passwordChangeRequired: false });
+    mockGetSession.mockResolvedValue({ username: 'admin', roles: ['admin'], privileges: ['*'], source: 'local', passwordChangeRequired: false });
     mockCallAgentApiDetailed.mockResolvedValue({
       kind: 'ok',
       data: {

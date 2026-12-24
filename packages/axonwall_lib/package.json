@@ -171,6 +171,10 @@
       "types": "./dist/rbac/index.d.ts",
       "default": "./dist/rbac/index.js"
     },
+    "./session-revocation": {
+      "types": "./dist/session-revocation/index.d.ts",
+      "default": "./dist/session-revocation/index.js"
+    },
     "./ldap": {
       "types": "./dist/ldap/index.d.ts",
       "default": "./dist/ldap/index.js"

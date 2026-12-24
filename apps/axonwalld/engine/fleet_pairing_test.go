@@ -115,6 +115,20 @@ func TestFleetPairingLifecycleSecurityAndCertMinting(t *testing.T) {
 		t.Fatalf("CreatePairingSession: %v", err)
 	}
 
+	// Audit 2026-12-24 #1: create reveals the pending code once;
+	// list/get must never return a redeemable code.
+	if sess.Code == "" || sess.Code == "•••-•••" {
+		t.Fatalf("create must reveal the pending code, got %q", sess.Code)
+	}
+	for _, listed := range mgr.ListPairingSessions() {
+		if listed.Code != "•••-•••" {
+			t.Fatalf("list must mask pending codes, got %q", listed.Code)
+		}
+	}
+	if got, gErr := mgr.GetPairingSession(sess.ID); gErr != nil || got.Code != "•••-•••" {
+		t.Fatalf("get must mask pending code, got %q err %v", got.Code, gErr)
+	}
+
 	// 1. Public/non-private source IP rejected fail-closed when allowRemoteSource == false
 	if _, err := mgr.RedeemPairingSession(FleetPairRedeemRequest{
 		Code:                  sess.Code,

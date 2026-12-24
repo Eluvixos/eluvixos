@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callAgentApiDetailed } from '@/server/agent-client';
+import { bumpUserSessionEpoch } from '@/server/session-revocation';
 
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim();
@@ -60,6 +61,15 @@ export async function POST(req: Request) {
         },
         { status: 400 },
       );
+    }
+
+    // Audit 2026-12-24 #7: a password reset must revoke outstanding
+    // sessions like every sibling password-change path does; otherwise
+    // a stolen session survives the reset that was meant to kill it.
+    // Source is unknown here, so bump every epoch key the user could
+    // hold a session under (bare + ldap: + oidc:).
+    if (res.data.username) {
+      bumpUserSessionEpoch(res.data.username);
     }
 
     return NextResponse.json({

@@ -468,9 +468,14 @@ func (m *FleetPairingManager) CreatePairingSession(req FleetPairCreateRequest) (
 	}
 
 	fps := collectApplianceTlsFingerprints(m.k3sCompatHooks())
-	return m.buildSessionView(sess, fps, now), nil
+	// The create response is the one place the pending code is
+	// revealed (to the admin who just minted it).
+	return m.buildSessionView(sess, fps, now, true), nil
 }
 
+// ListPairingSessions returns all pairing sessions newest-first with
+// pending codes masked (audit 2026-12-24 #1): a list response must
+// never carry a redeemable code.
 func (m *FleetPairingManager) ListPairingSessions() []FleetPairingSessionView {
 	fps := collectApplianceTlsFingerprints(m.k3sCompatHooks())
 	m.mu.Lock()
@@ -480,7 +485,7 @@ func (m *FleetPairingManager) ListPairingSessions() []FleetPairingSessionView {
 	out := make([]FleetPairingSessionView, 0, len(m.order))
 	for _, id := range m.order {
 		if sess, ok := m.sessions[id]; ok {
-			out = append(out, m.buildSessionView(sess, fps, now))
+			out = append(out, m.buildSessionView(sess, fps, now, false))
 		}
 	}
 	return out
@@ -496,7 +501,7 @@ func (m *FleetPairingManager) GetPairingSession(id string) (FleetPairingSessionV
 	if !ok {
 		return FleetPairingSessionView{}, newFleetPairingError(http.StatusNotFound, "pairing session %q not found", id)
 	}
-	return m.buildSessionView(sess, fps, now), nil
+	return m.buildSessionView(sess, fps, now, false), nil
 }
 
 func (m *FleetPairingManager) RevokePairingSession(id string) (FleetPairingSessionView, error) {
@@ -512,16 +517,20 @@ func (m *FleetPairingManager) RevokePairingSession(id string) (FleetPairingSessi
 	if sess.status == k3sPairStatusPending {
 		sess.status = k3sPairStatusRevoked
 	}
-	return m.buildSessionView(sess, fps, now), nil
+	return m.buildSessionView(sess, fps, now, false), nil
 }
 
-func (m *FleetPairingManager) buildSessionView(sess *fleetPairingSession, fps []string, now time.Time) FleetPairingSessionView {
+func (m *FleetPairingManager) buildSessionView(sess *fleetPairingSession, fps []string, now time.Time, revealCode bool) FleetPairingSessionView {
 	rem := int(sess.expiresAt.Sub(now).Seconds())
 	if rem < 0 || sess.status != k3sPairStatusPending {
 		rem = 0
 	}
 	code := sess.formattedCode
-	if sess.status != k3sPairStatusPending && len(code) >= 7 {
+	if !revealCode {
+		// Audit 2026-12-24 #1: never return a pending (redeemable)
+		// code outside the create response — same mask as k3s pairing.
+		code = "•••-•••"
+	} else if sess.status != k3sPairStatusPending && len(code) >= 7 {
 		code = code[:3] + "-***"
 	}
 	v := FleetPairingSessionView{

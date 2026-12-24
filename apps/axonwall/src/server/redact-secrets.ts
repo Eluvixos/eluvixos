@@ -13,6 +13,65 @@ export const REDACT_MASK = '********';
 
 const RECURSIVE_SECRET_KEY_PATTERN =
   /(?:password|passphrase|secret|token|salt|community|apiKey|accessKey|accessKeyId|presharedKey|psk|privateKey|encryptionKey|hmacKey|secretKey|mtlsKey|serverKey|caKey|tlsAuthKey|authKey|authPass|privPass|cryptoPass|webhookUrl|customUpdateUrl|externalDatastoreEndpoint|geoipCityDownloadUrl|geoipAsnDownloadUrl)(?:Base64|Pem)?$/i;
+// Audit 2026-12-24 #5: the pattern above missed schema fields whose
+// names do not end in a known secret suffix — keyPem (imported TLS
+// private key, schemas ImportedTlsCertificateSchema) and tlsCryptKey
+// (OpenVPN static key, OpenVpnServerSchema) were readable by readonly
+// sessions and landed in GitOps/backup snapshots. This registry is
+// the schema-driven half of the fix: every DesiredState schema field
+// that carries secret material, by exact name. When adding a secret
+// field to @axonwall/lib/schemas, add it here too — the regression
+// test in audit-batch-a.test.ts pins the known misses.
+export const SECRET_FIELD_REGISTRY = new Set([
+  'keyPem',
+  'tlsCryptKey',
+  'tlsAuthKey',
+  'serverKey',
+  'privateKey',
+  'privateKeyBase64',
+  'presharedKey',
+  'mtlsKey',
+  'eabHmacKey',
+  'encryptionKey',
+  'secretKey',
+  'apiKey',
+  'apiSecret',
+  'accessKey',
+  'litestreamAccessKeyId',
+  'litestreamSecretAccessKey',
+  'chapSecret',
+  'clientSecret',
+  'radiusSecret',
+  'webhookSecret',
+  'anonymizationSalt',
+  'authPassword',
+  'adminPassword',
+  'monitorPassword',
+  'superuserPassword',
+  'privPassword',
+  'v3AuthPass',
+  'v3CryptoPass',
+  'dnsApiToken',
+  'bearerToken',
+  'bpfToken',
+  'ingestToken',
+  'matrixAccessToken',
+  'scrapeToken',
+  'ztpToken',
+  'authToken',
+  'apiToken',
+]);
+// Value-level catch: a PEM private-key block (or OpenVPN static key)
+// is secret material no matter what field it sits in — including
+// free-form plugin config records the registry cannot enumerate.
+// Public material (CERTIFICATE, PUBLIC KEY) is deliberately not
+// matched: certPem/caPem stay readable.
+const PEM_PRIVATE_KEY_VALUE_PATTERN =
+  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|-----BEGIN OpenVPN Static key V1-----/;
+
+export function isPemPrivateKeyValue(value: string): boolean {
+  return PEM_PRIVATE_KEY_VALUE_PATTERN.test(value);
+}
 const SENSITIVE_URI_PARAM_PATTERN =
   /^(?:token|secret|password|pass|apikey|api_key|access_key|secret_key|key|sig|signature|auth|license_key)$/i;
 const NON_REDACT_KEY_NAMES = new Set([
@@ -29,7 +88,10 @@ const NON_REDACT_KEY_NAMES = new Set([
 const STABLE_ARRAY_KEYS = ['id', 'name', 'hostname', 'iqn', 'username', 'vmid'] as const;
 
 function isSecretKeyName(key: string): boolean {
-  return !NON_REDACT_KEY_NAMES.has(key) && RECURSIVE_SECRET_KEY_PATTERN.test(key);
+  return (
+    !NON_REDACT_KEY_NAMES.has(key) &&
+    (SECRET_FIELD_REGISTRY.has(key) || RECURSIVE_SECRET_KEY_PATTERN.test(key))
+  );
 }
 
 function redactCredentialUri(value: string): string {
@@ -99,7 +161,7 @@ export function redactSecretsRecursively(node: unknown, visited = new Set<object
     for (let i = 0; i < node.length; i++) {
       const item = node[i];
       if (typeof item === 'string' && item !== REDACT_MASK) {
-        node[i] = redactCredentialUri(item);
+        node[i] = isPemPrivateKeyValue(item) ? REDACT_MASK : redactCredentialUri(item);
       } else if (item && typeof item === 'object') {
         redactSecretsRecursively(item, visited);
       }
@@ -113,7 +175,7 @@ export function redactSecretsRecursively(node: unknown, visited = new Set<object
       if (val.length === 0 || val === REDACT_MASK) {
         continue;
       }
-      if (isSecretKeyName(key)) {
+      if (isSecretKeyName(key) || isPemPrivateKeyValue(val)) {
         record[key] = REDACT_MASK;
       } else {
         record[key] = redactCredentialUri(val);
@@ -222,7 +284,10 @@ function restoreSecretsNode(
       if (typeof candItem === 'string') {
         const liveItem = liveNode[i];
         if (typeof liveItem === 'string' && liveItem !== REDACT_MASK) {
-          candNode[i] = restoreCredentialUri(candItem, liveItem);
+          candNode[i] =
+            candItem === REDACT_MASK && isPemPrivateKeyValue(liveItem)
+              ? liveItem
+              : restoreCredentialUri(candItem, liveItem);
         }
       } else if (candItem && typeof candItem === 'object' && !Array.isArray(candItem)) {
         const liveMatch = findMatchingArrayElement(
@@ -252,7 +317,7 @@ function restoreSecretsNode(
         continue;
       }
       if (candVal === REDACT_MASK) {
-        if (isSecretKeyName(key)) {
+        if (isSecretKeyName(key) || isPemPrivateKeyValue(liveVal)) {
           candRec[key] = liveVal;
         } else {
           candRec[key] = restoreCredentialUri(candVal, liveVal);

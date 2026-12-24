@@ -67,7 +67,18 @@ export function FleetUkiPairModal({
       try {
         const list = await listFleetPairSessionsAction();
         if (!cancelled) {
-          setSessions(list);
+          // List responses mask pending codes (audit 2026-12-24 #1);
+          // keep the code this modal received from the create action
+          // so polling does not blank it out from under the admin.
+          setSessions((prev) => {
+            const known = new Map(prev.map((x) => [x.id, x.code]));
+            return list.map((x) => {
+              const prevCode = known.get(x.id);
+              return prevCode && prevCode !== '•••-•••' && x.status === 'pending'
+                ? { ...x, code: prevCode }
+                : x;
+            });
+          });
           if (list.some((s) => s.status === 'redeemed' || s.status === 'binary-streamed')) {
             onPairedSuccess?.();
           }

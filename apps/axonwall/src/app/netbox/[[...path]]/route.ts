@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/server/auth';
+import { isConsoleUser, isPasswordChangeEnforced } from '@/server/auth-guard';
 import { callAgentApiDetailed } from '@/server/agent-client';
 import type { NetBoxStatusSnapshot } from '@/server/agent';
 
@@ -249,28 +250,88 @@ function rewriteSetCookie(cookie: string, isHttps: boolean): string {
   return out;
 }
 
+
+// Audit 2026-12-24 #13: /netbox/* sits outside the /api middleware
+// matcher, so it bypassed the RBAC/service-token/CSRF checks every
+// /api route gets. The checks are applied here instead: a console
+// session is always required (a NetBox API token alone no longer
+// suffices), and cookie-authenticated mutations need same-origin
+// proof, mirroring middleware.ts (x-forwarded-host only counts
+// behind an explicitly trusted proxy).
+function hasSameOriginProof(request: NextRequest): boolean {
+  const secFetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
+  const SAFE_HOST_RE = /^(?:\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(?::\d{1,5})?$/;
+  const trustProxy =
+    process.env.AXONWALL_TRUST_PROXY === '1' || process.env.AXONWALL_TRUST_PROXY === 'true';
+  const trustedHosts = new Set(
+    (process.env.AXONWALL_TRUSTED_HOSTS || '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const rawFwdHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const fwdHostTrusted =
+    Boolean(rawFwdHost) &&
+    SAFE_HOST_RE.test(rawFwdHost!) &&
+    (trustProxy || trustedHosts.has(rawFwdHost!.toLowerCase()));
+  const host = fwdHostTrusted ? rawFwdHost! : request.headers.get('host');
+  const expectedHost = host ? host.split(',')[0].trim().toLowerCase() : '';
+  const origin = request.headers.get('origin');
+  if (origin === 'null') return false;
+  if (origin) {
+    try {
+      return Boolean(expectedHost) && new URL(origin).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+  if (secFetchSite === 'same-origin') return true;
+  const referer = request.headers.get('referer');
+  if (referer) {
+    try {
+      return Boolean(expectedHost) && new URL(referer).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 async function proxyNetBox(request: NextRequest): Promise<NextResponse> {
   const { pathname, search, protocol } = request.nextUrl;
-  const authHeader = request.headers.get('authorization')?.trim() || '';
-  const hasNetBoxApiToken =
-    pathname.startsWith('/netbox/api/') && /^Token\s+\S+/i.test(authHeader);
 
-  if (!hasNetBoxApiToken) {
-    const session = await getSession();
-    if (!session) {
-      const accept = (request.headers.get('accept') || '').toLowerCase();
-      if (request.method === 'GET' && accept.includes('text/html')) {
-        return NextResponse.redirect(new URL('/login', request.url));
-      }
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // Audit 2026-12-24 #13: always require a console session. The old
+  // NetBox-API-token bypass let anyone holding (or guessing) a NetBox
+  // token reach the proxy with no Axonwall RBAC at all; NetBox's own
+  // auth still applies upstream, on top of this gate. Service tokens
+  // and VPN-portal-only accounts are not console sessions.
+  const session = await getSession();
+  if (!session) {
+    const accept = (request.headers.get('accept') || '').toLowerCase();
+    if (request.method === 'GET' && accept.includes('text/html')) {
+      return NextResponse.redirect(new URL('/login', request.url));
     }
-
-    if (session.passwordChangeRequired) {
-      return NextResponse.json(
-        { error: 'Forbidden: password change required before accessing NetBox.' },
-        { status: 403 },
-      );
-    }
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (session.source === 'service_token' || !isConsoleUser(session)) {
+    return NextResponse.json(
+      { error: 'Forbidden: console session required before accessing NetBox.' },
+      { status: 403 },
+    );
+  }
+  if (isPasswordChangeEnforced(session)) {
+    return NextResponse.json(
+      { error: 'Forbidden: password change required before accessing NetBox.' },
+      { status: 403 },
+    );
+  }
+  const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+  if (isMutation && !hasSameOriginProof(request)) {
+    return NextResponse.json(
+      { error: 'Forbidden: Cross-origin request rejected.' },
+      { status: 403 },
+    );
   }
 
   const target = await resolveNetBoxTarget();
@@ -289,6 +350,21 @@ async function proxyNetBox(request: NextRequest): Promise<NextResponse> {
   request.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (SKIP_REQUEST_HEADERS.has(lower)) return;
+    if (lower === 'cookie') {
+      // Never leak the Axonwall console session to the NetBox
+      // upstream; NetBox's own cookies pass through.
+      const kept = value
+        .split(';')
+        .map((part) => part.trim())
+        .filter((part) => part && !part.startsWith('axonwall_session='));
+      if (kept.length > 0) outHeaders['cookie'] = kept.join('; ');
+      return;
+    }
+    if (lower === 'authorization' && /^Bearer\s+/i.test(value)) {
+      // A Bearer credential here is the Axonwall session/service
+      // token, not NetBox auth (NetBox uses `Token ...`).
+      return;
+    }
     if (lower === 'origin') {
       outHeaders['origin'] = loopbackOrigin;
       return;

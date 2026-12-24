@@ -57,6 +57,12 @@ import { readAgentToken, resolveControllerDirs, resolveHostedEdgeCompileOptions,
 export { readAgentToken, resolveControllerDirs, resolveHostedEdgeCompileOptions, validateAgentTokenStat };
 import { readCanonicalConfig, writeCanonicalConfig } from './atomic-config.js';
 import { verifyToken } from '@axonwall/lib/ldap';
+import {
+  isSessionRevokedAgainst,
+  parseRevokedJtis,
+  parseUserSessionEpochs,
+  type RevocableSessionClaims,
+} from '@axonwall/lib/session-revocation';
 import { isPluginEnabled } from '@axonwall/lib/plugins';
 import {
   bridgeSatelliteFlowsAndLogs,
@@ -3860,7 +3866,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         }
         if (
           session &&
-          !isControllerSessionRevoked(controllerDirs, session.sessionEpoch ?? 0, session.jti)
+          !isControllerSessionRevoked(controllerDirs, session)
         ) {
           UI_PROXY_MAX_BODY_BYTES = 12 * 1024 * 1024;
         }
@@ -4080,24 +4086,40 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
     return null;
   };
 
-  const isControllerSessionRevoked = (dirs: ReturnType<typeof resolveControllerDirs>, sessionEpoch: number, jti?: string): boolean => {
-    let maxEpoch = 0;
+  // Audit 2026-12-24 #6: use the shared @axonwall/lib/session-revocation
+  // decision. The old local copy compared the bare jti against
+  // revoked-jtis lines stored as `jti:exp` (never matched) and ignored
+  // per-user epochs, so revoked operators kept console access to JWT
+  // expiry. This reads the same three state files the web console
+  // writes (session-epoch, user-session-epochs.json, revoked-jtis).
+  const isControllerSessionRevoked = (
+    dirs: ReturnType<typeof resolveControllerDirs>,
+    session: RevocableSessionClaims
+  ): boolean => {
+    let globalEpoch = 0;
     for (const p of Array.from(new Set([path.join(dirs.varDir, 'session-epoch'), path.join(dirs.etcDir, 'session-epoch')]))) {
       try {
         const v = Number(fs.readFileSync(p, 'utf8').trim());
-        if (Number.isFinite(v) && v > maxEpoch) maxEpoch = v;
+        if (Number.isFinite(v) && v > globalEpoch) globalEpoch = v;
       } catch {}
     }
-    if (sessionEpoch !== maxEpoch) return true;
-    if (jti) {
-      for (const p of Array.from(new Set([path.join(dirs.varDir, 'revoked-jtis'), path.join(dirs.etcDir, 'revoked-jtis')]))) {
-        try {
-          const lines = fs.readFileSync(p, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
-          if (lines.includes(jti)) return true;
-        } catch {}
-      }
+    const userEpochs = new Map<string, number>();
+    for (const p of Array.from(new Set([path.join(dirs.varDir, 'user-session-epochs.json'), path.join(dirs.etcDir, 'user-session-epochs.json')]))) {
+      try {
+        for (const [k, v] of parseUserSessionEpochs(fs.readFileSync(p, 'utf8'))) {
+          if (v > (userEpochs.get(k) ?? 0)) userEpochs.set(k, v);
+        }
+      } catch {}
     }
-    return false;
+    const revokedJtis = new Map<string, number>();
+    for (const p of Array.from(new Set([path.join(dirs.varDir, 'revoked-jtis'), path.join(dirs.etcDir, 'revoked-jtis')]))) {
+      try {
+        for (const [jti, exp] of parseRevokedJtis(fs.readFileSync(p, 'utf8'))) {
+          if (exp > (revokedJtis.get(jti) ?? 0)) revokedJtis.set(jti, exp);
+        }
+      } catch {}
+    }
+    return isSessionRevokedAgainst(session, { globalEpoch, userEpochs, revokedJtis });
   };
 
   const isLocalPasswordChangeRequired = (dirs: ReturnType<typeof resolveControllerDirs>): boolean => {
@@ -4171,7 +4193,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
     void (async () => {
       const session = await verifyToken(token, jwtSecret);
       if (socket.destroyed) return;
-      if (!session || isControllerSessionRevoked(dirs, session.sessionEpoch ?? 0, session.jti)) {
+      if (!session || isControllerSessionRevoked(dirs, session)) {
         return rejectUpgrade('HTTP/1.1 401 Unauthorized');
       }
       if (session.passwordChangeRequired || (session.source === 'local_admin' && isLocalPasswordChangeRequired(dirs))) {
