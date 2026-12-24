@@ -824,7 +824,7 @@ jobs:
       - name: Trigger APT Repository Rebuild (Eluvixos/apt)
 
         env:
-          AXONWALL_APT_DISPATCH_TOKEN: ${{ secrets.AXONWALL_APT_DISPATCH_TOKEN }}
+          AXONWALL_APT_DISPATCH_TOKEN: ${{ secrets.ELUVIXOS_APT_DISPATCH_TOKEN || secrets.AXONWALL_APT_DISPATCH_TOKEN }}
         run: |
           if [ -z "${AXONWALL_APT_DISPATCH_TOKEN:-}" ]; then
             echo "[i] AXONWALL_APT_DISPATCH_TOKEN not set; skipping immediate Eluvixos/apt dispatch (scheduled rebuild will pick it up)."
@@ -1114,7 +1114,7 @@ jobs:
       - name: Trigger APT Repository Rebuild (Eluvixos/apt)
 
         env:
-          AXONWALL_APT_DISPATCH_TOKEN: ${{ secrets.AXONWALL_APT_DISPATCH_TOKEN }}
+          AXONWALL_APT_DISPATCH_TOKEN: ${{ secrets.ELUVIXOS_APT_DISPATCH_TOKEN || secrets.AXONWALL_APT_DISPATCH_TOKEN }}
         run: |
           if [ -z "${AXONWALL_APT_DISPATCH_TOKEN:-}" ]; then
             echo "[i] AXONWALL_APT_DISPATCH_TOKEN not set; skipping immediate Eluvixos/apt dispatch (scheduled rebuild will pick it up)."
