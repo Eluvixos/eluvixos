@@ -1,0 +1,35 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: ImageManifest
+metadata:
+  id: eluvixos-vault
+  version: 0.28.2
+branding:
+  product: EluvixOS
+  labelPrefix: eluvix
+  stateDirName: eluvixos
+  espSubdir: EFI/eluvixos
+edition: vault
+osFamily: debian
+bootloader: zfsbootmenu-uki
+installedSizeMB: 2048
+minHardware:
+  diskMB: 16384
+  ramMB: 2048
+  requireUEFI: false
+supportedLayouts: [ext4-root, btrfs-snapper, zfs-zbm]
+defaultLayout: zfs-zbm
+lifecycle:
+  healthTimeoutSec: 180
+  maxConsecutiveKexec: 5
+  keepSnapshots: 10
+  kexecUnsafeDrivers: [vfio-pci]
+artifacts:
+  - id: rootfs-squashfs
+    role: rootfs
+    format: squashfs
+    uri: file:///run/live/medium/live/filesystem.squashfs
+    sha256: 0000000000000000000000000000000000000000000000000000000000000000
+markers:
+  eluvixos/edition: "vault\n"
+  eluvixos/.vault-edition: ""
+  eluvixos/.firstboot: ""
