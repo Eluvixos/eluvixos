@@ -308,7 +308,7 @@ jobs:
       - name: Upload Debian Package Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-debian-package
+          name: eluvixos-debian-package
           path: |
             packaging/debian/output/*.deb
             packaging/debian/output/*.deb.sha256
@@ -317,7 +317,7 @@ jobs:
       - name: Upload Offline Documentation Bundle Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-docs-bundle
+          name: eluvixos-docs-bundle
           path: |
             packaging/docs/output/*.tar.gz
             packaging/docs/output/*.tar.gz.sha256
@@ -424,8 +424,8 @@ jobs:
 
       - name: Compute Checksums
         run: |
-          sudo bash -c 'cd packaging/iso/output && sha256sum axonwall-debian13-amd64.iso > axonwall-debian13-amd64.iso.sha256 && chmod 644 axonwall-debian13-amd64.iso.sha256'
-          sudo bash -c 'if [ -d packaging/cloud-image/output ]; then cd packaging/cloud-image/output && sha256sum axonwall-debian13-amd64-cloud.qcow2 > axonwall-debian13-amd64-cloud.qcow2.sha256 && chmod 644 axonwall-debian13-amd64-cloud.qcow2.sha256; fi'
+          sudo bash -c 'cd packaging/iso/output && sha256sum eluvixos-debian13-amd64.iso > eluvixos-debian13-amd64.iso.sha256 && chmod 644 eluvixos-debian13-amd64.iso.sha256'
+          sudo bash -c 'if [ -d packaging/cloud-image/output ]; then cd packaging/cloud-image/output && sha256sum eluvixos-debian13-amd64-cloud.qcow2 > eluvixos-debian13-amd64-cloud.qcow2.sha256 && chmod 644 eluvixos-debian13-amd64-cloud.qcow2.sha256; fi'
           sudo bash -c 'if [ -d packaging/alpine/output ]; then cd packaging/alpine/output && for iso in *.iso; do if [ -f "$iso" ] && [ ! -s "${iso}.sha256" ]; then sha256sum "$iso" > "${iso}.sha256" && chmod 644 "${iso}.sha256"; fi; done; fi'
           sudo chown -R $USER:$USER packaging/iso/output packaging/debian/output packaging/cloud-image/output packaging/edge-uki/output packaging/alpine/output 2>/dev/null || true
 
@@ -443,24 +443,24 @@ jobs:
       - name: Upload ISO Checksum Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-debian13-amd64-checksum
-          path: packaging/iso/output/axonwall-debian13-amd64.iso.sha256
+          name: eluvixos-debian13-amd64-checksum
+          path: packaging/iso/output/eluvixos-debian13-amd64.iso.sha256
           retention-days: 1
 
       - name: Upload Debian ISO Artifact (release handoff)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-debian-iso
+          name: eluvixos-debian-iso
           path: |
-            packaging/iso/output/axonwall-debian13-amd64.iso
-            packaging/iso/output/axonwall-debian13-amd64.iso.sha256
+            packaging/iso/output/eluvixos-debian13-amd64.iso
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256
           retention-days: 1
 
       - name: Upload Alpine ISO Artifact (release handoff)
         if: env.BUILD_ALPINE_ISO == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-alpine-iso
+          name: eluvixos-alpine-iso
           path: |
             packaging/alpine/output/*.iso
             packaging/alpine/output/*.iso.sha256
@@ -469,7 +469,7 @@ jobs:
       - name: Upload Cloud Appliance QCOW2 Artifact (release handoff)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-cloud-qcow2
+          name: eluvixos-cloud-qcow2
           path: |
             packaging/cloud-image/output/*.qcow2
             packaging/cloud-image/output/*.qcow2.sha256
@@ -579,13 +579,13 @@ jobs:
       - name: Download Debian Package Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-package
+          name: eluvixos-debian-package
           path: packaging/debian/output
 
       - name: Download Offline Documentation Bundle Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-docs-bundle
+          name: eluvixos-docs-bundle
           path: packaging/docs/output
 
       - name: Recompute Docs Bundle Checksums (docs-built artifact)
@@ -597,14 +597,14 @@ jobs:
           # attests the exact tarball checksum. Fails closed if missing.
           rm -f packaging/docs/output/*.tar.gz.sha256
           found=0
-          for tar in packaging/docs/output/axonwall-docs-*.tar.gz; do
+          for tar in packaging/docs/output/eluvixos-docs-*.tar.gz; do
             [ -s "$tar" ] || continue
             found=1
             (cd packaging/docs/output && sha256sum "$(basename "$tar")" > "$(basename "$tar").sha256" && sha256sum -c "$(basename "$tar").sha256")
             echo "Recomputed checksum for $tar"
           done
           if [ "$found" -eq 0 ]; then
-            echo "::error::No axonwall-docs-*.tar.gz in the axonwall-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
+            echo "::error::No eluvixos-docs-*.tar.gz in the eluvixos-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
             exit 1
           fi
 
@@ -618,20 +618,20 @@ jobs:
       - name: Download Debian ISO Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-iso
+          name: eluvixos-debian-iso
           path: packaging/iso/output
 
       - name: Download Alpine ISO Artifact
         if: env.BUILD_ALPINE_ISO == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-alpine-iso
+          name: eluvixos-alpine-iso
           path: packaging/alpine/output
 
       - name: Download Cloud Appliance QCOW2 Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-cloud-qcow2
+          name: eluvixos-cloud-qcow2
           path: packaging/cloud-image/output
 
       - name: Stage & Verify Mandatory Release Artifacts & Checksums
@@ -641,8 +641,8 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
           for req in \
-            packaging/iso/output/axonwall-debian13-amd64.iso \
-            packaging/iso/output/axonwall-debian13-amd64.iso.sha256 \
+            packaging/iso/output/eluvixos-debian13-amd64.iso \
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz \
@@ -779,7 +779,7 @@ jobs:
           fi
 
           for req_sig in \
-            release-assets/axonwall-debian13-amd64.iso.sha256.sig \
+            release-assets/eluvixos-debian13-amd64.iso.sha256.sig \
             release-assets/axonwall-edge-sku-vm-virtio.efi.sha256.sig \
             release-assets/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256.sig; do
             test -s "$req_sig" || { echo "::error::Missing required signature: $req_sig"; exit 1; }
@@ -790,7 +790,7 @@ jobs:
             "release-assets/*.qcow2.sha256"
           )
           if [ "${BUILD_ALPINE_ISO:-false}" = "true" ]; then
-            glob_pats+=("release-assets/axonwall-alpine-*.iso.sha256")
+            glob_pats+=("release-assets/eluvixos-alpine-*.iso.sha256")
           fi
           for glob_pat in "${glob_pats[@]}"; do
             matched=0
@@ -861,13 +861,13 @@ jobs:
       - name: Download Debian Package Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-package
+          name: eluvixos-debian-package
           path: packaging/debian/output
 
       - name: Download Offline Documentation Bundle Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-docs-bundle
+          name: eluvixos-docs-bundle
           path: packaging/docs/output
 
       - name: Recompute Docs Bundle Checksums (docs-built artifact)
@@ -879,14 +879,14 @@ jobs:
           # attests the exact tarball checksum. Fails closed if missing.
           rm -f packaging/docs/output/*.tar.gz.sha256
           found=0
-          for tar in packaging/docs/output/axonwall-docs-*.tar.gz; do
+          for tar in packaging/docs/output/eluvixos-docs-*.tar.gz; do
             [ -s "$tar" ] || continue
             found=1
             (cd packaging/docs/output && sha256sum "$(basename "$tar")" > "$(basename "$tar").sha256" && sha256sum -c "$(basename "$tar").sha256")
             echo "Recomputed checksum for $tar"
           done
           if [ "$found" -eq 0 ]; then
-            echo "::error::No axonwall-docs-*.tar.gz in the axonwall-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
+            echo "::error::No eluvixos-docs-*.tar.gz in the eluvixos-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
             exit 1
           fi
 
@@ -900,20 +900,20 @@ jobs:
       - name: Download Debian ISO Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-iso
+          name: eluvixos-debian-iso
           path: packaging/iso/output
 
       - name: Download Alpine ISO Artifact
         if: env.BUILD_ALPINE_ISO == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-alpine-iso
+          name: eluvixos-alpine-iso
           path: packaging/alpine/output
 
       - name: Download Cloud Appliance QCOW2 Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-cloud-qcow2
+          name: eluvixos-cloud-qcow2
           path: packaging/cloud-image/output
 
       - name: Stage & Verify Mandatory Release Artifacts
@@ -923,8 +923,8 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
           for req in \
-            packaging/iso/output/axonwall-debian13-amd64.iso \
-            packaging/iso/output/axonwall-debian13-amd64.iso.sha256 \
+            packaging/iso/output/eluvixos-debian13-amd64.iso \
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz \
@@ -1074,15 +1074,15 @@ jobs:
               - Debian 13 (Trixie) amd64 (Unified Hybrid ISO for NGFW, Minimal, Vault & K3s Storage Editions + Cloud QCOW2 + .deb Package)
               - Super-Slim Edge NGFW UEFI Unified Kernel Image (`sku-vm-virtio` default virtual appliance)
             - **Artifacts**:
-              - `axonwall-debian13-amd64.iso` (Unified Next-Gen Installer: Axonwall NGFW + Minimal + Vault S3 + K3s Storage Editions)
-              - `axonwall-debian13-amd64-cloud.qcow2`
+              - `eluvixos-debian13-amd64.iso` (Unified Next-Gen Installer: Axonwall NGFW + Minimal + Vault S3 + K3s Storage Editions)
+              - `eluvixos-debian13-amd64-cloud.qcow2`
               - `axonwall-edge-sku-vm-virtio.efi` (Single-File EFI UKI with embedded Go PID 1)
               - `axonwall-edge-sku-vm-virtio-initramfs.cpio.gz`
               - `axonwall_*.deb` (NGFW edition)
               - `axonwall-minimal_*.deb` (Minimal reduced-attack-surface edition)
               - `axonwall-vault_*.deb` (Vault S3 Storage edition)
               - `axonwall-k3s-storage_*.deb` (K3s-Storage edition)
-              - `axonwall-docs-*.tar.gz` (Optional on-demand offline Documentation Portal plugin bundle)
+              - `eluvixos-docs-*.tar.gz` (Optional on-demand offline Documentation Portal plugin bundle)
           prerelease: true
           files: |
             release-assets/*

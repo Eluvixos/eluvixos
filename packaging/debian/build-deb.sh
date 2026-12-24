@@ -54,11 +54,11 @@ case "${EDITION}" in
     ;;
 esac
 if [ "${EDITION}" = "axonwall" ]; then
-  PKG_NAME="axonwall_${VERSION}_${ARCH}"
-  PKG_DEB_NAME="axonwall"
+  PKG_NAME="eluvixos_${VERSION}_${ARCH}"
+  PKG_DEB_NAME="eluvixos"
 else
-  PKG_NAME="axonwall-${EDITION}_${VERSION}_${ARCH}"
-  PKG_DEB_NAME="axonwall-${EDITION}"
+  PKG_NAME="eluvixos-${EDITION}_${VERSION}_${ARCH}"
+  PKG_DEB_NAME="eluvixos-${EDITION}"
 fi
 
 echo "================================================================================"
@@ -86,22 +86,22 @@ case "${EDITION}" in
   vault)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="Axonwall Vault Edition — Immutable S3 Backup Vault"
+    PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-k3s-storage, eluvixos-beaver"
+    PKG_DESC="EluvixOS Vault Edition — Immutable S3 Backup Vault"
     PKG_DESC_LONG=$' SeaweedFS-backed immutable backup vault with S3 Object Lock.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   k3s-storage)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, iptables, bridge-utils, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault, axonwall-beaver"
-    PKG_DESC="Axonwall K3s-Storage Edition — Barebones K3s + OpenZFS Storage Host"
+    PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-vault, eluvixos-beaver"
+    PKG_DESC="EluvixOS K3s-Storage Edition — Barebones K3s + OpenZFS Storage Host"
     PKG_DESC_LONG=$' Lean K3s + OpenZFS + OpenEBS storage host.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   minimal)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="Axonwall Minimal Edition — Zero-Role Control Plane Appliance"
+    PKG_CONFLICTS="eluvixos, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver"
+    PKG_DESC="EluvixOS Minimal Edition — Zero-Role Control Plane Appliance"
     PKG_DESC_LONG=$' Hardened zero-role Axonwall host containing only the core control\n plane, Web UI, local POSIX auth, and base OS tooling.\n Roles and plugins can be installed on demand after deployment.'
     ;;
   beaver)
@@ -109,15 +109,15 @@ case "${EDITION}" in
     # not a stripped edition.
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, rsyslog, rsyslog-gnutls, rsyslog-omhttp"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage"
-    PKG_DESC="Axonwall Beaver Edition \u2014 Centralized Log Server"
+    PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage"
+    PKG_DESC="EluvixOS Beaver Edition \u2014 Centralized Log Server"
     PKG_DESC_LONG=$' Full Axonwall plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
     ;;
   *)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="Modern Linux Router & Lean Next-Gen Firewall"
+    PKG_CONFLICTS="eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver"
+    PKG_DESC="EluvixOS — Modern Linux Router, Storage & Lean Next-Gen Appliance"
     PKG_DESC_LONG=$' Axonwall Lean Router/NGFW Core built on Linux nftables, Kea DHCP,\n Unbound DNS, WireGuard, Next.js Web Console, and a privileged Go\n daemon with commit-confirm transaction safety and on-demand plugins.'
     ;;
 esac

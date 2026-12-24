@@ -29,31 +29,31 @@ SNAPSHOT_SECURITY_BASE="${AXONWALL_DEBIAN_SECURITY_MIRROR:-https://snapshot.debi
 FLAVOR="${AXONWALL_FLAVOR:-axonwall}"
 case "${FLAVOR}" in
   axonwall)
-    ISO_NAME="axonwall-debian13-amd64.iso"
+    ISO_NAME="eluvixos-debian13-amd64.iso"
     ISO_APPLICATION="Axonwall Firewall & Router Appliance"
     ISO_VOLUME="AXONWALL_D13"
     LIVE_HOSTNAME="axonwall"
     ;;
   minimal)
-    ISO_NAME="axonwall-minimal-debian13-amd64.iso"
+    ISO_NAME="eluvixos-minimal-debian13-amd64.iso"
     ISO_APPLICATION="Axonwall Minimal Appliance"
     ISO_VOLUME="AXONWALL_MIN"
     LIVE_HOSTNAME="axonwall-minimal"
     ;;
   vault)
-    ISO_NAME="axonwall-vault-debian13-amd64.iso"
+    ISO_NAME="eluvixos-vault-debian13-amd64.iso"
     ISO_APPLICATION="Axonwall Vault Appliance"
     ISO_VOLUME="AXONWALL_VAULT"
     LIVE_HOSTNAME="axonwall-vault"
     ;;
   beaver)
-    ISO_NAME="axonwall-beaver-debian13-amd64.iso"
+    ISO_NAME="eluvixos-beaver-debian13-amd64.iso"
     ISO_APPLICATION="Axonwall Beaver Log Server"
     ISO_VOLUME="AXONWALL_BEAVER"
     LIVE_HOSTNAME="axonwall-beaver"
     ;;
   k3s-storage)
-    ISO_NAME="axonwall-k3s-storage-debian13-amd64.iso"
+    ISO_NAME="eluvixos-k3s-storage-debian13-amd64.iso"
     ISO_APPLICATION="Axonwall K3s + ZFS Storage Host"
     ISO_VOLUME="AXONWALL_K3S"
     LIVE_HOSTNAME="axonwall-storage"

@@ -259,8 +259,8 @@ find "${WORK}/payload" -type d -exec chmod 0755 {} +
 find "${WORK}/payload" -type f -exec chmod 0644 {} +
 
 mkdir -p "${OUT_DIR}"
-TAR_NAME="axonwall-docs-${VERSION}.tar.gz"
-LATEST_NAME="axonwall-docs-latest.tar.gz"
+TAR_NAME="eluvixos-docs-${VERSION}.tar.gz"
+LATEST_NAME="eluvixos-docs-latest.tar.gz"
 
 rm -f \
   "${OUT_DIR}/${TAR_NAME}" "${OUT_DIR}/${TAR_NAME}.sha256" "${OUT_DIR}/${TAR_NAME}.sha256.sig" \

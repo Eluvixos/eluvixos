@@ -21,7 +21,7 @@ if [ -z "$VERSION" ]; then
   echo "[-] ERROR: cannot determine release version (package.json missing or unreadable); refusing to stamp a hardcoded fallback version." >&2
   exit 1
 fi
-IMAGE_BASE="axonwall-debian13-amd64-cloud"
+IMAGE_BASE="eluvixos-debian13-amd64-cloud"
 RAW_IMAGE="${WORK_DIR}/${IMAGE_BASE}.raw"
 QCOW2_IMAGE="${OUTPUT_DIR}/${IMAGE_BASE}.qcow2"
 

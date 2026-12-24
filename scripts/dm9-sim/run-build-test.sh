@@ -156,14 +156,14 @@ SIM_LOG="${OUTDIR}/build-log-vault.txt" FIXTURES="$FIX" \
   PATH="$STUBBIN:$PATH" SIM_LOG="${OUTDIR}/build-log-vault.txt" \
   bash -c 'umask 022; exec bash "$0" --edition vault' "$SCRIPT" > "${OUTDIR}/build-out-vault.txt" 2>&1
 echo "EXIT:$?" >> "${OUTDIR}/build-out-vault.txt"
-VAULT_DEB="${OUTDIR}/build-test-work/output/axonwall-vault_${VER}_amd64.deb"
+VAULT_DEB="${OUTDIR}/build-test-work/output/eluvixos-vault_${VER}_amd64.deb"
 
 SIM_LOG="${OUTDIR}/build-log-k3s.txt" FIXTURES="$FIX" \
   PATH="$STUBBIN:$PATH" SIM_LOG="${OUTDIR}/build-log-k3s.txt" \
   env AXONWALL_FLAVOR=k3s-storage \
   bash -c 'umask 022; exec bash "$0"' "$SCRIPT" > "${OUTDIR}/build-out-k3s.txt" 2>&1
 echo "EXIT:$?" >> "${OUTDIR}/build-out-k3s.txt"
-K3S_DEB="${OUTDIR}/build-test-work/output/axonwall-k3s-storage_${VER}_amd64.deb"
+K3S_DEB="${OUTDIR}/build-test-work/output/eluvixos-k3s-storage_${VER}_amd64.deb"
 
 SIM_LOG="${OUTDIR}/build-log-ngfw.txt" FIXTURES="$FIX" \
   PATH="$STUBBIN:$PATH" SIM_LOG="${OUTDIR}/build-log-ngfw.txt" \
@@ -174,7 +174,7 @@ echo "EXIT:$?" >> "${OUTDIR}/build-out-bogus.txt"
 bash "$SCRIPT" --help > "${OUTDIR}/build-out-help.txt" 2>&1
 echo "EXIT:$?" >> "${OUTDIR}/build-out-help.txt"
 
-NGFW_DEB="${OUTDIR}/build-test-work/output/axonwall_${VER}_amd64.deb"
+NGFW_DEB="${OUTDIR}/build-test-work/output/eluvixos_${VER}_amd64.deb"
 # The NGFW build has two acceptable outcomes, depending on the tree:
 # it SUCCEEDS when apps/eluvixos/.next/standalone exists (a next build
 # was run in this worktree), and it FAILS at the section-7 UI-bundle
@@ -208,8 +208,8 @@ if [ -f "$VAULT_DEB" ]; then
   dpkg-deb -I "$VAULT_DEB" > "${OUTDIR}/vault-control.txt" 2>&1
   dpkg-deb -c "$VAULT_DEB" > "${OUTDIR}/vault-contents.txt" 2>&1
   dpkg-deb -e "$VAULT_DEB" "${OUTDIR}/vault-control-dir" 2>&1
-  check vault-deb "control Package: axonwall-vault" has 'Package: axonwall-vault' "${OUTDIR}/vault-control.txt"
-  check vault-deb "control Conflicts lists axonwall + axonwall-minimal + axonwall-k3s-storage" has 'Conflicts: axonwall, axonwall-minimal, axonwall-k3s-storage' "${OUTDIR}/vault-control.txt"
+  check vault-deb "control Package: eluvixos-vault" has 'Package: eluvixos-vault' "${OUTDIR}/vault-control.txt"
+  check vault-deb "control Conflicts lists eluvixos + eluvixos-minimal + eluvixos-k3s-storage" has 'Conflicts: eluvixos, eluvixos-minimal, eluvixos-k3s-storage' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends has no nodejs (NGFW-only)" hasnt 'nodejs' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends has no slapd (NGFW-only)" hasnt 'slapd' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends keeps zfsutils-linux" has 'zfsutils-linux' "${OUTDIR}/vault-control.txt"
@@ -242,8 +242,8 @@ if [ -f "$K3S_DEB" ]; then
   dpkg-deb -I "$K3S_DEB" > "${OUTDIR}/k3s-control.txt" 2>&1
   dpkg-deb -c "$K3S_DEB" > "${OUTDIR}/k3s-contents.txt" 2>&1
   dpkg-deb -e "$K3S_DEB" "${OUTDIR}/k3s-control-dir" 2>&1
-  check k3s-deb "control Package: axonwall-k3s-storage" has 'Package: axonwall-k3s-storage' "${OUTDIR}/k3s-control.txt"
-  check k3s-deb "control Conflicts lists axonwall + axonwall-minimal + axonwall-vault" has 'Conflicts: axonwall, axonwall-minimal, axonwall-vault' "${OUTDIR}/k3s-control.txt"
+  check k3s-deb "control Package: eluvixos-k3s-storage" has 'Package: eluvixos-k3s-storage' "${OUTDIR}/k3s-control.txt"
+  check k3s-deb "control Conflicts lists eluvixos + eluvixos-minimal + eluvixos-vault" has 'Conflicts: eluvixos, eluvixos-minimal, eluvixos-vault' "${OUTDIR}/k3s-control.txt"
   check k3s-deb "control Depends keeps wireguard-tools + iptables" has 'wireguard-tools' "${OUTDIR}/k3s-control.txt"
   check k3s-deb "contains k3s binary in the core-k3s plugin dir (W7 move)" has './var/lib/eluvixos/core-k3s/bin/k3s' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "contains k9s binary in the core-k3s plugin dir (W7 move)" has './var/lib/eluvixos/core-k3s/bin/k9s' "${OUTDIR}/k3s-contents.txt"
@@ -279,7 +279,7 @@ if [ "$NGFW_OK" = "built" ]; then
   dpkg-deb -c "$NGFW_DEB" > "${OUTDIR}/ngfw-contents.txt" 2>&1
   rm -rf "${OUTDIR}/ngfw-payload"
   dpkg-deb -x "$NGFW_DEB" "${OUTDIR}/ngfw-payload" 2>&1
-  check ngfw-deb "control Package: axonwall" has 'Package: axonwall' "${OUTDIR}/ngfw-control.txt"
+  check ngfw-deb "control Package: eluvixos" has 'Package: eluvixos' "${OUTDIR}/ngfw-control.txt"
   check ngfw-deb "contains axonwalld" has './usr/sbin/axonwalld' "${OUTDIR}/ngfw-contents.txt"
   check ngfw-deb "contains /opt/eluvixos tree" has './opt/eluvixos/' "${OUTDIR}/ngfw-contents.txt"
   check ngfw-deb "contains the canonical edition file" has './etc/eluvixos/edition' "${OUTDIR}/ngfw-contents.txt"
