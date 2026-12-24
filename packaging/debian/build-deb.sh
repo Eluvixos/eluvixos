@@ -781,7 +781,7 @@ fi
 # updater-path consumer.
 if [[ "${EDITION}" == "k3s-storage" ]]; then
   mkdir -p "${WORK_DIR}/usr/share/eluvixos/k3s" "${WORK_DIR}/etc/sysctl.d" "${WORK_DIR}/etc/modules-load.d"
-  for _k3s_cfg in "zfs-operator.yaml:usr/share/axonwall/k3s/zfs-operator.yaml" "90-k3s-storage.conf:etc/sysctl.d/90-k3s-storage.conf" "k3s-storage.modules.conf:etc/modules-load.d/k3s-storage.conf"; do
+  for _k3s_cfg in "zfs-operator.yaml:usr/share/eluvixos/k3s/zfs-operator.yaml" "90-k3s-storage.conf:etc/sysctl.d/90-k3s-storage.conf" "k3s-storage.modules.conf:etc/modules-load.d/k3s-storage.conf"; do
     _src="${_k3s_cfg%%:*}"
     _dst="${_k3s_cfg#*:}"
     if [[ -f "${ROOT_DIR}/packaging/k3s-storage/${_src}" ]]; then
@@ -879,7 +879,7 @@ if [[ "${EDITION}" == "vault" || "${EDITION}" == "k3s-storage" ]]; then
     lib/systemd/system/axonwall-ui.service \
     lib/systemd/system/axonwall-controller.service \
     lib/systemd/system/headscale.service \
-    etc/headscale/config.yaml usr/share/axonwall/lockdown.nft; do
+    etc/headscale/config.yaml usr/share/eluvixos/lockdown.nft; do
     if [[ -e "${WORK_DIR}/${_ngfw_file}" ]]; then
       echo "[!] ERROR: flavor package '${PKG_NAME}' contains NGFW-only payload '${_ngfw_file}'; refusing to build an NGFW-equivalent ${EDITION} package." >&2
       exit 1
@@ -916,7 +916,7 @@ elif [[ "${EDITION}" == "minimal" ]]; then
     usr/local/bin/hunt-ebpf-rootkits.sh usr/local/bin/audit_hidden_bpf_prog_idr.py \
     lib/systemd/system/headscale.service lib/systemd/system/k3s.service \
     etc/headscale/config.yaml etc/rkhunter.conf.local etc/axonwall/starship.toml \
-    etc/zsh/axonwall.zsh usr/share/axonwall/zshenv etc/skel/.zshrc \
+    etc/zsh/axonwall.zsh usr/share/eluvixos/zshenv etc/skel/.zshrc \
     etc/vim/vimrc.local etc/tmux.conf \
     var/lib/axonwall/core-k3s/bin/k3s var/lib/axonwall/core-k3s/bin/k9s \
     usr/share/oh-my-zsh/oh-my-zsh.sh etc/axonwall/yara/ghost_in_the_ring.yar; do
@@ -925,7 +925,7 @@ elif [[ "${EDITION}" == "minimal" ]]; then
       exit 1
     fi
   done
-  for _min_dir in usr/share/axonwall/satellites usr/lib/axonwall/edge; do
+  for _min_dir in usr/share/eluvixos/satellites usr/lib/eluvixos/edge; do
     if [[ -d "${WORK_DIR}/${_min_dir}" ]] && [[ -n "$(find "${WORK_DIR}/${_min_dir}" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
       echo "[!] ERROR: minimal package '${PKG_NAME}' contains stripped directory '${_min_dir}'; refusing to build." >&2
       exit 1
@@ -939,7 +939,7 @@ elif [[ "${EDITION}" == "minimal" ]]; then
     lib/systemd/system/axonwall-ui.service \
     lib/systemd/system/axonwall-controller.service \
     lib/systemd/system/axonwall-console.service \
-    usr/share/axonwall/lockdown.nft; do
+    usr/share/eluvixos/lockdown.nft; do
     if [[ ! -e "${WORK_DIR}/${_min_req}" ]]; then
       echo "[!] ERROR: minimal package '${PKG_NAME}' is missing required payload '${_min_req}'." >&2
       exit 1
