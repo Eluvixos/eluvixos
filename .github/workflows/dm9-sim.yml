@@ -133,7 +133,7 @@ jobs:
       # The .deb builder fails closed without the real daemon binary
       # (section 4 of packaging/debian/build-deb.sh), so the build test
       # needs it built first -- same command as build-iso.yml.
-      - name: Compile Axonwalld Core Daemon
+      - name: Compile Eluvixd Core Daemon
         run: |
           cd apps/eluvixd
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .

@@ -1,4 +1,4 @@
-name: Build Axonwall Appliance ISOs
+name: Build Eluvix Appliance ISOs
 
 on:
   push:
@@ -147,7 +147,7 @@ jobs:
         run: |
           ./scripts/ci-preflight.sh --require-build
 
-      - name: Compile Axonwalld Core Daemon
+      - name: Compile Eluvixd Core Daemon
         run: |
           cd apps/eluvixd
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .
@@ -1065,7 +1065,7 @@ jobs:
         with:
           fail_on_unmatched_files: true
           tag_name: rolling-latest
-          name: "Axonwall Appliance ISO, Cloud QCOW2, Edge UKI & Debian Package (Rolling Latest)"
+          name: "Eluvix Appliance ISO, Cloud QCOW2, Edge UKI & Debian Package (Rolling Latest)"
           body: |
             ### Automated Continuous Build
             - **Commit**: ${{ github.sha }}
