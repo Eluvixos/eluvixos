@@ -162,7 +162,7 @@ test('Ink TUI (axonwall-tui) supports ZBM/Updates tab resolution and sliding vie
 });
 
 test('Neovim Super Configurator (axonwall-config / init.lua) provides zero-chrome UI with native Vim motions and saves to /etc/eluvixos/*.yaml', (t) => {
-  const initLua = path.join(repoRoot, 'packaging/iso/config/includes.chroot/etc/axonwall/nvim/init.lua');
+  const initLua = path.join(repoRoot, 'packaging/iso/config/includes.chroot/etc/eluvixos/nvim/init.lua');
   const launcherBin = path.join(repoRoot, 'packaging/iso/config/includes.chroot/usr/local/bin/axonwall-config');
   const ctlBin = path.join(repoRoot, 'apps/eluvixos-controller/dist/axonwallctl.js');
 

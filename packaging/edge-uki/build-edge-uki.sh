@@ -356,7 +356,7 @@ chmod 0755 "${INITRAMFS_ROOT}/init"
 if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
   cp /etc/ssl/certs/ca-certificates.crt "${INITRAMFS_ROOT}/etc/ssl/certs/ca-certificates.crt"
 fi
-DEFAULT_RELEASE_PUBKEY="${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/release-signing.pub"
+DEFAULT_RELEASE_PUBKEY="${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub"
 if [[ "${RELEASE_PUBKEY_EXPLICIT}" -eq 1 || -n "${RELEASE_PUBKEY}" ]]; then
   if [[ ! -s "${RELEASE_PUBKEY}" ]]; then
     echo "[!] ERROR: Missing or empty release signing public key: ${RELEASE_PUBKEY}" >&2

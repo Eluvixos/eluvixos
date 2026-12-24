@@ -119,7 +119,7 @@ fi
 if ! diff -u packaging/iso/config/includes.chroot/usr/local/bin/axonwall-install packaging/alpine/overlay/usr/local/bin/axonwall-install; then
   fail "axonwall-install differs between Debian ISO and Alpine ISO overlays"
 fi
-if ! diff -u packaging/iso/config/includes.chroot/usr/lib/axonwall/theme-zbm-uki.py packaging/iso/branding/theme-zbm-uki.py; then
+if ! diff -u packaging/iso/config/includes.chroot/usr/lib/eluvixos/theme-zbm-uki.py packaging/iso/branding/theme-zbm-uki.py; then
   fail "theme-zbm-uki.py differs between includes.chroot and branding"
 fi
 if ! diff -u packaging/iso/config/includes.chroot/usr/local/bin/axonwall-zbm-theme packaging/alpine/overlay/usr/local/bin/axonwall-zbm-theme; then

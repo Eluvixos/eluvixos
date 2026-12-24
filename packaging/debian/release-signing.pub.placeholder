@@ -1,48 +1,14 @@
-# Release signing key — documentation only (Audit D6, closed)
-#
-# This file is not a key. It must NEVER be copied to
-# /etc/eluvixos/release-signing.pub or packaged as a trust anchor.
-# The active RSA-4096 public key ships at the chroot path below and
-# was verified on 2026-12-14 to match the key held on file by the
-# maintainers byte-for-byte.
-#
-# Why it exists
-# ------------
-# axonwalld verifies detached SHA-256 signatures on release checksum files
-# (docs-bundle, appliance updates, etc.) using `plugins_docs.go`
-# (`collectReleaseSigningPubkeys` / `verifyDetachedReleaseSignature`)
-# against the public key(s) in:
-#   /etc/eluvixos/release-signing.pub
-#   /etc/eluvixos/release-signing.d/*.pub
-# Note: `openssl dgst -sha256` and `plugins_docs.go` support RSA and ECDSA
-# keys (Ed25519 does not support SHA-256 digest signing with `openssl dgst`
-# and is rejected). Because `apps/axonwall-satellite/engine/kexec.go` also
-# verifies signed images with RSA PKCS#1 v1.5, use RSA-4096 for the primary
-# key (or ECDSA P-256 / P-384 for secondary docs-only keys).
-#
-# Status
-# ------
-# The repository now ships the active RSA-4096 release-signing public key at:
-#   packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub
-# (and build-deb.sh / build-alpine-iso.sh / build-edge-uki.sh package it
-# into `/etc/eluvixos/release-signing.pub`, or `/etc/eluvixos/certs/release-signing.pub`
-# in Edge UKI initramfs). Additional keys or rotation anchors go in:
-#   packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.d/*.pub
-#
-# Rotation / Regeneration procedure
-# ---------------------------------
-# 1. Generate an RSA-4096 (recommended) or ECDSA P-256 / P-384 keypair OFFLINE
-#    and store the private key in the release-signing vault / GitHub Actions
-#    secret `AXONWALL_RELEASE_SIGNING_KEY` (never in git).
-#      openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out release-signing.key
-#      openssl pkey -in release-signing.key -pubout -out release-signing.pub
-# 2. Sign every checksum file (`*.sha256`) with `openssl dgst -sha256 -sign`
-#    and publish the detached binary `.sig` alongside it (`*.sha256.sig`).
-# 3. Place the PUBLIC key (PEM, "-----BEGIN PUBLIC KEY-----") at
-#    packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub
-#    (and/or rotated keys in release-signing.d/*.pub); see
-#    release-signing.d/README.md for the overlap/grace rotation procedure.
-#
-# Key format: PEM-encoded SubjectPublicKeyInfo RSA (4096-bit) or ECDSA
-# (P-256 / P-384) public key. Verify a provisioned key with:
-#   openssl pkey -pubin -in /etc/eluvixos/release-signing.pub -text -noout
+-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEArTTS552qOCVH+GdZVOiD
+0zrzDhFSV/czyw+HtKq+IZYQWqORmhxhnorY/XA8w94HCQ5oSGH6o5tHNIHyFeuc
+QoRlHUTX3vNOX/V/Po+1oxYg/uTWVnrrzzStPvJJ6PrvCpRHEaJKQh8YZmjVeR4h
+HAPJZaBE20/7ROOxXo0lZ9jSm6/FdHRVFqwnWMbMvJWWbT3fg63cb/dcft1oOxxi
++rGalldUUUQYtoj7obDgDXSSZjd9OQtAgWtDRc2EUdc2Qy9VT98+QFzhkaMlmFjm
+ozdmhgKfccsQwFT+8JO+TZn5NBE5/4pLQdkAJNjbU+6vF0mREkNCmaEtRTukF1DD
+N30sJjrvvcq5n5X0zsohOYTDpxe6/7E4kevdBvdru51xu+eM4YKKtHXeJB/XF1JM
+ciWX60/meZQTY7f1zvwAncKJfUE1iJ9MjulmoMiL15dIcMVzYqjZEIdOcj6gSkaY
+OzViMK8ej1M5i/RFJ1+YtLR8doONA0UIyert442Tuauhe9lXqo9DlThnu1pnGr1x
+OX3K7ipVbpHodTMDB9iIGCmYad92EvgkNVJbQjRRwhR1Gv4KTvUUmIK+TfNOQ5QJ
+7tbUA1XNWVjPr/WvBD2QhUZNJvLcaceqZLJJfpV8zlM7IXuqvKVW+imFaeZ6q1Su
+99CjFa1K+zC2fEzDY1XSDj0CAwEAAQ==
+-----END PUBLIC KEY-----

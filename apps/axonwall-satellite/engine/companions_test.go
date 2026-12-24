@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -38,18 +39,17 @@ func TestCompanionSupervisorLifecycle(t *testing.T) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// Use Go test binary itself with -test.run=^$ (Wait — let's check or use sleep from PATH copied if static, or simple script? Wait: kernel refuses script without shebang if no /bin/sh! Let's copy `sleep` binary from host!)
-	sleepPath := "/bin/sleep"
-	if _, err := os.Stat(sleepPath); err != nil {
-		sleepPath = "/usr/bin/sleep"
-	}
-	data, err := os.ReadFile(sleepPath)
-	if err != nil {
-		t.Skipf("sleep binary not readable for test: %v", err)
+	// Compile a tiny dedicated Go sleeper binary rather than copying /bin/sleep,
+	// because Ubuntu 24.04+ uses Rust uutils-coreutils multicall sleep which rejects
+	// renamed argv[0] ("unknown program 'dummy-daemon'").
+	srcFile := filepath.Join(t.TempDir(), "sleeper.go")
+	const sleeperSrc = "package main\nimport \"time\"\nfunc main() { time.Sleep(30 * time.Second) }\n"
+	if err := os.WriteFile(srcFile, []byte(sleeperSrc), 0o600); err != nil {
+		t.Fatalf("write sleeper.go: %v", err)
 	}
 	dstBin := filepath.Join(binDir, "dummy-daemon")
-	if err := os.WriteFile(dstBin, data, 0o755); err != nil {
-		t.Fatalf("write dummy-daemon: %v", err)
+	if out, err := exec.Command("go", "build", "-o", dstBin, srcFile).CombinedOutput(); err != nil {
+		t.Fatalf("build dummy-daemon: %v (%s)", err, string(out))
 	}
 
 	manifest := &UkiEmbeddedManifest{

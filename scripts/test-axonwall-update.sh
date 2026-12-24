@@ -513,7 +513,7 @@ PRE_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.4 >"${TEST_TMP}/sbox_5c.log" 2>&1; then
   POST_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
   VER_NOW="$(cat "${SBOX}/etc/eluvixos/version")"
-  LEFTOVER_RUN="$(find "${SBOX}/run" -mindepth 1 -maxdepth 1 ! -name 'axonwall-update.lock' ! -name 'axonwall-update.lock.d' 2>/dev/null || true)"
+  LEFTOVER_RUN="$(find "${SBOX}/run" -mindepth 1 -maxdepth 1 ! -name 'axonwall-update.lock' ! -name 'axonwall-update.lock.d' ! -name 'eluvixos-update.lock' ! -name 'eluvixos-update.lock.d' 2>/dev/null || true)"
   if [ "$PRE_INODE" != "$POST_INODE" ] && [ "$VER_NOW" = "0.16.4" ] && \
      [ -z "$LEFTOVER_RUN" ] && \
      [ ! -e "${SBOX}/etc/eluvixos/release-signing.d/retired.pub" ] && \
