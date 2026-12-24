@@ -303,8 +303,8 @@ cmd_apply() {
     cp -f "${ESP_ZBM_DIR}/initramfs-bootmenu.img" "${ESP_ZBM_DIR}/initramfs-bootmenu.img.bak" 2>/dev/null || true
   fi
 
-  if [ -f "$src_uki" ] && [ -x /usr/lib/axonwall/theme-zbm-uki.py ]; then
-    python3 /usr/lib/axonwall/theme-zbm-uki.py "$src_uki" \
+  if [ -f "$src_uki" ] && [ -x /usr/lib/eluvixos/theme-zbm-uki.py ]; then
+    python3 /usr/lib/eluvixos/theme-zbm-uki.py "$src_uki" \
       -o "$ESP_UKI" \
       -s "$ZBM_SPLASH" \
       -f "$font_arg" \
@@ -407,7 +407,7 @@ cmd_zbm_kcl() {
   if [ -f "$target_efi" ] && [ "$target_efi" = "$ESP_UKI" ]; then
     cp -f "$ESP_UKI" "${ESP_ZBM_DIR}/VMLINUZ-BACKUP.EFI" 2>/dev/null || true
   fi
-  python3 /usr/lib/axonwall/theme-zbm-uki.py "$target_efi" -o "$target_efi" -s "$ZBM_SPLASH" --preserve-cmdline -c "$cur_kcl"
+  python3 /usr/lib/eluvixos/theme-zbm-uki.py "$target_efi" -o "$target_efi" -s "$ZBM_SPLASH" --preserve-cmdline -c "$cur_kcl"
   if [ "$target_efi" = "$ESP_UKI" ]; then
     cp -f "$ESP_UKI" "${ESP_MOUNT}/EFI/BOOT/BOOTX64.EFI" 2>/dev/null || true
     sync_secondary_esps

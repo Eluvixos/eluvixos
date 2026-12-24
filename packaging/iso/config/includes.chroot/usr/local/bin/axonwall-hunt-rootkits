@@ -26,9 +26,9 @@ if command -v unhide >/dev/null 2>&1; then
   unhide sys proc || true
 fi
 
-if command -v yara >/dev/null 2>&1 && [[ -f /etc/axonwall/yara/ghost_in_the_ring.yar ]]; then
+if command -v yara >/dev/null 2>&1 && [[ -f /etc/eluvixos/yara/ghost_in_the_ring.yar ]]; then
   echo -e "\n>>> [4/9] Running YARA Ghost-in-the-Ring Signature Scan..."
-  yara -r /etc/axonwall/yara/ghost_in_the_ring.yar /tmp /dev/shm /var/tmp 2>/dev/null || true
+  yara -r /etc/eluvixos/yara/ghost_in_the_ring.yar /tmp /dev/shm /var/tmp 2>/dev/null || true
 fi
 
 if command -v aide >/dev/null 2>&1 && [[ -f /var/lib/aide/aide.db ]]; then

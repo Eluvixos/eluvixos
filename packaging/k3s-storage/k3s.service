@@ -29,7 +29,7 @@ ExecStartPre=-/sbin/modprobe br_netfilter
 ExecStartPre=-/sbin/modprobe overlay
 ExecStartPre=-/sbin/modprobe wireguard
 ExecStartPre=/usr/local/bin/axonwall-k3s-sync-staged
-ExecStart=/var/lib/axonwall/core-k3s/bin/k3s server --config /etc/rancher/k3s/config.yaml
+ExecStart=/var/lib/eluvixos/core-k3s/bin/k3s server --config /etc/rancher/k3s/config.yaml
 
 [Install]
 WantedBy=multi-user.target

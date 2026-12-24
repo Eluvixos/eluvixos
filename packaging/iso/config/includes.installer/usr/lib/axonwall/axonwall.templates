@@ -47,7 +47,7 @@ Description: Axonwall A/B Dual-Root & ZFS Storage Partition Architecture:
  The system drive(s) are partitioned into:
   - Slot A: Primary Active System [axon_root_a]
   - Slot B: Alternate Standby System [axon_root_b]
-  - Persistent Data Volume: /var/lib/axonwall [axon_data]
+  - Persistent Data Volume: /var/lib/eluvixos [axon_data]
   - Optional ZFS Storage Partition: [axon_zfs] (for NAS & K3s OpenEBS)
  .
  WHY TWO IDENTICAL SYSTEM SLOTS?
@@ -68,7 +68,7 @@ Choices: Single Disk (Standard A/B Dual-Root), RAID-1 Mirror across Multiple Dis
 Default: Single Disk (Standard A/B Dual-Root)
 Description: Select system disk redundancy mode:
  If your appliance has 2 or more drives, Axonwall can mirror the system
- partitions (Slot A, Slot B, Swap, /var/lib/axonwall, and UEFI/BIOS bootloaders)
+ partitions (Slot A, Slot B, Swap, /var/lib/eluvixos, and UEFI/BIOS bootloaders)
  across multiple disks using Linux RAID-1 (mdadm) so the appliance survives
  a complete primary drive failure.
 
@@ -119,13 +119,13 @@ Description: Select ZFS storage allocation on system disk(s):
  the system drive(s) for NAS shares (SMB/NFS/iSCSI/S3) and K3s OpenEBS volumes:
  .
   - Allocate remaining space to ZFS: Reserves 16 GB (or 8 GB on compact drives)
-    for /var/lib/axonwall and assigns all remaining capacity to OpenZFS.
+    for /var/lib/eluvixos and assigns all remaining capacity to OpenZFS.
   - Split remaining space (50/50): Divides remaining capacity equally between
-    /var/lib/axonwall (ext4) and OpenZFS storage.
+    /var/lib/eluvixos (ext4) and OpenZFS storage.
   - Custom ZFS partition size: Specify the exact size in GB for ZFS on the
     system disk(s).
   - No ZFS partition on system disk: Assigns 100% of remaining space on the
-    system disk to /var/lib/axonwall (use this for pure firewalls or when using
+    system disk to /var/lib/eluvixos (use this for pure firewalls or when using
     separate secondary disks exclusively for ZFS).
 
 Template: axonwall/custom_zfs_size
@@ -166,7 +166,7 @@ Description: Select partitioning workflow:
  .
   - Automated A/B Dual-Root (Express): Recommended default. Automatically
     calculates optimal Slot A, Slot B, and Swap sizes based on disk capacity,
-    allocates remaining space to persistent data (/var/lib/axonwall), and
+    allocates remaining space to persistent data (/var/lib/eluvixos), and
     immediately installs with zero hassle.
   - ZFSBootMenu Root-on-ZFS: Enterprise Boot Environments (BEs) and native
     OpenZFS snapshot management. Supports full ZFS pool RAID topologies (stripe,
@@ -199,22 +199,22 @@ Description: Root slot filesystem type:
 
 Template: axonwall/data_alloc_mode
 Type: select
-Choices: Allocate remaining space to /var/lib/axonwall, Explicit size in GB
-Default: Allocate remaining space to /var/lib/axonwall
-Description: /var/lib/axonwall (axon_data) allocation mode:
+Choices: Allocate remaining space to /var/lib/eluvixos, Explicit size in GB
+Default: Allocate remaining space to /var/lib/eluvixos
+Description: /var/lib/eluvixos (axon_data) allocation mode:
  Choose whether to allocate remaining capacity or specify an exact size in GB.
 
 Template: axonwall/custom_data_size
 Type: string
 Default: 32
-Description: /var/lib/axonwall size (in GB):
- Enter explicit gigabyte capacity for /var/lib/axonwall (axon_data).
+Description: /var/lib/eluvixos size (in GB):
+ Enter explicit gigabyte capacity for /var/lib/eluvixos (axon_data).
 
 Template: axonwall/data_fstype
 Type: select
 Choices: ext4 (Recommended), xfs
 Default: ext4 (Recommended)
-Description: /var/lib/axonwall filesystem type:
+Description: /var/lib/eluvixos filesystem type:
  Select filesystem format for persistent data and configurations.
 
 Template: axonwall/separate_log_partition

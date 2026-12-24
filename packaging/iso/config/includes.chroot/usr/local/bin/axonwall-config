@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # 🛡️ Axonwall Neovim Super Configurator Launcher (axonwall-config)
-# Launches Neovim with the zero-chrome Lua form & table TUI (/etc/axonwall/nvim/init.lua)
+# Launches Neovim with the zero-chrome Lua form & table TUI (/etc/eluvixos/nvim/init.lua)
 # ==============================================================================
 set -euo pipefail
 
-if [[ "${EUID:-$(id -u)}" -ne 0 ]] && [[ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ]] && [[ -d "/etc/axonwall" ]]; then
-  if [[ ! -r "/etc/axonwall/system.yaml" ]] || [[ ! -w "/etc/axonwall/system.yaml" ]]; then
+if [[ "${EUID:-$(id -u)}" -ne 0 ]] && [[ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ]] && [[ -d "/etc/eluvixos" ]]; then
+  if [[ ! -r "/etc/eluvixos/system.yaml" ]] || [[ ! -w "/etc/eluvixos/system.yaml" ]]; then
     if command -v sudo >/dev/null 2>&1 && (sudo -n true 2>/dev/null || id -Gn 2>/dev/null | grep -qw sudo); then
       export AXONWALL_NO_SUDO_ELEVATE=1
       exec sudo -E "$0" "$@"
@@ -18,10 +18,10 @@ DOMAIN="${1:-firewall}"
 DOMAIN="${DOMAIN%.yaml}"
 DOMAIN="${DOMAIN%.yml}"
 
-INIT_LUA="${AXONWALL_NVIM_INIT:-/etc/axonwall/nvim/init.lua}"
+INIT_LUA="${AXONWALL_NVIM_INIT:-/etc/eluvixos/nvim/init.lua}"
 if [[ ! -f "${INIT_LUA}" ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  REPO_CANDIDATE="$(cd "${SCRIPT_DIR}/../../../.." 2>/dev/null && pwd)/etc/axonwall/nvim/init.lua"
+  REPO_CANDIDATE="$(cd "${SCRIPT_DIR}/../../../.." 2>/dev/null && pwd)/etc/eluvixos/nvim/init.lua"
   if [[ -f "${REPO_CANDIDATE}" ]]; then
     INIT_LUA="${REPO_CANDIDATE}"
   fi

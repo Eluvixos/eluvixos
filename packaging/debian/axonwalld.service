@@ -1,21 +1,21 @@
 [Unit]
 Description=Axonwall Privileged Firewall & Networking Daemon
-Documentation=https://github.com/axonwall/axonwall
+Documentation=https://github.com/Eluvixos/eluvixos
 After=local-fs.target network-pre.target systemd-sysctl.service
 Requires=local-fs.target
 Before=network.target
 Wants=network-pre.target
 DefaultDependencies=no
-ConditionPathExists=!/etc/axonwall/.vault-edition
-ConditionPathExists=!/etc/axonwall/.k3s-edition
+ConditionPathExists=!/etc/eluvixos/.vault-edition
+ConditionPathExists=!/etc/eluvixos/.k3s-edition
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
 ConditionKernelCommandLine=!axonwall.unattended=1
 
 [Service]
 Type=simple
-ExecStartPre=/usr/sbin/nft -f /usr/share/axonwall/lockdown.nft
-ExecStart=/usr/sbin/axonwalld --socket /run/axonwall/agent.sock --boot-apply
+ExecStartPre=/usr/sbin/nft -f /usr/share/eluvixos/lockdown.nft
+ExecStart=/usr/sbin/axonwalld --socket /run/eluvixos/agent.sock --boot-apply
 Restart=always
 RestartSec=3s
 KillMode=process
@@ -45,3 +45,4 @@ LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target
+Alias=eluvixd.service

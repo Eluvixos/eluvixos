@@ -125,7 +125,7 @@ echo "==========================================================================
 echo "[+] Parsing and converting configuration..."
 RESPONSE=""
 if [ -z "$API_TOKEN" ] && [ -z "$API_COOKIE" ] && [ "$API_HOST_EXPLICIT" = "false" ]; then
-  # Local direct execution via @axonwall/lib (+ authenticated agent Unix socket / axonwallctl for --apply)
+  # Local direct execution via @eluvixos/lib (+ authenticated agent Unix socket / axonwallctl for --apply)
   # avoids an unauthenticated HTTP 401 against localhost /api/v1/import.
   RESPONSE="$(printf '%s' "$CONFIG_CONTENT" | node -e '
 const fs = require("fs");
@@ -138,9 +138,9 @@ const devLibOverride = isNonRoot
   : "";
 const libCandidates = [
   ...(devLibOverride ? [path.resolve(devLibOverride)] : []),
-  "/opt/axonwall/packages/axonwall_lib",
-  "/opt/axonwall/node_modules/@axonwall/lib",
-  "/opt/axonwall/apps/axonwall/node_modules/@axonwall/lib",
+  "/opt/eluvixos/packages/eluvixos_lib",
+  "/opt/eluvixos/node_modules/@eluvixos/lib",
+  "/opt/eluvixos/apps/axonwall/node_modules/@eluvixos/lib",
 ];
 
 async function loadLib() {
@@ -152,11 +152,11 @@ async function loadLib() {
       if (imp.importFirewallConfig && nft.compileNftables) return { imp, nft };
     } catch {}
   }
-  const pnpmRoot = "/opt/axonwall/node_modules/.pnpm";
+  const pnpmRoot = "/opt/eluvixos/node_modules/.pnpm";
   if (fs.existsSync(pnpmRoot)) {
     for (const ent of fs.readdirSync(pnpmRoot)) {
       if (ent.startsWith("@axonwall+lib")) {
-        const pkgDir = path.join(pnpmRoot, ent, "node_modules/@axonwall/lib");
+        const pkgDir = path.join(pnpmRoot, ent, "node_modules/@eluvixos/lib");
         try {
           const imp = await import(path.join(pkgDir, "dist/import/index.js"));
           const nft = await import(path.join(pkgDir, "dist/compile/nft/index.js"));
@@ -172,7 +172,7 @@ function readAgentToken() {
   if (process.env.AXONWALL_AGENT_TOKEN && process.env.AXONWALL_AGENT_TOKEN.trim()) {
     return process.env.AXONWALL_AGENT_TOKEN.trim();
   }
-  for (const p of [process.env.AXONWALL_AGENT_TOKEN_FILE, "/etc/axonwall/agent.token", "/var/lib/axonwall/agent.token"]) {
+  for (const p of [process.env.AXONWALL_AGENT_TOKEN_FILE, "/etc/eluvixos/agent.token", "/var/lib/eluvixos/agent.token"]) {
     if (!p) continue;
     try {
       const v = fs.readFileSync(p, "utf8").trim();
@@ -183,9 +183,9 @@ function readAgentToken() {
 }
 
 function applyViaAgentSocket(files, confirmTimeoutSeconds) {
-  const sockPath = ["/run/axonwall/agent-api.sock", "/run/axonwall/agent.sock"].find((p) => fs.existsSync(p));
+  const sockPath = ["/run/eluvixos/agent-api.sock", "/run/eluvixos/agent.sock"].find((p) => fs.existsSync(p));
   if (!sockPath) {
-    return Promise.reject(new Error("Agent Unix socket not found (/run/axonwall/agent-api.sock or /run/axonwall/agent.sock). Pass --token/--cookie to use the HTTP API instead."));
+    return Promise.reject(new Error("Agent Unix socket not found (/run/eluvixos/agent-api.sock or /run/eluvixos/agent.sock). Pass --token/--cookie to use the HTTP API instead."));
   }
   const token = readAgentToken();
   const payload = JSON.stringify({ files, confirmTimeoutSeconds });
@@ -252,7 +252,7 @@ if [ -z "$RESPONSE" ]; then
 
   if [ -z "$API_TOKEN" ] && [ -z "$API_COOKIE" ] && [ "$API_HOST_EXPLICIT" = "false" ] && [ -x /usr/local/bin/axonwallctl ]; then
     if [ -n "$OUT_JSON" ] || [ -n "$OUT_NFT" ]; then
-      echo "Error: cannot produce --json/--nft output via the axonwallctl import fallback (local @axonwall/lib is unavailable and axonwallctl import does not emit standalone JSON/nftables files). Authenticate to the API (--token or --cookie) or run where @axonwall/lib is installed." >&2
+      echo "Error: cannot produce --json/--nft output via the axonwallctl import fallback (local @eluvixos/lib is unavailable and axonwallctl import does not emit standalone JSON/nftables files). Authenticate to the API (--token or --cookie) or run where @eluvixos/lib is installed." >&2
       exit 1
     fi
     TMP_IMP_SRC="$(umask 077 && mktemp /tmp/axonwall-import-XXXXXX)"

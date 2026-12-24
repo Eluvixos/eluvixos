@@ -2,9 +2,9 @@
 Description=headscale coordination server for Tailscale clients
 After=network-online.target axonwall-firstboot.service
 Wants=network-online.target
-ConditionPathExists=!/etc/axonwall/.vault-edition
-ConditionPathExists=!/etc/axonwall/.k3s-edition
-ConditionPathExists=!/etc/axonwall/.minimal-edition
+ConditionPathExists=!/etc/eluvixos/.vault-edition
+ConditionPathExists=!/etc/eluvixos/.k3s-edition
+ConditionPathExists=!/etc/eluvixos/.minimal-edition
 ConditionPathExists=/usr/sbin/headscale
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
@@ -34,11 +34,11 @@ PrivateTmp=yes
 RestrictSUIDSGID=true
 LockPersonality=true
 # headscale serves HTTP/gRPC on localhost (127.0.0.1:8080/9090/50443/3478) and /run/headscale/headscale.sock.
-# Axonwall data is stored in /var/lib/axonwall/headscale.
+# Axonwall data is stored in /var/lib/eluvixos/headscale.
 RuntimeDirectory=headscale
 RuntimeDirectoryMode=0770
 RuntimeDirectoryPreserve=yes
-ReadWritePaths=-/var/lib/axonwall/headscale -/run/headscale
+ReadWritePaths=-/var/lib/eluvixos/headscale -/run/headscale
 
 [Install]
 WantedBy=multi-user.target

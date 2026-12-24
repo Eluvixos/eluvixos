@@ -27,7 +27,7 @@ start() {
     # exists, run the check; on failure the service fails, the marker
     # stays, and the next boot retries firstboot + verification (the same
     # retry loop the Debian axonwall-k3s-verify.service provides).
-    if [ ! -f /etc/axonwall/.k3s-firstboot ]; then
+    if [ ! -f /etc/eluvixos/.k3s-firstboot ]; then
         einfo "K3s firstboot already verified; skipping"
         return 0
     fi

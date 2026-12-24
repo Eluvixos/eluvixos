@@ -495,7 +495,7 @@ verify_installed_k3s_binary() {
 
 install_k3s_binary_via_relay() {
     _bundle_file="$1"
-    _dest_bin="$(target_path /var/lib/axonwall/core-k3s/bin/k3s)"
+    _dest_bin="$(target_path /var/lib/eluvixos/core-k3s/bin/k3s)"
     _dest_dir="$(dirname "$_dest_bin")"
 
     _bundle_sha="$(jq -r '.k3sBinarySha256 // empty' "$_bundle_file" 2>/dev/null || true)"
@@ -699,7 +699,7 @@ _cluster_cidrs="$(jq -r '(.clusterCidrs // []) | if type=="array" then join(",")
 
 # Preserve existing ZFS_ARC_MAX_MB if already configured in target env
 _arc_mb="0"
-_target_env="$(target_path /etc/axonwall/k3s-storage.env)"
+_target_env="$(target_path /etc/eluvixos/k3s-storage.env)"
 if [ -f "$_target_env" ]; then
     _existing_arc="$(sed -nE "s/^ZFS_ARC_MAX_MB='?([0-9]+)'?.*/\1/p" "$_target_env" 2>/dev/null | head -n1 || true)"
     [ -n "$_existing_arc" ] && _arc_mb="$_existing_arc"
@@ -710,7 +710,7 @@ install_k3s_binary_via_relay "$BUNDLE_JSON"
 
 # 2. Stage mode-0600 k3s-storage.env (primary + persistent A/B copy)
 write_k3s_storage_env "$_target_env" "$_role" "$_server_url" "$_join_token" "$_enable_lb" "$_node_labels" "$_node_taints" "$_cluster_cidrs" "$_arc_mb"
-write_k3s_storage_env "$(target_path /var/lib/axonwall/etc-axonwall/k3s-storage.env)" "$_role" "$_server_url" "$_join_token" "$_enable_lb" "$_node_labels" "$_node_taints" "$_cluster_cidrs" "$_arc_mb"
+write_k3s_storage_env "$(target_path /var/lib/eluvixos/etc-axonwall/k3s-storage.env)" "$_role" "$_server_url" "$_join_token" "$_enable_lb" "$_node_labels" "$_node_taints" "$_cluster_cidrs" "$_arc_mb"
 log "staged mode-0600 k3s-storage.env (role=${_role}, server=${_server_url})"
 
 # 3. Stage registries.yaml (0600)
@@ -757,8 +757,8 @@ unlock_existing_admin_users
 
 # 6. Live-host activation (when --target-root / and not --stage-only)
 if [ "$TARGET_ROOT" = "/" ] && [ "$STAGE_ONLY" -eq 0 ]; then
-    mkdir -p /etc/axonwall
-    touch /etc/axonwall/.k3s-firstboot
+    mkdir -p /etc/eluvixos
+    touch /etc/eluvixos/.k3s-firstboot
     if command -v axonwall-k3s-firstboot >/dev/null 2>&1; then
         axonwall-k3s-firstboot || die "axonwall-k3s-firstboot failed"
     elif [ -x /usr/local/bin/axonwall-k3s-firstboot ]; then

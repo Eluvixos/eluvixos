@@ -12,7 +12,7 @@
 # Usage:
 #   packaging/generate-plugin-cache-manifest.sh <cache-dir> [osFamily] [version]
 #
-#   <cache-dir>   root of the offline cache, e.g. /var/lib/axonwall/plugin-cache
+#   <cache-dir>   root of the offline cache, e.g. /var/lib/eluvixos/plugin-cache
 #                 (must contain debian/ and/or alpine/ subdirectories)
 #   osFamily      debian | alpine (default: both)
 #   version       manifest version string (default: the repo VERSION file,

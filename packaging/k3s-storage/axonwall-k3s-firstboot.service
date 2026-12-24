@@ -3,7 +3,7 @@ Description=Axonwall K3s + ZFS Storage Host Firstboot Provisioner
 After=local-fs.target zfs-import.target zfs-mount.service network-online.target
 Wants=network-online.target zfs-import.target
 Before=k3s.service k3s-agent.service ssh.service sshd.service
-ConditionPathExists=/etc/axonwall/.k3s-firstboot
+ConditionPathExists=/etc/eluvixos/.k3s-firstboot
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
 ConditionKernelCommandLine=!axonwall.unattended=1

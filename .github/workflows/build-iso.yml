@@ -120,16 +120,16 @@ jobs:
       - name: Run Go tests
         run: |
           set -e
-          if [ -d apps/axonwalld ]; then
-            cd apps/axonwalld
+          if [ -d apps/eluvixd ]; then
+            cd apps/eluvixd
             CGO_ENABLED=0 go test ./... -v
             go test -race ./ebpf/...
             go test -race -run "Test(EBPF|Batch7_EBPF|LsmGuard|ThreatHarvester|KernelDev|ResolveExecutable|EmbeddedLsmGuard|EmbeddedFlowTracker|DecodeLsmEvent|BpfToken|XdpBlock|SummarizeXdp|SummarizeBpf|FormatBpf|GetDataplane|TlsUprobe|ScrubThreat|CryptoPan)" ./engine/...
             CGO_ENABLED=0 GOARCH=arm64 go build ./...
             cd - >/dev/null
           fi
-          if [ -d apps/axonwall-console ]; then
-            cd apps/axonwall-console
+          if [ -d apps/eluvixos-console ]; then
+            cd apps/eluvixos-console
             CGO_ENABLED=0 go test ./... -v
             cd - >/dev/null
           fi
@@ -149,12 +149,12 @@ jobs:
 
       - name: Compile Axonwalld Core Daemon
         run: |
-          cd apps/axonwalld
+          cd apps/eluvixd
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .
 
       - name: Compile Axonwall Console TUI
         run: |
-          cd apps/axonwall-console
+          cd apps/eluvixos-console
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwall-console .
 
       - name: Cross-Compile Satellite Binaries
@@ -728,24 +728,24 @@ jobs:
           # symlink/hardlink members to write outside keyring_dir).
           # List members, allowlist exact keyring paths, and stream
           # each file's bytes to a path WE choose via tar -xO.
-          mkdir -p "$keyring_dir/etc/axonwall/release-signing.d"
+          mkdir -p "$keyring_dir/etc/eluvixos/release-signing.d"
           dpkg-deb --fsys-tarfile "$main_deb" | tar -tf - > "$keyring_dir/members.txt" || true
           while IFS= read -r member; do
             case "$member" in
-              ./etc/axonwall/release-signing.pub)
+              ./etc/eluvixos/release-signing.pub)
                 dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/axonwall/release-signing.pub" || true
+                  > "$keyring_dir/etc/eluvixos/release-signing.pub" || true
                 ;;
-              ./etc/axonwall/release-signing.d/*.pub)
+              ./etc/eluvixos/release-signing.d/*.pub)
                 base="$(basename "$member")"
                 case "$base" in *[!A-Za-z0-9._-]*|'') continue ;; esac
                 dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/axonwall/release-signing.d/$base" || true
+                  > "$keyring_dir/etc/eluvixos/release-signing.d/$base" || true
                 ;;
             esac
           done < "$keyring_dir/members.txt"
           matched_pub=""
-          for ship_pub in "$keyring_dir"/etc/axonwall/release-signing.pub "$keyring_dir"/etc/axonwall/release-signing.d/*.pub; do
+          for ship_pub in "$keyring_dir"/etc/eluvixos/release-signing.pub "$keyring_dir"/etc/eluvixos/release-signing.d/*.pub; do
             [ -s "$ship_pub" ] || continue
             ship_fp="$(openssl pkey -pubin -in "$ship_pub" -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
             if [ "$ship_fp" = "$secret_fp" ]; then
@@ -754,7 +754,7 @@ jobs:
             fi
           done
           if [ -z "$matched_pub" ]; then
-            echo "::error::AXONWALL_RELEASE_SIGNING_KEY does not match /etc/axonwall/release-signing.pub shipped in $main_deb; appliances would reject signatures fail-closed."
+            echo "::error::AXONWALL_RELEASE_SIGNING_KEY does not match /etc/eluvixos/release-signing.pub shipped in $main_deb; appliances would reject signatures fail-closed."
             exit 1
           fi
 
@@ -1011,24 +1011,24 @@ jobs:
           # symlink/hardlink members to write outside keyring_dir).
           # List members, allowlist exact keyring paths, and stream
           # each file's bytes to a path WE choose via tar -xO.
-          mkdir -p "$keyring_dir/etc/axonwall/release-signing.d"
+          mkdir -p "$keyring_dir/etc/eluvixos/release-signing.d"
           dpkg-deb --fsys-tarfile "$main_deb" | tar -tf - > "$keyring_dir/members.txt" || true
           while IFS= read -r member; do
             case "$member" in
-              ./etc/axonwall/release-signing.pub)
+              ./etc/eluvixos/release-signing.pub)
                 dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/axonwall/release-signing.pub" || true
+                  > "$keyring_dir/etc/eluvixos/release-signing.pub" || true
                 ;;
-              ./etc/axonwall/release-signing.d/*.pub)
+              ./etc/eluvixos/release-signing.d/*.pub)
                 base="$(basename "$member")"
                 case "$base" in *[!A-Za-z0-9._-]*|'') continue ;; esac
                 dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/axonwall/release-signing.d/$base" || true
+                  > "$keyring_dir/etc/eluvixos/release-signing.d/$base" || true
                 ;;
             esac
           done < "$keyring_dir/members.txt"
           matched_pub=""
-          for ship_pub in "$keyring_dir"/etc/axonwall/release-signing.pub "$keyring_dir"/etc/axonwall/release-signing.d/*.pub; do
+          for ship_pub in "$keyring_dir"/etc/eluvixos/release-signing.pub "$keyring_dir"/etc/eluvixos/release-signing.d/*.pub; do
             [ -s "$ship_pub" ] || continue
             ship_fp="$(openssl pkey -pubin -in "$ship_pub" -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
             if [ "$ship_fp" = "$secret_fp" ]; then
@@ -1037,7 +1037,7 @@ jobs:
             fi
           done
           if [ -z "$matched_pub" ]; then
-            echo "::error::AXONWALL_RELEASE_SIGNING_KEY does not match /etc/axonwall/release-signing.pub shipped in $main_deb; appliances would reject signatures fail-closed."
+            echo "::error::AXONWALL_RELEASE_SIGNING_KEY does not match /etc/eluvixos/release-signing.pub shipped in $main_deb; appliances would reject signatures fail-closed."
             exit 1
           fi
           signed_count=0

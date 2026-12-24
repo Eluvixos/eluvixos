@@ -4,7 +4,7 @@
 # The live image previously baked publicly-known passwords for the live
 # user and root into the kernel boot parameters. Nothing in the live
 # flow uses OS password login -- the appliance console TUI authenticates
-# against /etc/axonwall/admin.env, services run as root/system users,
+# against /etc/eluvixos/admin.env, services run as root/system users,
 # and SSH is key-only -- so both password fields are set to '!' (locked)
 # for the duration of the live session. Installed systems are unaffected:
 # live-config hooks only run on live boots, and the installer's own

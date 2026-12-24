@@ -32,7 +32,7 @@ Options:
   --highlight <text>   Add a highlight bullet (repeatable)
   --edit               Open $VISUAL/$EDITOR to compose or refine release notes
   --from-git           Force drafting highlights from git commits since last tag
-  --site-dir <path>    Path to axonwall.com repo (default: <repo>/axonwall.com)
+  --site-dir <path>    Path to eluvix.com repo (default: <repo>/eluvix.com)
   --repo-dir <path>    Path to parent axonwall git repo (default: <repo>)
   --dry-run            Print the resolved entry without modifying files
   -h, --help           Show this help message
@@ -99,7 +99,7 @@ function parseArgs(argv) {
   }
 
   if (!opts.siteDir) {
-    opts.siteDir = path.join(opts.repoDir, 'axonwall.com');
+    opts.siteDir = path.join(opts.repoDir, 'eluvix.com');
   } else {
     opts.siteDir = path.resolve(opts.siteDir);
   }

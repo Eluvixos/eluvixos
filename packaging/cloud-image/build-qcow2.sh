@@ -126,7 +126,7 @@ parted -s "${RAW_IMAGE}" mkpart axon_root_b ext4 6660MiB 12804MiB
 # 5: Swap (12804MB - 13828MB / 1GB)
 parted -s "${RAW_IMAGE}" mkpart axon_swap linux-swap 12804MiB 13828MiB
 
-# 6: Data /var/lib/axonwall (13828MB - 100% / ~2.5GB sparse default, expandable)
+# 6: Data /var/lib/eluvixos (13828MB - 100% / ~2.5GB sparse default, expandable)
 parted -s "${RAW_IMAGE}" mkpart axon_data ext4 13828MiB 100%
 
 # 3. Attach loopback device
@@ -157,19 +157,19 @@ udevadm settle 2>/dev/null || true
 # 5. Mount target filesystems
 mkdir -p "${TARGET}"
 mount "${PART_ROOT_A}" "${TARGET}"
-mkdir -p "${TARGET}/boot/efi" "${TARGET}/var/lib/axonwall"
+mkdir -p "${TARGET}/boot/efi" "${TARGET}/var/lib/eluvixos"
 mount "${PART_EFI}" "${TARGET}/boot/efi"
-mount "${PART_DATA}" "${TARGET}/var/lib/axonwall"
+mount "${PART_DATA}" "${TARGET}/var/lib/eluvixos"
 
 # 6. Populate Slot A rootfs from live-build chroot
 echo "[+] Synchronizing base appliance filesystem from live-build chroot..."
 rsync -aHAX --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' \
   --exclude='/run/*' --exclude='/tmp/*' --exclude='/boot/efi/*' \
-  --exclude='/var/lib/axonwall/*' "${CHROOT_SRC}/" "${TARGET}/"
+  --exclude='/var/lib/eluvixos/*' "${CHROOT_SRC}/" "${TARGET}/"
 
-if [[ -d "${CHROOT_SRC}/var/lib/axonwall/core-k3s" ]]; then
+if [[ -d "${CHROOT_SRC}/var/lib/eluvixos/core-k3s" ]]; then
   echo "[+] Preserving pre-staged core-k3s binaries into persistent data partition..."
-  cp -a "${CHROOT_SRC}/var/lib/axonwall/core-k3s" "${TARGET}/var/lib/axonwall/"
+  cp -a "${CHROOT_SRC}/var/lib/eluvixos/core-k3s" "${TARGET}/var/lib/eluvixos/"
 fi
 
 # Copy Axonwall chroot overrides and configurations
@@ -211,11 +211,11 @@ fi
 # Ensure critical directories exist
 mkdir -p "${TARGET}/dev" "${TARGET}/proc" "${TARGET}/sys" "${TARGET}/run" "${TARGET}/tmp"
 chmod 1777 "${TARGET}/tmp"
-mkdir -p "${TARGET}/etc/axonwall" "${TARGET}/etc/cloud/cloud.cfg.d" "${TARGET}/etc/ssh/sshd_config.d"
+mkdir -p "${TARGET}/etc/eluvixos" "${TARGET}/etc/cloud/cloud.cfg.d" "${TARGET}/etc/ssh/sshd_config.d"
 
-# Record A/B install mode inside both /etc/axonwall and persistent /var/lib/axonwall before cloning Slot B / sanitizing
-printf 'ab\n' > "${TARGET}/etc/axonwall/install-mode"
-printf 'ab\n' > "${TARGET}/var/lib/axonwall/install-mode"
+# Record A/B install mode inside both /etc/eluvixos and persistent /var/lib/eluvixos before cloning Slot B / sanitizing
+printf 'ab\n' > "${TARGET}/etc/eluvixos/install-mode"
+printf 'ab\n' > "${TARGET}/var/lib/eluvixos/install-mode"
 
 # Configure /etc/fstab with deterministic label mounts
 cat << FSTAB_EOF > "${TARGET}/etc/fstab"
@@ -223,30 +223,30 @@ cat << FSTAB_EOF > "${TARGET}/etc/fstab"
 # <file system>        <mount point>       <type>   <options>                        <dump>  <pass>
 LABEL=axon_root_a      /                   ext4     defaults,noatime,errors=remount-ro  0       1
 LABEL=AXON_EFI         /boot/efi           vfat     umask=0077                       0       2
-LABEL=axon_data        /var/lib/axonwall   ext4     defaults,noatime                 0       2
+LABEL=axon_data        /var/lib/eluvixos   ext4     defaults,noatime                 0       2
 LABEL=axon_swap        none                swap     sw                               0       0
-/var/lib/axonwall/home /home               none     bind                             0       0
+/var/lib/eluvixos/home /home               none     bind                             0       0
 FSTAB_EOF
 
-# The fstab bind-mounts /var/lib/axonwall/home onto /home, so the source
+# The fstab bind-mounts /var/lib/eluvixos/home onto /home, so the source
 # must already exist inside the data partition at first boot: a failed
 # fstab mount (no nofail) fails local-fs.target and drops the box to
 # emergency mode before Debian firstboot (which creates the directory
 # far too late) ever runs.
-mkdir -p "${TARGET}/var/lib/axonwall/home"
+mkdir -p "${TARGET}/var/lib/eluvixos/home"
 
 # Set firstboot marker
-touch "${TARGET}/etc/axonwall/.firstboot"
+touch "${TARGET}/etc/eluvixos/.firstboot"
 
 # Slot B ships as an empty formatted filesystem (see the note below the
 # sanitize step): storing the rootfs twice pushed the image past GitHub's
 # 2 GiB release asset limit. Firstboot populates B from the booted slot
 # once, then consumes this marker; installer (d-i) images populate B at
 # install time and never carry it.
-touch "${TARGET}/etc/axonwall/.ab-clone-pending"
+touch "${TARGET}/etc/eluvixos/.ab-clone-pending"
 
 # Preserve includes.chroot/etc/cloud/cloud.cfg.d/90_axonwall.cfg when copied;
-# only synthesize a fallback 90_axonwall.cfg if absent, and add growpart drop-in for /var/lib/axonwall.
+# only synthesize a fallback 90_axonwall.cfg if absent, and add growpart drop-in for /var/lib/eluvixos.
 if [[ ! -f "${TARGET}/etc/cloud/cloud.cfg.d/90_axonwall.cfg" ]]; then
   cat << 'CFG_EOF' > "${TARGET}/etc/cloud/cloud.cfg.d/90_axonwall.cfg"
 # Axonwall Appliance Cloud-Init Datasource Configuration
@@ -260,10 +260,10 @@ datasource:
 CFG_EOF
 fi
 cat << 'GROW_EOF' > "${TARGET}/etc/cloud/cloud.cfg.d/91_axonwall_growpart.cfg"
-# Expand /var/lib/axonwall data partition on cloud disk resize
+# Expand /var/lib/eluvixos data partition on cloud disk resize
 growpart:
   mode: auto
-  devices: ['/var/lib/axonwall']
+  devices: ['/var/lib/eluvixos']
   ignore_growroot_disabled: false
 GROW_EOF
 

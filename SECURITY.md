@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 - **Contact:** email `security@axonwall.com` or submit a confidential report
-  via [GitHub Private Vulnerability Reporting](https://github.com/axonwall/axonwall/security/advisories/new).
+  via [GitHub Private Vulnerability Reporting](https://github.com/Eluvixos/eluvixos/security/advisories/new).
 - **Do not open a public issue** for a suspected vulnerability. Public
   issues are for ordinary bugs; a security report in a public issue
   discloses the flaw to everyone before a fix exists.

@@ -192,7 +192,7 @@ fi
 # ------------------------------------------------------------------------------
 # 6. Next.js standalone runtime payload vs Alpine strip/validation check
 # ------------------------------------------------------------------------------
-STANDALONE_DIR="${REPO_ROOT}/apps/axonwall/.next/standalone"
+STANDALONE_DIR="${REPO_ROOT}/apps/eluvixos/.next/standalone"
 if [[ -d "${STANDALONE_DIR}" ]]; then
   NEXT_PKG_DIR=""
   for candidate in "${STANDALONE_DIR}/node_modules/.pnpm/"next*/node_modules/next; do
@@ -219,9 +219,9 @@ if [[ -d "${STANDALONE_DIR}" ]]; then
     fi
   fi
 elif [[ "${REQUIRE_BUILD}" == true ]]; then
-  fail "apps/axonwall/.next/standalone not found (--require-build specified); run 'pnpm build' first"
+  fail "apps/eluvixos/.next/standalone not found (--require-build specified); run 'pnpm build' first"
 else
-  echo "[i] Skipping Next.js standalone payload check (apps/axonwall/.next/standalone not built yet)"
+  echo "[i] Skipping Next.js standalone payload check (apps/eluvixos/.next/standalone not built yet)"
 fi
 
 if [[ "${FAIL}" -ne 0 ]]; then
@@ -253,13 +253,13 @@ if grep -qE 'for svc in .*headscale' packaging/cloud-image/build-qcow2.sh || \
   fail "build-qcow2.sh / build-alpine-iso.sh must not auto-enable opt-in headscale service on Lean Core"
 fi
 for bad_pack in enterprise-identity observability-ai workstation-cli; do
-  if grep -qF "${bad_pack}" apps/axonwall-console/installer_tui.go \
+  if grep -qF "${bad_pack}" apps/eluvixos-console/installer_tui.go \
      packaging/iso/config/includes.chroot/usr/local/bin/axonwall-install; then
     fail "Obsolete starter pack ID '${bad_pack}' found in installer_tui.go or axonwall-install"
   fi
 done
 for canon_pack in enterprise-ngfw remote-access-vpn operator-diagnostics ai-observability; do
-  if ! grep -qF "${canon_pack}" apps/axonwall-console/installer_tui.go || \
+  if ! grep -qF "${canon_pack}" apps/eluvixos-console/installer_tui.go || \
      ! grep -qF "${canon_pack}" packaging/iso/config/includes.chroot/usr/local/bin/axonwall-install; then
     fail "Canonical starter pack ID '${canon_pack}' missing from installer_tui.go or axonwall-install"
   fi

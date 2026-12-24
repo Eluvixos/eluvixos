@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # Hunt S4-10: write a file atomically without following symlinks.
-# /etc/axonwall is group-writable (1770 root:axonwall-api), so a
+# /etc/eluvixos is group-writable (1770 root:axonwall-api), so a
 # UI/controller process could pre-plant a symlink at an absent
 # secret/state path and a plain `>` redirect from root would
 # truncate/write through it (and the following chown/chmod would
@@ -26,7 +26,7 @@ atomic_write_file() {
 }
 
 
-MARKER="/etc/axonwall/.firstboot"
+MARKER="/etc/eluvixos/.firstboot"
 
 if [[ ! -f "$MARKER" ]]; then
   exit 0
@@ -40,16 +40,16 @@ fi
 # D-M9 (marker): preserve minimal edition if installed as Minimal, otherwise
 # stamp 'axonwall' on the standard edition firstboot. Never clobber vault or k3s-storage.
 TARGET_EDITION="axonwall"
-_edition_now="$(tr -d ' \t\r\n' < /etc/axonwall/edition 2>/dev/null || true)"
-if [[ "$_edition_now" == "vault" || "$_edition_now" == "k3s-storage" || -f /etc/axonwall/.vault-edition || -f /etc/axonwall/.k3s-edition ]]; then
-  echo "[Axonwall Firstboot] Non-NGFW edition detected ('${_edition_now:-marker}'); refusing to overwrite /etc/axonwall/edition."
+_edition_now="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
+if [[ "$_edition_now" == "vault" || "$_edition_now" == "k3s-storage" || -f /etc/eluvixos/.vault-edition || -f /etc/eluvixos/.k3s-edition ]]; then
+  echo "[Axonwall Firstboot] Non-NGFW edition detected ('${_edition_now:-marker}'); refusing to overwrite /etc/eluvixos/edition."
   exit 0
 fi
-if [[ "$_edition_now" == "minimal" || -f /etc/axonwall/.minimal-edition ]]; then
+if [[ "$_edition_now" == "minimal" || -f /etc/eluvixos/.minimal-edition ]]; then
   TARGET_EDITION="minimal"
 fi
 if [[ "$_edition_now" != "$TARGET_EDITION" ]]; then
-  printf '%s\n' "$TARGET_EDITION" | atomic_write_file /etc/axonwall/edition 0644
+  printf '%s\n' "$TARGET_EDITION" | atomic_write_file /etc/eluvixos/edition 0644
   echo "[Axonwall Firstboot] edition file set to '${TARGET_EDITION}' (was '${_edition_now:-<missing>}')"
 fi
 
@@ -81,7 +81,7 @@ sysctl --system || true
 # The qcow2 image cannot carry a pre-populated slot B: storing the rootfs
 # twice doubled the image to 2.34 GB, past the GitHub 2 GiB release asset
 # limit. The image builder therefore leaves B as an empty formatted
-# filesystem and writes /etc/axonwall/.ab-clone-pending; this step clones
+# filesystem and writes /etc/eluvixos/.ab-clone-pending; this step clones
 # the booted slot to the standby slot once, then consumes the marker.
 # Installer (d-i) images replicate A to B at install time and carry no
 # marker, so they skip this step entirely. The clone runs before any
@@ -100,7 +100,7 @@ sysctl --system || true
 # is not transient: the clone can only ever run A->B, so keeping the
 # marker would re-run full firstboot on every B boot forever. That
 # branch consumes the pending marker itself, below.
-if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
+if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
   (
     set +e
     echo "[Axonwall Firstboot] Standby slot population pending -- cloning booted slot to standby..."
@@ -131,7 +131,7 @@ if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
       # with the clone never able to complete. Consume the pending
       # marker here: slot B is populated by definition (it is the
       # running root), and slot A will be populated by the next update.
-      rm -f /etc/axonwall/.ab-clone-pending
+      rm -f /etc/eluvixos/.ab-clone-pending
     elif [[ "$_ab_boot_label" != "axon_root_a" ]]; then
       echo "[Axonwall Firstboot] WARNING: could not determine the booted root slot (label='${_ab_boot_label:-<none>}'); skipping standby population rather than risk cloning the wrong direction." >&2
     else
@@ -141,7 +141,7 @@ if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
       elif ! command -v rsync >/dev/null 2>&1; then
         echo "[Axonwall Firstboot] WARNING: rsync not found; cannot populate standby slot." >&2
       else
-        _ab_mnt="/run/axonwall-ab-clone"
+        _ab_mnt="/run/eluvixos-ab-clone"
         mkdir -p "$_ab_mnt"
         if mount "$_ab_dev" "$_ab_mnt" 2>/dev/null; then
           # Safety: never clobber a standby slot that already holds an OS.
@@ -162,12 +162,12 @@ if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
             _ab_ok=1
           elif rsync -aHAX --delete \
               --exclude='/boot/efi/*' \
-              --exclude='/var/lib/axonwall/*' \
+              --exclude='/var/lib/eluvixos/*' \
               --exclude='/var/lib/cloud/*' \
               --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' \
               --exclude='/run/*' --exclude='/tmp/*' \
               --exclude='/mnt/*' --exclude='/media/*' \
-              --exclude='/etc/axonwall/.ab-clone-pending' \
+              --exclude='/etc/eluvixos/.ab-clone-pending' \
               / "$_ab_mnt/"; then
             # Slot B must mount itself as root: point its / entry at its
             # own label (as d-i does), or systemd would remount slot A
@@ -186,11 +186,11 @@ if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
             rm -rf "$_ab_mnt/tmp/"* "$_ab_mnt/var/tmp/"* 2>/dev/null || true
             # Record the standby population the way d-i does, so the slot
             # display stays consistent when B is booted.
-            _ab_ver="$(head -n1 /etc/axonwall/version 2>/dev/null | tr -d '\r\n ' || echo "")"
+            _ab_ver="$(head -n1 /etc/eluvixos/version 2>/dev/null | tr -d '\r\n ' || echo "")"
             [[ -z "$_ab_ver" ]] && _ab_ver="0.0.0"
             _ab_ts="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
-            mkdir -p "$_ab_mnt/etc/axonwall" 2>/dev/null || true
-            printf '{\n  "slotA": "%s",\n  "slotB": "%s (Factory Standby)",\n  "updatedAt": "%s"\n}\n' "$_ab_ver" "$_ab_ver" "$_ab_ts" > "$_ab_mnt/etc/axonwall/slot_versions.json" 2>/dev/null || true
+            mkdir -p "$_ab_mnt/etc/eluvixos" 2>/dev/null || true
+            printf '{\n  "slotA": "%s",\n  "slotB": "%s (Factory Standby)",\n  "updatedAt": "%s"\n}\n' "$_ab_ver" "$_ab_ver" "$_ab_ts" > "$_ab_mnt/etc/eluvixos/slot_versions.json" 2>/dev/null || true
             echo "[Axonwall Firstboot] Standby slot B populated from booted slot A."
             _ab_ok=1
           else
@@ -204,7 +204,7 @@ if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
       fi
     fi
     if [[ "$_ab_ok" == "1" ]]; then
-      rm -f /etc/axonwall/.ab-clone-pending
+      rm -f /etc/eluvixos/.ab-clone-pending
     fi
   ) || echo "[Axonwall Firstboot] WARNING: standby slot population step failed unexpectedly; slot B stays empty until the next update populates it." >&2
 fi
@@ -226,8 +226,8 @@ HOSTS_EOF
 fi
 
 # 1.2 Process Cloud-Init configuration (#cloud-config) if present
-mkdir -p /etc/axonwall
-if [[ ! -s /var/lib/cloud/seed/nocloud-net/user-data && ! -s /var/lib/cloud/instance/user-data.txt && ! -s /etc/axonwall/cloud-config.yaml ]]; then
+mkdir -p /etc/eluvixos
+if [[ ! -s /var/lib/cloud/seed/nocloud-net/user-data && ! -s /var/lib/cloud/instance/user-data.txt && ! -s /etc/eluvixos/cloud-config.yaml ]]; then
   modprobe isofs vfat sr_mod sd_mod virtio_blk virtio_scsi 2>/dev/null || true
   _ci_devs=""
   for _lbl in cidata CIDATA AXONCFG axoncfg cloud-init CLOUD-INIT config-2 CONFIG-2; do
@@ -238,27 +238,27 @@ if [[ ! -s /var/lib/cloud/seed/nocloud-net/user-data && ! -s /var/lib/cloud/inst
     [[ -b "$_sr" ]] && _ci_devs="$_ci_devs $_sr"
   done
   for _cdev in $_ci_devs; do
-    mkdir -p /run/axonwall-ci-mnt
-    if mount -o ro "$_cdev" /run/axonwall-ci-mnt 2>/dev/null || mount -t iso9660 -o ro "$_cdev" /run/axonwall-ci-mnt 2>/dev/null || mount -t vfat -o ro "$_cdev" /run/axonwall-ci-mnt 2>/dev/null; then
+    mkdir -p /run/eluvixos-ci-mnt
+    if mount -o ro "$_cdev" /run/eluvixos-ci-mnt 2>/dev/null || mount -t iso9660 -o ro "$_cdev" /run/eluvixos-ci-mnt 2>/dev/null || mount -t vfat -o ro "$_cdev" /run/eluvixos-ci-mnt 2>/dev/null; then
       for _ud in user-data USER-DATA user_data user_dat. USER_DAT. "user_dat.;1" "USER_DAT.;1" cloud-config.yaml openstack/latest/user_data; do
-        if [[ -s "/run/axonwall-ci-mnt/$_ud" ]]; then
+        if [[ -s "/run/eluvixos-ci-mnt/$_ud" ]]; then
           mkdir -p /var/lib/cloud/seed/nocloud-net
-          cp "/run/axonwall-ci-mnt/$_ud" /var/lib/cloud/seed/nocloud-net/user-data
+          cp "/run/eluvixos-ci-mnt/$_ud" /var/lib/cloud/seed/nocloud-net/user-data
           chmod 0600 /var/lib/cloud/seed/nocloud-net/user-data
           for _md in meta-data META-DATA meta_data meta_dat. META_DAT. "meta_dat.;1" "META_DAT.;1"; do
-            [[ -s "/run/axonwall-ci-mnt/$_md" ]] && cp "/run/axonwall-ci-mnt/$_md" /var/lib/cloud/seed/nocloud-net/meta-data && break
+            [[ -s "/run/eluvixos-ci-mnt/$_md" ]] && cp "/run/eluvixos-ci-mnt/$_md" /var/lib/cloud/seed/nocloud-net/meta-data && break
           done
           for _nc in network-config NETWORK-CONFIG network_config net_cfg. NET_CFG. "net_cfg.;1" "NET_CFG.;1"; do
-            [[ -s "/run/axonwall-ci-mnt/$_nc" ]] && cp "/run/axonwall-ci-mnt/$_nc" /var/lib/cloud/seed/nocloud-net/network-config && break
+            [[ -s "/run/eluvixos-ci-mnt/$_nc" ]] && cp "/run/eluvixos-ci-mnt/$_nc" /var/lib/cloud/seed/nocloud-net/network-config && break
           done
-          umount /run/axonwall-ci-mnt 2>/dev/null || true
+          umount /run/eluvixos-ci-mnt 2>/dev/null || true
           break 2
         fi
       done
-      umount /run/axonwall-ci-mnt 2>/dev/null || true
+      umount /run/eluvixos-ci-mnt 2>/dev/null || true
     fi
   done
-  rmdir /run/axonwall-ci-mnt 2>/dev/null || true
+  rmdir /run/eluvixos-ci-mnt 2>/dev/null || true
 fi
 if [[ -x /usr/local/bin/axonwall-cloud-init ]]; then
   echo "[Axonwall Firstboot] Checking for cloud-init provisioning metadata..."
@@ -270,7 +270,7 @@ HOST_MODE=0
 if [[ "$TARGET_EDITION" == "minimal" ]]; then
   HOST_MODE=1
 fi
-for _cfg_file in /etc/axonwall/conf.d/99-cloudinit.yaml /etc/axonwall/system.yaml /var/lib/cloud/seed/nocloud-net/user-data /var/lib/cloud/seed/nocloud/user-data /etc/axonwall/cloud-config.yaml; do
+for _cfg_file in /etc/eluvixos/conf.d/99-cloudinit.yaml /etc/eluvixos/system.yaml /var/lib/cloud/seed/nocloud-net/user-data /var/lib/cloud/seed/nocloud/user-data /etc/eluvixos/cloud-config.yaml; do
   if [[ -f "$_cfg_file" ]] && grep -qE 'firewallEnabled:[[:space:]]*false' "$_cfg_file" 2>/dev/null; then
     HOST_MODE=1
     break
@@ -302,27 +302,27 @@ done
 INTERFACES=("${_INTERFACES_FILTERED[@]}")
 
 PRECONFIGURED_IFACES=0
-if [[ -f /var/lib/axonwall/etc-axonwall/.interfaces_configured && -s /var/lib/axonwall/etc-axonwall/interfaces.conf ]]; then
-  mkdir -p /etc/axonwall
-  cp -a /var/lib/axonwall/etc-axonwall/interfaces.conf /etc/axonwall/interfaces.conf 2>/dev/null || true
-  cp -a /var/lib/axonwall/etc-axonwall/.interfaces_configured /etc/axonwall/.interfaces_configured 2>/dev/null || true
+if [[ -f /var/lib/eluvixos/etc-axonwall/.interfaces_configured && -s /var/lib/eluvixos/etc-axonwall/interfaces.conf ]]; then
+  mkdir -p /etc/eluvixos
+  cp -a /var/lib/eluvixos/etc-axonwall/interfaces.conf /etc/eluvixos/interfaces.conf 2>/dev/null || true
+  cp -a /var/lib/eluvixos/etc-axonwall/.interfaces_configured /etc/eluvixos/.interfaces_configured 2>/dev/null || true
 fi
-if [[ ( -f /etc/axonwall/.interfaces_configured || -f /var/lib/axonwall/etc-axonwall/.interfaces_configured ) && -s /etc/axonwall/interfaces.conf ]]; then
-  echo "[Axonwall Firstboot] Preserving pre-configured network interfaces from /etc/axonwall/interfaces.conf..."
+if [[ ( -f /etc/eluvixos/.interfaces_configured || -f /var/lib/eluvixos/etc-axonwall/.interfaces_configured ) && -s /etc/eluvixos/interfaces.conf ]]; then
+  echo "[Axonwall Firstboot] Preserving pre-configured network interfaces from /etc/eluvixos/interfaces.conf..."
   PRECONFIGURED_IFACES=1
-  WAN_IF="$(grep '^WAN_INTERFACE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  WAN_MODE="$(grep '^WAN_MODE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
-  WAN_IPV4_ADDRESS="$(grep '^WAN_IPV4_ADDRESS=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  WAN_IPV4_GATEWAY="$(grep '^WAN_IPV4_GATEWAY=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  LAN_IF="$(grep '^LAN_INTERFACE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  LAN_MODE="$(grep '^LAN_MODE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || echo "static")"
-  LAN_IPV4_ADDRESS="$(grep '^LAN_IPV4_ADDRESS=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  OPT1_IF="$(grep '^OPT1_INTERFACE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  OPT1_MODE="$(grep '^OPT1_MODE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
-  OPT1_IPV4_ADDRESS="$(grep '^OPT1_IPV4_ADDRESS=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  OPT2_IF="$(grep '^OPT2_INTERFACE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
-  OPT2_MODE="$(grep '^OPT2_MODE=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
-  OPT2_IPV4_ADDRESS="$(grep '^OPT2_IPV4_ADDRESS=' /etc/axonwall/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  WAN_IF="$(grep '^WAN_INTERFACE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  WAN_MODE="$(grep '^WAN_MODE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
+  WAN_IPV4_ADDRESS="$(grep '^WAN_IPV4_ADDRESS=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  WAN_IPV4_GATEWAY="$(grep '^WAN_IPV4_GATEWAY=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  LAN_IF="$(grep '^LAN_INTERFACE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  LAN_MODE="$(grep '^LAN_MODE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || echo "static")"
+  LAN_IPV4_ADDRESS="$(grep '^LAN_IPV4_ADDRESS=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  OPT1_IF="$(grep '^OPT1_INTERFACE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  OPT1_MODE="$(grep '^OPT1_MODE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
+  OPT1_IPV4_ADDRESS="$(grep '^OPT1_IPV4_ADDRESS=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  OPT2_IF="$(grep '^OPT2_INTERFACE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
+  OPT2_MODE="$(grep '^OPT2_MODE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
+  OPT2_IPV4_ADDRESS="$(grep '^OPT2_IPV4_ADDRESS=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
 else
   WAN_IF="${INTERFACES[0]:-eth0}"
   LAN_IF="${INTERFACES[1]:-}"
@@ -331,8 +331,8 @@ else
 
   echo "[Axonwall Firstboot] Detected WAN: ${WAN_IF}, LAN: ${LAN_IF:-<none>}, OPT1: ${OPT1_IF:-<none>}, OPT2: ${OPT2_IF:-<none>}"
 
-  mkdir -p /etc/axonwall
-  cat << CONF_EOF > /etc/axonwall/interfaces.conf
+  mkdir -p /etc/eluvixos
+  cat << CONF_EOF > /etc/eluvixos/interfaces.conf
 WAN_INTERFACE=${WAN_IF}
 WAN_MODE=dhcp
 WAN_IPV4_ADDRESS=
@@ -361,7 +361,7 @@ CONF_EOF
   ALL_IFACE_NAMES="wan"
   if [[ -n "$LAN_IF" ]]; then
     ALL_IFACE_NAMES="${ALL_IFACE_NAMES},lan"
-    cat << CONF_LAN_EOF >> /etc/axonwall/interfaces.conf
+    cat << CONF_LAN_EOF >> /etc/eluvixos/interfaces.conf
 IFACE_LAN_NAME=lan
 IFACE_LAN_DEVICE=${LAN_IF}
 IFACE_LAN_ROLE=lan
@@ -379,7 +379,7 @@ CONF_LAN_EOF
     _opt_dev="${INTERFACES[$idx]}"
     [[ -z "$_opt_dev" ]] && continue
     ALL_IFACE_NAMES="${ALL_IFACE_NAMES},${_opt_name}"
-    cat << CONF_OPT_EOF >> /etc/axonwall/interfaces.conf
+    cat << CONF_OPT_EOF >> /etc/eluvixos/interfaces.conf
 IFACE_${_opt_key}_NAME=${_opt_name}
 IFACE_${_opt_key}_DEVICE=${_opt_dev}
 IFACE_${_opt_key}_ROLE=lan
@@ -389,7 +389,7 @@ IFACE_${_opt_key}_IPV4_GATEWAY=
 IFACE_${_opt_key}_DHCP_SERVER=false
 CONF_OPT_EOF
   done
-  echo "AXONWALL_INTERFACES=${ALL_IFACE_NAMES}" >> /etc/axonwall/interfaces.conf
+  echo "AXONWALL_INTERFACES=${ALL_IFACE_NAMES}" >> /etc/eluvixos/interfaces.conf
 
   # Ensure /etc/network/interfaces is populated persistently
   mkdir -p /etc/network /etc/network/interfaces.d
@@ -530,7 +530,7 @@ else
 fi
 
 # 4. Bootstrap baseline lockdown nftables ruleset
-if [[ -f /usr/share/axonwall/lockdown.nft ]]; then
+if [[ -f /usr/share/eluvixos/lockdown.nft ]]; then
   INTERNAL_HAS_LINK=0
   if [[ "$HOST_MODE" != "1" ]]; then
     for _attempt in 1 2 3; do
@@ -555,27 +555,27 @@ if [[ -f /usr/share/axonwall/lockdown.nft ]]; then
     done
   fi
   if [[ "$HOST_MODE" != "1" && "$INTERNAL_HAS_LINK" == "1" && -n "$WAN_IF" && "$WAN_IF" != "wan0" ]]; then
-    if ! grep -q "\"${WAN_IF}\"" /usr/share/axonwall/lockdown.nft; then
-      sed -i "s/elements = { [^}]* }/elements = { \"wan0\", \"${WAN_IF}\" }/" /usr/share/axonwall/lockdown.nft || true
+    if ! grep -q "\"${WAN_IF}\"" /usr/share/eluvixos/lockdown.nft; then
+      sed -i "s/elements = { [^}]* }/elements = { \"wan0\", \"${WAN_IF}\" }/" /usr/share/eluvixos/lockdown.nft || true
     fi
   else
-    sed -i 's/elements = { [^}]* }/elements = { "wan0" }/' /usr/share/axonwall/lockdown.nft || true
+    sed -i 's/elements = { [^}]* }/elements = { "wan0" }/' /usr/share/eluvixos/lockdown.nft || true
   fi
-  nft -f /usr/share/axonwall/lockdown.nft || true
+  nft -f /usr/share/eluvixos/lockdown.nft || true
 fi
 
 # 5. Initialize Axonwall System User & Environment
 echo "[Axonwall Firstboot] Setting up permissions and environment..."
 if ! id -u axonwall &>/dev/null; then
   groupadd -r axonwall 2>/dev/null || true
-  useradd -r -g axonwall -s /usr/sbin/nologin -d /var/lib/axonwall -m axonwall 2>/dev/null || true
+  useradd -r -g axonwall -s /usr/sbin/nologin -d /var/lib/eluvixos -m axonwall 2>/dev/null || true
 fi
 
 # Service-identity split (audit B-12): separate controller user + shared api group
 groupadd -r axonwall-api 2>/dev/null || true
 groupadd -r axonwall-controller 2>/dev/null || true
 if ! id -u axonwall-controller &>/dev/null; then
-  useradd -r -g axonwall-controller -s /usr/sbin/nologin -d /var/lib/axonwall axonwall-controller 2>/dev/null || true
+  useradd -r -g axonwall-controller -s /usr/sbin/nologin -d /var/lib/eluvixos axonwall-controller 2>/dev/null || true
 fi
 usermod -a -G axonwall-api axonwall 2>/dev/null || true
 usermod -a -G axonwall-api axonwall-controller 2>/dev/null || true
@@ -587,7 +587,7 @@ done
 if [[ "$TARGET_EDITION" != "minimal" || -x /usr/sbin/headscale ]]; then
   groupadd -r axonwall-headscale 2>/dev/null || true
   if ! id -u axonwall-headscale &>/dev/null; then
-    useradd -r -g axonwall-headscale -s /usr/sbin/nologin -d /var/lib/axonwall axonwall-headscale 2>/dev/null || true
+    useradd -r -g axonwall-headscale -s /usr/sbin/nologin -d /var/lib/eluvixos axonwall-headscale 2>/dev/null || true
   fi
   usermod -a -G axonwall-headscale axonwall 2>/dev/null || true
   usermod -a -G axonwall-headscale axonwall-controller 2>/dev/null || true
@@ -597,7 +597,7 @@ fi
 # Provision the hub TLS PKI (audit B-14): an on-box appliance CA plus a
 # CA-issued hub leaf, via the shared provisioning tool. --ensure is
 # idempotent and never disturbs an operator CA.
-mkdir -p /etc/axonwall/certs
+mkdir -p /etc/eluvixos/certs
 if command -v axonwall-rotate-hub-cert >/dev/null 2>&1; then
   echo "[Axonwall Firstboot] Provisioning appliance TLS PKI (CA + hub leaf)..."
   axonwall-rotate-hub-cert --ensure || true
@@ -611,8 +611,8 @@ fi
 # the operator-CA refusal (the D-H3/B-H3 pattern). Fail loudly
 # instead; the marker is removed at the end of this script (Batch 3
 # D-M3), so the next boot retries rather than silently degrading.
-if [[ ! -s /etc/axonwall/certs/hub.crt || ! -s /etc/axonwall/certs/hub.key ]]; then
-  if [[ -s /etc/axonwall/certs/ca.crt ]]; then
+if [[ ! -s /etc/eluvixos/certs/hub.crt || ! -s /etc/eluvixos/certs/hub.key ]]; then
+  if [[ -s /etc/eluvixos/certs/ca.crt ]]; then
     echo "[Axonwall Firstboot] ERROR: hub certificate pair missing but an appliance CA exists; refusing to mint a non-chaining certificate. Fix the PKI and re-run firstboot." >&2
     exit 1
   fi
@@ -624,61 +624,61 @@ if [[ ! -s /etc/axonwall/certs/hub.crt || ! -s /etc/axonwall/certs/hub.key ]]; t
   # and no retry. Fail loudly instead; the marker survives and the
   # next boot retries, exactly like the k3s firstboot (`|| die`).
   openssl req -x509 -newkey rsa:2048 -nodes \
-    -keyout /etc/axonwall/certs/hub.key \
-    -out /etc/axonwall/certs/hub.crt \
+    -keyout /etc/eluvixos/certs/hub.key \
+    -out /etc/eluvixos/certs/hub.crt \
     -days 3650 \
     -subj "/O=Axonwall/OU=Appliance/CN=$(hostname)" \
     -addext "subjectAltName=${SAN}" || { echo "[Axonwall Firstboot] ERROR: TLS certificate generation failed; keeping the firstboot marker so the next boot retries." >&2; exit 1; }
 fi
 # Always fix ownership: the controller (its own user since B-12) reads the key
-chown root:axonwall-api /etc/axonwall /etc/axonwall/certs 2>/dev/null || true
-chown axonwall-controller:axonwall-controller /etc/axonwall/certs/hub.key /etc/axonwall/certs/hub.crt 2>/dev/null || true
-chmod 1770 /etc/axonwall 2>/dev/null || true
-chmod 750 /etc/axonwall/certs 2>/dev/null || true
-chmod 0600 /etc/axonwall/certs/hub.key 2>/dev/null || true
-chmod 0644 /etc/axonwall/certs/hub.crt 2>/dev/null || true
+chown root:axonwall-api /etc/eluvixos /etc/eluvixos/certs 2>/dev/null || true
+chown axonwall-controller:axonwall-controller /etc/eluvixos/certs/hub.key /etc/eluvixos/certs/hub.crt 2>/dev/null || true
+chmod 1770 /etc/eluvixos 2>/dev/null || true
+chmod 750 /etc/eluvixos/certs 2>/dev/null || true
+chmod 0600 /etc/eluvixos/certs/hub.key 2>/dev/null || true
+chmod 0644 /etc/eluvixos/certs/hub.crt 2>/dev/null || true
 
-# Initialize persistent directories on /var/lib/axonwall (OpenLDAP, HA PKI, shared /home, optional Headscale)
-mkdir -p /var/lib/axonwall/bundles /var/lib/axonwall/etc-axonwall /var/lib/axonwall/gitops /var/lib/axonwall/captures /var/lib/axonwall/backups /var/log/axonwall /var/cache/axonwall-ui
+# Initialize persistent directories on /var/lib/eluvixos (OpenLDAP, HA PKI, shared /home, optional Headscale)
+mkdir -p /var/lib/eluvixos/bundles /var/lib/eluvixos/etc-axonwall /var/lib/eluvixos/gitops /var/lib/eluvixos/captures /var/lib/eluvixos/backups /var/log/eluvixos /var/cache/axonwall-ui
 if [[ "$TARGET_EDITION" != "minimal" || -x /usr/sbin/headscale ]]; then
-  mkdir -p /var/lib/axonwall/headscale /run/headscale
+  mkdir -p /var/lib/eluvixos/headscale /run/headscale
 fi
-mkdir -p /var/lib/axonwall/home /var/lib/axonwall/ldap/config /var/lib/axonwall/ldap/data /var/lib/axonwall/ldap/accesslog /var/lib/axonwall/ldap/backups
-mkdir -p /var/lib/axonwall/secrets/ldap /var/lib/axonwall/secrets/ha-pki
-chown root:axonwall-api /var/lib/axonwall /var/log/axonwall 2>/dev/null || true
-chmod 1770 /var/log/axonwall 2>/dev/null || true
+mkdir -p /var/lib/eluvixos/home /var/lib/eluvixos/ldap/config /var/lib/eluvixos/ldap/data /var/lib/eluvixos/ldap/accesslog /var/lib/eluvixos/ldap/backups
+mkdir -p /var/lib/eluvixos/secrets/ldap /var/lib/eluvixos/secrets/ha-pki
+chown root:axonwall-api /var/lib/eluvixos /var/log/eluvixos 2>/dev/null || true
+chmod 1770 /var/log/eluvixos 2>/dev/null || true
 chown -R axonwall:axonwall /var/cache/axonwall-ui 2>/dev/null || true
 chmod 0750 /var/cache/axonwall-ui 2>/dev/null || true
-chown -R axonwall:axonwall-api /var/lib/axonwall/bundles /var/lib/axonwall/etc-axonwall /var/lib/axonwall/gitops /var/lib/axonwall/captures /var/lib/axonwall/backups 2>/dev/null || true
-chmod 3775 /var/lib/axonwall 2>/dev/null || true
-chmod 3770 /var/lib/axonwall/etc-axonwall /var/lib/axonwall/gitops /var/lib/axonwall/captures /var/lib/axonwall/backups 2>/dev/null || true
-for f in /var/lib/axonwall/state.json /var/lib/axonwall/slot_versions.json /var/lib/axonwall/session-epoch /var/lib/axonwall/revoked-jtis /var/lib/axonwall/.password_changed /var/lib/axonwall/mcp-keys.json /var/lib/axonwall/mcp-settings.json; do
+chown -R axonwall:axonwall-api /var/lib/eluvixos/bundles /var/lib/eluvixos/etc-axonwall /var/lib/eluvixos/gitops /var/lib/eluvixos/captures /var/lib/eluvixos/backups 2>/dev/null || true
+chmod 3775 /var/lib/eluvixos 2>/dev/null || true
+chmod 3770 /var/lib/eluvixos/etc-axonwall /var/lib/eluvixos/gitops /var/lib/eluvixos/captures /var/lib/eluvixos/backups 2>/dev/null || true
+for f in /var/lib/eluvixos/state.json /var/lib/eluvixos/slot_versions.json /var/lib/eluvixos/session-epoch /var/lib/eluvixos/revoked-jtis /var/lib/eluvixos/.password_changed /var/lib/eluvixos/mcp-keys.json /var/lib/eluvixos/mcp-settings.json; do
   if [[ -e "$f" ]]; then
     chown axonwall:axonwall-api "$f" 2>/dev/null || true
     chmod 0660 "$f" 2>/dev/null || true
   fi
 done
 # Audit #205 / B8: mcp-audit.jsonl and checkpoints must be owned by axonwall-controller.
-for f in /var/lib/axonwall/mcp-audit.jsonl /var/lib/axonwall/mcp-audit.jsonl.checkpoint.json /var/lib/axonwall/mcp-audit.jsonl.lock /var/lib/axonwall/mcp-audit.jsonl.[0-9]*; do
+for f in /var/lib/eluvixos/mcp-audit.jsonl /var/lib/eluvixos/mcp-audit.jsonl.checkpoint.json /var/lib/eluvixos/mcp-audit.jsonl.lock /var/lib/eluvixos/mcp-audit.jsonl.[0-9]*; do
   if [[ -e "$f" ]]; then
     chown axonwall-controller:axonwall-api "$f" 2>/dev/null || true
     chmod 0660 "$f" 2>/dev/null || true
   fi
 done
-chmod 0755 /var/lib/axonwall/home 2>/dev/null || true
-chown root:root /var/lib/axonwall/home 2>/dev/null || true
-chown -R root:root /var/lib/axonwall/secrets 2>/dev/null || true
-chmod 0700 /var/lib/axonwall/secrets /var/lib/axonwall/secrets/ldap /var/lib/axonwall/secrets/ha-pki 2>/dev/null || true
+chmod 0755 /var/lib/eluvixos/home 2>/dev/null || true
+chown root:root /var/lib/eluvixos/home 2>/dev/null || true
+chown -R root:root /var/lib/eluvixos/secrets 2>/dev/null || true
+chmod 0700 /var/lib/eluvixos/secrets /var/lib/eluvixos/secrets/ldap /var/lib/eluvixos/secrets/ha-pki 2>/dev/null || true
 if id -u openldap &>/dev/null; then
-  chown -R openldap:openldap /var/lib/axonwall/ldap 2>/dev/null || true
-  chmod 0750 /var/lib/axonwall/ldap /var/lib/axonwall/ldap/config /var/lib/axonwall/ldap/data /var/lib/axonwall/ldap/accesslog /var/lib/axonwall/ldap/backups 2>/dev/null || true
+  chown -R openldap:openldap /var/lib/eluvixos/ldap 2>/dev/null || true
+  chmod 0750 /var/lib/eluvixos/ldap /var/lib/eluvixos/ldap/config /var/lib/eluvixos/ldap/data /var/lib/eluvixos/ldap/accesslog /var/lib/eluvixos/ldap/backups 2>/dev/null || true
 fi
 if [[ "$TARGET_EDITION" != "minimal" || -x /usr/sbin/headscale ]]; then
-  chown -R axonwall-headscale:axonwall-headscale /var/lib/axonwall/headscale 2>/dev/null || true
+  chown -R axonwall-headscale:axonwall-headscale /var/lib/eluvixos/headscale 2>/dev/null || true
   chown axonwall-headscale:axonwall-headscale /run/headscale 2>/dev/null || true
   chown root:axonwall-headscale /etc/headscale/config.yaml 2>/dev/null || true
   chmod 0640 /etc/headscale/config.yaml 2>/dev/null || true
-  chmod 0700 /var/lib/axonwall/headscale 2>/dev/null || true
+  chmod 0700 /var/lib/eluvixos/headscale 2>/dev/null || true
   chmod 0770 /run/headscale 2>/dev/null || true
 fi
 
@@ -691,34 +691,34 @@ if [[ -f /etc/sudoers.d/axonwall ]]; then
   chmod 0440 /etc/sudoers.d/axonwall 2>/dev/null || true
 fi
 
-# Migrate any existing /home/* into /var/lib/axonwall/home and bind-mount /home (only when /var/lib/axonwall is a separate partition in A/B mode)
-if mountpoint -q /var/lib/axonwall 2>/dev/null || [[ -e /dev/disk/by-label/axon_root_b ]]; then
+# Migrate any existing /home/* into /var/lib/eluvixos/home and bind-mount /home (only when /var/lib/eluvixos is a separate partition in A/B mode)
+if mountpoint -q /var/lib/eluvixos 2>/dev/null || [[ -e /dev/disk/by-label/axon_root_b ]]; then
   if ! mountpoint -q /home 2>/dev/null; then
     if [[ -d /home ]] && [[ -n "$(ls -A /home 2>/dev/null || true)" ]]; then
-      cp -a /home/. /var/lib/axonwall/home/ 2>/dev/null || true
+      cp -a /home/. /var/lib/eluvixos/home/ 2>/dev/null || true
     fi
-    chown root:root /var/lib/axonwall/home 2>/dev/null || true
-    chmod 0755 /var/lib/axonwall/home 2>/dev/null || true
-    mount --bind /var/lib/axonwall/home /home 2>/dev/null || true
+    chown root:root /var/lib/eluvixos/home 2>/dev/null || true
+    chmod 0755 /var/lib/eluvixos/home 2>/dev/null || true
+    mount --bind /var/lib/eluvixos/home /home 2>/dev/null || true
   fi
-  if [[ -f /etc/fstab ]] && ! grep -q '/var/lib/axonwall/home' /etc/fstab; then
-    echo '/var/lib/axonwall/home  /home  none  bind  0  0' >> /etc/fstab
+  if [[ -f /etc/fstab ]] && ! grep -q '/var/lib/eluvixos/home' /etc/fstab; then
+    echo '/var/lib/eluvixos/home  /home  none  bind  0  0' >> /etc/fstab
   fi
 fi
-chown root:root /var/lib/axonwall/home /home 2>/dev/null || true
-chmod 0755 /var/lib/axonwall/home /home 2>/dev/null || true
+chown root:root /var/lib/eluvixos/home /home 2>/dev/null || true
+chmod 0755 /var/lib/eluvixos/home /home 2>/dev/null || true
 
 # Bootstrap OpenZFS pool ('zroot' for ZFSBootMenu or 'tank' for NAS/OpenEBS) if recorded by installer
-if [[ -s /var/lib/axonwall/install-zfs.json ]] && command -v zpool &>/dev/null; then
+if [[ -s /var/lib/eluvixos/install-zfs.json ]] && command -v zpool &>/dev/null; then
   modprobe zfs 2>/dev/null || true
-  _zfs_pool="$(jq -r '.poolName // "tank"' /var/lib/axonwall/install-zfs.json 2>/dev/null || echo "tank")"
-  _zfs_topo="$(jq -r '.topology // "stripe"' /var/lib/axonwall/install-zfs.json 2>/dev/null || echo "stripe")"
-  _zfs_vdevs="$(jq -r '(.vdevs // []) | join(" ")' /var/lib/axonwall/install-zfs.json 2>/dev/null || true)"
-  _zroot_vdevs="$(jq -r '(.zrootVdevs // []) | join(" ")' /var/lib/axonwall/install-zfs.json 2>/dev/null || true)"
-  _zroot_topo="$(jq -r '.zrootTopology // "stripe"' /var/lib/axonwall/install-zfs.json 2>/dev/null || echo "stripe")"
-  _slog_vdevs="$(jq -r '(.slogVdevs // []) | join(" ")' /var/lib/axonwall/install-zfs.json 2>/dev/null || true)"
-  _l2arc_vdevs="$(jq -r '(.l2arcVdevs // []) | join(" ")' /var/lib/axonwall/install-zfs.json 2>/dev/null || true)"
-  _spare_vdevs="$(jq -r '(.spareVdevs // []) | join(" ")' /var/lib/axonwall/install-zfs.json 2>/dev/null || true)"
+  _zfs_pool="$(jq -r '.poolName // "tank"' /var/lib/eluvixos/install-zfs.json 2>/dev/null || echo "tank")"
+  _zfs_topo="$(jq -r '.topology // "stripe"' /var/lib/eluvixos/install-zfs.json 2>/dev/null || echo "stripe")"
+  _zfs_vdevs="$(jq -r '(.vdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
+  _zroot_vdevs="$(jq -r '(.zrootVdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
+  _zroot_topo="$(jq -r '.zrootTopology // "stripe"' /var/lib/eluvixos/install-zfs.json 2>/dev/null || echo "stripe")"
+  _slog_vdevs="$(jq -r '(.slogVdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
+  _l2arc_vdevs="$(jq -r '(.l2arcVdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
+  _spare_vdevs="$(jq -r '(.spareVdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
 
   _accel_args=""
   if [[ -n "$_slog_vdevs" ]]; then
@@ -763,7 +763,7 @@ if [[ -s /var/lib/axonwall/install-zfs.json ]] && command -v zpool &>/dev/null; 
     fi
     if zpool list -H zroot &>/dev/null && ! zfs list -H zroot/ROOT &>/dev/null; then
       echo "[Axonwall Firstboot] Initializing ZFSBootMenu boot environment datasets on 'zroot'..."
-      _app_ver="$(head -n1 /etc/axonwall/version 2>/dev/null | tr -d '\r\n ' || echo "0.11.41")"
+      _app_ver="$(head -n1 /etc/eluvixos/version 2>/dev/null | tr -d '\r\n ' || echo "0.11.41")"
       [[ -z "$_app_ver" ]] && _app_ver="0.11.41"
       _init_be="zroot/ROOT/axonwall-${_app_ver}"
       zfs set canmount=off zroot 2>/dev/null || true
@@ -811,8 +811,8 @@ if command -v zpool >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; then
     _tank_bytes="$(zpool list -Hp -o size tank 2>/dev/null || echo 0)"
     [[ "$_tank_bytes" =~ ^[0-9]+$ ]] || _tank_bytes=0
     _tank_comp="lz4"
-    if [[ -s /var/lib/axonwall/install-zfs.json ]] && command -v jq >/dev/null 2>&1; then
-      _jc="$(jq -r '.compression // empty' /var/lib/axonwall/install-zfs.json 2>/dev/null || true)"
+    if [[ -s /var/lib/eluvixos/install-zfs.json ]] && command -v jq >/dev/null 2>&1; then
+      _jc="$(jq -r '.compression // empty' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
       case "$_jc" in lz4|off|zstd|gzip) _tank_comp="$_jc" ;; esac
     fi
     if [[ "$_tank_bytes" -ge 34359738368 ]]; then
@@ -854,7 +854,7 @@ if command -v zpool >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; then
 fi
 
 # Generate secure random appliance secrets if absent
-if [[ ! -s /etc/axonwall/axonwall.env ]]; then
+if [[ ! -s /etc/eluvixos/axonwall.env ]]; then
   echo "[Axonwall Firstboot] Generating unique appliance security tokens and credentials..."
   JWT_SECRET=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
   if [[ "${#JWT_SECRET}" -lt 64 ]]; then
@@ -864,12 +864,12 @@ if [[ ! -s /etc/axonwall/axonwall.env ]]; then
 
   INSTALL_USER=""
   INSTALL_PASS=""
-  if [[ -f /etc/axonwall/admin.env ]]; then
-    INSTALL_USER=$(grep '^LOCAL_ADMIN_USER=' /etc/axonwall/admin.env | cut -d= -f2- | head -n1 || true)
-    INSTALL_PASS=$(grep '^LOCAL_ADMIN_PASSWORD=' /etc/axonwall/admin.env | cut -d= -f2- | head -n1 || true)
+  if [[ -f /etc/eluvixos/admin.env ]]; then
+    INSTALL_USER=$(grep '^LOCAL_ADMIN_USER=' /etc/eluvixos/admin.env | cut -d= -f2- | head -n1 || true)
+    INSTALL_PASS=$(grep '^LOCAL_ADMIN_PASSWORD=' /etc/eluvixos/admin.env | cut -d= -f2- | head -n1 || true)
   fi
-  if [[ -z "$INSTALL_PASS" && -f /etc/axonwall/initial-admin-password ]]; then
-    INSTALL_PASS=$(head -n1 /etc/axonwall/initial-admin-password 2>/dev/null | tr -d '\r\n' || true)
+  if [[ -z "$INSTALL_PASS" && -f /etc/eluvixos/initial-admin-password ]]; then
+    INSTALL_PASS=$(head -n1 /etc/eluvixos/initial-admin-password 2>/dev/null | tr -d '\r\n' || true)
   fi
   if [[ -z "$INSTALL_PASS" ]]; then
     INSTALL_PASS="$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
@@ -883,45 +883,45 @@ if [[ ! -s /etc/axonwall/axonwall.env ]]; then
 
   (
     umask 077
-    atomic_write_file /etc/axonwall/axonwall.env 0600 << ENV_EOF
+    atomic_write_file /etc/eluvixos/axonwall.env 0600 << ENV_EOF
 JWT_SECRET=${JWT_SECRET}
 LOCAL_ADMIN_USER=${ADMIN_USER}
 LOCAL_ADMIN_PASSWORD=${ADMIN_PASS}
-AGENT_SOCKET_PATH=/run/axonwall/agent.sock
-AGENT_API_SOCKET=/run/axonwall/agent-api.sock
+AGENT_SOCKET_PATH=/run/eluvixos/agent.sock
+AGENT_API_SOCKET=/run/eluvixos/agent-api.sock
 ENV_EOF
-    chown axonwall:axonwall /etc/axonwall/axonwall.env 2>/dev/null || true
-    chmod 0600 /etc/axonwall/axonwall.env
+    chown axonwall:axonwall /etc/eluvixos/axonwall.env 2>/dev/null || true
+    chmod 0600 /etc/eluvixos/axonwall.env
 
-    if [[ ! -f /etc/axonwall/.password_changed && "$ADMIN_PASS" != scrypt\$* ]]; then
-      printf '%s\n' "$ADMIN_PASS" | atomic_write_file /etc/axonwall/initial-admin-password 0600
-      chown root:root /etc/axonwall/initial-admin-password
-      chmod 0600 /etc/axonwall/initial-admin-password
+    if [[ ! -f /etc/eluvixos/.password_changed && "$ADMIN_PASS" != scrypt\$* ]]; then
+      printf '%s\n' "$ADMIN_PASS" | atomic_write_file /etc/eluvixos/initial-admin-password 0600
+      chown root:root /etc/eluvixos/initial-admin-password
+      chmod 0600 /etc/eluvixos/initial-admin-password
     else
       echo "[Axonwall Firstboot] Administrator credentials established during installation."
     fi
   )
 fi
 
-if [[ ! -s /etc/axonwall/controller.env && -f /etc/axonwall/axonwall.env ]] && grep -q '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env 2>/dev/null; then
+if [[ ! -s /etc/eluvixos/controller.env && -f /etc/eluvixos/axonwall.env ]] && grep -q '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env 2>/dev/null; then
   (
     umask 077
-    grep '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env | atomic_write_file /etc/axonwall/controller.env 0640 || true
-    chown root:axonwall-controller /etc/axonwall/controller.env 2>/dev/null || true
-    chmod 0640 /etc/axonwall/controller.env 2>/dev/null || true
-    sed -i '/^AXONWALL_ZTP_TOKEN=/d' /etc/axonwall/axonwall.env 2>/dev/null || true
+    grep '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env | atomic_write_file /etc/eluvixos/controller.env 0640 || true
+    chown root:axonwall-controller /etc/eluvixos/controller.env 2>/dev/null || true
+    chmod 0640 /etc/eluvixos/controller.env 2>/dev/null || true
+    sed -i '/^AXONWALL_ZTP_TOKEN=/d' /etc/eluvixos/axonwall.env 2>/dev/null || true
   )
 fi
 
 ZTP_TOKEN=""
 FLEET_ADMIN_TOKEN=""
-if [[ -f /etc/axonwall/controller.env ]]; then
-  ZTP_TOKEN=$(sed -n 's/^AXONWALL_ZTP_TOKEN=//p' /etc/axonwall/controller.env 2>/dev/null | tail -n 1 | tr -d '\r')
+if [[ -f /etc/eluvixos/controller.env ]]; then
+  ZTP_TOKEN=$(sed -n 's/^AXONWALL_ZTP_TOKEN=//p' /etc/eluvixos/controller.env 2>/dev/null | tail -n 1 | tr -d '\r')
   case "${ZTP_TOKEN}" in
     \"*\") ZTP_TOKEN="${ZTP_TOKEN#?}"; ZTP_TOKEN="${ZTP_TOKEN%?}" ;;
     \'*\') ZTP_TOKEN="${ZTP_TOKEN#?}"; ZTP_TOKEN="${ZTP_TOKEN%?}" ;;
   esac
-  FLEET_ADMIN_TOKEN=$(sed -n 's/^AXONWALL_FLEET_ADMIN_TOKEN=//p' /etc/axonwall/controller.env 2>/dev/null | tail -n 1 | tr -d '\r')
+  FLEET_ADMIN_TOKEN=$(sed -n 's/^AXONWALL_FLEET_ADMIN_TOKEN=//p' /etc/eluvixos/controller.env 2>/dev/null | tail -n 1 | tr -d '\r')
   case "${FLEET_ADMIN_TOKEN}" in
     \"*\") FLEET_ADMIN_TOKEN="${FLEET_ADMIN_TOKEN#?}"; FLEET_ADMIN_TOKEN="${FLEET_ADMIN_TOKEN%?}" ;;
     \'*\') FLEET_ADMIN_TOKEN="${FLEET_ADMIN_TOKEN#?}"; FLEET_ADMIN_TOKEN="${FLEET_ADMIN_TOKEN%?}" ;;
@@ -941,8 +941,8 @@ fi
 NEED_WRITE_FLEET=0
 if [[ -z "${FLEET_ADMIN_TOKEN}" ]]; then
   NEED_WRITE_FLEET=1
-  if [[ -s /etc/axonwall/fleet-admin.token ]]; then
-    FLEET_ADMIN_TOKEN=$(tr -d ' \t\r\n' < /etc/axonwall/fleet-admin.token 2>/dev/null || true)
+  if [[ -s /etc/eluvixos/fleet-admin.token ]]; then
+    FLEET_ADMIN_TOKEN=$(tr -d ' \t\r\n' < /etc/eluvixos/fleet-admin.token 2>/dev/null || true)
   fi
   if [[ -z "${FLEET_ADMIN_TOKEN}" ]]; then
     FLEET_ADMIN_TOKEN=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
@@ -953,16 +953,16 @@ if [[ -z "${FLEET_ADMIN_TOKEN}" ]]; then
   fi
 fi
 
-if [[ ! -f /etc/axonwall/controller.env || "${NEED_WRITE_ZTP}" -eq 1 || "${NEED_WRITE_FLEET}" -eq 1 ]]; then
+if [[ ! -f /etc/eluvixos/controller.env || "${NEED_WRITE_ZTP}" -eq 1 || "${NEED_WRITE_FLEET}" -eq 1 ]]; then
   (
     umask 077
-    _tmp_cenv=$(mktemp /etc/axonwall/.controller.env.XXXXXX) || exit 1
-    if [[ -f /etc/axonwall/controller.env ]]; then
+    _tmp_cenv=$(mktemp /etc/eluvixos/.controller.env.XXXXXX) || exit 1
+    if [[ -f /etc/eluvixos/controller.env ]]; then
       _drop_re="^("
       [[ "${NEED_WRITE_ZTP}" -eq 1 ]] && _drop_re="${_drop_re}AXONWALL_ZTP_TOKEN|"
       [[ "${NEED_WRITE_FLEET}" -eq 1 ]] && _drop_re="${_drop_re}AXONWALL_FLEET_ADMIN_TOKEN|"
       _drop_re="${_drop_re%|})="
-      grep -v -E "${_drop_re}" /etc/axonwall/controller.env > "${_tmp_cenv}" || true
+      grep -v -E "${_drop_re}" /etc/eluvixos/controller.env > "${_tmp_cenv}" || true
       if [[ -s "${_tmp_cenv}" && "$(tail -c 1 "${_tmp_cenv}" | wc -l)" -eq 0 ]]; then
         printf '\n' >> "${_tmp_cenv}"
       fi
@@ -971,82 +971,82 @@ if [[ ! -f /etc/axonwall/controller.env || "${NEED_WRITE_ZTP}" -eq 1 || "${NEED_
     [[ "${NEED_WRITE_FLEET}" -eq 1 ]] && printf 'AXONWALL_FLEET_ADMIN_TOKEN=%s\n' "${FLEET_ADMIN_TOKEN}" >> "${_tmp_cenv}"
     chown root:axonwall-controller "${_tmp_cenv}" 2>/dev/null || true
     chmod 0640 "${_tmp_cenv}" 2>/dev/null || true
-    mv -f "${_tmp_cenv}" /etc/axonwall/controller.env
+    mv -f "${_tmp_cenv}" /etc/eluvixos/controller.env
   )
 fi
 
-if [[ -f /etc/axonwall/admin.env ]]; then
-  chown axonwall:axonwall /etc/axonwall/admin.env 2>/dev/null || true
-  chmod 0600 /etc/axonwall/admin.env 2>/dev/null || true
+if [[ -f /etc/eluvixos/admin.env ]]; then
+  chown axonwall:axonwall /etc/eluvixos/admin.env 2>/dev/null || true
+  chmod 0600 /etc/eluvixos/admin.env 2>/dev/null || true
 fi
-if [[ -f /var/lib/axonwall/etc-axonwall/admin.env ]]; then
-  chown axonwall:axonwall /var/lib/axonwall/etc-axonwall/admin.env 2>/dev/null || true
-  chmod 0600 /var/lib/axonwall/etc-axonwall/admin.env 2>/dev/null || true
+if [[ -f /var/lib/eluvixos/etc-axonwall/admin.env ]]; then
+  chown axonwall:axonwall /var/lib/eluvixos/etc-axonwall/admin.env 2>/dev/null || true
+  chmod 0600 /var/lib/eluvixos/etc-axonwall/admin.env 2>/dev/null || true
 fi
-chmod 0600 /etc/axonwall/axonwall.env 2>/dev/null || true
-chown axonwall:axonwall /etc/axonwall/axonwall.env 2>/dev/null || true
-if [[ -f /etc/axonwall/controller.env ]]; then
-  chown root:axonwall-controller /etc/axonwall/controller.env 2>/dev/null || true
-  chmod 0640 /etc/axonwall/controller.env 2>/dev/null || true
+chmod 0600 /etc/eluvixos/axonwall.env 2>/dev/null || true
+chown axonwall:axonwall /etc/eluvixos/axonwall.env 2>/dev/null || true
+if [[ -f /etc/eluvixos/controller.env ]]; then
+  chown root:axonwall-controller /etc/eluvixos/controller.env 2>/dev/null || true
+  chmod 0640 /etc/eluvixos/controller.env 2>/dev/null || true
 fi
 
 _cur_fleet_tok=""
-if [[ -f /etc/axonwall/fleet-admin.token ]]; then
-  _cur_fleet_tok=$(tr -d ' \t\r\n' < /etc/axonwall/fleet-admin.token 2>/dev/null || true)
+if [[ -f /etc/eluvixos/fleet-admin.token ]]; then
+  _cur_fleet_tok=$(tr -d ' \t\r\n' < /etc/eluvixos/fleet-admin.token 2>/dev/null || true)
 fi
-if [[ "${_cur_fleet_tok}" != "${FLEET_ADMIN_TOKEN}" || ! -s /etc/axonwall/fleet-admin.token ]]; then
+if [[ "${_cur_fleet_tok}" != "${FLEET_ADMIN_TOKEN}" || ! -s /etc/eluvixos/fleet-admin.token ]]; then
   (
     umask 077
-    _tmp_ftok=$(mktemp /etc/axonwall/.fleet-admin.token.XXXXXX) || exit 1
+    _tmp_ftok=$(mktemp /etc/eluvixos/.fleet-admin.token.XXXXXX) || exit 1
     printf '%s\n' "${FLEET_ADMIN_TOKEN}" > "${_tmp_ftok}"
     chown root:axonwall-api "${_tmp_ftok}" 2>/dev/null || chown root:axonwall "${_tmp_ftok}" 2>/dev/null || true
     chmod 0640 "${_tmp_ftok}" 2>/dev/null || true
-    mv -f "${_tmp_ftok}" /etc/axonwall/fleet-admin.token
+    mv -f "${_tmp_ftok}" /etc/eluvixos/fleet-admin.token
   )
 fi
-if [[ -f /etc/axonwall/fleet-admin.token ]]; then
-  chown root:axonwall-api /etc/axonwall/fleet-admin.token 2>/dev/null || chown root:axonwall /etc/axonwall/fleet-admin.token 2>/dev/null || true
-  chmod 0640 /etc/axonwall/fleet-admin.token 2>/dev/null || true
+if [[ -f /etc/eluvixos/fleet-admin.token ]]; then
+  chown root:axonwall-api /etc/eluvixos/fleet-admin.token 2>/dev/null || chown root:axonwall /etc/eluvixos/fleet-admin.token 2>/dev/null || true
+  chmod 0640 /etc/eluvixos/fleet-admin.token 2>/dev/null || true
 fi
 
 _cur_ztp_tok=""
-if [[ -f /etc/axonwall/ztp.token ]]; then
-  _cur_ztp_tok=$(tr -d ' \t\r\n' < /etc/axonwall/ztp.token 2>/dev/null || true)
+if [[ -f /etc/eluvixos/ztp.token ]]; then
+  _cur_ztp_tok=$(tr -d ' \t\r\n' < /etc/eluvixos/ztp.token 2>/dev/null || true)
 fi
-if [[ -n "${ZTP_TOKEN}" && ( "${_cur_ztp_tok}" != "${ZTP_TOKEN}" || ! -s /etc/axonwall/ztp.token ) ]]; then
+if [[ -n "${ZTP_TOKEN}" && ( "${_cur_ztp_tok}" != "${ZTP_TOKEN}" || ! -s /etc/eluvixos/ztp.token ) ]]; then
   (
     umask 077
-    _tmp_ztok=$(mktemp /etc/axonwall/.ztp.token.XXXXXX) || exit 1
+    _tmp_ztok=$(mktemp /etc/eluvixos/.ztp.token.XXXXXX) || exit 1
     printf '%s\n' "${ZTP_TOKEN}" > "${_tmp_ztok}"
     chown root:axonwall-api "${_tmp_ztok}" 2>/dev/null || chown root:axonwall "${_tmp_ztok}" 2>/dev/null || true
     chmod 0640 "${_tmp_ztok}" 2>/dev/null || true
-    mv -f "${_tmp_ztok}" /etc/axonwall/ztp.token
+    mv -f "${_tmp_ztok}" /etc/eluvixos/ztp.token
   )
 fi
-if [[ -f /etc/axonwall/ztp.token ]]; then
-  chown root:axonwall-api /etc/axonwall/ztp.token 2>/dev/null || chown root:axonwall /etc/axonwall/ztp.token 2>/dev/null || true
-  chmod 0640 /etc/axonwall/ztp.token 2>/dev/null || true
+if [[ -f /etc/eluvixos/ztp.token ]]; then
+  chown root:axonwall-api /etc/eluvixos/ztp.token 2>/dev/null || chown root:axonwall /etc/eluvixos/ztp.token 2>/dev/null || true
+  chmod 0640 /etc/eluvixos/ztp.token 2>/dev/null || true
 fi
 
 # Audit #205 / B11: provision 0600 controller-owned HMAC-SHA256 key for MCP audit chain.
-if [[ ! -s /etc/axonwall/mcp-audit-hmac.key ]]; then
+if [[ ! -s /etc/eluvixos/mcp-audit-hmac.key ]]; then
   _mcp_hmac_key=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
   if [[ "${#_mcp_hmac_key}" -lt 64 ]]; then
-    echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate /etc/axonwall/mcp-audit-hmac.key." >&2
+    echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate /etc/eluvixos/mcp-audit-hmac.key." >&2
     exit 1
   fi
   (
     umask 077
-    _tmp_hmkey=$(mktemp /etc/axonwall/.mcp-audit-hmac.key.XXXXXX) || exit 1
+    _tmp_hmkey=$(mktemp /etc/eluvixos/.mcp-audit-hmac.key.XXXXXX) || exit 1
     printf '%s\n' "${_mcp_hmac_key}" > "${_tmp_hmkey}"
     chown axonwall-controller:axonwall-controller "${_tmp_hmkey}" 2>/dev/null || true
     chmod 0600 "${_tmp_hmkey}" 2>/dev/null || true
-    mv -f "${_tmp_hmkey}" /etc/axonwall/mcp-audit-hmac.key
+    mv -f "${_tmp_hmkey}" /etc/eluvixos/mcp-audit-hmac.key
   )
 fi
-if [[ -f /etc/axonwall/mcp-audit-hmac.key ]]; then
-  chown axonwall-controller:axonwall-controller /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
-  chmod 0600 /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
+if [[ -f /etc/eluvixos/mcp-audit-hmac.key ]]; then
+  chown axonwall-controller:axonwall-controller /etc/eluvixos/mcp-audit-hmac.key 2>/dev/null || true
+  chmod 0600 /etc/eluvixos/mcp-audit-hmac.key 2>/dev/null || true
 fi
 
 # Audit M-18 / #205: re-anchor any legacy unkeyed-SHA-256 audit log to the
@@ -1060,16 +1060,16 @@ if command -v axonwallctl >/dev/null 2>&1; then
 fi
 
 # Ensure immutable root ownership of Axonwall application code directory
-chown -R root:root /opt/axonwall 2>/dev/null || true
-chmod -R go-w /opt/axonwall 2>/dev/null || true
+chown -R root:root /opt/eluvixos 2>/dev/null || true
+chmod -R go-w /opt/eluvixos 2>/dev/null || true
 
 # Apply curated starter packs queued by bare-metal installer if present
-if [[ -f /etc/axonwall/starter-packs.seed ]] && command -v axonwallctl &>/dev/null; then
-  if command -v systemctl &>/dev/null && [[ ! -S /run/axonwall/agent-api.sock ]]; then
+if [[ -f /etc/eluvixos/starter-packs.seed ]] && command -v axonwallctl &>/dev/null; then
+  if command -v systemctl &>/dev/null && [[ ! -S /run/eluvixos/agent-api.sock ]]; then
     systemctl start axonwalld.service 2>/dev/null || true
   fi
   _wait_sec=0
-  while [[ ! -S /run/axonwall/agent-api.sock && "${_wait_sec}" -lt 15 ]]; do
+  while [[ ! -S /run/eluvixos/agent-api.sock && "${_wait_sec}" -lt 15 ]]; do
     sleep 1
     _wait_sec=$((_wait_sec + 1))
   done
@@ -1080,15 +1080,15 @@ if [[ -f /etc/axonwall/starter-packs.seed ]] && command -v axonwallctl &>/dev/nu
     [[ -z "$_pack_id" ]] && continue
     echo "[Axonwall Firstboot] Installing starter pack '${_pack_id}'..."
     if ! axonwallctl plugin pack install "$_pack_id"; then
-      echo "[Axonwall Firstboot] Warning: starter pack '${_pack_id}' failed; keeping in /etc/axonwall/starter-packs.seed for retry" >&2
+      echo "[Axonwall Firstboot] Warning: starter pack '${_pack_id}' failed; keeping in /etc/eluvixos/starter-packs.seed for retry" >&2
       _failed_packs="${_failed_packs:+${_failed_packs}$'\n'}${_pack_id}"
     fi
-  done < <(tr ',' '\n' < /etc/axonwall/starter-packs.seed)
+  done < <(tr ',' '\n' < /etc/eluvixos/starter-packs.seed)
 
   if [[ -z "$_failed_packs" ]]; then
-    rm -f /etc/axonwall/starter-packs.seed
+    rm -f /etc/eluvixos/starter-packs.seed
   else
-    printf '%s\n' "$_failed_packs" > /etc/axonwall/starter-packs.seed
+    printf '%s\n' "$_failed_packs" > /etc/eluvixos/starter-packs.seed
   fi
 fi
 
@@ -1205,7 +1205,7 @@ fi
 
 _wait_apply=0
 while [[ $_wait_apply -lt 15 ]]; do
-  if [[ -S /run/axonwall/agent-api.sock ]] && [[ -s /etc/axonwall/agent.token || -s /run/axonwall/agent.token ]]; then
+  if [[ -S /run/eluvixos/agent-api.sock ]] && [[ -s /etc/eluvixos/agent.token || -s /run/eluvixos/agent.token ]]; then
     break
   fi
   sleep 1
@@ -1279,7 +1279,7 @@ echo "==========================================================================
 # failure (unknown booted slot, missing standby device, rsync/mount
 # failure). A booted-from-B refusal already consumed it in step 1.1,
 # so this keep-marker path no longer fires forever on B boots.
-if [[ -f /etc/axonwall/.ab-clone-pending ]]; then
+if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
   echo "[Axonwall Firstboot] WARNING: standby slot clone is still pending; keeping the firstboot marker so the next boot retries the clone." >&2
 else
   rm -f "$MARKER"

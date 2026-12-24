@@ -23,7 +23,7 @@ export const DEFAULT_DEX_CONNECTOR_ID = 'axonwall-ldap';
 export const DEFAULT_DEX_CLIENT_ID = 'vigil-soc';
 export const DEFAULT_DEX_IMAGE = 'ghcr.io/dexidp/dex:v2.41.1';
 export const DEFAULT_SYNC_CRON_IMAGE = 'node:22-alpine';
-export const DEFAULT_AXONWALL_SCIM_CONFIG_PATH = '/var/lib/axonwall/vigilante/vigil-scim.json';
+export const DEFAULT_AXONWALL_SCIM_CONFIG_PATH = '/var/lib/eluvixos/vigilante/vigil-scim.json';
 
 export const SCIM_SCHEMA_USER = 'urn:ietf:params:scim:schemas:core:2.0:User';
 export const SCIM_SCHEMA_GROUP = 'urn:ietf:params:scim:schemas:core:2.0:Group';
@@ -1361,13 +1361,13 @@ async function writeCaBundleHostFile(namespace, caBundlePem) {
 
   const axonDir = path.dirname(DEFAULT_AXONWALL_SCIM_CONFIG_PATH);
   const axonBundlePath = path.join(axonDir, 'vigil-ca-bundle.pem');
-  if (fsSync.existsSync(axonDir) || fsSync.existsSync('/var/lib/axonwall')) {
+  if (fsSync.existsSync(axonDir) || fsSync.existsSync('/var/lib/eluvixos')) {
     try {
       await fs.mkdir(axonDir, { recursive: true, mode: 0o755 });
       await fs.writeFile(axonBundlePath, content, { mode: 0o644 });
       return axonBundlePath;
     } catch {
-      // Non-writable /var/lib/axonwall: fall back to user vigil-sync config dir
+      // Non-writable /var/lib/eluvixos: fall back to user vigil-sync config dir
     }
   }
 
@@ -1815,7 +1815,7 @@ async function persistSyncConfigs({
   // Also mirror into Axonwall daemon state path if directory exists or parent is writable
   try {
     const axonDir = path.dirname(DEFAULT_AXONWALL_SCIM_CONFIG_PATH);
-    if (fsSync.existsSync(axonDir) || fsSync.existsSync('/var/lib/axonwall')) {
+    if (fsSync.existsSync(axonDir) || fsSync.existsSync('/var/lib/eluvixos')) {
       const axonDoc = {
         enabled: true,
         scimBaseUrl: ingressScimUrl || 'https://127.0.0.1/scim/v2',

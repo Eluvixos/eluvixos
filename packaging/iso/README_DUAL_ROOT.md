@@ -16,7 +16,7 @@ In traditional operating systems and firewalls, updates are applied directly to 
 Axonwall maintains two identical, independent system partitions:
 1. **Slot A (Primary Active):** Formatted as ext4 with filesystem label `axon_root_a`.
 2. **Slot B (Alternate Standby):** Formatted as ext4 with filesystem label `axon_root_b`.
-3. **Persistent Data (`/var/lib/axonwall`):** Formatted as ext4 with filesystem label `axon_data`.
+3. **Persistent Data (`/var/lib/eluvixos`):** Formatted as ext4 with filesystem label `axon_data`.
 
 When updates are deployed:
 - The system writes all kernel, daemon, and UI updates directly into the **inactive standby slot** in the background while network routing and filtering continue uninterrupted.
@@ -46,7 +46,7 @@ During installation, the administrator is presented with partition configuration
 
 ### Persistent Volume & Dedicated ZFS Storage Allocation
 Remaining disk capacity after the A/B system slots and swap can be partitioned flexibly during installation:
-1. **Reserve Remaining Space for ZFS Pool (`axon_zfs`):** Allocates 16 GB (or 8 GB on compact drives) to `/var/lib/axonwall` (`LABEL=axon_data`) and assigns all remaining capacity on the system disk(s) to a dedicated OpenZFS partition (`PARTLABEL=axon_zfs_1`, GPT type `bf01`) for NAS shares and K3s OpenEBS volumes.
+1. **Reserve Remaining Space for ZFS Pool (`axon_zfs`):** Allocates 16 GB (or 8 GB on compact drives) to `/var/lib/eluvixos` (`LABEL=axon_data`) and assigns all remaining capacity on the system disk(s) to a dedicated OpenZFS partition (`PARTLABEL=axon_zfs_1`, GPT type `bf01`) for NAS shares and K3s OpenEBS volumes.
 2. **Split Remaining Space (50/50):** Splits remaining capacity equally between `axon_data` (`ext4`) and `axon_zfs` (OpenZFS).
 3. **Custom ZFS Partition Size (GB):** Carves out an exact user-specified GB size for `axon_zfs`.
 4. **No ZFS Partition on System Disk:** Assigns 100% of remaining space on the system disk to `axon_data` (`ext4`).
@@ -72,7 +72,7 @@ Remaining disk capacity after the A/B system slots and swap can be partitioned f
 +-----------------------------------------------------------------------------------------+
 | Partition 4: Swap (Optional)                     | [SWAP]          | swap  | 0-8 GB     |
 +-----------------------------------------------------------------------------------------+
-| Partition 5: Persistent Data & Logs              | /var/lib/axonwall| ext4  | 8-64 GB    |
+| Partition 5: Persistent Data & Logs              | /var/lib/eluvixos| ext4  | 8-64 GB    |
 | (Single or mdadm RAID-1 across system disks)     |                 |       | [axon_data]|
 +-----------------------------------------------------------------------------------------+
 | Partition 6: Dedicated OpenZFS Storage VDEV      | /mnt/tank       | zfs   | Remainder  |
@@ -109,7 +109,7 @@ Immediately after boot, the privileged daemon `axonwalld` initiates an autonomou
 2. **Atomic nftables Kernel Baseline:**
    - Executes syntax validation (`nft -c -f ...`) and verifies kernel netfilter subsystem readiness.
 3. **Control Plane Quorum:**
-   - Confirms IPC socket readiness (`/run/axonwall/agent.sock`) and management control plane quorum.
+   - Confirms IPC socket readiness (`/run/eluvixos/agent.sock`) and management control plane quorum.
 
 ### Commitment
 If all three checks pass within the 180-second health window:
@@ -141,7 +141,7 @@ In addition to traditional ext4 A/B dual-root slots, Axonwall provides first-cla
   │   │   └── @pre-update-v1.3.0  (Point-in-time snapshot)
   │   └── axonwall-1.3.0          (mountpoint=/, clone/promoted next-boot BE)
   └── data
-      └── axonwall                (mountpoint=/var/lib/axonwall, persistent config & logs)
+      └── axonwall                (mountpoint=/var/lib/eluvixos, persistent config & logs)
   ```
 - **Zero-Copy OTA Firmware Updates:**
   When applying an update via `axonwall-update --zbm <pkg.deb>`:

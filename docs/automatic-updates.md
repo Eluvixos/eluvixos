@@ -1,7 +1,7 @@
 # Automatic Updates
 
 Automatic updates are **on by default**. Every Axonwall checks its
-configured release channel (`/etc/axonwall/release-channel`) on a
+configured release channel (`/etc/eluvixos/release-channel`) on a
 jittered schedule and picks up a new release within 24 hours:
 first check 5–65 minutes after daemon start, then every
 `checkIntervalHours` (default 4, max 12) plus up to 1 hour of
@@ -60,7 +60,7 @@ slot/BE cold-boots instead unless `"coldRebootFallback": false`.
 
 ## Configuration
 
-`/etc/axonwall/auto-update.json` (seeded by postinst, never
+`/etc/eluvixos/auto-update.json` (seeded by postinst, never
 overwritten on upgrade; a missing file means defaults):
 
 ```json
@@ -77,6 +77,6 @@ The System → Updates page exposes the toggle and reboot policy.
 Daemon API: `GET/POST /v1/system/auto-update`
 (`{"config": {...}}` or `{"checkNow": true}`).
 
-State: `/var/lib/axonwall/auto-update-state.json`.
+State: `/var/lib/eluvixos/auto-update-state.json`.
 Audit log (JSONL, one entry per check/stage/warmboot/confirm):
-`/var/lib/axonwall/auto-update-audit.jsonl`.
+`/var/lib/eluvixos/auto-update-audit.jsonl`.

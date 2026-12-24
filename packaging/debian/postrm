@@ -3,8 +3,8 @@ set -e
 
 case "$1" in
     purge)
-        rm -rf /run/axonwall /run/headscale
-        # Preserving /var/lib/axonwall and /etc/axonwall unless user explicitly removes
+        rm -rf /run/eluvixos /run/headscale
+        # Preserving /var/lib/eluvixos and /etc/eluvixos unless user explicitly removes
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload || true
         fi

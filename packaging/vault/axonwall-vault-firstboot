@@ -1,7 +1,7 @@
 #!/bin/sh
 # axonwall-vault-firstboot -- first-boot provisioning for the Vault Edition.
 #
-# Runs once, gated by the /etc/axonwall/.vault-firstboot marker (the
+# Runs once, gated by the /etc/eluvixos/.vault-firstboot marker (the
 # axonwall-vault-firstboot.service condition). The marker is removed by
 # axonwall-vault-provision.service once provisioning is proven, so a
 # failed run retries next boot. Every step here is idempotent.
@@ -13,13 +13,13 @@
 #      exists at all: minting a self-signed leaf while ca.crt exists
 #      would not chain to the CA and breaks S3 provisioning forever,
 #      so that case fails loudly instead (D-H3).
-#      Backup clients should pin /etc/axonwall/certs/ca.crt (stable
+#      Backup clients should pin /etc/eluvixos/certs/ca.crt (stable
 #      across leaf renewals), not the leaf.
 #   2. Credentials + S3 identity config via axonwall-vault-provision
 #      --write-config (generated once, never overwritten).
 #   3. Optional dedicated data device (VAULT_DATA_DEVICE in
-#      /etc/axonwall/vault.env): create the 'vaultdata' ZFS pool mounted
-#      at /var/lib/axonwall/vault. A device carrying an existing
+#      /etc/eluvixos/vault.env): create the 'vaultdata' ZFS pool mounted
+#      at /var/lib/eluvixos/vault. A device carrying an existing
 #      filesystem signature is REFUSED unless VAULT_DATA_DEVICE_FORCE=1;
 #      on refusal the vault falls back to the root filesystem (loudly).
 #   4. Hand off: seaweedfs.service is enabled in the image but gated on
@@ -30,13 +30,13 @@
 #      that has ordering edges with it deadlocks the boot transaction
 #      (found by the Phase 2 boot smoke).
 #
-# Operator knobs live in /etc/axonwall/vault.env (VAULT_DATA_DEVICE,
+# Operator knobs live in /etc/eluvixos/vault.env (VAULT_DATA_DEVICE,
 # VAULT_DATA_DEVICE_FORCE, VAULT_BUCKET, VAULT_RETENTION_DAYS).
 set -u
 
-CONF_DIR="/etc/axonwall"
+CONF_DIR="/etc/eluvixos"
 CERT_DIR="$CONF_DIR/certs"
-DATA_DIR="/var/lib/axonwall/vault"
+DATA_DIR="/var/lib/eluvixos/vault"
 ENV_FILE="$CONF_DIR/vault.env"
 
 log() { echo "vault-firstboot: $*"; }
@@ -49,13 +49,13 @@ if command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null; then
 fi
 
 # --- 0. Appliance credentials verification ---
-mkdir -p "$CONF_DIR" /var/lib/axonwall/etc-axonwall
+mkdir -p "$CONF_DIR" /var/lib/eluvixos/etc-axonwall
 if [ ! -s "${CONF_DIR}/admin.env" ] && [ ! -s "${CONF_DIR}/initial-admin-password" ]; then
-    if [ -s "/var/lib/axonwall/etc-axonwall/initial-admin-password" ]; then
-        cp -f /var/lib/axonwall/etc-axonwall/initial-admin-password "${CONF_DIR}/initial-admin-password"
+    if [ -s "/var/lib/eluvixos/etc-axonwall/initial-admin-password" ]; then
+        cp -f /var/lib/eluvixos/etc-axonwall/initial-admin-password "${CONF_DIR}/initial-admin-password"
         chmod 0600 "${CONF_DIR}/initial-admin-password"
-    elif [ -s "/var/lib/axonwall/etc-axonwall/admin.env" ]; then
-        cp -f /var/lib/axonwall/etc-axonwall/admin.env "${CONF_DIR}/admin.env"
+    elif [ -s "/var/lib/eluvixos/etc-axonwall/admin.env" ]; then
+        cp -f /var/lib/eluvixos/etc-axonwall/admin.env "${CONF_DIR}/admin.env"
         chmod 0600 "${CONF_DIR}/admin.env"
     else
         _init_pw="$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
@@ -66,9 +66,9 @@ if [ ! -s "${CONF_DIR}/admin.env" ] && [ ! -s "${CONF_DIR}/initial-admin-passwor
             printf '%s\n' "$_init_pw" > "${CONF_DIR}/initial-admin-password"
             chown root:root "${CONF_DIR}/initial-admin-password" 2>/dev/null || true
             chmod 0600 "${CONF_DIR}/initial-admin-password"
-            printf '%s\n' "$_init_pw" > /var/lib/axonwall/etc-axonwall/initial-admin-password 2>/dev/null || true
-            chown root:root /var/lib/axonwall/etc-axonwall/initial-admin-password 2>/dev/null || true
-            chmod 0600 /var/lib/axonwall/etc-axonwall/initial-admin-password 2>/dev/null || true
+            printf '%s\n' "$_init_pw" > /var/lib/eluvixos/etc-axonwall/initial-admin-password 2>/dev/null || true
+            chown root:root /var/lib/eluvixos/etc-axonwall/initial-admin-password 2>/dev/null || true
+            chmod 0600 /var/lib/eluvixos/etc-axonwall/initial-admin-password 2>/dev/null || true
         )
         if command -v chpasswd >/dev/null 2>&1; then
             printf 'root:%s\n' "$_init_pw" | chpasswd 2>/dev/null || true

@@ -10,7 +10,7 @@ depend() {
 }
 
 start() {
-    if [ -f /etc/axonwall/.firstboot ] || [ -f /etc/axonwall/.k3s-firstboot ]; then
+    if [ -f /etc/eluvixos/.firstboot ] || [ -f /etc/eluvixos/.k3s-firstboot ]; then
         ebegin "Running Axonwall Firstboot Provisioner"
         /usr/local/bin/axonwall-firstboot-alpine
         eend $?

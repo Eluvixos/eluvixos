@@ -1,6 +1,6 @@
 " ==============================================================================
 " Axonwall Appliance Modern VIM Configuration (/etc/vim/vimrc.local)
-" Optimized for editing /etc/axonwall/*.yaml, nftables rulesets, and logs
+" Optimized for editing /etc/eluvixos/*.yaml, nftables rulesets, and logs
 " ==============================================================================
 
 syntax on
@@ -27,7 +27,7 @@ set hlsearch
 set ignorecase
 set smartcase
 
-" 2-space soft-tab indentation standard (prevents YAML tab errors in /etc/axonwall/*.yaml)
+" 2-space soft-tab indentation standard (prevents YAML tab errors in /etc/eluvixos/*.yaml)
 set expandtab
 set tabstop=2
 set shiftwidth=2

@@ -2,7 +2,7 @@
 # D-M9 updater simulation harness (hunt style).
 #
 # Runs axonwall-update in an unprivileged mount namespace with:
-#   - a fake /etc/axonwall (edition marker + version file + a TEST
+#   - a fake /etc/eluvixos (edition marker + version file + a TEST
 #     release-signing keypair generated per run) bind-mounted over the
 #     real one, so the hardened updater's signature branch is taken:
 #     the stub curl serves a .deb + matching .sha256 + a detached
@@ -21,7 +21,7 @@
 # reaches the rolling branch and extract_deb fails on the fake .deb
 # (dpkg-deb rejects it; the node ar-parser exits 1), so the update
 # aborts with "Failed to extract firmware archive" before ANY apply.
-# Nothing is ever written to the live root: the fake /etc/axonwall
+# Nothing is ever written to the live root: the fake /etc/eluvixos
 # absorbs the version-file writes, and /tmp debris is cleaned per case.
 set -u
 SIMDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +30,7 @@ SIMDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SIMDIR/../.." && pwd)"
 # Updater under test; AXONWALL_UPDATE_SCRIPT overrides the path outright.
 UPDATER="${AXONWALL_UPDATE_SCRIPT:-${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update}"
-# Generated outputs (per-run signing keys, fake /etc/axonwall roots, fake
+# Generated outputs (per-run signing keys, fake /etc/eluvixos roots, fake
 # /proc/cmdline files, stub curl, per-case logs, results) live OUTSIDE the
 # repo tree, under $TMPDIR -- or $DM9_SIM_OUTDIR when set, e.g. by CI to
 # collect them as artifacts -- so a run never dirties the checkout and
@@ -43,15 +43,15 @@ RESULTS="${OUTDIR}/results.txt"
 : > "$RESULTS"
 PASS=0; FAIL=0
 
-# Preflight: every case bind-mounts its fake root over /etc/axonwall, so the
+# Preflight: every case bind-mounts its fake root over /etc/eluvixos, so the
 # mount point must exist on the host. On a clean machine it does not (a
-# GitHub-hosted runner has no /etc/axonwall; the sandbox only has one as a
-# leftover) — the CI workflow creates it with `sudo mkdir -p /etc/axonwall`
+# GitHub-hosted runner has no /etc/eluvixos; the sandbox only has one as a
+# leftover) — the CI workflow creates it with `sudo mkdir -p /etc/eluvixos`
 # before running the sims. Fail fast here instead of letting all 61 checks
-# run against the real (absent) /etc/axonwall and fail with misleading
+# run against the real (absent) /etc/eluvixos and fail with misleading
 # messages (the first CI run on PR #159 went 32/27 for exactly this reason).
-if [ ! -d /etc/axonwall ]; then
-  echo "ERROR: mount point /etc/axonwall does not exist on this host; create it (e.g. sudo mkdir -p /etc/axonwall) and re-run." >&2
+if [ ! -d /etc/eluvixos ]; then
+  echo "ERROR: mount point /etc/eluvixos does not exist on this host; create it (e.g. sudo mkdir -p /etc/eluvixos) and re-run." >&2
   exit 1
 fi
 
@@ -59,7 +59,7 @@ fi
 # Test release-signing keypair, generated fresh per run (same pattern as
 # the repo's scripts/test-axonwall-update.sh §5). The private key never
 # leaves OUTDIR; the public key is installed into every fake
-# /etc/axonwall as release-signing.pub — the first keyring location the
+# /etc/eluvixos as release-signing.pub — the first keyring location the
 # updater checks — so the hardened updater's signature branch is taken
 # instead of the no-key refusal. A second keypair backs SIM_MODE=badsig.
 openssl genrsa -out "${OUTDIR}/signing.key" 2048 >/dev/null 2>&1
@@ -72,7 +72,7 @@ for d in etc-vault etc-k3s etc-ngfw etc-both etc-vault-file etc-vault-file-only 
   printf 'stable\n' > "${OUTDIR}/${d}/release-channel"
   cp "${OUTDIR}/signing.pub" "${OUTDIR}/${d}/release-signing.pub"
   # Fail-closed release channels (#168): since that change the updater
-  # refuses to run without /etc/axonwall/release-channel (or --channel).
+  # refuses to run without /etc/eluvixos/release-channel (or --channel).
   # A real appliance always has the file (firstboot/installer writes
   # it), so every fake root carries one; without it every download case
   # aborts with "cannot determine release channel" and the sims go
@@ -162,7 +162,7 @@ run_case() {
   : > "$log"
   rm -f /tmp/axonwall-*.deb /tmp/axonwall-*.deb.sha256 /tmp/axonwall-*.deb.sha256.sig
   SIM_LOG="$log" SIM_MODE="$mode" SIM_SIGNING_KEY="${OUTDIR}/signing.key" SIM_SIGNING_BAD_KEY="${OUTDIR}/signing-bad.key" unshare -rm sh -c '
-    mount --bind "$1" /etc/axonwall || { echo "ERROR: bind-mount of fake /etc/axonwall failed" >&2; exit 1; }
+    mount --bind "$1" /etc/eluvixos || { echo "ERROR: bind-mount of fake /etc/eluvixos failed" >&2; exit 1; }
     mount --bind "$2" /proc/cmdline || { echo "ERROR: bind-mount of fake /proc/cmdline failed" >&2; exit 1; }
     # The updater creates its secure workspace with mktemp -d under /run
     # (0700). /run is root-owned, so inside an unprivileged user namespace
@@ -256,7 +256,7 @@ check vault-badsig "exits 1" has 'EXIT:1' "${OUTDIR}/out-vault-badsig.txt"
 
 # 7. Both markers -> ambiguous, aborts before any fetch.
 run_case both-markers "${OUTDIR}/etc-both" "${OUTDIR}/cmdline-plain" ok
-check both-markers "ambiguous-marker error" has 'multiple conflicting edition markers exist under /etc/axonwall/' "${OUTDIR}/out-both-markers.txt"
+check both-markers "ambiguous-marker error" has 'multiple conflicting edition markers exist under /etc/eluvixos/' "${OUTDIR}/out-both-markers.txt"
 check both-markers "no fetch attempted" empty "${OUTDIR}/log-both-markers.txt"
 check both-markers "exits 1" has 'EXIT:1' "${OUTDIR}/out-both-markers.txt"
 
@@ -321,14 +321,14 @@ check marker-empty-file "never requests the NGFW URL" hasnt 'releases/download/v
 run_case nosignal-evidence "${OUTDIR}/etc-nosignal" "${OUTDIR}/cmdline-plain" ok "--version 0.11.68" with-axonwalld
 check nosignal-evidence "takes the NGFW URL on positive evidence" has 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-nosignal-evidence.txt"
 check nosignal-evidence "loud warning: no edition signal found" has 'no edition signal found' "${OUTDIR}/out-nosignal-evidence.txt"
-check nosignal-evidence "warning tells the operator to create the edition file" has 'Create /etc/axonwall/edition' "${OUTDIR}/out-nosignal-evidence.txt"
+check nosignal-evidence "warning tells the operator to create the edition file" has 'Create /etc/eluvixos/edition' "${OUTDIR}/out-nosignal-evidence.txt"
 check nosignal-evidence "download verified (SHA-256 + release signature, test key in fake root)" has 'Verified SHA-256 integrity hash and release signature:' "${OUTDIR}/out-nosignal-evidence.txt"
 check nosignal-evidence "stops at the sandbox extract step, not at download" has 'Failed to extract firmware archive' "${OUTDIR}/out-nosignal-evidence.txt"
 
 # 10h. No signal at all and no axonwalld: fail closed, never the NGFW download.
 run_case nosignal-fail "${OUTDIR}/etc-nosignal" "${OUTDIR}/cmdline-plain" ok "--version 0.11.68" empty
 check nosignal-fail "cannot-determine-edition error" has 'cannot determine the installed edition' "${OUTDIR}/out-nosignal-fail.txt"
-check nosignal-fail "error tells the operator to create the edition file" has 'Create /etc/axonwall/edition' "${OUTDIR}/out-nosignal-fail.txt"
+check nosignal-fail "error tells the operator to create the edition file" has 'Create /etc/eluvixos/edition' "${OUTDIR}/out-nosignal-fail.txt"
 check nosignal-fail "no fetch attempted" empty "${OUTDIR}/log-nosignal-fail.txt"
 check nosignal-fail "exits 1" has 'EXIT:1' "${OUTDIR}/out-nosignal-fail.txt"
 

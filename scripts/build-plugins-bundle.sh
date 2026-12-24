@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Build an air-gapped Offline Plugin Cache tarball
 # (axonwall-plugins-<os>-<version>.tar.gz + .sha256 + manifest.json)
-# dynamically resolving package lists from @axonwall/lib.
-# Extract on target hosts under /var/lib/axonwall/plugin-cache/.
+# dynamically resolving package lists from @eluvixos/lib.
+# Extract on target hosts under /var/lib/eluvixos/plugin-cache/.
 #
 # Audit M-11 (2026-12-14): `apt-get update` failures are fatal (no
 # `|| true`), and every package name is resolved to its exact candidate
@@ -98,9 +98,9 @@ if [[ -z "${VERSION}" ]]; then
 fi
 VERSION="${VERSION#v}"
 
-PLUGINS_DIST="${REPO_ROOT}/packages/axonwall_lib/dist/plugins/index.js"
+PLUGINS_DIST="${REPO_ROOT}/packages/eluvixos_lib/dist/plugins/index.js"
 if [[ ! -f "${PLUGINS_DIST}" ]]; then
-  echo "ERROR: ${PLUGINS_DIST} not found. Run 'pnpm --filter @axonwall/lib build' first." >&2
+  echo "ERROR: ${PLUGINS_DIST} not found. Run 'pnpm --filter @eluvixos/lib build' first." >&2
   exit 1
 fi
 
@@ -196,7 +196,7 @@ else
 fi
 echo "[plugins-bundle] Output      : ${ARCHIVE_PATH}"
 echo "[plugins-bundle] Manifest    : ${MANIFEST_PLAN}"
-echo "[plugins-bundle] Target Dir  : /var/lib/axonwall/plugin-cache/${OS_FAMILY}/"
+echo "[plugins-bundle] Target Dir  : /var/lib/eluvixos/plugin-cache/${OS_FAMILY}/"
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "[plugins-bundle] Dry-run complete (no packages downloaded)."

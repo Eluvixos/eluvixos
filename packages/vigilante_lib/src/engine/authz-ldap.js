@@ -9,10 +9,10 @@ export const MAX_LDAP_BUFFER_BYTES = 1024 * 1024; // 1 MB socket buffer cap
 const VALID_LDAP_ROLES = new Set(['owner', 'admin', 'operator', 'viewer']);
 
 export const DEFAULT_AXONWALL_PLUGIN_PATHS = [
-  '/etc/axonwall/ldap-plugins/vigilante.json',
-  '/etc/axonwall/ldap-plugins/core-vigilante.json',
-  '/etc/axonwall/vigilante/ldap.json',
-  '/var/lib/axonwall/vigilante/ldap.json'
+  '/etc/eluvixos/ldap-plugins/vigilante.json',
+  '/etc/eluvixos/ldap-plugins/core-vigilante.json',
+  '/etc/eluvixos/vigilante/ldap.json',
+  '/var/lib/eluvixos/vigilante/ldap.json'
 ];
 
 export const DEFAULT_ROLE_MAPPING = {
@@ -160,7 +160,7 @@ function extractCnFromFirstRdn(dnOrNormDn) {
 /**
  * Resolve Vigilante LDAP configuration from:
  * 1. Explicit overrides
- * 2. Axonwall plugin binding JSON (/etc/axonwall/ldap-plugins/vigilante.json, /etc/axonwall/vigilante/ldap.json, etc.)
+ * 2. Axonwall plugin binding JSON (/etc/eluvixos/ldap-plugins/vigilante.json, /etc/eluvixos/vigilante/ldap.json, etc.)
  * 3. Vigilante config.yaml / authz.yaml (ldap section)
  * 4. VIGILANTE_LDAP_* environment variables
  *

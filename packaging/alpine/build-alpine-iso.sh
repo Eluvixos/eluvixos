@@ -640,7 +640,7 @@ echo "[+] Building axonwall.apkovl.tar.gz overlay..."
 OVL="${WORK_DIR}/ovl"
 
 mkdir -p \
-  "${OVL}/etc/axonwall" \
+  "${OVL}/etc/eluvixos" \
   "${OVL}/etc/headscale" \
   "${OVL}/etc/init.d" \
   "${OVL}/etc/runlevels/sysinit" \
@@ -657,43 +657,43 @@ mkdir -p \
   "${OVL}/usr/lib" \
   "${OVL}/usr/local/bin" \
   "${OVL}/usr/sbin" \
-  "${OVL}/usr/share/axonwall/satellites" \
-  "${OVL}/opt/axonwall/apps/axonwall" \
-  "${OVL}/opt/axonwall/apps/axonwall-controller/dist" \
-  "${OVL}/var/lib/axonwall/home" \
-  "${OVL}/var/lib/axonwall/ldap/config" \
-  "${OVL}/var/lib/axonwall/ldap/data" \
-  "${OVL}/var/lib/axonwall/ldap/accesslog" \
-  "${OVL}/var/lib/axonwall/ldap/backups" \
-  "${OVL}/var/lib/axonwall/secrets/ldap" \
-  "${OVL}/var/lib/axonwall/secrets/ha-pki" \
+  "${OVL}/usr/share/eluvixos/satellites" \
+  "${OVL}/opt/eluvixos/apps/axonwall" \
+  "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist" \
+  "${OVL}/var/lib/eluvixos/home" \
+  "${OVL}/var/lib/eluvixos/ldap/config" \
+  "${OVL}/var/lib/eluvixos/ldap/data" \
+  "${OVL}/var/lib/eluvixos/ldap/accesslog" \
+  "${OVL}/var/lib/eluvixos/ldap/backups" \
+  "${OVL}/var/lib/eluvixos/secrets/ldap" \
+  "${OVL}/var/lib/eluvixos/secrets/ha-pki" \
   "${OVL}/var/lib/openldap/run" \
-  "${OVL}/var/log/axonwall"
+  "${OVL}/var/log/eluvixos"
 
 # Deterministic modes for the state directories created above. Without this
 # they inherit the build container's umask: a umask-007 build shipped them
 # 0770 root:root, which locked slapd (running as ldap) out of its config
-# tree under /var/lib/axonwall and supervise-daemon out of the service log
-# directory /var/log/axonwall. Runtime (firstboot / checkpath) re-asserts
+# tree under /var/lib/eluvixos and supervise-daemon out of the service log
+# directory /var/log/eluvixos. Runtime (firstboot / checkpath) re-asserts
 # the tighter service modes; the shipped modes only need to guarantee
 # traversal until then.
 chmod 0755 \
   "${OVL}/var" \
   "${OVL}/var/lib" \
   "${OVL}/var/log" \
-  "${OVL}/var/lib/axonwall" \
-  "${OVL}/var/lib/axonwall/home" \
-  "${OVL}/var/lib/axonwall/ldap" \
-  "${OVL}/var/lib/axonwall/ldap/config" \
-  "${OVL}/var/lib/axonwall/ldap/data" \
-  "${OVL}/var/lib/axonwall/ldap/accesslog" \
-  "${OVL}/var/lib/axonwall/ldap/backups" \
+  "${OVL}/var/lib/eluvixos" \
+  "${OVL}/var/lib/eluvixos/home" \
+  "${OVL}/var/lib/eluvixos/ldap" \
+  "${OVL}/var/lib/eluvixos/ldap/config" \
+  "${OVL}/var/lib/eluvixos/ldap/data" \
+  "${OVL}/var/lib/eluvixos/ldap/accesslog" \
+  "${OVL}/var/lib/eluvixos/ldap/backups" \
   "${OVL}/var/lib/openldap/run" \
-  "${OVL}/var/log/axonwall"
+  "${OVL}/var/log/eluvixos"
 chmod 0750 \
-  "${OVL}/var/lib/axonwall/secrets" \
-  "${OVL}/var/lib/axonwall/secrets/ldap" \
-  "${OVL}/var/lib/axonwall/secrets/ha-pki"
+  "${OVL}/var/lib/eluvixos/secrets" \
+  "${OVL}/var/lib/eluvixos/secrets/ldap" \
+  "${OVL}/var/lib/eluvixos/secrets/ha-pki"
 
 # Ensure basic /bin/busybox and /sbin/init symlink exist in overlay as fail-safe
 if [[ -f /bin/busybox ]]; then
@@ -712,41 +712,41 @@ fi
 if [[ "${EDITION}" == "vault" ]]; then
   # No LDAP/HA state on the vault: drop the skeleton dirs created
   # above for the firewall flavor and add the vault data dir.
-  rm -rf "${OVL}/etc/headscale" "${OVL}/opt/axonwall" \
-         "${OVL}/var/lib/axonwall/ldap" "${OVL}/var/lib/axonwall/secrets" \
+  rm -rf "${OVL}/etc/headscale" "${OVL}/opt/eluvixos" \
+         "${OVL}/var/lib/eluvixos/ldap" "${OVL}/var/lib/eluvixos/secrets" \
          "${OVL}/var/lib/openldap"
-  mkdir -p "${OVL}/var/lib/axonwall/vault"
+  mkdir -p "${OVL}/var/lib/eluvixos/vault"
 elif [[ "${EDITION}" == "edge" ]]; then
   # No LDAP/HA state on edge either: drop the skeleton dirs created
   # above for the firewall flavor. Keep var/lib/axonwall/secrets —
   # the daemon needs it — and add no vault data dir.
-  rm -rf "${OVL}/etc/headscale" "${OVL}/opt/axonwall" \
-         "${OVL}/var/lib/axonwall/ldap" "${OVL}/var/lib/openldap"
+  rm -rf "${OVL}/etc/headscale" "${OVL}/opt/eluvixos" \
+         "${OVL}/var/lib/eluvixos/ldap" "${OVL}/var/lib/openldap"
 fi
 
 # Write /etc/hostname & firstboot/edition markers
 if [[ "${EDITION}" == "vault" ]]; then
   echo "axonwall-vault" > "${OVL}/etc/hostname"
-  touch "${OVL}/etc/axonwall/.vault-firstboot" "${OVL}/etc/axonwall/.vault-edition"
+  touch "${OVL}/etc/eluvixos/.vault-firstboot" "${OVL}/etc/eluvixos/.vault-edition"
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
   echo "axonwall-storage" > "${OVL}/etc/hostname"
-  touch "${OVL}/etc/axonwall/.k3s-edition" "${OVL}/etc/axonwall/.k3s-firstboot"
+  touch "${OVL}/etc/eluvixos/.k3s-edition" "${OVL}/etc/eluvixos/.k3s-firstboot"
 elif [[ "${EDITION}" == "edge" ]]; then
   echo "axonwall-edge" > "${OVL}/etc/hostname"
-  touch "${OVL}/etc/axonwall/.edge-edition" "${OVL}/etc/axonwall/.edge-firstboot"
+  touch "${OVL}/etc/eluvixos/.edge-edition" "${OVL}/etc/eluvixos/.edge-firstboot"
 elif [[ "${EDITION}" == "minimal" ]]; then
   echo "axonwall-minimal" > "${OVL}/etc/hostname"
-  touch "${OVL}/etc/axonwall/.minimal-edition" "${OVL}/etc/axonwall/.firstboot"
-  printf 'disabled=true\n' > "${OVL}/etc/axonwall/workstation.disabled"
-  printf '{\n  "core-firewall": true,\n  "core-nas": true,\n  "core-k3s": true,\n  "core-virt": true,\n  "core-vigilante": true,\n  "cli-workstation": true,\n  "host-malware-rootkit": true,\n  "coroot-ebpf-apm": true\n}\n' > "${OVL}/var/lib/axonwall/plugins-disabled.json"
-  chmod 0644 "${OVL}/etc/axonwall/workstation.disabled" "${OVL}/var/lib/axonwall/plugins-disabled.json"
+  touch "${OVL}/etc/eluvixos/.minimal-edition" "${OVL}/etc/eluvixos/.firstboot"
+  printf 'disabled=true\n' > "${OVL}/etc/eluvixos/workstation.disabled"
+  printf '{\n  "core-firewall": true,\n  "core-nas": true,\n  "core-k3s": true,\n  "core-virt": true,\n  "core-vigilante": true,\n  "cli-workstation": true,\n  "host-malware-rootkit": true,\n  "coroot-ebpf-apm": true\n}\n' > "${OVL}/var/lib/eluvixos/plugins-disabled.json"
+  chmod 0644 "${OVL}/etc/eluvixos/workstation.disabled" "${OVL}/var/lib/eluvixos/plugins-disabled.json"
 else
   echo "axonwall" > "${OVL}/etc/hostname"
-  touch "${OVL}/etc/axonwall/.firstboot"
+  touch "${OVL}/etc/eluvixos/.firstboot"
 fi
 # D-M9 (marker): the canonical edition file for the live installer
 # environment. EDITION is validated to axonwall|vault|minimal|k3s-storage|edge above.
-printf '%s\n' "${EDITION}" > "${OVL}/etc/axonwall/edition"
+printf '%s\n' "${EDITION}" > "${OVL}/etc/eluvixos/edition"
 
 printf "%s\n" "${CORE_PKGS[@]}" > "${OVL}/etc/apk/world"
 
@@ -818,13 +818,13 @@ elif [[ "${EDITION}" == "k3s-storage" ]]; then
         "${OVL}/etc/init.d/axonwall-ui" \
         "${OVL}/etc/init.d/headscale"
   rmdir "${OVL}/etc/headscale" 2>/dev/null || true
-  rm -rf "${OVL}/opt/axonwall"
+  rm -rf "${OVL}/opt/eluvixos"
 
-  mkdir -p "${OVL}/etc/modules-load.d" "${OVL}/usr/share/axonwall/k3s"
+  mkdir -p "${OVL}/etc/modules-load.d" "${OVL}/usr/share/eluvixos/k3s"
   cp "${REPO_ROOT}/packaging/k3s-storage/nftables.conf" "${OVL}/etc/nftables.conf"
   cp "${REPO_ROOT}/packaging/k3s-storage/90-k3s-storage.conf" "${OVL}/etc/sysctl.d/90-k3s-storage.conf"
   cp "${REPO_ROOT}/packaging/k3s-storage/k3s-storage.modules.conf" "${OVL}/etc/modules-load.d/k3s-storage.conf"
-  cp "${REPO_ROOT}/packaging/k3s-storage/zfs-operator.yaml" "${OVL}/usr/share/axonwall/k3s/zfs-operator.yaml"
+  cp "${REPO_ROOT}/packaging/k3s-storage/zfs-operator.yaml" "${OVL}/usr/share/eluvixos/k3s/zfs-operator.yaml"
   for _kmod in zfs overlay br_netfilter wireguard nf_conntrack; do
     grep -qxF "$_kmod" "${OVL}/etc/modules" 2>/dev/null || echo "$_kmod" >> "${OVL}/etc/modules"
   done
@@ -851,10 +851,10 @@ elif [[ "${EDITION}" == "minimal" ]]; then
         "${OVL}/etc/init.d/axonwall-k3s-verify"
   rmdir "${OVL}/etc/headscale" 2>/dev/null || true
   cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/sysctl.d/99-axonwall.conf" "${OVL}/etc/sysctl.d/"
-  cp "${REPO_ROOT}/packaging/debian/lockdown.nft" "${OVL}/usr/share/axonwall/lockdown.nft"
-  if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/nvim" ]]; then
-    mkdir -p "${OVL}/etc/axonwall/nvim"
-    cp -a "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/nvim/." "${OVL}/etc/axonwall/nvim/"
+  cp "${REPO_ROOT}/packaging/debian/lockdown.nft" "${OVL}/usr/share/eluvixos/lockdown.nft"
+  if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/nvim" ]]; then
+    mkdir -p "${OVL}/etc/eluvixos/nvim"
+    cp -a "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/nvim/." "${OVL}/etc/eluvixos/nvim/"
   fi
   cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwallctl" "${OVL}/usr/local/bin/"
   if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-tui" ]]; then
@@ -864,10 +864,10 @@ else
   # Copy shared scripts and configs from Debian/ISO packaging
   cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/sysctl.d/99-axonwall.conf" "${OVL}/etc/sysctl.d/"
   cp "${REPO_ROOT}/packaging/debian/headscale-config.yaml" "${OVL}/etc/headscale/config.yaml"
-  cp "${REPO_ROOT}/packaging/debian/lockdown.nft" "${OVL}/usr/share/axonwall/lockdown.nft"
+  cp "${REPO_ROOT}/packaging/debian/lockdown.nft" "${OVL}/usr/share/eluvixos/lockdown.nft"
 
   # Stage k3s-storage configs & OpenEBS manifest so unified Alpine installs can also deploy k3s-storage
-  mkdir -p "${OVL}/usr/share/axonwall/k3s-storage" "${OVL}/usr/share/axonwall/k3s"
+  mkdir -p "${OVL}/usr/share/eluvixos/k3s-storage" "${OVL}/usr/share/eluvixos/k3s"
   cp "${REPO_ROOT}/packaging/k3s-storage/nftables.conf" \
      "${REPO_ROOT}/packaging/k3s-storage/90-k3s-storage.conf" \
      "${REPO_ROOT}/packaging/k3s-storage/k3s-storage.modules.conf" \
@@ -877,17 +877,17 @@ else
      "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-status" \
      "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-sync-staged" \
      "${REPO_ROOT}/packaging/k3s-storage/axonwall-k3s-pair" \
-     "${OVL}/usr/share/axonwall/k3s-storage/"
-  chmod 0755 "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-firstboot" \
-             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-verify" \
-             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-status" \
-             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-sync-staged" \
-             "${OVL}/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
-  cp "${REPO_ROOT}/packaging/k3s-storage/zfs-operator.yaml" "${OVL}/usr/share/axonwall/k3s/zfs-operator.yaml"
+     "${OVL}/usr/share/eluvixos/k3s-storage/"
+  chmod 0755 "${OVL}/usr/share/eluvixos/k3s-storage/axonwall-k3s-firstboot" \
+             "${OVL}/usr/share/eluvixos/k3s-storage/axonwall-k3s-verify" \
+             "${OVL}/usr/share/eluvixos/k3s-storage/axonwall-k3s-status" \
+             "${OVL}/usr/share/eluvixos/k3s-storage/axonwall-k3s-sync-staged" \
+             "${OVL}/usr/share/eluvixos/k3s-storage/axonwall-k3s-pair"
+  cp "${REPO_ROOT}/packaging/k3s-storage/zfs-operator.yaml" "${OVL}/usr/share/eluvixos/k3s/zfs-operator.yaml"
 
   if [[ "$MINIMAL" -eq 0 ]]; then
     mkdir -p "${OVL}/etc/zsh" "${OVL}/etc/skel" "${OVL}/etc/vim" "${OVL}/usr/share/oh-my-zsh"
-    cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/starship.toml" "${OVL}/etc/axonwall/starship.toml"
+    cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/starship.toml" "${OVL}/etc/eluvixos/starship.toml"
     cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/zsh/axonwall.zsh" "${OVL}/etc/zsh/axonwall.zsh"
     cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/zsh/zshenv" "${OVL}/etc/zsh/zshenv"
     cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/skel/.zshrc" "${OVL}/etc/skel/.zshrc"
@@ -897,9 +897,9 @@ else
     if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/share/oh-my-zsh" ]]; then
       cp -a "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/share/oh-my-zsh/." "${OVL}/usr/share/oh-my-zsh/"
     fi
-    if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/nvim" ]]; then
-      mkdir -p "${OVL}/etc/axonwall/nvim"
-      cp -a "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/nvim/." "${OVL}/etc/axonwall/nvim/"
+    if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/nvim" ]]; then
+      mkdir -p "${OVL}/etc/eluvixos/nvim"
+      cp -a "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/nvim/." "${OVL}/etc/eluvixos/nvim/"
     fi
   else
     # On minimal-package Alpine (no zsh installed), provide a real wrapper script
@@ -953,17 +953,17 @@ fi
 # Alpine got neither, so the signature the release workflow produces
 # was never checked on the update most likely to carry a waited-for
 # fix. Mirror the keyring directory too (E-M2).
-if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/release-signing.pub" ]]; then
-  mkdir -p "${OVL}/etc/axonwall"
-  cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/release-signing.pub" "${OVL}/etc/axonwall/release-signing.pub"
-  chmod 644 "${OVL}/etc/axonwall/release-signing.pub"
+if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub" ]]; then
+  mkdir -p "${OVL}/etc/eluvixos"
+  cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub" "${OVL}/etc/eluvixos/release-signing.pub"
+  chmod 644 "${OVL}/etc/eluvixos/release-signing.pub"
 fi
-if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/axonwall/release-signing.d" ]]; then
-  mkdir -p "${OVL}/etc/axonwall/release-signing.d"
-  for _keyring_pub in "${REPO_ROOT}"/packaging/iso/config/includes.chroot/etc/axonwall/release-signing.d/*.pub; do
+if [[ -d "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.d" ]]; then
+  mkdir -p "${OVL}/etc/eluvixos/release-signing.d"
+  for _keyring_pub in "${REPO_ROOT}"/packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.d/*.pub; do
     [[ -f "$_keyring_pub" ]] || continue
-    cp "$_keyring_pub" "${OVL}/etc/axonwall/release-signing.d/"
-    chmod 644 "${OVL}/etc/axonwall/release-signing.d/$(basename "$_keyring_pub")"
+    cp "$_keyring_pub" "${OVL}/etc/eluvixos/release-signing.d/"
+    chmod 644 "${OVL}/etc/eluvixos/release-signing.d/$(basename "$_keyring_pub")"
   done
 fi
 # axonwall-config and axonwall-opshell stay off the vault and edge
@@ -1003,7 +1003,7 @@ if [ -z "$VERSION" ]; then
   echo "[-] ERROR: cannot determine release version (VERSION file and package.json both missing or unreadable); refusing to stamp a hardcoded fallback version." >&2
   exit 1
 fi
-echo "${VERSION}" > "${OVL}/etc/axonwall/version"
+echo "${VERSION}" > "${OVL}/etc/eluvixos/version"
 
 if [[ "${EDITION}" == "vault" ]]; then
   # SeaweedFS, pinned + sha256-verified (the same pin as the Debian
@@ -1028,23 +1028,23 @@ if [[ "${EDITION}" != "vault" ]]; then
 # build-iso.sh: an image built without its daemon, UI, or controller
 # boots "successfully" and is only discovered broken at service start.
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "edge" || "${EDITION}" == "minimal" ]]; then
-  if [[ -f "${REPO_ROOT}/apps/axonwalld/bin/axonwalld" ]]; then
-    cp "${REPO_ROOT}/apps/axonwalld/bin/axonwalld" "${OVL}/usr/sbin/axonwalld"
+  if [[ -f "${REPO_ROOT}/apps/eluvixd/bin/axonwalld" ]]; then
+    cp "${REPO_ROOT}/apps/eluvixd/bin/axonwalld" "${OVL}/usr/sbin/axonwalld"
     strip "${OVL}/usr/sbin/axonwalld" 2>/dev/null || true
     chmod +x "${OVL}/usr/sbin/axonwalld"
   else
-    echo "[!] ERROR: apps/axonwalld/bin/axonwalld is missing; cannot build Alpine ISO without the daemon." >&2
+    echo "[!] ERROR: apps/eluvixd/bin/axonwalld is missing; cannot build Alpine ISO without the daemon." >&2
     exit 1
   fi
 fi
 
 if [[ "${EDITION}" != "edge" ]]; then
-if [[ -f "${REPO_ROOT}/apps/axonwall-console/bin/axonwall-console" ]]; then
-  cp "${REPO_ROOT}/apps/axonwall-console/bin/axonwall-console" "${OVL}/usr/sbin/axonwall-console"
+if [[ -f "${REPO_ROOT}/apps/eluvixos-console/bin/axonwall-console" ]]; then
+  cp "${REPO_ROOT}/apps/eluvixos-console/bin/axonwall-console" "${OVL}/usr/sbin/axonwall-console"
   strip "${OVL}/usr/sbin/axonwall-console" 2>/dev/null || true
   chmod +x "${OVL}/usr/sbin/axonwall-console"
 else
-  echo "[!] ERROR: apps/axonwall-console/bin/axonwall-console is missing; cannot build Alpine ISO without the console TUI." >&2
+  echo "[!] ERROR: apps/eluvixos-console/bin/axonwall-console is missing; cannot build Alpine ISO without the console TUI." >&2
   exit 1
 fi
 fi # EDITION != edge: edge ships no console TUI binary
@@ -1055,15 +1055,15 @@ if [[ "${EDITION}" != "minimal" ]] && [[ -f "${REPO_ROOT}/apps/axonwall-satellit
   strip "${OVL}/usr/sbin/axonwall-satellite" 2>/dev/null || true
   chmod +x "${OVL}/usr/sbin/axonwall-satellite"
   if [[ "${EDITION}" == "axonwall" ]]; then
-    ln -sf /usr/sbin/axonwall-satellite "${OVL}/usr/share/axonwall/satellites/axonwall-satellite-amd64"
+    ln -sf /usr/sbin/axonwall-satellite "${OVL}/usr/share/eluvixos/satellites/axonwall-satellite-amd64"
   else
-    rmdir "${OVL}/usr/share/axonwall/satellites" 2>/dev/null || true
+    rmdir "${OVL}/usr/share/eluvixos/satellites" 2>/dev/null || true
   fi
 elif [[ "${EDITION}" == "axonwall" ]]; then
   echo "[!] ERROR: apps/axonwall-satellite/bin/axonwall-satellite-amd64 is missing; cannot build Alpine ISO without the satellite binary." >&2
   exit 1
 else
-  rmdir "${OVL}/usr/share/axonwall/satellites" 2>/dev/null || true
+  rmdir "${OVL}/usr/share/eluvixos/satellites" 2>/dev/null || true
 fi
 fi # EDITION != edge: edge ships no satellite binary
 
@@ -1140,18 +1140,18 @@ if [[ "${EDITION}" == "k3s-storage" ]]; then
   fi
   K3S_URL_VERSION="${K3S_VERSION//+/%2B}"
   echo "[+] Fetching K3s ${K3S_VERSION} for Alpine k3s-storage overlay..."
-  mkdir -p "${OVL}/var/lib/axonwall/core-k3s/bin"
+  mkdir -p "${OVL}/var/lib/eluvixos/core-k3s/bin"
   K3S_TMP="$(mktemp "${WORK_DIR}/k3s.XXXXXX")"
   curl -fsSL --proto '=https' --tlsv1.2 -o "${K3S_TMP}" "https://github.com/k3s-io/k3s/releases/download/${K3S_URL_VERSION}/k3s"
   echo "${K3S_SHA256}  ${K3S_TMP}" | sha256sum -c -
   chmod 0755 "${K3S_TMP}"
-  mv -f "${K3S_TMP}" "${OVL}/var/lib/axonwall/core-k3s/bin/k3s"
+  mv -f "${K3S_TMP}" "${OVL}/var/lib/eluvixos/core-k3s/bin/k3s"
   # k3s multicall symlinks in the plugin bin dir (kubectl, crictl,
   # ctr -> k3s). The daemon recreates them on core-k3s reconfigure
   # if they are ever deleted; nothing is linked into /usr/local/bin.
-  ln -sf k3s "${OVL}/var/lib/axonwall/core-k3s/bin/kubectl"
-  ln -sf k3s "${OVL}/var/lib/axonwall/core-k3s/bin/crictl"
-  ln -sf k3s "${OVL}/var/lib/axonwall/core-k3s/bin/ctr"
+  ln -sf k3s "${OVL}/var/lib/eluvixos/core-k3s/bin/kubectl"
+  ln -sf k3s "${OVL}/var/lib/eluvixos/core-k3s/bin/crictl"
+  ln -sf k3s "${OVL}/var/lib/eluvixos/core-k3s/bin/ctr"
 elif [[ "${EDITION}" == "axonwall" ]]; then
   HEADSCALE_VERSION="0.29.4"
   HEADSCALE_SHA256="212ed0a884c0d3541e094c4bebbe94397df6f4e01bd3d7f059c520cb55e0d757"
@@ -1177,19 +1177,19 @@ fi
 if [[ "${EDITION}" == "k3s-storage" ]]; then
   K9S_VERSION="0.51.0"
   K9S_SHA256="c3752ad51a5a4015a113819c4eeb6e55a4d0e4b8e652494797532f6fc8161dd7"
-  mkdir -p "${OVL}/var/lib/axonwall/core-k3s/bin"
+  mkdir -p "${OVL}/var/lib/eluvixos/core-k3s/bin"
   echo "[+] Fetching K9s v${K9S_VERSION} for Alpine overlay..."
   K9S_TAR="$(mktemp "${WORK_DIR}/k9s.XXXXXX")"
   curl -fsSL --proto '=https' --tlsv1.2 -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
   echo "${K9S_SHA256}  ${K9S_TAR}" | sha256sum -c -
-  tar -xzf "${K9S_TAR}" -C "${OVL}/var/lib/axonwall/core-k3s/bin/" k9s
-  chmod 0755 "${OVL}/var/lib/axonwall/core-k3s/bin/k9s"
+  tar -xzf "${K9S_TAR}" -C "${OVL}/var/lib/eluvixos/core-k3s/bin/" k9s
+  chmod 0755 "${OVL}/var/lib/eluvixos/core-k3s/bin/k9s"
   rm -f "${K9S_TAR}"
   # Verification record for the staged tree (see the helper above;
   # on the axonwall edition this lists bin/k9s only — k3s is not
   # staged there and the daemon downloads it on first core-k3s
   # install/reconfigure).
-  write_core_k3s_bundled_json "${OVL}/var/lib/axonwall/core-k3s" "${K3S_SHA256:-}" "${K9S_SHA256:-}"
+  write_core_k3s_bundled_json "${OVL}/var/lib/eluvixos/core-k3s" "${K3S_SHA256:-}" "${K9S_SHA256:-}"
 fi
 
 # ZFSBootMenu is ZFS-specific; edge has no ZFS, so the whole UKI
@@ -1200,7 +1200,7 @@ ZBM_VERSION="3.1.0"
 ZBM_KVER="linux6.12"
 ZBM_SHA256="131d55c7b385df8cd319d267b6aa15d97f8c32c94f5149bd906556715fadf4e7"
 ZBM_CACHE="${REPO_ROOT}/packaging/iso/build/cache/zfsbootmenu-release-x86_64-v${ZBM_VERSION}-${ZBM_KVER}.EFI"
-mkdir -p "${OVL}/usr/lib/zfsbootmenu" "${OVL}/usr/lib/axonwall" "${OVL}/etc/zfsbootmenu/hooks/early-setup.d" "${OVL}/etc/zfsbootmenu/hooks/setup.d" "${OVL}/etc/zfsbootmenu/dracut.conf.d"
+mkdir -p "${OVL}/usr/lib/zfsbootmenu" "${OVL}/usr/lib/eluvixos" "${OVL}/etc/zfsbootmenu/hooks/early-setup.d" "${OVL}/etc/zfsbootmenu/hooks/setup.d" "${OVL}/etc/zfsbootmenu/dracut.conf.d"
 RAW_ZBM="${WORK_DIR}/zbm-raw-${ZBM_VERSION}.efi"
 LOCAL_ZBM="${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/lib/zfsbootmenu/vmlinuz.efi"
 if [[ -f "${ZBM_CACHE}" ]]; then
@@ -1238,8 +1238,8 @@ fi
 chmod 0644 "${OVL}/usr/lib/zfsbootmenu/vmlinuz.efi"
 
 if [[ -f "${REPO_ROOT}/packaging/iso/branding/theme-zbm-uki.py" ]]; then
-  cp -f "${REPO_ROOT}/packaging/iso/branding/theme-zbm-uki.py" "${OVL}/usr/lib/axonwall/theme-zbm-uki.py"
-  chmod +x "${OVL}/usr/lib/axonwall/theme-zbm-uki.py"
+  cp -f "${REPO_ROOT}/packaging/iso/branding/theme-zbm-uki.py" "${OVL}/usr/lib/eluvixos/theme-zbm-uki.py"
+  chmod +x "${OVL}/usr/lib/eluvixos/theme-zbm-uki.py"
 fi
 if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-zbm-theme" ]]; then
   cp -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwall-zbm-theme" "${OVL}/usr/local/bin/axonwall-zbm-theme"
@@ -1270,24 +1270,24 @@ fi # EDITION != edge: ZFSBootMenu is ZFS-specific
 # Copy Next.js standalone UI & Controller (axonwall & minimal editions)
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
   if [[ -d "${REPO_ROOT}/apps/axonwall/.next/standalone" ]]; then
-    cp -a "${REPO_ROOT}/apps/axonwall/.next/standalone/"* "${OVL}/opt/axonwall/"
+    cp -a "${REPO_ROOT}/apps/axonwall/.next/standalone/"* "${OVL}/opt/eluvixos/"
     # Strip build-only dependencies and unused glibc native binaries from standalone bundle
     rm -rf \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"@img+sharp* \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"sharp* \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"typescript* \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"caniuse-lite* \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"postcss* \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"next*/node_modules/next/dist/compiled/@vercel/og \
-      "${OVL}/opt/axonwall/node_modules/.pnpm/"next*/node_modules/next/dist/compiled/webpack \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"@img+sharp* \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"sharp* \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"typescript* \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"caniuse-lite* \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"postcss* \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"next*/node_modules/next/dist/compiled/@vercel/og \
+      "${OVL}/opt/eluvixos/node_modules/.pnpm/"next*/node_modules/next/dist/compiled/webpack \
       2>/dev/null || true
-    find "${OVL}/opt/axonwall" \( -name "*.map" -o -name "*.d.ts" -o -name "*.md" -o -name "LICENSE*" \) -delete 2>/dev/null || true
+    find "${OVL}/opt/eluvixos" \( -name "*.map" -o -name "*.d.ts" -o -name "*.md" -o -name "LICENSE*" \) -delete 2>/dev/null || true
     # Next's production server loads dist/next-devtools/server/shared.js at
     # startup (via dist/server/patch-error-inspect.js), and in Next.js 16
     # shared.js requires dist/shared/lib/errors/code-frame.js (moved from
     # dist/compiled/babel/code-frame.js in Next 15). Fail the build if any of
     # these runtime files are missing from the payload.
-    for next_dir in "${OVL}/opt/axonwall/node_modules/.pnpm/"next*/node_modules/next; do
+    for next_dir in "${OVL}/opt/eluvixos/node_modules/.pnpm/"next*/node_modules/next; do
       for req in dist/next-devtools/server/shared.js dist/server/patch-error-inspect.js dist/shared/lib/errors/code-frame.js; do
         if [[ ! -f "${next_dir}/${req}" ]]; then
           echo "[!] ERROR: Next.js runtime file missing from UI payload: ${next_dir}/${req}" >&2
@@ -1295,33 +1295,33 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "minimal" ]]; then
         fi
       done
     done
-    mkdir -p "${OVL}/opt/axonwall/apps/axonwall/.next" "${OVL}/opt/axonwall/.next"
+    mkdir -p "${OVL}/opt/eluvixos/apps/axonwall/.next" "${OVL}/opt/eluvixos/.next"
     if [[ -d "${REPO_ROOT}/apps/axonwall/.next/static" ]]; then
-      cp -a "${REPO_ROOT}/apps/axonwall/.next/static" "${OVL}/opt/axonwall/apps/axonwall/.next/"
+      cp -a "${REPO_ROOT}/apps/axonwall/.next/static" "${OVL}/opt/eluvixos/apps/axonwall/.next/"
     fi
     if [[ -d "${REPO_ROOT}/apps/axonwall/public" ]]; then
-      cp -a "${REPO_ROOT}/apps/axonwall/public" "${OVL}/opt/axonwall/apps/axonwall/"
+      cp -a "${REPO_ROOT}/apps/axonwall/public" "${OVL}/opt/eluvixos/apps/axonwall/"
     fi
   else
     echo "[!] ERROR: apps/axonwall/.next/standalone is missing (run the Next.js production build first); cannot build Alpine ISO without the web console." >&2
     exit 1
   fi
 
-  if [[ -f "${REPO_ROOT}/apps/axonwall-controller/dist/index.js" ]]; then
-    cp "${REPO_ROOT}/apps/axonwall-controller/dist/index.js" "${OVL}/opt/axonwall/apps/axonwall-controller/dist/"
-    cp "${REPO_ROOT}/apps/axonwall-controller/package.json" "${OVL}/opt/axonwall/apps/axonwall-controller/"
+  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/index.js" ]]; then
+    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/index.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
+    cp "${REPO_ROOT}/apps/eluvixos-controller/package.json" "${OVL}/opt/eluvixos/apps/eluvixos-controller/"
   else
-    echo "[!] ERROR: apps/axonwall-controller/dist/index.js is missing (run the controller build first); cannot build Alpine ISO without the controller." >&2
+    echo "[!] ERROR: apps/eluvixos-controller/dist/index.js is missing (run the controller build first); cannot build Alpine ISO without the controller." >&2
     exit 1
   fi
-  if [[ -f "${REPO_ROOT}/apps/axonwall-controller/dist/axonwallctl.js" ]]; then
-    cp "${REPO_ROOT}/apps/axonwall-controller/dist/axonwallctl.js" "${OVL}/opt/axonwall/apps/axonwall-controller/dist/"
+  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwallctl.js" ]]; then
+    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwallctl.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
   fi
-  if [[ -f "${REPO_ROOT}/apps/axonwall-controller/dist/axonwall-mcp.js" ]]; then
-    cp "${REPO_ROOT}/apps/axonwall-controller/dist/axonwall-mcp.js" "${OVL}/opt/axonwall/apps/axonwall-controller/dist/"
+  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-mcp.js" ]]; then
+    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-mcp.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
   fi
-  if [[ -f "${REPO_ROOT}/apps/axonwall-controller/dist/axonwall-tui.js" ]]; then
-    cp "${REPO_ROOT}/apps/axonwall-controller/dist/axonwall-tui.js" "${OVL}/opt/axonwall/apps/axonwall-controller/dist/"
+  if [[ -f "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
+    cp "${REPO_ROOT}/apps/eluvixos-controller/dist/axonwall-tui.js" "${OVL}/opt/eluvixos/apps/eluvixos-controller/dist/"
   fi
 fi
 fi # EDITION != vault payload (daemons, headscale, UI, controller)
@@ -1401,7 +1401,7 @@ done
 # re-asserted explicitly after the sweep.
 find "${OVL}" -type d \
   ! -path "${OVL}/root" ! -path "${OVL}/root/*" \
-  ! -path "${OVL}/var/lib/axonwall/secrets" ! -path "${OVL}/var/lib/axonwall/secrets/*" \
+  ! -path "${OVL}/var/lib/eluvixos/secrets" ! -path "${OVL}/var/lib/eluvixos/secrets/*" \
   -exec chmod a+rx {} +
 chmod 0700 "${OVL}/root"
 # Re-assert the restrictive modes on the secrets tree — but only where
@@ -1410,9 +1410,9 @@ chmod 0700 "${OVL}/root"
 # failed the vault Alpine build; the firewall firstboot re-creates and
 # re-asserts these dirs at runtime on flavors that have them.
 for _secrets_dir in \
-  "${OVL}/var/lib/axonwall/secrets" \
-  "${OVL}/var/lib/axonwall/secrets/ldap" \
-  "${OVL}/var/lib/axonwall/secrets/ha-pki"; do
+  "${OVL}/var/lib/eluvixos/secrets" \
+  "${OVL}/var/lib/eluvixos/secrets/ldap" \
+  "${OVL}/var/lib/eluvixos/secrets/ha-pki"; do
   if [[ -d "${_secrets_dir}" ]]; then
     chmod 0750 "${_secrets_dir}"
   fi
@@ -1420,19 +1420,19 @@ done
 
 # Stage branded splash artwork into overlay before packing apkovl
 if [[ -f "${REPO_ROOT}/packaging/iso/branding/splash.png" ]]; then
-  mkdir -p "${OVL}/etc/axonwall/branding"
-  cp "${REPO_ROOT}/packaging/iso/branding/splash.png" "${OVL}/etc/axonwall/branding/splash.png"
+  mkdir -p "${OVL}/etc/eluvixos/branding"
+  cp "${REPO_ROOT}/packaging/iso/branding/splash.png" "${OVL}/etc/eluvixos/branding/splash.png"
 fi
 
 if [[ "${EDITION}" == "vault" ]]; then
   # Never let a build-host umask leak into the image (this packaging
-  # once shipped /var, /var/lib and /var/log/axonwall at 0770
+  # once shipped /var, /var/lib and /var/log/eluvixos at 0770
   # root:root on the firewall flavor): pin the skeleton modes the
   # vault services rely on. The service additionally re-asserts its
   # data-dir ownership in start_pre. (Exact 0755 here, after the
   # a+rx sweep above, so group-write cannot survive on these dirs.)
-  chmod 0755 "${OVL}/var" "${OVL}/var/lib" "${OVL}/var/log" "${OVL}/usr/lib" "${OVL}/var/lib/axonwall"
-  chmod 0750 "${OVL}/var/lib/axonwall/vault"
+  chmod 0755 "${OVL}/var" "${OVL}/var/lib" "${OVL}/var/log" "${OVL}/usr/lib" "${OVL}/var/lib/eluvixos"
+  chmod 0750 "${OVL}/var/lib/eluvixos/vault"
 fi
 
 # Pack axonwall.apkovl.tar.gz into ISO root with maximum compression
@@ -1551,7 +1551,7 @@ SYSLINUX_MINIMAL_EOF
   # on a weed binary nothing in this script ever stages (dead code) and
   # would silently become live if a weed binary ever landed in the
   # overlay without the rest of the payload.
-  if [[ -x "${OVL}/var/lib/axonwall/core-k3s/bin/k3s" ]]; then
+  if [[ -x "${OVL}/var/lib/eluvixos/core-k3s/bin/k3s" ]]; then
     cat << 'SYSLINUX_K3S_EOF' >> "${WORK_DIR}/iso/boot/syslinux/syslinux.cfg"
 
 LABEL install-k3s-storage
@@ -1623,7 +1623,7 @@ GRUB_MINIMAL_EOF
   # R5-E-M1: no Vault menu entry on Alpine — see the syslinux note
   # above. The Alpine builder stages no SeaweedFS payload; Vault is
   # offered from the Debian ISO only.
-  if [[ -x "${OVL}/var/lib/axonwall/core-k3s/bin/k3s" ]]; then
+  if [[ -x "${OVL}/var/lib/eluvixos/core-k3s/bin/k3s" ]]; then
     cat << GRUB_K3S_EOF >> "${WORK_DIR}/iso/boot/grub/grub.cfg"
 
 menuentry "Install Axonwall K3s + ZFS Storage Host (Minimal)" {

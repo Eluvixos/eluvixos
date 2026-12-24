@@ -5,16 +5,16 @@ description="Axonwall Privileged Firewall & Networking Daemon"
 supervisor="supervise-daemon"
 command="/usr/sbin/axonwalld"
 # Run with the shared axonwall-api group (root user) so the sockets
-# created in /run/axonwall are group axonwall-api and the UI/controller
+# created in /run/eluvixos are group axonwall-api and the UI/controller
 # processes can connect to them. Without a shared group the daemon runs
 # root:root on Alpine and its sockets are root:root 0660 -- unreachable
 # for the services (A-S01). Since the B-12 identity split the shared
 # group is axonwall-api, not the UI's own group.
 command_user="root:axonwall-api"
-command_args="--socket /run/axonwall/agent.sock --boot-apply"
-pidfile="/run/axonwalld.pid"
-output_log="/var/log/axonwall/axonwalld.log"
-error_log="/var/log/axonwall/axonwalld.log"
+command_args="--socket /run/eluvixos/agent.sock --boot-apply"
+pidfile="/run/eluvixosd.pid"
+output_log="/var/log/eluvixos/axonwalld.log"
+error_log="/var/log/eluvixos/axonwalld.log"
 respawn_delay=3
 respawn_max=0
 
@@ -28,19 +28,19 @@ start_pre() {
         eerror "Installer mode active; skipping axonwalld startup"
         return 1
     fi
-    checkpath -d -m 0770 -o root:axonwall-api /run/axonwall
-    checkpath -d -m 3775 -o root:axonwall-api /var/lib/axonwall
-    checkpath -d -m 0770 -o axonwall:axonwall-api /var/log/axonwall
-    mkdir -p /var/lib/axonwall/home /home
+    checkpath -d -m 0770 -o root:axonwall-api /run/eluvixos
+    checkpath -d -m 3775 -o root:axonwall-api /var/lib/eluvixos
+    checkpath -d -m 0770 -o axonwall:axonwall-api /var/log/eluvixos
+    mkdir -p /var/lib/eluvixos/home /home
     if ! grep -q ' /home ' /proc/mounts 2>/dev/null; then
-        mount --bind /var/lib/axonwall/home /home 2>/dev/null || true
+        mount --bind /var/lib/eluvixos/home /home 2>/dev/null || true
     fi
     if id -u ldap >/dev/null 2>&1; then
         mkdir -p /var/lib/openldap/run /run/openldap
         chown -R ldap:ldap /var/lib/openldap/run /run/openldap 2>/dev/null || true
     fi
-    _ed_now="$(tr -d ' \t\r\n' < /etc/axonwall/edition 2>/dev/null || true)"
-    if [ ! -f /etc/axonwall/.minimal-edition ] && [ "$_ed_now" != "minimal" ]; then
+    _ed_now="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
+    if [ ! -f /etc/eluvixos/.minimal-edition ] && [ "$_ed_now" != "minimal" ]; then
     if [ -x /bin/zsh ]; then
         # Full build: the real zsh is /bin/zsh; /usr/bin/zsh must resolve
         # to it (see firstboot-alpine). An ash symlink here makes busybox
@@ -48,7 +48,7 @@ start_pre() {
         if [ -L /usr/bin/zsh ] || [ ! -x /usr/bin/zsh ]; then
             ln -sf /bin/zsh /usr/bin/zsh 2>/dev/null || true
         fi
-    elif [ ! -f /etc/axonwall/.minimal-edition ] && { [ -L /usr/bin/zsh ] || [ ! -x /usr/bin/zsh ]; }; then
+    elif [ ! -f /etc/eluvixos/.minimal-edition ] && { [ -L /usr/bin/zsh ] || [ ! -x /usr/bin/zsh ]; }; then
         rm -f /usr/bin/zsh 2>/dev/null || true
         printf '#!/bin/sh\nif [ -x /bin/bash ]; then exec /bin/bash "$@"; fi\nexec /bin/ash "$@"\n' > /usr/bin/zsh 2>/dev/null || true
         chmod 0755 /usr/bin/zsh 2>/dev/null || true
@@ -58,81 +58,81 @@ start_pre() {
     # monolith axonwall.env written before the service-identity split and
     # re-assert the split ownership. Fresh installs are generated split by
     # firstboot; this covers rootfs upgrades over a persistent /etc.
-    if [ -f /etc/axonwall/axonwall.env ]; then
-        chown axonwall /etc/axonwall/axonwall.env 2>/dev/null || true
-        chmod 0600 /etc/axonwall/axonwall.env 2>/dev/null || true
-        if [ ! -f /etc/axonwall/controller.env ] && grep -q '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env; then
-            grep '^AXONWALL_ZTP_TOKEN=' /etc/axonwall/axonwall.env > /etc/axonwall/controller.env || true
-            chown root:axonwall-controller /etc/axonwall/controller.env 2>/dev/null || true
-            chmod 0640 /etc/axonwall/controller.env 2>/dev/null || true
-            sed -i '/^AXONWALL_ZTP_TOKEN=/d' /etc/axonwall/axonwall.env
+    if [ -f /etc/eluvixos/axonwall.env ]; then
+        chown axonwall /etc/eluvixos/axonwall.env 2>/dev/null || true
+        chmod 0600 /etc/eluvixos/axonwall.env 2>/dev/null || true
+        if [ ! -f /etc/eluvixos/controller.env ] && grep -q '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env; then
+            grep '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env > /etc/eluvixos/controller.env || true
+            chown root:axonwall-controller /etc/eluvixos/controller.env 2>/dev/null || true
+            chmod 0640 /etc/eluvixos/controller.env 2>/dev/null || true
+            sed -i '/^AXONWALL_ZTP_TOKEN=/d' /etc/eluvixos/axonwall.env
         fi
     fi
     # Audit #173 upgrade migration (idempotent): ensure AXONWALL_FLEET_ADMIN_TOKEN
-    # is provisioned in /etc/axonwall/controller.env and mirrored to
-    # /etc/axonwall/fleet-admin.token across Alpine rootfs upgrades.
-    if [ -f /etc/axonwall/controller.env ] || [ -f /etc/axonwall/fleet-admin.token ]; then
+    # is provisioned in /etc/eluvixos/controller.env and mirrored to
+    # /etc/eluvixos/fleet-admin.token across Alpine rootfs upgrades.
+    if [ -f /etc/eluvixos/controller.env ] || [ -f /etc/eluvixos/fleet-admin.token ]; then
         _fleet_tok=""
-        if [ -f /etc/axonwall/controller.env ]; then
-            _fleet_tok="$(sed -n 's/^AXONWALL_FLEET_ADMIN_TOKEN=//p' /etc/axonwall/controller.env 2>/dev/null | tail -n 1 | tr -d '\r')"
+        if [ -f /etc/eluvixos/controller.env ]; then
+            _fleet_tok="$(sed -n 's/^AXONWALL_FLEET_ADMIN_TOKEN=//p' /etc/eluvixos/controller.env 2>/dev/null | tail -n 1 | tr -d '\r')"
         fi
-        if [ -z "${_fleet_tok}" ] && [ -s /etc/axonwall/fleet-admin.token ]; then
-            _fleet_tok="$(tr -d ' \t\r\n' < /etc/axonwall/fleet-admin.token 2>/dev/null || true)"
+        if [ -z "${_fleet_tok}" ] && [ -s /etc/eluvixos/fleet-admin.token ]; then
+            _fleet_tok="$(tr -d ' \t\r\n' < /etc/eluvixos/fleet-admin.token 2>/dev/null || true)"
         fi
         if [ -z "${_fleet_tok}" ] && command -v openssl >/dev/null 2>&1; then
             _fleet_tok="$(openssl rand -hex 32 2>/dev/null || true)"
         fi
         if [ -n "${_fleet_tok}" ]; then
-            if [ ! -f /etc/axonwall/controller.env ] || ! grep -q '^AXONWALL_FLEET_ADMIN_TOKEN=' /etc/axonwall/controller.env; then
-                printf 'AXONWALL_FLEET_ADMIN_TOKEN=%s\n' "${_fleet_tok}" >> /etc/axonwall/controller.env
-                chown root:axonwall-controller /etc/axonwall/controller.env 2>/dev/null || true
-                chmod 0640 /etc/axonwall/controller.env 2>/dev/null || true
+            if [ ! -f /etc/eluvixos/controller.env ] || ! grep -q '^AXONWALL_FLEET_ADMIN_TOKEN=' /etc/eluvixos/controller.env; then
+                printf 'AXONWALL_FLEET_ADMIN_TOKEN=%s\n' "${_fleet_tok}" >> /etc/eluvixos/controller.env
+                chown root:axonwall-controller /etc/eluvixos/controller.env 2>/dev/null || true
+                chmod 0640 /etc/eluvixos/controller.env 2>/dev/null || true
             fi
-            if [ ! -s /etc/axonwall/fleet-admin.token ]; then
-                printf '%s\n' "${_fleet_tok}" > /etc/axonwall/fleet-admin.token
-                chown root:axonwall-api /etc/axonwall/fleet-admin.token 2>/dev/null || chown root:axonwall /etc/axonwall/fleet-admin.token 2>/dev/null || true
-                chmod 0640 /etc/axonwall/fleet-admin.token 2>/dev/null || true
+            if [ ! -s /etc/eluvixos/fleet-admin.token ]; then
+                printf '%s\n' "${_fleet_tok}" > /etc/eluvixos/fleet-admin.token
+                chown root:axonwall-api /etc/eluvixos/fleet-admin.token 2>/dev/null || chown root:axonwall /etc/eluvixos/fleet-admin.token 2>/dev/null || true
+                chmod 0640 /etc/eluvixos/fleet-admin.token 2>/dev/null || true
             fi
         fi
     fi
     # Audit #205 upgrade migration (idempotent): provision 0600 controller-owned
     # MCP audit HMAC-SHA256 key and fix mcp-audit.jsonl UID ownership if needed.
     if id -u axonwall-controller >/dev/null 2>&1; then
-        if [ ! -s /etc/axonwall/mcp-audit-hmac.key ] && command -v openssl >/dev/null 2>&1; then
+        if [ ! -s /etc/eluvixos/mcp-audit-hmac.key ] && command -v openssl >/dev/null 2>&1; then
             (
                 umask 077
-                _tmp_hmac="$(mktemp /etc/axonwall/.mcp-audit-hmac.key.XXXXXX)" || exit 1
+                _tmp_hmac="$(mktemp /etc/eluvixos/.mcp-audit-hmac.key.XXXXXX)" || exit 1
                 openssl rand -hex 32 > "${_tmp_hmac}"
                 chown axonwall-controller:axonwall-controller "${_tmp_hmac}" 2>/dev/null || true
                 chmod 0600 "${_tmp_hmac}" 2>/dev/null || true
-                mv -f "${_tmp_hmac}" /etc/axonwall/mcp-audit-hmac.key
+                mv -f "${_tmp_hmac}" /etc/eluvixos/mcp-audit-hmac.key
             ) 2>/dev/null || true
-        elif [ -f /etc/axonwall/mcp-audit-hmac.key ]; then
-            chown axonwall-controller:axonwall-controller /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
-            chmod 0600 /etc/axonwall/mcp-audit-hmac.key 2>/dev/null || true
+        elif [ -f /etc/eluvixos/mcp-audit-hmac.key ]; then
+            chown axonwall-controller:axonwall-controller /etc/eluvixos/mcp-audit-hmac.key 2>/dev/null || true
+            chmod 0600 /etc/eluvixos/mcp-audit-hmac.key 2>/dev/null || true
         fi
-        if [ -e /var/lib/axonwall/mcp-audit.jsonl ]; then
-            chown axonwall-controller:axonwall-api /var/lib/axonwall/mcp-audit.jsonl 2>/dev/null || true
-            chmod 0660 /var/lib/axonwall/mcp-audit.jsonl 2>/dev/null || true
+        if [ -e /var/lib/eluvixos/mcp-audit.jsonl ]; then
+            chown axonwall-controller:axonwall-api /var/lib/eluvixos/mcp-audit.jsonl 2>/dev/null || true
+            chmod 0660 /var/lib/eluvixos/mcp-audit.jsonl 2>/dev/null || true
         fi
     fi
-    if [ -f /etc/axonwall/certs/hub.key ]; then
-        chown axonwall-controller:axonwall-controller /etc/axonwall/certs/hub.key 2>/dev/null || true
-        chmod 0600 /etc/axonwall/certs/hub.key 2>/dev/null || true
+    if [ -f /etc/eluvixos/certs/hub.key ]; then
+        chown axonwall-controller:axonwall-controller /etc/eluvixos/certs/hub.key 2>/dev/null || true
+        chmod 0600 /etc/eluvixos/certs/hub.key 2>/dev/null || true
     fi
     # Headscale identity split migration (idempotent, B-12 follow-up):
     # installs predating the split have headscale's data owned by the
     # shared axonwall user; hand it and its runtime/config to
     # axonwall-headscale so the isolated headscale daemon can start.
     if id -u axonwall-headscale >/dev/null 2>&1; then
-        chown -R axonwall-headscale:axonwall-headscale /var/lib/axonwall/headscale 2>/dev/null || true
+        chown -R axonwall-headscale:axonwall-headscale /var/lib/eluvixos/headscale 2>/dev/null || true
         chown axonwall-headscale:axonwall-headscale /run/headscale 2>/dev/null || true
         if [ -f /etc/headscale/config.yaml ]; then
             chown root:axonwall-headscale /etc/headscale/config.yaml 2>/dev/null || true
             chmod 0640 /etc/headscale/config.yaml 2>/dev/null || true
         fi
     fi
-    if [ -f /usr/share/axonwall/lockdown.nft ]; then
-        /usr/sbin/nft -f /usr/share/axonwall/lockdown.nft 2>/dev/null || true
+    if [ -f /usr/share/eluvixos/lockdown.nft ]; then
+        /usr/sbin/nft -f /usr/share/eluvixos/lockdown.nft 2>/dev/null || true
     fi
 }

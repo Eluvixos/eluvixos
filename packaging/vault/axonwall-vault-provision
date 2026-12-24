@@ -32,7 +32,7 @@
 #                                             posture failure
 #
 # Environment:
-#   VAULT_CONF_DIR        default /etc/axonwall
+#   VAULT_CONF_DIR        default /etc/eluvixos
 #   VAULT_BUCKET          default backups
 #   VAULT_RETENTION_DAYS  default 30 (bucket default COMPLIANCE retention)
 #   VAULT_S3_ENDPOINT     default http://127.0.0.1:8333 (loopback: the
@@ -40,7 +40,7 @@
 #   VAULT_S3_CACERT       CA bundle for https endpoints (optional)
 set -u
 
-CONF_DIR="${VAULT_CONF_DIR:-/etc/axonwall}"
+CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
 [ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
 BUCKET="${VAULT_BUCKET:-backups}"
 RETENTION_DAYS="${VAULT_RETENTION_DAYS:-30}"

@@ -1,6 +1,6 @@
 # ==============================================================================
 # Axonwall Appliance — Starship Cross-Shell Prompt Configuration
-# Guide: https://starship.rs/guide/ | Location: /etc/axonwall/starship.toml
+# Guide: https://starship.rs/guide/ | Location: /etc/eluvixos/starship.toml
 # ==============================================================================
 
 "$schema" = 'https://starship.rs/config-schema.json'
@@ -92,8 +92,8 @@ vimcmd_symbol = "[❮](bold #38bdf8)"
 
 # Custom Axonwall module: warns when a Commit-Confirm rollback timer is active
 [custom.axonwall_commit]
-when = "test -f /run/axonwall/commit-confirm.pending"
-command = "cat /run/axonwall/commit-confirm.pending 2>/dev/null || echo 'COMMIT-CONFIRM ACTIVE'"
+when = "test -f /run/eluvixos/commit-confirm.pending"
+command = "cat /run/eluvixos/commit-confirm.pending 2>/dev/null || echo 'COMMIT-CONFIRM ACTIVE'"
 style = "bold #f59e0b"
 format = '[⚠ $output — run `confirm` ]($style)'
 shell = ["/bin/sh", "-c"]

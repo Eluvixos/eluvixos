@@ -8,7 +8,7 @@
 # Supports:
 #   • Local execution directly on an Axonwall host (/etc/rancher/k3s/k3s.yaml)
 #   • Remote execution over SSH from an administrator's workstation/laptop
-#   • Automatic failover VIP resolution (from /etc/axonwall/ha.yaml or --server)
+#   • Automatic failover VIP resolution (from /etc/eluvixos/ha.yaml or --server)
 #   • Non-destructive merging into existing ~/.kube/config with automated backup
 # ==============================================================================
 set -euo pipefail
@@ -39,7 +39,7 @@ Arguments:
 
 Options:
   -s, --server <URL>        Override the Kubernetes API server URL (e.g. https://<vip-or-ip>:6443).
-      --vip                 Resolve HA floating Virtual IP from /etc/axonwall/ha.yaml instead of localhost.
+      --vip                 Resolve HA floating Virtual IP from /etc/eluvixos/ha.yaml instead of localhost.
   -c, --context <name>      Name of the context and cluster to create or update (default: ${CONTEXT_NAME}).
   -u, --user <name>         Name of the user credentials entry (default: ${USER_NAME}).
   -o, --output <path>       Target kubeconfig file path (default: ${DEFAULT_KUBECONFIG}).
@@ -51,7 +51,7 @@ Options:
 Examples:
   # On an Axonwall appliance:
   ${SCRIPT_NAME}                      # Sets up ~/.kube/config for the current user
-  ${SCRIPT_NAME} --vip                # Points ~/.kube/config to the HA Virtual IP from /etc/axonwall/ha.yaml
+  ${SCRIPT_NAME} --vip                # Points ~/.kube/config to the HA Virtual IP from /etc/eluvixos/ha.yaml
 
   # On your admin workstation:
   ${SCRIPT_NAME} 192.168.1.1          # Fetches credentials via SSH from the primary appliance
@@ -177,17 +177,17 @@ if [[ -n "${SERVER_OVERRIDE}" ]]; then
   SERVER_URL="${SERVER_OVERRIDE}"
 elif [[ "${USE_VIP}" == "true" ]]; then
   HA_VIP="${AXONWALL_HA_VIP:-}"
-  if [[ -z "${HA_VIP}" ]] && [[ -f "/etc/axonwall/ha.yaml" ]]; then
+  if [[ -z "${HA_VIP}" ]] && [[ -f "/etc/eluvixos/ha.yaml" ]]; then
     HA_VIP="$(python3 -c '
 import re
-with open("/etc/axonwall/ha.yaml") as f:
+with open("/etc/eluvixos/ha.yaml") as f:
     vips = re.findall(r"-\s*([0-9.]+)/\d+", f.read())
 lan_vips = [v for v in vips if v.startswith("10.") or v.startswith("192.168.") or re.match(r"^172\.(1[6-9]|2\d|3[01])\.", v)]
 print(lan_vips[0] if lan_vips else (vips[0] if vips else ""))
 ' 2>/dev/null || true)"
   fi
   if [[ -z "${HA_VIP}" ]]; then
-    echo "Error: --vip requested, but no VIP could be resolved from /etc/axonwall/ha.yaml (set AXONWALL_HA_VIP or pass --server https://<vip>:6443)." >&2
+    echo "Error: --vip requested, but no VIP could be resolved from /etc/eluvixos/ha.yaml (set AXONWALL_HA_VIP or pass --server https://<vip>:6443)." >&2
     exit 1
   fi
   SERVER_URL="https://${HA_VIP}:6443"

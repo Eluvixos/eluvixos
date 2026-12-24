@@ -10,11 +10,11 @@ updates:
     schedule:
       interval: "weekly"
   - package-ecosystem: "gomod"
-    directory: "/apps/axonwalld"
+    directory: "/apps/eluvixd"
     schedule:
       interval: "weekly"
   - package-ecosystem: "gomod"
-    directory: "/apps/axonwall-console"
+    directory: "/apps/eluvixos-console"
     schedule:
       interval: "weekly"
   - package-ecosystem: "gomod"

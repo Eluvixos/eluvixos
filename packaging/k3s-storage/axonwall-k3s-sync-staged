@@ -1,11 +1,11 @@
 #!/bin/sh
 # axonwall-k3s-sync-staged -- Atomically sync offline-staged core-k3s payload
-# from /usr/lib/axonwall/core-k3s into /var/lib/axonwall/core-k3s when present
+# from /usr/lib/eluvixos/core-k3s into /var/lib/eluvixos/core-k3s when present
 # and differing from the currently activated bundled.json.
 set -eu
 
-STAGED_DIR="${AXONWALL_K3S_STAGED_DIR:-/usr/lib/axonwall/core-k3s}"
-TARGET_DIR="${AXONWALL_K3S_TARGET_DIR:-/var/lib/axonwall/core-k3s}"
+STAGED_DIR="${AXONWALL_K3S_STAGED_DIR:-/usr/lib/eluvixos/core-k3s}"
+TARGET_DIR="${AXONWALL_K3S_TARGET_DIR:-/var/lib/eluvixos/core-k3s}"
 
 [ -f "${STAGED_DIR}/bundled.json" ] || exit 0
 

@@ -9,19 +9,19 @@ Promoted from the scratch harness used in the round-5 follow-up batch
 unchanged apart from the repo-relative paths (see below) and still carry
 the same checks and expectations. No fixture files are committed: both
 scripts generate everything they need per run (test signing keypairs,
-fake `/etc/axonwall` roots, fake `/proc/cmdline` files, stub `curl`,
+fake `/etc/eluvixos` roots, fake `/proc/cmdline` files, stub `curl`,
 fake upstream binaries) and write it outside the repo tree.
 
 ## What it proves
 
 - `run-sim.sh` — **61 checks.** Runs the updater in an unprivileged
-  mount namespace (`unshare -rm`) with a fake `/etc/axonwall` (edition
+  mount namespace (`unshare -rm`) with a fake `/etc/eluvixos` (edition
   marker + version file + a per-run test release-signing keypair) and a
   stub `curl` that serves a fake `.deb` + matching `.sha256` + detached
   `.sha256.sig`, fails every fetch (`SIM_MODE=fail`), or serves a `.sig`
   made with the wrong key (`SIM_MODE=badsig`). It never touches the
   network. Covers: flavor-URL selection by marker, by canonical
-  `/etc/axonwall/edition` file, and by kernel cmdline; the NGFW path on
+  `/etc/eluvixos/edition` file, and by kernel cmdline; the NGFW path on
   positive evidence; fail-closed on download failure, bad signature,
   ambiguous markers, contradictory markers, garbage/empty edition
   files, unknown cmdline editions, and no-signal-no-evidence; plus the
@@ -55,10 +55,10 @@ checkout, so nothing a run writes is ever committed. Old runs under
 
 - `bash`, `openssl`, `unshare` (util-linux), `dpkg-deb`, `tar`, `node`
   (only used to read the version from the root `package.json`).
-- The mount point `/etc/axonwall` must exist on the host: every sim case
+- The mount point `/etc/eluvixos` must exist on the host: every sim case
   bind-mounts its fake root over it, and a bind mount needs its target.
-  A clean machine has no `/etc/axonwall` — create it once with
-  `sudo mkdir -p /etc/axonwall` (the CI workflow does this before the
+  A clean machine has no `/etc/eluvixos` — create it once with
+  `sudo mkdir -p /etc/eluvixos` (the CI workflow does this before the
   sims). `run-sim.sh` fails fast with a clear error when it is missing.
   Inside each case the updater also gets a tmpfs over `/run`, because the
   updater creates its secure workspace with `mktemp -d` under `/run` and
@@ -67,7 +67,7 @@ checkout, so nothing a run writes is ever committed. Old runs under
   `.deb` builder fails closed without it (section 4 of
   `packaging/debian/build-deb.sh`):
   ```sh
-  cd apps/axonwalld && CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .
+  cd apps/eluvixd && CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .
   ```
 - The NGFW leg of the build test only builds — and only then runs its
   5 `ngfw-deb` content checks — when `apps/axonwall/.next/standalone`
@@ -91,7 +91,7 @@ checkout, so nothing a run writes is ever committed. Old runs under
 `.github/workflows/dm9-sim.yml` runs both scripts on `ubuntu-24.04`
 on pushes to `main` and on pull requests touching the updater, the
 `.deb` builder, the daemon, the Next.js app, or this harness. It builds
-the JS apps (so the NGFW leg runs) and `apps/axonwalld/bin/axonwalld`
+the JS apps (so the NGFW leg runs) and `apps/eluvixd/bin/axonwalld`
 first, and asserts the exact counts (`PASS: 61  FAIL: 0` /
 `PASS: 71  FAIL: 0`) so a future change that silently drops checks
 fails the job instead of going green on fewer checks. Bump those
@@ -105,7 +105,7 @@ and re-probes, and fails closed if namespaces are still unavailable.
 Verified on the first CI run (PR #159, run 46175079255): `unshare -rm`
 works on the GitHub-hosted runner after the sysctl relaxation. That run
 also caught the two environment gaps the harness now covers — the missing
-`/etc/axonwall` mount point (created by the workflow) and the updater's
+`/etc/eluvixos` mount point (created by the workflow) and the updater's
 `/run` workspace not being writable inside the namespace (tmpfs over
 `/run` per case) — which had failed 27 of the 59 checks with no updater
 defect involved.

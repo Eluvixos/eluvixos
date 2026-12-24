@@ -1,10 +1,10 @@
 [Unit]
 Description=Axonwall Web Console & API Server
-Documentation=https://github.com/axonwall/axonwall
+Documentation=https://github.com/Eluvixos/eluvixos
 After=network.target axonwalld.service axonwall-firstboot.service
 Wants=axonwalld.service
-ConditionPathExists=!/etc/axonwall/.vault-edition
-ConditionPathExists=!/etc/axonwall/.k3s-edition
+ConditionPathExists=!/etc/eluvixos/.vault-edition
+ConditionPathExists=!/etc/eluvixos/.k3s-edition
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
 ConditionKernelCommandLine=!axonwall.unattended=1
@@ -14,9 +14,9 @@ Type=simple
 User=axonwall
 Group=axonwall
 SupplementaryGroups=axonwall-api
-WorkingDirectory=/opt/axonwall/apps/axonwall
-EnvironmentFile=-/etc/axonwall/axonwall.env
-EnvironmentFile=-/etc/axonwall/admin.env
+WorkingDirectory=/opt/eluvixos/apps/axonwall
+EnvironmentFile=-/etc/eluvixos/axonwall.env
+EnvironmentFile=-/etc/eluvixos/admin.env
 Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=HOSTNAME=127.0.0.1
@@ -37,9 +37,10 @@ NoNewPrivileges=true
 CapabilityBoundingSet=
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/lib/axonwall /var/cache/axonwall-ui /etc/axonwall -/run/headscale -/run/axonwall
-ReadOnlyPaths=-/etc/axonwall/release-signing.pub -/etc/axonwall/release-signing.d -/etc/axonwall/version -/etc/axonwall/edition -/etc/axonwall/release-channel -/etc/axonwall/install-mode
-InaccessiblePaths=-/var/lib/axonwall/core-k3s -/var/lib/axonwall/secrets -/var/lib/axonwall/ldap -/var/lib/axonwall/headscale -/var/lib/axonwall/vault -/var/lib/axonwall/home
+ReadWritePaths=/var/lib/eluvixos /var/cache/axonwall-ui /etc/eluvixos -/run/headscale -/run/eluvixos
+ReadOnlyPaths=-/etc/eluvixos/release-signing.pub -/etc/eluvixos/release-signing.d -/etc/eluvixos/version -/etc/eluvixos/edition -/etc/eluvixos/release-channel -/etc/eluvixos/install-mode
+InaccessiblePaths=-/var/lib/eluvixos/core-k3s -/var/lib/eluvixos/secrets -/var/lib/eluvixos/ldap -/var/lib/eluvixos/headscale -/var/lib/eluvixos/vault -/var/lib/eluvixos/home
 
 [Install]
 WantedBy=multi-user.target
+Alias=eluvixos-ui.service

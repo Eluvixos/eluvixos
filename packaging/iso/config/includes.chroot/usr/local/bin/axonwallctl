@@ -1,11 +1,11 @@
 #!/bin/sh
 # ==============================================================================
-# axonwallctl — Axonwall Declarative YAML CLI (/etc/axonwall/*.yaml)
+# axonwallctl — Axonwall Declarative YAML CLI (/etc/eluvixos/*.yaml)
 # ==============================================================================
 set -eu
 
-if [ "$(id -u)" -ne 0 ] && [ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ] && [ -d "/etc/axonwall" ]; then
-  if [ ! -r "/etc/axonwall/system.yaml" ] || [ ! -w "/etc/axonwall/system.yaml" ]; then
+if [ "$(id -u)" -ne 0 ] && [ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ] && [ -d "/etc/eluvixos" ]; then
+  if [ ! -r "/etc/eluvixos/system.yaml" ] || [ ! -w "/etc/eluvixos/system.yaml" ]; then
     if command -v sudo >/dev/null 2>&1 && (sudo -n true 2>/dev/null || id -Gn 2>/dev/null | grep -qw sudo); then
       export AXONWALL_NO_SUDO_ELEVATE=1
       exec sudo -E "$0" "$@"
@@ -14,13 +14,13 @@ if [ "$(id -u)" -ne 0 ] && [ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ] && [ -d "/etc/
 fi
 
 for candidate in \
-  "/opt/axonwall/apps/axonwall-controller/dist/axonwallctl.js" \
-  "$(dirname "$0")/../../../apps/axonwall-controller/dist/axonwallctl.js"
+  "/opt/eluvixos/apps/eluvixos-controller/dist/axonwallctl.js" \
+  "$(dirname "$0")/../../../apps/eluvixos-controller/dist/axonwallctl.js"
 do
   if [ -f "$candidate" ]; then
     exec node "$candidate" "$@"
   fi
 done
 
-echo "Error: axonwallctl bundle not found (/opt/axonwall/apps/axonwall-controller/dist/axonwallctl.js)" >&2
+echo "Error: axonwallctl bundle not found (/opt/eluvixos/apps/eluvixos-controller/dist/axonwallctl.js)" >&2
 exit 1

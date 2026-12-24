@@ -67,7 +67,7 @@ S3 credentials live in the named k8s secret
 (`BEAVER_S3_ACCESS_KEY` / `BEAVER_S3_SECRET_KEY`), never in
 DesiredState. The compiler emits the archive posture document
 (bucket, object-lock mode/retention, deny-delete bucket policy) to
-`/etc/axonwall/managed/beaver_archive_policy.json` for the
+`/etc/eluvixos/managed/beaver_archive_policy.json` for the
 provisioner; creating the bucket with object lock enabled is a
 provisioning step (object lock must be set at bucket creation).
 
@@ -75,7 +75,7 @@ provisioning step (object lock must be set at bucket creation).
 
 ```
 senders ──TLS 6514 / TCP 514──▶ rsyslog (host)
-                                  ├─▶ /var/log/axonwall-beaver/<host>/<date>.log
+                                  ├─▶ /var/log/eluvixos-beaver/<host>/<date>.log
                                   └─▶ Loki push API (disk-assisted queue)
                                         └─▶ S3 chunks + immutable archive
 ```

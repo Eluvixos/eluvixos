@@ -9,13 +9,13 @@ usage() {
 Usage: axonwall-update [--slot A|B] [--version <ver>] [--channel stable|beta|nightly] [--rolling] [--zbm|--zfsbootmenu] [--btrfs|--snapper] [--apt|--apt-upgrade] [--allow-unsigned] [--allow-downgrade]
   --slot A|B          Target dual-root slot (default B)
   --version <ver>     Release version to stage (required)
-  --channel <ch>      Release channel (stable, beta, nightly; defaults to /etc/axonwall/release-channel)
+  --channel <ch>      Release channel (stable, beta, nightly; defaults to /etc/eluvixos/release-channel)
   --rolling           In-place rolling update (single-root)
   --zbm               ZFSBootMenu Boot Environment update
   --btrfs             Btrfs + Snapper pre/post snapshot update
   --apt               Also run an APT upgrade
   --allow-unsigned    Allow SHA-256 + TLS verification when no release signing key is installed (requires typing YES + an audit-log entry; audit L-32)
-  --allow-downgrade   Allow installing a version older than /etc/axonwall/version (requires typing YES + an audit-log entry; audit L-32)
+  --allow-downgrade   Allow installing a version older than /etc/eluvixos/version (requires typing YES + an audit-log entry; audit L-32)
 USAGE_EOF
 }
 
@@ -135,7 +135,7 @@ check_downgrade() {
   [ -n "$_cd_target" ] || return 0
   # Hunt S4-3: fail closed when the running version is missing or
   # invalid. The old code skipped the check, so a box with a deleted
-  # or corrupt /etc/axonwall/version accepted any older signed
+  # or corrupt /etc/eluvixos/version accepted any older signed
   # release (replay of a known-vulnerable .deb) with no override,
   # no YES prompt and no audit entry. Unknown running version now
   # requires the same --allow-downgrade + YES + audit path as a
@@ -166,7 +166,7 @@ check_downgrade() {
 # (tests). The path is resolved inside the function (not at top level) so
 # the file keeps no executable top-level statements before main().
 audit_log_override() {
-  _al_file="${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/axonwall/update-audit.log}"
+  _al_file="${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/eluvixos/update-audit.log}"
   _al_msg="$1"
   _al_dir="$(dirname "$_al_file")"
   mkdir -p "$_al_dir" 2>/dev/null || return 1
@@ -194,10 +194,10 @@ confirm_override_flags() {
   fi
   _co_desc="override-confirmed allow_unsigned=${_co_unsigned} allow_downgrade=${_co_downgrade} target=${_co_target} running=${_co_running}"
   if ! audit_log_override "$_co_desc"; then
-    echo "[-] ERROR: could not write audit log ${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/axonwall/update-audit.log}; refusing override (fail closed)." >&2
+    echo "[-] ERROR: could not write audit log ${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/eluvixos/update-audit.log}; refusing override (fail closed)." >&2
     return 1
   fi
-  echo "[+] Override confirmed and recorded in ${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/axonwall/update-audit.log}."
+  echo "[+] Override confirmed and recorded in ${AXONWALL_UPDATE_AUDIT_LOG:-/var/log/eluvixos/update-audit.log}."
   return 0
 }
 
@@ -283,7 +283,7 @@ atomic_install_bin() {
 # temp+rename in the same directory. In-place truncation
 # (`printf > file`) was denied on the wizards during the
 # 0.23.7/0.23.8 upgrades ("cannot create
-# /var/lib/axonwall/slot_versions.json: Permission denied", root
+# /var/lib/eluvixos/slot_versions.json: Permission denied", root
 # included) and left the file stale. Rename sidesteps a
 # read-only-mode/foreign-owned existing file; if the rename is
 # denied, clear immutable/append-only inode flags and retry once.
@@ -325,11 +325,11 @@ write_slot_versions_file() {
 # falls back to the NGFW package: a failed flavor download leaves
 # DEB_TMP empty and the E-M1 guard below aborts the update.
 # Detection reads, in order: (1) the canonical edition file
-# /etc/axonwall/edition, written by every install path (TUI installer,
+# /etc/eluvixos/edition, written by every install path (TUI installer,
 # d-i hook, firstboots, .deb postinst, image builders); (2) the legacy
 # edition markers the TUI installer writes into the installed slot and
-# the ISO builders write into the image (/etc/axonwall/.vault-edition,
-# /etc/axonwall/.k3s-edition); (3) the `axonwall.edition=` /
+# the ISO builders write into the image (/etc/eluvixos/.vault-edition,
+# /etc/eluvixos/.k3s-edition); (3) the `axonwall.edition=` /
 # `axonwall_edition=` kernel cmdline the installers also read; (4) on a
 # legacy box with no signal at all, the NGFW daemon binary as positive
 # evidence — and only then. A box with no signal and no NGFW payload
@@ -338,7 +338,7 @@ write_slot_versions_file() {
 # package: that silent default is the D-M9 hazard.
 detect_channel() {
   _ch_override="${1:-}"
-  _ch_file="${AXONWALL_RELEASE_CHANNEL_FILE:-/etc/axonwall/release-channel}"
+  _ch_file="${AXONWALL_RELEASE_CHANNEL_FILE:-/etc/eluvixos/release-channel}"
   if [ -n "$_ch_override" ]; then
     case "$_ch_override" in
       stable|beta|nightly)
@@ -417,7 +417,7 @@ check_channel_version() {
 }
 
 detect_edition() {
-  # 1. Canonical edition file (D-M9 marker): /etc/axonwall/edition
+  # 1. Canonical edition file (D-M9 marker): /etc/eluvixos/edition
   # holds the edition name on one line. It is written by every
   # install path (TUI installer, d-i hook, firstboots, .deb postinst,
   # image builders) and is the signal this updater trusts first, so
@@ -425,13 +425,13 @@ detect_edition() {
   # empty (or whitespace-only) counts as no signal and falls through
   # to the legacy signals below; a non-empty value that is not a known
   # edition fails closed rather than guessing.
-  if [ -f /etc/axonwall/edition ]; then
-    _file_edition="$(tr -d ' \t\r\n' < /etc/axonwall/edition 2>/dev/null || true)"
+  if [ -f /etc/eluvixos/edition ]; then
+    _file_edition="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
     if [ -n "$_file_edition" ]; then
       case "$_file_edition" in
         axonwall|minimal|vault|k3s-storage) ;;
         *)
-          echo "[-] ERROR: /etc/axonwall/edition contains '${_file_edition}' (expected axonwall, minimal, vault, or k3s-storage); fix the file and re-run the updater." >&2
+          echo "[-] ERROR: /etc/eluvixos/edition contains '${_file_edition}' (expected axonwall, minimal, vault, or k3s-storage); fix the file and re-run the updater." >&2
           exit 1
           ;;
       esac
@@ -440,12 +440,12 @@ detect_edition() {
       # record is right. (Agreement is the normal case: the install
       # paths write both.)
       _contradiction=0
-      if [ "$_file_edition" = "vault" ] && { [ -f /etc/axonwall/.k3s-edition ] || [ -f /etc/axonwall/.minimal-edition ]; }; then _contradiction=1; fi
-      if [ "$_file_edition" = "k3s-storage" ] && { [ -f /etc/axonwall/.vault-edition ] || [ -f /etc/axonwall/.minimal-edition ]; }; then _contradiction=1; fi
-      if [ "$_file_edition" = "minimal" ] && { [ -f /etc/axonwall/.vault-edition ] || [ -f /etc/axonwall/.k3s-edition ]; }; then _contradiction=1; fi
-      if [ "$_file_edition" = "axonwall" ] && { [ -f /etc/axonwall/.vault-edition ] || [ -f /etc/axonwall/.k3s-edition ] || [ -f /etc/axonwall/.minimal-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "vault" ] && { [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "k3s-storage" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "minimal" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "axonwall" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
       if [ "$_contradiction" = "1" ]; then
-        echo "[-] ERROR: /etc/axonwall/edition says '${_file_edition}' but a legacy edition marker disagrees; the installed edition is ambiguous. Remove the wrong marker and re-run the updater." >&2
+        echo "[-] ERROR: /etc/eluvixos/edition says '${_file_edition}' but a legacy edition marker disagrees; the installed edition is ambiguous. Remove the wrong marker and re-run the updater." >&2
         exit 1
       fi
       echo "$_file_edition"
@@ -458,11 +458,11 @@ detect_edition() {
   _vault_marker=0
   _k3s_marker=0
   _minimal_marker=0
-  [ -f /etc/axonwall/.vault-edition ] && _vault_marker=1
-  [ -f /etc/axonwall/.k3s-edition ] && _k3s_marker=1
-  [ -f /etc/axonwall/.minimal-edition ] && _minimal_marker=1
+  [ -f /etc/eluvixos/.vault-edition ] && _vault_marker=1
+  [ -f /etc/eluvixos/.k3s-edition ] && _k3s_marker=1
+  [ -f /etc/eluvixos/.minimal-edition ] && _minimal_marker=1
   if [ "$((_vault_marker + _k3s_marker + _minimal_marker))" -gt 1 ]; then
-    echo "[-] ERROR: multiple conflicting edition markers exist under /etc/axonwall/; the installed edition is ambiguous. Remove the wrong marker(s) and re-run the updater." >&2
+    echo "[-] ERROR: multiple conflicting edition markers exist under /etc/eluvixos/; the installed edition is ambiguous. Remove the wrong marker(s) and re-run the updater." >&2
     exit 1
   fi
   if [ "$_vault_marker" = "1" ]; then
@@ -507,13 +507,13 @@ detect_edition() {
   # a flavor box already contaminated by a pre-fix NGFW .deb install —
   # it already runs the NGFW payload, so continuing as NGFW is at
   # least self-consistent.) The warning is loud, on purpose: the
-  # operator should create /etc/axonwall/edition to record it.
+  # operator should create /etc/eluvixos/edition to record it.
   if [ -x /usr/sbin/axonwalld ]; then
-    echo "[!] WARNING: no edition signal found (no /etc/axonwall/edition, no legacy marker, no axonwall.edition kernel cmdline), but the NGFW daemon is present, so assuming axonwall. Create /etc/axonwall/edition containing the edition name to record it explicitly." >&2
+    echo "[!] WARNING: no edition signal found (no /etc/eluvixos/edition, no legacy marker, no axonwall.edition kernel cmdline), but the NGFW daemon is present, so assuming axonwall. Create /etc/eluvixos/edition containing the edition name to record it explicitly." >&2
     echo "axonwall"
     return 0
   fi
-  echo "[-] ERROR: cannot determine the installed edition: no /etc/axonwall/edition, no legacy marker (.minimal-edition/.vault-edition/.k3s-edition), no axonwall.edition kernel cmdline, and no NGFW payload (/usr/sbin/axonwalld absent). Create /etc/axonwall/edition containing one of axonwall, minimal, vault, k3s-storage and re-run the updater." >&2
+  echo "[-] ERROR: cannot determine the installed edition: no /etc/eluvixos/edition, no legacy marker (.minimal-edition/.vault-edition/.k3s-edition), no axonwall.edition kernel cmdline, and no NGFW payload (/usr/sbin/axonwalld absent). Create /etc/eluvixos/edition containing one of axonwall, minimal, vault, k3s-storage and re-run the updater." >&2
   exit 1
 }
 
@@ -741,7 +741,7 @@ extract_deb() {
   return 1
 }
 
-# Sync static non-secret /etc/axonwall assets into a target root or the
+# Sync static non-secret /etc/eluvixos assets into a target root or the
 # persistent bind-mount. Hunt S4-2: staging a signed update used to
 # immediately rotate/delete the LIVE persistent trust anchors, so a
 # failed staging/arming/boot or a rollback left the still-running old
@@ -832,30 +832,30 @@ apply_staged_tree() {
   dest_root="${dest_root%/}"
   _apply_failed=0
 
-  if [ -d "${pkg_stage}/opt/axonwall" ]; then
-    mkdir -p "${dest_root}/opt/axonwall"
+  if [ -d "${pkg_stage}/opt/eluvixos" ]; then
+    mkdir -p "${dest_root}/opt/eluvixos"
     if command -v rsync >/dev/null 2>&1; then
-      rsync -a --delete "${pkg_stage}/opt/axonwall/" "${dest_root}/opt/axonwall/" 2>/dev/null || _apply_failed=1
+      rsync -a --delete "${pkg_stage}/opt/eluvixos/" "${dest_root}/opt/eluvixos/" 2>/dev/null || _apply_failed=1
     else
       # Bughunt 2026-12-21 DI-15: the old fallback did
       # `rm -rf <live tree>` BEFORE `cp -a`, so a failed copy left
-      # /opt/axonwall deleted. Stage the new tree beside the live
+      # /opt/eluvixos deleted. Stage the new tree beside the live
       # one, swap it in, and only then remove the old tree; on any
       # failure the old tree is moved back.
       _opt_new="${dest_root}/opt/.axonwall-update-new.$$"
       _opt_old="${dest_root}/opt/.axonwall-update-old.$$"
       rm -rf "$_opt_new" "$_opt_old" 2>/dev/null || true
-      if cp -a "${pkg_stage}/opt/axonwall" "$_opt_new" 2>/dev/null; then
-        if [ -e "${dest_root}/opt/axonwall" ] || [ -L "${dest_root}/opt/axonwall" ]; then
-          mv "${dest_root}/opt/axonwall" "$_opt_old" 2>/dev/null || { _apply_failed=1; rm -rf "$_opt_new" 2>/dev/null || true; }
+      if cp -a "${pkg_stage}/opt/eluvixos" "$_opt_new" 2>/dev/null; then
+        if [ -e "${dest_root}/opt/eluvixos" ] || [ -L "${dest_root}/opt/eluvixos" ]; then
+          mv "${dest_root}/opt/eluvixos" "$_opt_old" 2>/dev/null || { _apply_failed=1; rm -rf "$_opt_new" 2>/dev/null || true; }
         fi
         if [ "$_apply_failed" = "0" ]; then
-          if mv "$_opt_new" "${dest_root}/opt/axonwall" 2>/dev/null; then
+          if mv "$_opt_new" "${dest_root}/opt/eluvixos" 2>/dev/null; then
             rm -rf "$_opt_old" 2>/dev/null || true
           else
             _apply_failed=1
             if [ -e "$_opt_old" ] || [ -L "$_opt_old" ]; then
-              mv "$_opt_old" "${dest_root}/opt/axonwall" 2>/dev/null || true
+              mv "$_opt_old" "${dest_root}/opt/eluvixos" 2>/dev/null || true
             fi
             rm -rf "$_opt_new" 2>/dev/null || true
           fi
@@ -865,8 +865,8 @@ apply_staged_tree() {
         rm -rf "$_opt_new" 2>/dev/null || true
       fi
     fi
-    chown -R root:root "${dest_root}/opt/axonwall" 2>/dev/null || true
-    chmod -R go-w "${dest_root}/opt/axonwall" 2>/dev/null || true
+    chown -R root:root "${dest_root}/opt/eluvixos" 2>/dev/null || true
+    chmod -R go-w "${dest_root}/opt/eluvixos" 2>/dev/null || true
   fi
 
   if [ -d "${pkg_stage}/usr/sbin" ]; then
@@ -921,7 +921,7 @@ apply_staged_tree() {
         # packages at dpkg. Skipping it here (as main's fc576368 did
         # for both flavor markers) would silently drop flavor unit
         # updates on every k3s-storage update.
-        if [ "$bunit" = "k3s.service" ] && { [ -f "${dest_root}/etc/axonwall/.vault-edition" ] || [ -f "${dest_root}/etc/axonwall/.minimal-edition" ]; }; then
+        if [ "$bunit" = "k3s.service" ] && { [ -f "${dest_root}/etc/eluvixos/.vault-edition" ] || [ -f "${dest_root}/etc/eluvixos/.minimal-edition" ]; }; then
           continue
         fi
         cp -af "$unit_f" "${dest_root}/lib/systemd/system/" 2>/dev/null || _apply_failed=1
@@ -941,25 +941,25 @@ apply_staged_tree() {
     sed -i 's/^USE_LXC_BRIDGE="true"/USE_LXC_BRIDGE="false"/' "${dest_root}/etc/default/lxc-net" 2>/dev/null || true
   fi
 
-  if [ -d "${pkg_stage}/etc/axonwall" ]; then
-    sync_static_etc_axonwall "${pkg_stage}/etc/axonwall" "${dest_root}/etc/axonwall"
-    if [ -d /var/lib/axonwall/etc-axonwall ]; then
+  if [ -d "${pkg_stage}/etc/eluvixos" ]; then
+    sync_static_etc_axonwall "${pkg_stage}/etc/eluvixos" "${dest_root}/etc/eluvixos"
+    if [ -d /var/lib/eluvixos/etc-axonwall ]; then
       # Persistent/live anchors: union-add only, never rotate/delete
       # pre-commit (hunt S4-2).
-      sync_static_etc_axonwall "${pkg_stage}/etc/axonwall" /var/lib/axonwall/etc-axonwall union
+      sync_static_etc_axonwall "${pkg_stage}/etc/eluvixos" /var/lib/eluvixos/etc-axonwall union
     fi
   fi
 
-  if [ -d "${pkg_stage}/var/lib/axonwall/core-k3s" ]; then
-    _dest_ed="$(tr -d ' \t\r\n' < "${dest_root}/etc/axonwall/edition" 2>/dev/null || tr -d ' \t\r\n' < /etc/axonwall/edition 2>/dev/null || true)"
-    if [ ! -f "${dest_root}/etc/axonwall/.vault-edition" ] && [ ! -f "${dest_root}/etc/axonwall/.minimal-edition" ] && [ "$_dest_ed" != "vault" ] && [ "$_dest_ed" != "minimal" ]; then
-      # Never mutate live /var/lib/axonwall/core-k3s when staging an offline ZBM BE or A/B slot;
+  if [ -d "${pkg_stage}/var/lib/eluvixos/core-k3s" ]; then
+    _dest_ed="$(tr -d ' \t\r\n' < "${dest_root}/etc/eluvixos/edition" 2>/dev/null || tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
+    if [ ! -f "${dest_root}/etc/eluvixos/.vault-edition" ] && [ ! -f "${dest_root}/etc/eluvixos/.minimal-edition" ] && [ "$_dest_ed" != "vault" ] && [ "$_dest_ed" != "minimal" ]; then
+      # Never mutate live /var/lib/eluvixos/core-k3s when staging an offline ZBM BE or A/B slot;
       # store it under usr/lib/axonwall inside dest_root instead so rollbacks/failures leave the
-      # running node untouched and do not write 70MB+ behind a persistent /var/lib/axonwall mount.
+      # running node untouched and do not write 70MB+ behind a persistent /var/lib/eluvixos mount.
       if [ -n "${dest_root}" ] && [ "${dest_root}" != "/" ]; then
-        _kdir="${dest_root}/usr/lib/axonwall"
+        _kdir="${dest_root}/usr/lib/eluvixos"
       else
-        _kdir="/var/lib/axonwall"
+        _kdir="/var/lib/eluvixos"
       fi
       mkdir -p "$_kdir" 2>/dev/null || _apply_failed=1
       if [ -d "$_kdir" ]; then
@@ -967,7 +967,7 @@ apply_staged_tree() {
         _kold="${_kdir}/.core-k3s.old.$$"
         _ktgt="${_kdir}/core-k3s"
         rm -rf "$_ktmp" "$_kold" 2>/dev/null || true
-        if cp -a "${pkg_stage}/var/lib/axonwall/core-k3s" "$_ktmp" 2>/dev/null; then
+        if cp -a "${pkg_stage}/var/lib/eluvixos/core-k3s" "$_ktmp" 2>/dev/null; then
           if [ -e "$_ktgt" ]; then
             mv "$_ktgt" "$_kold" 2>/dev/null || { rm -rf "$_ktmp"; _apply_failed=1; }
           fi
@@ -1249,11 +1249,11 @@ main() {
   # that now holds the running tree — the stale-slot hazard R4-B-M4
   # closed at the CLI. Every in-repo caller already passes --version
   # (axonwallctl resolves it from the flag, the daemon, or
-  # /etc/axonwall/version and refuses otherwise; the watchdog defaults
+  # /etc/eluvixos/version and refuses otherwise; the watchdog defaults
   # an empty target to the installed version; the UI fallback always
   # passes it), so refusing here only blocks direct invocation. To
   # re-sync the standby slot with the running tree, pass
-  # --version <the running version> explicitly (see /etc/axonwall/version).
+  # --version <the running version> explicitly (see /etc/eluvixos/version).
   if [ -z "$CLEAN_VER" ]; then
     echo "[-] ERROR: --version is required; refusing to stage/arm a version-less update. To re-sync the standby slot with the running tree, pass --version <running version> explicitly." >&2
     exit 1
@@ -1271,7 +1271,7 @@ main() {
   # grubenv, slot_versions.json and live-bin installs. Hold an flock
   # for the whole run; fall back to an atomic mkdir lock where flock
   # is unavailable (Alpine). Fail immediately if another update runs.
-  UPDATE_LOCK_FILE="${AXONWALL_UPDATE_LOCK_FILE:-/run/axonwall-update.lock}"
+  UPDATE_LOCK_FILE="${AXONWALL_UPDATE_LOCK_FILE:-/run/eluvixos-update.lock}"
   UPDATE_LOCK_DIR=""
   if command -v flock >/dev/null 2>&1; then
     exec 9>"$UPDATE_LOCK_FILE" || { echo "[-] ERROR: cannot open updater lock ${UPDATE_LOCK_FILE}." >&2; exit 1; }
@@ -1292,8 +1292,8 @@ main() {
   # version is genuinely unknown then; a stale literal (0.8.13) fed
   # slot_versions.json and the download-abort comparison a wrong value.
   RUNNING_VER="unknown"
-  if [ -f /etc/axonwall/version ]; then
-    _raw_running_ver="$(head -n1 /etc/axonwall/version | tr -d '\r\n ')"
+  if [ -f /etc/eluvixos/version ]; then
+    _raw_running_ver="$(head -n1 /etc/eluvixos/version | tr -d '\r\n ')"
     _raw_running_ver="${_raw_running_ver#v}"
     if [ -n "$_raw_running_ver" ]; then
       RUNNING_VER="$_raw_running_ver"
@@ -1314,9 +1314,9 @@ main() {
   ZBM_MODE=0
   if [ "$FORCE_ZBM" = "1" ]; then
     ZBM_MODE=1
-  elif [ -f /etc/axonwall/install-mode ] && grep -qiE 'zbm|zfsbootmenu' /etc/axonwall/install-mode 2>/dev/null; then
+  elif [ -f /etc/eluvixos/install-mode ] && grep -qiE 'zbm|zfsbootmenu' /etc/eluvixos/install-mode 2>/dev/null; then
     ZBM_MODE=1
-  elif [ -f /var/lib/axonwall/install-mode ] && grep -qiE 'zbm|zfsbootmenu' /var/lib/axonwall/install-mode 2>/dev/null; then
+  elif [ -f /var/lib/eluvixos/install-mode ] && grep -qiE 'zbm|zfsbootmenu' /var/lib/eluvixos/install-mode 2>/dev/null; then
     ZBM_MODE=1
   elif grep -qs -E 'zfs=zroot/ROOT|boot=zfs' /proc/cmdline 2>/dev/null; then
     ZBM_MODE=1
@@ -1329,9 +1329,9 @@ main() {
     BTRFS_MODE=0
   elif [ "$FORCE_BTRFS" = "1" ]; then
     BTRFS_MODE=1
-  elif [ -f /etc/axonwall/install-mode ] && grep -qiE 'btrfs|snapper' /etc/axonwall/install-mode 2>/dev/null; then
+  elif [ -f /etc/eluvixos/install-mode ] && grep -qiE 'btrfs|snapper' /etc/eluvixos/install-mode 2>/dev/null; then
     BTRFS_MODE=1
-  elif [ -f /var/lib/axonwall/install-mode ] && grep -qiE 'btrfs|snapper' /var/lib/axonwall/install-mode 2>/dev/null; then
+  elif [ -f /var/lib/eluvixos/install-mode ] && grep -qiE 'btrfs|snapper' /var/lib/eluvixos/install-mode 2>/dev/null; then
     BTRFS_MODE=1
   elif grep -qs -E 'axon_btrfs|rootfstype=btrfs|subvol=@' /proc/cmdline 2>/dev/null; then
     BTRFS_MODE=1
@@ -1344,9 +1344,9 @@ main() {
     ROLLING_MODE=0
   elif [ "$FORCE_ROLLING" = "1" ]; then
     ROLLING_MODE=1
-  elif [ -f /etc/axonwall/install-mode ] && grep -qi 'rolling' /etc/axonwall/install-mode 2>/dev/null; then
+  elif [ -f /etc/eluvixos/install-mode ] && grep -qi 'rolling' /etc/eluvixos/install-mode 2>/dev/null; then
     ROLLING_MODE=1
-  elif [ -f /var/lib/axonwall/install-mode ] && grep -qi 'rolling' /var/lib/axonwall/install-mode 2>/dev/null; then
+  elif [ -f /var/lib/eluvixos/install-mode ] && grep -qi 'rolling' /var/lib/eluvixos/install-mode 2>/dev/null; then
     ROLLING_MODE=1
   elif [ ! -e /dev/disk/by-label/axon_root_a ] && [ ! -e /dev/disk/by-label/axon_root_b ] && ! grep -qs -E 'slot=[AB]|axon_root_[ab]' /proc/cmdline 2>/dev/null; then
     ROLLING_MODE=1
@@ -1362,7 +1362,7 @@ main() {
     fi
   fi
 
-  WORK_DIR="$(mktemp -d /run/axonwall-update.XXXXXX 2>/dev/null || true)"
+  WORK_DIR="$(mktemp -d /run/eluvixos-update.XXXXXX 2>/dev/null || true)"
   if [ -z "$WORK_DIR" ] || [ ! -d "$WORK_DIR" ]; then
     echo "[-] ERROR: failed to create secure workspace under /run." >&2
     exit 1
@@ -1389,10 +1389,10 @@ main() {
   echo "================================================================================"
 
   # Pre-Update OpenLDAP Directory Backup (protects against MDB version skew on rollback)
-  if command -v slapcat >/dev/null 2>&1 && [ -d /var/lib/axonwall/ldap/config/cn=config ]; then
+  if command -v slapcat >/dev/null 2>&1 && [ -d /var/lib/eluvixos/ldap/config/cn=config ]; then
     BACKUP_TS="$(date -u +"%Y%m%dT%H%M%SZ" 2>/dev/null || echo "latest")"
-    mkdir -p /var/lib/axonwall/ldap/backups 2>/dev/null || true
-    echo "[+] Creating pre-update OpenLDAP LDIF snapshot in /var/lib/axonwall/ldap/backups/..."
+    mkdir -p /var/lib/eluvixos/ldap/backups 2>/dev/null || true
+    echo "[+] Creating pre-update OpenLDAP LDIF snapshot in /var/lib/eluvixos/ldap/backups/..."
     # D-M8: this snapshot is what makes rollback possible after an
     # LDAP-breaking update. A failed slapcat used to be swallowed (|| true)
     # and the update proceeded with no snapshot at all. Fail closed: abort
@@ -1400,20 +1400,20 @@ main() {
     # missing afterwards. (An empty data LDIF is a valid backup of an empty
     # directory, so existence — not size — is the check.)
     _ldap_backup_failed=0
-    _ldap_config_ldif="/var/lib/axonwall/ldap/backups/pre-update-slot-${TARGET_SLOT}-config-${BACKUP_TS}.ldif"
-    _ldap_data_ldif="/var/lib/axonwall/ldap/backups/pre-update-slot-${TARGET_SLOT}-data-${BACKUP_TS}.ldif"
+    _ldap_config_ldif="/var/lib/eluvixos/ldap/backups/pre-update-slot-${TARGET_SLOT}-config-${BACKUP_TS}.ldif"
+    _ldap_data_ldif="/var/lib/eluvixos/ldap/backups/pre-update-slot-${TARGET_SLOT}-data-${BACKUP_TS}.ldif"
     # Hunt S4-13: LDIFs contain password hashes; create them 0600
     # from the start (umask 077 + pre-created files) and chmod after
     # each dump regardless of success, so a failed dump cannot leave
     # default-permission LDIFs behind.
     ( umask 077; : > "$_ldap_config_ldif"; : > "$_ldap_data_ldif" ) 2>/dev/null || true
     chmod 0600 "$_ldap_config_ldif" "$_ldap_data_ldif" 2>/dev/null || true
-    if ! ( umask 077; slapcat -F /var/lib/axonwall/ldap/config -n 0 -l "$_ldap_config_ldif" ); then
+    if ! ( umask 077; slapcat -F /var/lib/eluvixos/ldap/config -n 0 -l "$_ldap_config_ldif" ); then
       echo "[-] ERROR: slapcat failed to dump the OpenLDAP config database (cn=config)." >&2
       _ldap_backup_failed=1
     fi
     chmod 0600 "$_ldap_config_ldif" 2>/dev/null || true
-    if ! ( umask 077; slapcat -F /var/lib/axonwall/ldap/config -n 1 -l "$_ldap_data_ldif" ); then
+    if ! ( umask 077; slapcat -F /var/lib/eluvixos/ldap/config -n 1 -l "$_ldap_data_ldif" ); then
       echo "[-] ERROR: slapcat failed to dump the OpenLDAP data database." >&2
       _ldap_backup_failed=1
     fi
@@ -1498,10 +1498,10 @@ main() {
       *) DEB_BASE="axonwall" ;;
     esac
     EXPECTED_DEB_NAME="${DEB_BASE}_${CLEAN_VER}_amd64.deb"
-    DEB_URL="https://github.com/axonwall/axonwall/releases/download/v${CLEAN_VER}/${EXPECTED_DEB_NAME}"
+    DEB_URL="https://github.com/Eluvixos/eluvixos/releases/download/v${CLEAN_VER}/${EXPECTED_DEB_NAME}"
     SHA_URL="${DEB_URL}.sha256"
     SIG_URL="${SHA_URL}.sig"
-    RELEASE_PUBKEY="/etc/axonwall/release-signing.pub"
+    RELEASE_PUBKEY="/etc/eluvixos/release-signing.pub"
     CANDIDATE_DEB="${WORK_DIR}/${EXPECTED_DEB_NAME}"
     echo "[+] Checking release artifact: ${DEB_URL}"
     if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 180 --max-filesize 2147483648 -o "${CANDIDATE_DEB}" "${DEB_URL}" 2>/dev/null; then
@@ -1527,7 +1527,7 @@ main() {
       fi
       # E-M2 (round-3): verify the detached signature against the
       # release-signing keyring — the legacy single pubkey plus any
-      # additional anchors in /etc/axonwall/release-signing.d/. The
+      # additional anchors in /etc/eluvixos/release-signing.d/. The
       # old code trusted exactly one key, so a release signed with a
       # new key could never be downloaded (the new anchor ships
       # inside the package the old key cannot verify) and rotation
@@ -1540,12 +1540,12 @@ main() {
       # below skips them, so an empty keyring dir is safe.)
       _sig_ok=0
       _have_key=0
-      for _pubkey in "$RELEASE_PUBKEY" /etc/axonwall/release-signing.d/*.pub /usr/share/axonwall/release-signing.pub /usr/share/axonwall/release-signing.d/*.pub; do
+      for _pubkey in "$RELEASE_PUBKEY" /etc/eluvixos/release-signing.d/*.pub /usr/share/eluvixos/release-signing.pub /usr/share/eluvixos/release-signing.d/*.pub; do
         [ -s "$_pubkey" ] && _have_key=1 && break
       done
       if [ "$_have_key" = "1" ]; then
         if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 --max-filesize 65536 -o "${CANDIDATE_DEB}.sha256.sig" "${SIG_URL}" 2>/dev/null; then
-          for _pubkey in "$RELEASE_PUBKEY" /etc/axonwall/release-signing.d/*.pub /usr/share/axonwall/release-signing.pub /usr/share/axonwall/release-signing.d/*.pub; do
+          for _pubkey in "$RELEASE_PUBKEY" /etc/eluvixos/release-signing.d/*.pub /usr/share/eluvixos/release-signing.pub /usr/share/eluvixos/release-signing.d/*.pub; do
             [ -s "$_pubkey" ] || continue
             if openssl dgst -sha256 -verify "$_pubkey" -signature "${CANDIDATE_DEB}.sha256.sig" "${CANDIDATE_DEB}.sha256" >/dev/null 2>&1; then
               _sig_ok=1
@@ -1566,7 +1566,7 @@ main() {
         echo "[+] Verified SHA-256 integrity hash: ${ACTUAL_HASH}"
         DEB_TMP="${CANDIDATE_DEB}"
       else
-        echo "[-] ERROR: no release signing key found (checked ${RELEASE_PUBKEY}, /etc/axonwall/release-signing.d/*.pub, /usr/share/axonwall/release-signing.pub, /usr/share/axonwall/release-signing.d/*.pub); refusing unsigned update (pass --allow-unsigned to override)." >&2
+        echo "[-] ERROR: no release signing key found (checked ${RELEASE_PUBKEY}, /etc/eluvixos/release-signing.d/*.pub, /usr/share/eluvixos/release-signing.pub, /usr/share/eluvixos/release-signing.d/*.pub); refusing unsigned update (pass --allow-unsigned to override)." >&2
         rm -f "${CANDIDATE_DEB}" "${CANDIDATE_DEB}.sha256" "${CANDIDATE_DEB}.sha256.sig"
         exit 1
       fi
@@ -1581,7 +1581,7 @@ main() {
     RUNNING_ACTIVE_SLOT="B"
   fi
 
-  # E-M1 (round-3): a missing /etc/axonwall/version must fail closed, not
+  # E-M1 (round-3): a missing /etc/eluvixos/version must fail closed, not
   # proceed. The old condition required the file to exist before aborting
   # on a failed download / bad signature, so a box without the file silently
   # staged the running tree and armed it as the requested new version.
@@ -1613,7 +1613,7 @@ if [ "$ZBM_MODE" = "1" ]; then
   fi
   CURRENT_BE="$(basename "$CURRENT_BE_DS")"
   if [ -z "$CURRENT_BE" ] || [ "$CURRENT_BE" = "ROOT" ]; then
-    CURRENT_BE="axonwall-$(cat /etc/axonwall/version 2>/dev/null || echo "current")"
+    CURRENT_BE="axonwall-$(cat /etc/eluvixos/version 2>/dev/null || echo "current")"
   fi
 
   TARGET_BE="axonwall-${CLEAN_VER}"
@@ -1761,10 +1761,10 @@ if [ "$ZBM_MODE" = "1" ]; then
       fi
       rm -rf "${PKG_STAGE}"
       PKG_STAGE=""
-      if [ -d "${ZBM_STAGE_MNT}/etc/axonwall" ] && [ -d /var/lib/axonwall/etc-axonwall ]; then
+      if [ -d "${ZBM_STAGE_MNT}/etc/eluvixos" ] && [ -d /var/lib/eluvixos/etc-axonwall ]; then
         # Union-add only: never rotate/delete live anchors before the
         # new BE is armed and booted (hunt S4-2).
-        sync_static_etc_axonwall "${ZBM_STAGE_MNT}/etc/axonwall" /var/lib/axonwall/etc-axonwall union
+        sync_static_etc_axonwall "${ZBM_STAGE_MNT}/etc/eluvixos" /var/lib/eluvixos/etc-axonwall union
       fi
       ensure_cli_symlinks "${ZBM_STAGE_MNT}"
       # Hunt S4-2: do NOT install the new /usr/local/bin/* (including
@@ -1774,31 +1774,31 @@ if [ "$ZBM_MODE" = "1" ]; then
       if [ -f "${ZBM_STAGE_MNT}/usr/local/bin/axonwall-update" ] && [ ! -L "${ZBM_STAGE_MNT}/usr/local/bin/axonwall-update" ] && ! sh -n "${ZBM_STAGE_MNT}/usr/local/bin/axonwall-update" 2>/dev/null; then
         echo "[!] WARNING: staged axonwall-update in the new Boot Environment failed sh -n syntax check." >&2
       fi
-    elif [ -d /opt/axonwall ]; then
-      mkdir -p "${ZBM_STAGE_MNT}/opt/axonwall" 2>/dev/null || true
+    elif [ -d /opt/eluvixos ]; then
+      mkdir -p "${ZBM_STAGE_MNT}/opt/eluvixos" 2>/dev/null || true
       # E-H3 (round-3): a failed local sync must fail the update, not
-      # arm a BE whose /opt/axonwall was never copied. The old code
+      # arm a BE whose /opt/eluvixos was never copied. The old code
       # swallowed rsync/cp failures with `|| true` and the ZBM path has
       # no staging gate, so a disk-full copy still wrote the new version
       # and armed the BE as success. Mirror the .deb path above: abort
       # and destroy the temp BE on failure.
       ZBM_SYNC_OK=1
       if command -v rsync >/dev/null 2>&1; then
-        rsync -a --delete /opt/axonwall/ "${ZBM_STAGE_MNT}/opt/axonwall/" 2>/dev/null || ZBM_SYNC_OK=0
+        rsync -a --delete /opt/eluvixos/ "${ZBM_STAGE_MNT}/opt/eluvixos/" 2>/dev/null || ZBM_SYNC_OK=0
       else
-        cp -a /opt/axonwall/. "${ZBM_STAGE_MNT}/opt/axonwall/" 2>/dev/null || ZBM_SYNC_OK=0
+        cp -a /opt/eluvixos/. "${ZBM_STAGE_MNT}/opt/eluvixos/" 2>/dev/null || ZBM_SYNC_OK=0
       fi
       if [ "$ZBM_SYNC_OK" != "1" ]; then
-        echo "[-] ERROR: Failed to sync /opt/axonwall into ${TARGET_BE_DS} (local sync failed); the Boot Environment is NOT armed." >&2
+        echo "[-] ERROR: Failed to sync /opt/eluvixos into ${TARGET_BE_DS} (local sync failed); the Boot Environment is NOT armed." >&2
         zbm_cleanup_fail
         exit 1
       fi
     fi
 
-    mkdir -p "${ZBM_STAGE_MNT}/etc/axonwall" "${ZBM_STAGE_MNT}/var/lib/axonwall"
-    echo "$CLEAN_VER" > "${ZBM_STAGE_MNT}/etc/axonwall/version"
-    echo "zbm" > "${ZBM_STAGE_MNT}/etc/axonwall/install-mode"
-    echo "zbm" > "${ZBM_STAGE_MNT}/var/lib/axonwall/install-mode"
+    mkdir -p "${ZBM_STAGE_MNT}/etc/eluvixos" "${ZBM_STAGE_MNT}/var/lib/eluvixos"
+    echo "$CLEAN_VER" > "${ZBM_STAGE_MNT}/etc/eluvixos/version"
+    echo "zbm" > "${ZBM_STAGE_MNT}/etc/eluvixos/install-mode"
+    echo "zbm" > "${ZBM_STAGE_MNT}/var/lib/eluvixos/install-mode"
 
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     # E10: slotB is a version field, never a BE dataset name. Derive
@@ -1811,12 +1811,12 @@ if [ "$ZBM_MODE" = "1" ]; then
     fi
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "%s",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$CURRENT_BE_VER" "$SV_TIMESTAMP")"
     # Klaxon 2026-12-20: stage BOTH copies and never swallow a
-    # failure. Readers prefer /var/lib/axonwall/slot_versions.json,
+    # failure. Readers prefer /var/lib/eluvixos/slot_versions.json,
     # so staging only etc/ left the cloned stale var/lib copy to win
     # after reboot; `|| true` hid the permission failure entirely.
     # Fail before unmount/rename/arm so no BE is armed on stale
     # version metadata.
-    if ! write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/etc/axonwall/slot_versions.json" || ! write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/var/lib/axonwall/slot_versions.json"; then
+    if ! write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/etc/eluvixos/slot_versions.json" || ! write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/var/lib/eluvixos/slot_versions.json"; then
       echo "[-] ERROR: Failed to write slot_versions.json into staged Boot Environment ${TARGET_BE}; the Boot Environment is NOT armed." >&2
       zbm_cleanup_fail
       exit 1
@@ -1923,7 +1923,7 @@ if [ "$ZBM_MODE" = "1" ]; then
     # not un-arm the BE (its staged copies are already correct), but
     # it must never be swallowed: report it and exit non-zero so the
     # caller does not claim a clean stage on stale live metadata.
-    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
+    if ! write_slot_versions_file "$SV_JSON" /etc/eluvixos/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/eluvixos/slot_versions.json; then
       echo "[-] ERROR: Boot Environment ${TARGET_BE} is staged and armed, but writing live slot_versions.json failed; live version metadata is stale until reboot. Reboot to activate." >&2
       exit 1
     fi
@@ -1980,7 +1980,7 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
           --exclude=/mnt/* \
           --exclude=/media/* \
           --exclude=/lost+found \
-          --exclude=/var/lib/axonwall/* \
+          --exclude=/var/lib/eluvixos/* \
           --exclude=/home/* \
           --exclude=/boot/efi/* \
           --exclude=/etc/machine-id \
@@ -1992,7 +1992,7 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
           / "${STAGE_DIR}/" 2>/dev/null || STAGING_RSYNCS_FAILED=1
       else
         # D-M1: mirror the rsync excludes -- the old loop copied /home
-        # and /var (including live /var/lib/axonwall state) verbatim.
+        # and /var (including live /var/lib/eluvixos state) verbatim.
         for sys_dir in bin etc lib lib64 opt root sbin usr var; do
           if [ -d "/${sys_dir}" ]; then
             # E-M5 (round-3): a failed cp fallback must feed the E1
@@ -2006,23 +2006,23 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
       # D-M1: sanitize machine identity on the staged copy, exactly as
       # the firstboot clone does, so the standby generates its own
       # machine-id, SSH host keys and cloud-init state on its first
-      # boot. Also drops any live /var/lib/axonwall state the cp
+      # boot. Also drops any live /var/lib/eluvixos state the cp
       # fallback carried over (the rsync branch already excludes it,
       # and a pre-existing partial staged tree may still hold it).
       : > "${STAGE_DIR}/etc/machine-id" 2>/dev/null || true
       rm -f "${STAGE_DIR}/var/lib/dbus/machine-id" "${STAGE_DIR}"/etc/ssh/ssh_host_* 2>/dev/null || true
       rm -rf "${STAGE_DIR}/var/lib/cloud/data" "${STAGE_DIR}/var/lib/cloud/instance" "${STAGE_DIR}/var/lib/cloud/instances" 2>/dev/null || true
-      rm -rf "${STAGE_DIR}/var/lib/axonwall" 2>/dev/null || true
+      rm -rf "${STAGE_DIR}/var/lib/eluvixos" 2>/dev/null || true
       rm -rf "${STAGE_DIR}/home" 2>/dev/null || true
-      mkdir -p "${STAGE_DIR}/dev" "${STAGE_DIR}/proc" "${STAGE_DIR}/sys" "${STAGE_DIR}/run" "${STAGE_DIR}/tmp" "${STAGE_DIR}/boot" "${STAGE_DIR}/home" "${STAGE_DIR}/var/lib/axonwall" 2>/dev/null || true
+      mkdir -p "${STAGE_DIR}/dev" "${STAGE_DIR}/proc" "${STAGE_DIR}/sys" "${STAGE_DIR}/run" "${STAGE_DIR}/tmp" "${STAGE_DIR}/boot" "${STAGE_DIR}/home" "${STAGE_DIR}/var/lib/eluvixos" 2>/dev/null || true
     fi
 
-    # Ensure /etc/fstab on target slot points to the correct root label, has no /mnt/standby mount, and bind-mounts /var/lib/axonwall/home -> /home
+    # Ensure /etc/fstab on target slot points to the correct root label, has no /mnt/standby mount, and bind-mounts /var/lib/eluvixos/home -> /home
     if [ -f "${STAGE_DIR}/etc/fstab" ]; then
       sed -i -E 's|^[^#[:space:]]+([[:space:]]+/[[:space:]]+)|LABEL='"${TARGET_LABEL}"'\1|' "${STAGE_DIR}/etc/fstab" 2>/dev/null || true
       sed -i '\#/mnt/standby#d' "${STAGE_DIR}/etc/fstab" 2>/dev/null || true
-      if ! grep -q '/var/lib/axonwall/home' "${STAGE_DIR}/etc/fstab"; then
-        echo "/var/lib/axonwall/home  /home  none  bind  0  0" >> "${STAGE_DIR}/etc/fstab"
+      if ! grep -q '/var/lib/eluvixos/home' "${STAGE_DIR}/etc/fstab"; then
+        echo "/var/lib/eluvixos/home  /home  none  bind  0  0" >> "${STAGE_DIR}/etc/fstab"
       fi
     fi
 
@@ -2078,28 +2078,28 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
         rmdir "${STAGE_DIR}" 2>/dev/null || true
         exit 1
       fi
-    elif [ -d /opt/axonwall ]; then
-      mkdir -p "${STAGE_DIR}/opt/axonwall" 2>/dev/null || true
+    elif [ -d /opt/eluvixos ]; then
+      mkdir -p "${STAGE_DIR}/opt/eluvixos" 2>/dev/null || true
       if command -v rsync >/dev/null 2>&1; then
-        rsync -a --delete /opt/axonwall/ "${STAGE_DIR}/opt/axonwall/" 2>/dev/null || STAGING_RSYNCS_FAILED=1
+        rsync -a --delete /opt/eluvixos/ "${STAGE_DIR}/opt/eluvixos/" 2>/dev/null || STAGING_RSYNCS_FAILED=1
       else
         # E-M5 (round-3): same as the base-rootfs clone above — a
         # failed cp fallback must set the staging-failure flag, or the
         # E1 gate arms a half-staged slot on markers alone.
-        cp -a /opt/axonwall/. "${STAGE_DIR}/opt/axonwall/" 2>/dev/null || STAGING_RSYNCS_FAILED=1
+        cp -a /opt/eluvixos/. "${STAGE_DIR}/opt/eluvixos/" 2>/dev/null || STAGING_RSYNCS_FAILED=1
       fi
     fi
 
     if [ -n "$CLEAN_VER" ]; then
-      mkdir -p "${STAGE_DIR}/etc/axonwall" 2>/dev/null || true
-      echo "$CLEAN_VER" > "${STAGE_DIR}/etc/axonwall/version" 2>/dev/null || true
+      mkdir -p "${STAGE_DIR}/etc/eluvixos" 2>/dev/null || true
+      echo "$CLEAN_VER" > "${STAGE_DIR}/etc/eluvixos/version" 2>/dev/null || true
 
       # Accurately compute and persist per-slot versions
       EXISTING_SV_A=""
       EXISTING_SV_B=""
-      if [ -f /var/lib/axonwall/slot_versions.json ]; then
-        EXISTING_SV_A="$(grep -oE '"slotA"[[:space:]]*:[[:space:]]*"[^"]+"' /var/lib/axonwall/slot_versions.json 2>/dev/null | sed -E 's/.*"([^"]+)"$/\1/' || true)"
-        EXISTING_SV_B="$(grep -oE '"slotB"[[:space:]]*:[[:space:]]*"[^"]+"' /var/lib/axonwall/slot_versions.json 2>/dev/null | sed -E 's/.*"([^"]+)"$/\1/' || true)"
+      if [ -f /var/lib/eluvixos/slot_versions.json ]; then
+        EXISTING_SV_A="$(grep -oE '"slotA"[[:space:]]*:[[:space:]]*"[^"]+"' /var/lib/eluvixos/slot_versions.json 2>/dev/null | sed -E 's/.*"([^"]+)"$/\1/' || true)"
+        EXISTING_SV_B="$(grep -oE '"slotB"[[:space:]]*:[[:space:]]*"[^"]+"' /var/lib/eluvixos/slot_versions.json 2>/dev/null | sed -E 's/.*"([^"]+)"$/\1/' || true)"
       fi
 
       if [ "$TARGET_SLOT" = "A" ]; then
@@ -2127,13 +2127,13 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
       SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
       SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "%s",\n  "updatedAt": "%s"\n}\n' "$SV_A" "$SV_B" "$SV_TIMESTAMP")"
 
-      # Write to staged target rootfs; live /etc/axonwall and /var/lib/axonwall
+      # Write to staged target rootfs; live /etc/eluvixos and /var/lib/eluvixos
       # slot_versions.json are written only after STAGING_OK and GRUB arming succeed.
       # Stage BOTH copies (readers prefer var/lib, so an etc-only
       # staged write loses to the cloned stale var/lib copy after
       # reboot) and fail the staging gate on error instead of
       # swallowing it with `|| true` (klaxon 2026-12-20).
-      if ! write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/etc/axonwall/slot_versions.json" || ! write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/var/lib/axonwall/slot_versions.json"; then
+      if ! write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/etc/eluvixos/slot_versions.json" || ! write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/var/lib/eluvixos/slot_versions.json"; then
         echo "[-] ERROR: Failed to write slot_versions.json into staged Slot ${TARGET_SLOT}; refusing to arm it." >&2
         STAGING_RSYNCS_FAILED=1
       fi
@@ -2194,13 +2194,13 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
     fi
   fi
 
-  # Only update /etc/axonwall/version on the running rootfs if the target slot is the currently active slot
+  # Only update /etc/eluvixos/version on the running rootfs if the target slot is the currently active slot
   ACTIVE_SLOT="A"
   if grep -qs -E 'axon_root_b|slot=B' /proc/cmdline 2>/dev/null; then
     ACTIVE_SLOT="B"
   fi
-  if [ "$TARGET_SLOT" = "$ACTIVE_SLOT" ] && [ -n "$CLEAN_VER" ] && [ -d /etc/axonwall ]; then
-    echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null || true
+  if [ "$TARGET_SLOT" = "$ACTIVE_SLOT" ] && [ -n "$CLEAN_VER" ] && [ -d /etc/eluvixos ]; then
+    echo "$CLEAN_VER" > /etc/eluvixos/version 2>/dev/null || true
   fi
 
   # Arm GRUB boot watchdog for next boot on current /boot/grub/grubenv (and Slot A's grubenv if running on Slot B)
@@ -2243,11 +2243,11 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
     fi
   fi
   if [ -n "$SV_JSON" ]; then
-    mkdir -p /etc/axonwall /var/lib/axonwall 2>/dev/null || true
+    mkdir -p /etc/eluvixos /var/lib/eluvixos 2>/dev/null || true
     # GRUB is already armed above; a live-metadata failure must not
     # be swallowed (klaxon 2026-12-20). The staged slot's copies are
     # correct, so reboot still lands on fresh metadata.
-    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
+    if ! write_slot_versions_file "$SV_JSON" /etc/eluvixos/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/eluvixos/slot_versions.json; then
       echo "[-] ERROR: Slot ${TARGET_SLOT} is staged and GRUB-armed, but writing live slot_versions.json failed; live version metadata is stale until reboot." >&2
       exit 1
     fi
@@ -2272,7 +2272,7 @@ elif [ -n "$TARGET_DEV" ] && [ -e "$TARGET_DEV" ]; then
   fi
 elif [ "$BTRFS_MODE" = "1" ]; then
   echo "[+] Running in Btrfs + Snapper Root mode. Taking pre-update snapshot before in-place upgrade..."
-  mkdir -p /etc/axonwall /var/lib/axonwall 2>/dev/null || true
+  mkdir -p /etc/eluvixos /var/lib/eluvixos 2>/dev/null || true
 
   PRE_SNAP_ID=""
   SNAP_DESC_VER="${CLEAN_VER:-update}"
@@ -2342,15 +2342,15 @@ elif [ "$BTRFS_MODE" = "1" ]; then
     # Hunt S4-12: a failed version stamp used to be swallowed and the
     # update still reported success, re-enabling downgrade/replay
     # (S4-3). Fail loudly instead.
-    if ! echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null; then
-      echo "[-] ERROR: update applied but writing /etc/axonwall/version failed; anti-rollback state is stale. Fix and re-run." >&2
+    if ! echo "$CLEAN_VER" > /etc/eluvixos/version 2>/dev/null; then
+      echo "[-] ERROR: update applied but writing /etc/eluvixos/version failed; anti-rollback state is stale. Fix and re-run." >&2
       exit 1
     fi
-    echo "btrfs" > /etc/axonwall/install-mode 2>/dev/null || true
-    echo "btrfs" > /var/lib/axonwall/install-mode 2>/dev/null || true
+    echo "btrfs" > /etc/eluvixos/install-mode 2>/dev/null || true
+    echo "btrfs" > /var/lib/eluvixos/install-mode 2>/dev/null || true
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "Snapper #%s",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$PRE_SNAP_ID" "$SV_TIMESTAMP")"
-    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
+    if ! write_slot_versions_file "$SV_JSON" /etc/eluvixos/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/eluvixos/slot_versions.json; then
       echo "[-] ERROR: update applied but writing slot_versions.json failed." >&2
       exit 1
     fi
@@ -2382,7 +2382,7 @@ elif [ "$ROLLING_MODE" != "1" ] && ( [ -e "/dev/disk/by-label/axon_root_a" ] || 
   exit 1
 else
   echo "[+] Running in Rolling Standard Linux (Single-Root /) mode. Performing in-place update..."
-  mkdir -p /etc/axonwall /var/lib/axonwall 2>/dev/null || true
+  mkdir -p /etc/eluvixos /var/lib/eluvixos 2>/dev/null || true
 
   if [ "$APT_UPGRADE" = "1" ] || [ "${AXONWALL_APT_UPGRADE:-0}" = "1" ]; then
     if command -v apt-get >/dev/null 2>&1; then
@@ -2423,15 +2423,15 @@ else
     # to apply_staged_tree with no snapshot and no rollback — a
     # disk-full failure mid-overlay left a half-old/half-new live root
     # with no way back (the Btrfs branch aborts unless it can take a
-    # pre-update snapshot). Back up /opt/axonwall and /usr/local/bin
+    # pre-update snapshot). Back up /opt/eluvixos and /usr/local/bin
     # first and refuse the update if the backup itself fails; restore
     # both trees when the overlay fails.
     ROLLING_BACKUP_DIR="${WORK_DIR}/rolling-pre-update-backup"
     rm -rf "${ROLLING_BACKUP_DIR}"
     mkdir -p "${ROLLING_BACKUP_DIR}" || { echo "[-] ERROR: Cannot create Rolling pre-update backup dir; aborting update before modifying the live root." >&2; rm -rf "${PKG_STAGE}"; exit 1; }
-    if [ -d /opt/axonwall ]; then
-      if ! cp -a /opt/axonwall "${ROLLING_BACKUP_DIR}/opt-axonwall" 2>/dev/null; then
-        echo "[-] ERROR: Failed to back up /opt/axonwall before the Rolling in-place update; aborting before modifying the live root." >&2
+    if [ -d /opt/eluvixos ]; then
+      if ! cp -a /opt/eluvixos "${ROLLING_BACKUP_DIR}/opt-axonwall" 2>/dev/null; then
+        echo "[-] ERROR: Failed to back up /opt/eluvixos before the Rolling in-place update; aborting before modifying the live root." >&2
         rm -rf "${PKG_STAGE}" "${ROLLING_BACKUP_DIR}"
         exit 1
       fi
@@ -2446,10 +2446,10 @@ else
     # E2-2: a failed in-place overlay must fail the update, not
     # print success for a half-updated live root.
     if ! apply_staged_tree "${PKG_STAGE}" "/"; then
-      echo "[-] ERROR: Failed to apply firmware payload in place (staged copy failed); restoring pre-update /opt/axonwall and /usr/local/bin from backup." >&2
+      echo "[-] ERROR: Failed to apply firmware payload in place (staged copy failed); restoring pre-update /opt/eluvixos and /usr/local/bin from backup." >&2
       if [ -d "${ROLLING_BACKUP_DIR}/opt-axonwall" ]; then
-        rm -rf /opt/axonwall
-        cp -a "${ROLLING_BACKUP_DIR}/opt-axonwall" /opt/axonwall 2>/dev/null || echo "[-] ERROR: Failed to restore /opt/axonwall from pre-update backup; live root may be mixed. Backup kept at ${ROLLING_BACKUP_DIR}/opt-axonwall." >&2
+        rm -rf /opt/eluvixos
+        cp -a "${ROLLING_BACKUP_DIR}/opt-axonwall" /opt/eluvixos 2>/dev/null || echo "[-] ERROR: Failed to restore /opt/eluvixos from pre-update backup; live root may be mixed. Backup kept at ${ROLLING_BACKUP_DIR}/opt-axonwall." >&2
       fi
       if [ -d "${ROLLING_BACKUP_DIR}/usr-local-bin" ]; then
         rm -rf /usr/local/bin
@@ -2470,13 +2470,13 @@ else
   if [ -n "$CLEAN_VER" ]; then
     # Hunt S4-12: failed version stamp must not report success
     # (stale anti-rollback state re-enables downgrade/replay, S4-3).
-    if ! echo "$CLEAN_VER" > /etc/axonwall/version 2>/dev/null; then
-      echo "[-] ERROR: update applied but writing /etc/axonwall/version failed; anti-rollback state is stale. Fix and re-run." >&2
+    if ! echo "$CLEAN_VER" > /etc/eluvixos/version 2>/dev/null; then
+      echo "[-] ERROR: update applied but writing /etc/eluvixos/version failed; anti-rollback state is stale. Fix and re-run." >&2
       exit 1
     fi
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     SV_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "Rolling",\n  "updatedAt": "%s"\n}\n' "$CLEAN_VER" "$SV_TIMESTAMP")"
-    if ! write_slot_versions_file "$SV_JSON" /etc/axonwall/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/axonwall/slot_versions.json; then
+    if ! write_slot_versions_file "$SV_JSON" /etc/eluvixos/slot_versions.json || ! write_slot_versions_file "$SV_JSON" /var/lib/eluvixos/slot_versions.json; then
       echo "[-] ERROR: update applied but writing slot_versions.json failed." >&2
       exit 1
     fi

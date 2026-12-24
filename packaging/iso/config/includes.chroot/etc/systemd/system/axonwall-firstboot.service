@@ -2,7 +2,7 @@
 Description=Axonwall Firstboot Appliance Provisioner
 After=network.target cloud-init.service
 Before=axonwall-controller.service axonwall-ui.service headscale.service ssh.service sshd.service
-ConditionPathExists=/etc/axonwall/.firstboot
+ConditionPathExists=/etc/eluvixos/.firstboot
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
 ConditionKernelCommandLine=!axonwall.unattended=1

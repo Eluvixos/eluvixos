@@ -44,9 +44,9 @@ export function getVigilanteConfigDir() {
     return vigilante;
   }
   // When running on an Axonwall appliance without an explicit XDG override,
-  // use the managed /var/lib/axonwall/vigilante runtime directory if present.
-  if (!process.env.XDG_CONFIG_HOME && fsSync.existsSync('/var/lib/axonwall/vigilante/config.yaml')) {
-    return '/var/lib/axonwall/vigilante';
+  // use the managed /var/lib/eluvixos/vigilante runtime directory if present.
+  if (!process.env.XDG_CONFIG_HOME && fsSync.existsSync('/var/lib/eluvixos/vigilante/config.yaml')) {
+    return '/var/lib/eluvixos/vigilante';
   }
   return vigilante;
 }
@@ -62,8 +62,8 @@ export function isInHouseK3sHost() {
   try {
     return (
       fsSync.existsSync('/etc/rancher/k3s/k3s.yaml') ||
-      fsSync.existsSync('/etc/axonwall/managed/k3s_config.json') ||
-      fsSync.existsSync('/var/lib/axonwall/vigilante/config.yaml')
+      fsSync.existsSync('/etc/eluvixos/managed/k3s_config.json') ||
+      fsSync.existsSync('/var/lib/eluvixos/vigilante/config.yaml')
     );
   } catch {
     return false;

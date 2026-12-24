@@ -2,7 +2,7 @@
 Description=Axonwall Vault bucket provisioning and posture verification
 After=seaweedfs.service network-online.target
 Wants=network-online.target
-ConditionPathExists=/etc/axonwall/.vault-firstboot
+ConditionPathExists=/etc/eluvixos/.vault-firstboot
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
 ConditionKernelCommandLine=!axonwall.unattended=1
@@ -11,7 +11,7 @@ ConditionKernelCommandLine=!axonwall.unattended=1
 Type=oneshot
 # Operator knobs (VAULT_BUCKET, VAULT_RETENTION_DAYS) reach the tool
 # through the same env file the firstboot script sources.
-EnvironmentFile=-/etc/axonwall/vault.env
+EnvironmentFile=-/etc/eluvixos/vault.env
 # Provisioning talks to the S3 endpoint over loopback only, verifying
 # TLS against the endpoint's own certificate (auto-detected by
 # axonwall-vault-provision unless overridden via VAULT_S3_CACERT in vault.env).
@@ -20,7 +20,7 @@ ExecStart=/usr/local/bin/axonwall-vault-provision --ensure
 # The marker gates BOTH firstboot and this service; it is removed only
 # after --ensure has created the bucket and proven the posture live,
 # so a failed run retries on the next boot.
-ExecStartPost=/bin/rm -f /etc/axonwall/.vault-firstboot
+ExecStartPost=/bin/rm -f /etc/eluvixos/.vault-firstboot
 RemainAfterExit=yes
 
 [Install]

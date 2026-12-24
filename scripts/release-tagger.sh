@@ -7,12 +7,12 @@
 #   ./scripts/release-tagger.sh minor      # e.g. 0.1.8 -> 0.2.0 (prompts for confirmation)
 #   ./scripts/release-tagger.sh major      # e.g. 0.1.8 -> 1.0.0 (prompts for confirmation)
 #   ./scripts/release-tagger.sh 0.1.9      # Explicit version
-#   ./scripts/release-tagger.sh --push     # Also push axonwall.com, commits and tags to origin
+#   ./scripts/release-tagger.sh --push     # Also push eluvix.com, commits and tags to origin
 #   ./scripts/release-tagger.sh -y         # Skip confirmation prompt for minor/major
 #   ./scripts/release-tagger.sh --notes-file FILE   # Read website release notes from Markdown/text
 #   ./scripts/release-tagger.sh --highlight "Text"  # Add website highlight bullet (repeatable)
 #   ./scripts/release-tagger.sh --edit-notes        # Open $EDITOR for website release notes
-#   ./scripts/release-tagger.sh --skip-site         # Skip automatic axonwall.com submodule sync
+#   ./scripts/release-tagger.sh --skip-site         # Skip automatic eluvix.com submodule sync
 # ==============================================================================
 
 set -euo pipefail
@@ -20,8 +20,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
-if [ -n "$(git status --porcelain -- ':!axonwall.com')" ]; then
-  echo "Error: Working tree has uncommitted changes outside axonwall.com. Commit or stash them before running release-tagger.sh." >&2
+if [ -n "$(git status --porcelain -- ':!eluvix.com')" ]; then
+  echo "Error: Working tree has uncommitted changes outside eluvix.com. Commit or stash them before running release-tagger.sh." >&2
   exit 1
 fi
 
@@ -162,7 +162,7 @@ echo ">> Updating VERSION file..."
 echo "${NEW_VERSION}" > "${VERSION_FILE}"
 
 echo ">> Updating package.json files..."
-for pkg in package.json            apps/axonwall/package.json            apps/axonwall-controller/package.json            packages/axonwall_lib/package.json; do
+for pkg in package.json            apps/axonwall/package.json            apps/eluvixos-controller/package.json            packages/eluvixos_lib/package.json; do
   if [ -f "${pkg}" ]; then
     node -e '
       const fs = require("fs");
@@ -183,12 +183,12 @@ if [ -f apps/axonwall-satellite/main.go ]; then
   sed -i -E "s/\"version\", \"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/\"version\", \"${NEW_VERSION}\"/" apps/axonwall-satellite/main.go
 fi
 
-if [ -f apps/axonwalld/main.go ]; then
-  sed -i -E "s/Version: +\"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/Version:             \"${NEW_VERSION}\"/" apps/axonwalld/main.go
+if [ -f apps/eluvixd/main.go ]; then
+  sed -i -E "s/Version: +\"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/Version:             \"${NEW_VERSION}\"/" apps/eluvixd/main.go
 fi
 
-if [ -f apps/axonwalld/engine/watchdog.go ]; then
-  sed -i -E "s/appVer := \"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/appVer := \"${NEW_VERSION}\"/" apps/axonwalld/engine/watchdog.go
+if [ -f apps/eluvixd/engine/watchdog.go ]; then
+  sed -i -E "s/appVer := \"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/appVer := \"${NEW_VERSION}\"/" apps/eluvixd/engine/watchdog.go
 fi
 
 if [ -f packaging/debian/build-deb.sh ]; then
@@ -276,9 +276,9 @@ fi
 
 SITE_SYNCED=false
 if [ "${SKIP_SITE}" != true ]; then
-  if [ -e "${REPO_ROOT}/axonwall.com/.git" ]; then
-    echo ">> Syncing axonwall.com submodule for ${TAG_NAME}..."
-    SYNC_ARGS=(--version "${NEW_VERSION}" --type "${RELEASE_TYPE}" --repo-dir "${REPO_ROOT}" --site-dir "${REPO_ROOT}/axonwall.com")
+  if [ -e "${REPO_ROOT}/eluvix.com/.git" ]; then
+    echo ">> Syncing eluvix.com submodule for ${TAG_NAME}..."
+    SYNC_ARGS=(--version "${NEW_VERSION}" --type "${RELEASE_TYPE}" --repo-dir "${REPO_ROOT}" --site-dir "${REPO_ROOT}/eluvix.com")
     if [ -n "${NOTES_FILE}" ]; then
       SYNC_ARGS+=(--notes-file "${NOTES_FILE}")
     fi
@@ -292,23 +292,23 @@ if [ "${SKIP_SITE}" != true ]; then
     fi
     node "${REPO_ROOT}/scripts/sync-website-release.mjs" "${SYNC_ARGS[@]}"
 
-    if [ -x "${REPO_ROOT}/axonwall.com/node_modules/.bin/tsc" ]; then
-      echo ">> Verifying axonwall.com TypeScript check..."
-      (cd "${REPO_ROOT}/axonwall.com" && ./node_modules/.bin/tsc --noEmit)
+    if [ -x "${REPO_ROOT}/eluvix.com/node_modules/.bin/tsc" ]; then
+      echo ">> Verifying eluvix.com TypeScript check..."
+      (cd "${REPO_ROOT}/eluvix.com" && ./node_modules/.bin/tsc --noEmit)
     fi
 
     # Exclude the nested SHA-256 docs submodule from status/add -A to avoid
     # cross-hash errors ("cannot add a submodule of a different hash algorithm");
     # pre-staged docs gitlink updates are still committed via --cached check.
-    if [ -n "$(git -C "${REPO_ROOT}/axonwall.com" status --porcelain -- ':!docs')" ] || \
-       ! git -C "${REPO_ROOT}/axonwall.com" diff --cached --quiet; then
-      echo ">> Committing axonwall.com release update..."
-      git -C "${REPO_ROOT}/axonwall.com" add -A -- ':!docs'
-      git -C "${REPO_ROOT}/axonwall.com" commit -m "chore(release): prepare axonwall.com docs and release notes for ${TAG_NAME}"
+    if [ -n "$(git -C "${REPO_ROOT}/eluvix.com" status --porcelain -- ':!docs')" ] || \
+       ! git -C "${REPO_ROOT}/eluvix.com" diff --cached --quiet; then
+      echo ">> Committing eluvix.com release update..."
+      git -C "${REPO_ROOT}/eluvix.com" add -A -- ':!docs'
+      git -C "${REPO_ROOT}/eluvix.com" commit -m "chore(release): prepare eluvix.com docs and release notes for ${TAG_NAME}"
     fi
     SITE_SYNCED=true
   else
-    echo "⚠️  Warning: axonwall.com submodule not initialized; skipping website sync."
+    echo "⚠️  Warning: eluvix.com submodule not initialized; skipping website sync."
   fi
 fi
 
@@ -318,12 +318,12 @@ for cand in \
   VERSION \
   package.json \
   apps/axonwall/package.json \
-  apps/axonwall-controller/package.json \
-  packages/axonwall_lib/package.json \
+  apps/eluvixos-controller/package.json \
+  packages/eluvixos_lib/package.json \
   apps/axonwall-satellite/Makefile \
   apps/axonwall-satellite/main.go \
-  apps/axonwalld/main.go \
-  apps/axonwalld/engine/watchdog.go \
+  apps/eluvixd/main.go \
+  apps/eluvixd/engine/watchdog.go \
   packaging/debian/build-deb.sh \
   apps/axonwall/src/components/ConsoleHeader.tsx \
   apps/axonwall/src/components/ConsoleSidebar.tsx \
@@ -343,7 +343,7 @@ for cand in \
   fi
 done
 if [ "${SITE_SYNCED}" = true ]; then
-  STAGE_FILES+=("axonwall.com")
+  STAGE_FILES+=("eluvix.com")
 fi
 git add -- "${STAGE_FILES[@]}"
 
@@ -360,8 +360,8 @@ echo "============================================================"
 
 if [ "${PUSH_FLAG}" = true ]; then
   if [ "${SITE_SYNCED}" = true ]; then
-    echo ">> Pushing axonwall.com submodule to origin main..."
-    git -C "${REPO_ROOT}/axonwall.com" push origin HEAD:main
+    echo ">> Pushing eluvix.com submodule to origin main..."
+    git -C "${REPO_ROOT}/eluvix.com" push origin HEAD:main
   fi
   echo ">> Pushing HEAD and tag to origin..."
   git push origin HEAD

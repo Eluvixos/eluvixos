@@ -11,7 +11,7 @@
 # provisioner (default runlevel) runs far too late to fix that: it configures
 # interfaces itself, but only as a one-shot fallback.
 #
-# This script generates /etc/axonwall/interfaces.conf and
+# This script generates /etc/eluvixos/interfaces.conf and
 # /etc/network/interfaces from NIC detection, using exactly the layout the
 # firstboot provisioner (axonwall-firstboot-alpine) writes, but ONLY when a
 # file is missing or empty. On the live ISO /etc is a fresh tmpfs on every
@@ -32,7 +32,7 @@
 set -u
 
 ROOT="${AXONWALL_ROOT:-}"
-CONF="${ROOT}/etc/axonwall/interfaces.conf"
+CONF="${ROOT}/etc/eluvixos/interfaces.conf"
 IFACES_FILE="${ROOT}/etc/network/interfaces"
 
 # Do nothing unless at least one generated file is missing.
@@ -64,16 +64,16 @@ OPT2_IF="$(echo "$IFACES" | sed -n '4p')"
 echo "[Axonwall Network Setup] Detected WAN: ${WAN_IF}, LAN: ${LAN_IF:-<none>}, OPT1: ${OPT1_IF:-<none>}, OPT2: ${OPT2_IF:-<none>}"
 
 is_host_mode_edition() {
-  [ -f "${ROOT}/etc/axonwall/.k3s-edition" ] && return 0
-  [ -f "${ROOT}/etc/axonwall/.minimal-edition" ] && return 0
-  case "$(tr -d ' \t\r\n' < "${ROOT}/etc/axonwall/edition" 2>/dev/null || true)" in
+  [ -f "${ROOT}/etc/eluvixos/.k3s-edition" ] && return 0
+  [ -f "${ROOT}/etc/eluvixos/.minimal-edition" ] && return 0
+  case "$(tr -d ' \t\r\n' < "${ROOT}/etc/eluvixos/edition" 2>/dev/null || true)" in
     k3s-storage|minimal) return 0 ;;
   esac
   return 1
 }
 
 if [ ! -s "$CONF" ]; then
-  mkdir -p "${ROOT}/etc/axonwall" || exit 0
+  mkdir -p "${ROOT}/etc/eluvixos" || exit 0
   if is_host_mode_edition; then
     _def_lan_mode="dhcp"
     _def_lan_ip=""

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-if [ -f /usr/lib/axonwall/axonwall.templates ]; then
-  debconf-loadtemplate user-setup /usr/lib/axonwall/axonwall.templates 2>/dev/null || true
-  debconf-loadtemplate passwd /usr/lib/axonwall/axonwall.templates 2>/dev/null || true
+if [ -f /usr/lib/eluvixos/axonwall.templates ]; then
+  debconf-loadtemplate user-setup /usr/lib/eluvixos/axonwall.templates 2>/dev/null || true
+  debconf-loadtemplate passwd /usr/lib/eluvixos/axonwall.templates 2>/dev/null || true
 fi

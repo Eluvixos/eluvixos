@@ -146,26 +146,26 @@ chmod 755 "${WORK_DIR}/DEBIAN/postinst" "${WORK_DIR}/DEBIAN/prerm" "${WORK_DIR}/
 mkdir -p "${WORK_DIR}/usr/sbin"
 mkdir -p "${WORK_DIR}/usr/local/bin"
 mkdir -p "${WORK_DIR}/lib/systemd/system"
-mkdir -p "${WORK_DIR}/etc/axonwall"
+mkdir -p "${WORK_DIR}/etc/eluvixos"
 mkdir -p "${WORK_DIR}/etc/sudoers.d"
 mkdir -p "${WORK_DIR}/etc/ssh/sshd_config.d"
-mkdir -p "${WORK_DIR}/usr/share/axonwall"
+mkdir -p "${WORK_DIR}/usr/share/eluvixos"
 mkdir -p "${WORK_DIR}/usr/lib/sysusers.d"
 mkdir -p "${WORK_DIR}/usr/lib/tmpfiles.d"
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   mkdir -p "${WORK_DIR}/etc/headscale"
-  mkdir -p "${WORK_DIR}/usr/share/axonwall/satellites"
+  mkdir -p "${WORK_DIR}/usr/share/eluvixos/satellites"
 fi
 if [[ "${EDITION}" != "minimal" ]]; then
   mkdir -p "${WORK_DIR}/etc/zsh"
   mkdir -p "${WORK_DIR}/etc/skel"
   mkdir -p "${WORK_DIR}/etc/vim"
 fi
-# D-M9: the /opt/axonwall tree (web console + controller) ships in
+# D-M9: the /opt/eluvixos tree (web console + controller) ships in
 # axonwall and minimal only; vault and k3s-storage never ship it.
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
-  mkdir -p "${WORK_DIR}/opt/axonwall/apps/axonwall"
-  mkdir -p "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist"
+  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/axonwall"
+  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist"
 fi
 
 # 4. Copy Binaries
@@ -176,20 +176,20 @@ fi
 # stay conditional below.
 # D-M9: the daemon ships in axonwall and minimal (vault and k3s-storage strip it).
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
-  if [[ -f "${ROOT_DIR}/apps/axonwalld/bin/axonwalld" ]]; then
-    cp "${ROOT_DIR}/apps/axonwalld/bin/axonwalld" "${WORK_DIR}/usr/sbin/axonwalld"
+  if [[ -f "${ROOT_DIR}/apps/eluvixd/bin/axonwalld" ]]; then
+    cp "${ROOT_DIR}/apps/eluvixd/bin/axonwalld" "${WORK_DIR}/usr/sbin/axonwalld"
     chmod 755 "${WORK_DIR}/usr/sbin/axonwalld"
   else
-    echo "[!] ERROR: apps/axonwalld/bin/axonwalld is missing; cannot build deb without the daemon." >&2
+    echo "[!] ERROR: apps/eluvixd/bin/axonwalld is missing; cannot build deb without the daemon." >&2
     exit 1
   fi
 fi
 
-if [[ -f "${ROOT_DIR}/apps/axonwall-console/bin/axonwall-console" ]]; then
-  cp "${ROOT_DIR}/apps/axonwall-console/bin/axonwall-console" "${WORK_DIR}/usr/sbin/axonwall-console"
+if [[ -f "${ROOT_DIR}/apps/eluvixos-console/bin/axonwall-console" ]]; then
+  cp "${ROOT_DIR}/apps/eluvixos-console/bin/axonwall-console" "${WORK_DIR}/usr/sbin/axonwall-console"
   chmod 755 "${WORK_DIR}/usr/sbin/axonwall-console"
 else
-  echo "[!] ERROR: apps/axonwall-console/bin/axonwall-console is missing; cannot build deb without the console TUI." >&2
+  echo "[!] ERROR: apps/eluvixos-console/bin/axonwall-console is missing; cannot build deb without the console TUI." >&2
   exit 1
 fi
 
@@ -220,13 +220,13 @@ chmod 755 "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 # builder removes the satellites dir for k3s-storage).
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   if [[ -d "${ROOT_DIR}/apps/axonwall-satellite/bin" ]]; then
-    cp -r "${ROOT_DIR}/apps/axonwall-satellite/bin/"* "${WORK_DIR}/usr/share/axonwall/satellites/" 2>/dev/null || true
+    cp -r "${ROOT_DIR}/apps/axonwall-satellite/bin/"* "${WORK_DIR}/usr/share/eluvixos/satellites/" 2>/dev/null || true
   fi
 
   if [[ -f "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
-    mkdir -p "${WORK_DIR}/usr/lib/axonwall/edge/slot-A"
-    cp "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${WORK_DIR}/usr/lib/axonwall/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
-    chmod 0644 "${WORK_DIR}/usr/lib/axonwall/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
+    mkdir -p "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A"
+    cp "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
+    chmod 0644 "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
   fi
 fi
 
@@ -300,7 +300,7 @@ fi
 # k3s-storage edition IS the K3s host); it is absent for vault.
 #
 # Plugin-bundled binaries (core-k3s): k3s + k9s are staged into the
-# plugin dir <root>/var/lib/axonwall/core-k3s/bin/ instead of
+# plugin dir <root>/var/lib/eluvixos/core-k3s/bin/ instead of
 # /usr/local/bin. Same versions, URLs and pins as before the move.
 # write_core_k3s_bundled_json writes the bundled.json verification
 # record next to the staged binaries, in exactly the format
@@ -363,16 +363,16 @@ write_core_k3s_bundled_json() {
 }
 
 if [[ "${EDITION}" == "k3s-storage" ]]; then
-mkdir -p "${WORK_DIR}/var/lib/axonwall/core-k3s/bin"
+mkdir -p "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin"
 # Fetch K3s binary if absent (pre-staged in k3s-storage only; standard axonwall downloads k3s on demand when core-k3s is installed)
 K3S_VERSION="v1.32.3+k3s1"
 K3S_URL_VERSION="v1.32.3%2Bk3s1"
 K3S_SHA256="b19216803650b567bf980888dec39035edaf664339c55bc4462f7a003edbef83"
-if [[ ! -f "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" ]]; then
+if [[ ! -f "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s" ]]; then
   echo "[+] Downloading K3s ${K3S_VERSION} binary..."
-  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" "https://github.com/k3s-io/k3s/releases/download/${K3S_URL_VERSION}/k3s"
-  echo "${K3S_SHA256}  ${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" | sha256sum -c -
-  chmod 755 "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s" "https://github.com/k3s-io/k3s/releases/download/${K3S_URL_VERSION}/k3s"
+  echo "${K3S_SHA256}  ${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s" | sha256sum -c -
+  chmod 755 "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s"
 fi
 fi
 
@@ -404,23 +404,23 @@ if [[ "${EDITION}" == "k3s-storage" ]]; then
 # Fetch K9s v0.51.0 binary if absent (ensures .deb installs & axonwall-update include k9s CLI)
 K9S_VERSION="0.51.0"
 K9S_SHA256="c3752ad51a5a4015a113819c4eeb6e55a4d0e4b8e652494797532f6fc8161dd7"
-if [[ ! -f "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k9s" ]]; then
+if [[ ! -f "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k9s" ]]; then
   echo "[+] Downloading K9s v${K9S_VERSION} binary..."
   K9S_TAR="$(mktemp -t k9s-XXXXXX.tar.gz)"
   curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
   echo "${K9S_SHA256}  ${K9S_TAR}" | sha256sum -c -
-  tar -xzf "${K9S_TAR}" -C "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/" k9s
-  chmod 755 "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k9s"
+  tar -xzf "${K9S_TAR}" -C "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/" k9s
+  chmod 755 "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k9s"
   rm -f "${K9S_TAR}"
 fi
 # k3s multicall symlinks in the plugin bin dir (kubectl, crictl,
 # ctr -> k3s). The daemon recreates them on core-k3s reconfigure if
 # they are ever deleted; nothing is linked into /usr/local/bin.
 for _klink in kubectl crictl ctr; do
-  ln -sf k3s "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/${_klink}"
+  ln -sf k3s "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/${_klink}"
 done
 # Verification record for the staged tree (see the helper above).
-write_core_k3s_bundled_json "${WORK_DIR}/var/lib/axonwall/core-k3s" "${K3S_SHA256:-}" "${K9S_SHA256:-}"
+write_core_k3s_bundled_json "${WORK_DIR}/var/lib/eluvixos/core-k3s" "${K3S_SHA256:-}" "${K9S_SHA256:-}"
 fi
 
 # 5. Copy System Scripts & Terminal Configs
@@ -510,24 +510,24 @@ ln -sf axonwall-zbm-theme "${WORK_DIR}/usr/local/bin/generate-zbm"
 ln -sf axonwall-zbm-theme "${WORK_DIR}/usr/local/bin/zbm-kcl"
 
 if [[ -f "${ROOT_DIR}/packaging/iso/branding/theme-zbm-uki.py" ]]; then
-  mkdir -p "${WORK_DIR}/usr/lib/axonwall"
-  cp "${ROOT_DIR}/packaging/iso/branding/theme-zbm-uki.py" "${WORK_DIR}/usr/lib/axonwall/theme-zbm-uki.py"
-  chmod 755 "${WORK_DIR}/usr/lib/axonwall/theme-zbm-uki.py"
-elif [[ -f "${CHROOT_SRC}/usr/lib/axonwall/theme-zbm-uki.py" ]]; then
-  mkdir -p "${WORK_DIR}/usr/lib/axonwall"
-  cp "${CHROOT_SRC}/usr/lib/axonwall/theme-zbm-uki.py" "${WORK_DIR}/usr/lib/axonwall/theme-zbm-uki.py"
-  chmod 755 "${WORK_DIR}/usr/lib/axonwall/theme-zbm-uki.py"
+  mkdir -p "${WORK_DIR}/usr/lib/eluvixos"
+  cp "${ROOT_DIR}/packaging/iso/branding/theme-zbm-uki.py" "${WORK_DIR}/usr/lib/eluvixos/theme-zbm-uki.py"
+  chmod 755 "${WORK_DIR}/usr/lib/eluvixos/theme-zbm-uki.py"
+elif [[ -f "${CHROOT_SRC}/usr/lib/eluvixos/theme-zbm-uki.py" ]]; then
+  mkdir -p "${WORK_DIR}/usr/lib/eluvixos"
+  cp "${CHROOT_SRC}/usr/lib/eluvixos/theme-zbm-uki.py" "${WORK_DIR}/usr/lib/eluvixos/theme-zbm-uki.py"
+  chmod 755 "${WORK_DIR}/usr/lib/eluvixos/theme-zbm-uki.py"
 fi
 
-if [[ "${EDITION}" != "minimal" ]] && [[ -d "${CHROOT_SRC}/etc/axonwall/yara" ]]; then
-  mkdir -p "${WORK_DIR}/etc/axonwall/yara"
-  cp -a "${CHROOT_SRC}/etc/axonwall/yara/." "${WORK_DIR}/etc/axonwall/yara/"
-  chmod -R a+rX "${WORK_DIR}/etc/axonwall/yara"
+if [[ "${EDITION}" != "minimal" ]] && [[ -d "${CHROOT_SRC}/etc/eluvixos/yara" ]]; then
+  mkdir -p "${WORK_DIR}/etc/eluvixos/yara"
+  cp -a "${CHROOT_SRC}/etc/eluvixos/yara/." "${WORK_DIR}/etc/eluvixos/yara/"
+  chmod -R a+rX "${WORK_DIR}/etc/eluvixos/yara"
 fi
-if [[ -d "${CHROOT_SRC}/etc/axonwall/branding" ]]; then
-  mkdir -p "${WORK_DIR}/etc/axonwall/branding"
-  cp -a "${CHROOT_SRC}/etc/axonwall/branding/." "${WORK_DIR}/etc/axonwall/branding/"
-  chmod -R a+rX "${WORK_DIR}/etc/axonwall/branding"
+if [[ -d "${CHROOT_SRC}/etc/eluvixos/branding" ]]; then
+  mkdir -p "${WORK_DIR}/etc/eluvixos/branding"
+  cp -a "${CHROOT_SRC}/etc/eluvixos/branding/." "${WORK_DIR}/etc/eluvixos/branding/"
+  chmod -R a+rX "${WORK_DIR}/etc/eluvixos/branding"
 fi
 if [[ -d "${CHROOT_SRC}/etc/zfsbootmenu" ]]; then
   mkdir -p "${WORK_DIR}/etc/zfsbootmenu"
@@ -569,26 +569,26 @@ else
   echo "[!] ERROR: ${CHROOT_SRC}/etc/systemd/system.conf.d/20-axonwall-no-coredump.conf is missing; cannot build deb without global coredump suppression." >&2
   exit 1
 fi
-if [[ -d "${CHROOT_SRC}/etc/axonwall/nvim" ]]; then
-  mkdir -p "${WORK_DIR}/etc/axonwall/nvim"
-  cp -a "${CHROOT_SRC}/etc/axonwall/nvim/." "${WORK_DIR}/etc/axonwall/nvim/"
-  chmod -R a+rX "${WORK_DIR}/etc/axonwall/nvim"
+if [[ -d "${CHROOT_SRC}/etc/eluvixos/nvim" ]]; then
+  mkdir -p "${WORK_DIR}/etc/eluvixos/nvim"
+  cp -a "${CHROOT_SRC}/etc/eluvixos/nvim/." "${WORK_DIR}/etc/eluvixos/nvim/"
+  chmod -R a+rX "${WORK_DIR}/etc/eluvixos/nvim"
 fi
-if [[ "${EDITION}" != "minimal" ]] && [[ -f "${CHROOT_SRC}/etc/axonwall/starship.toml" ]]; then
-  cp "${CHROOT_SRC}/etc/axonwall/starship.toml" "${WORK_DIR}/etc/axonwall/starship.toml"
-  chmod 0644 "${WORK_DIR}/etc/axonwall/starship.toml"
+if [[ "${EDITION}" != "minimal" ]] && [[ -f "${CHROOT_SRC}/etc/eluvixos/starship.toml" ]]; then
+  cp "${CHROOT_SRC}/etc/eluvixos/starship.toml" "${WORK_DIR}/etc/eluvixos/starship.toml"
+  chmod 0644 "${WORK_DIR}/etc/eluvixos/starship.toml"
 fi
 # Release-signing trust anchor: axonwall-update enforces detached
 # signatures on downloaded release checksums when this file is
-# present (packaging source: includes.chroot/etc/axonwall). Shipping
+# present (packaging source: includes.chroot/etc/eluvixos). Shipping
 # it in the .deb as well means .deb-maintained systems enforce too.
 # E-M2 (round-3): rotation works through the keyring — a transition
 # release signed by the OLD key delivers the NEW anchor (below), and
 # the following release can be signed by the new key. See
 # release-signing.d/README.md for the full procedure.
-if [[ -s "${CHROOT_SRC}/etc/axonwall/release-signing.pub" ]]; then
-  cp "${CHROOT_SRC}/etc/axonwall/release-signing.pub" "${WORK_DIR}/etc/axonwall/release-signing.pub"
-  chmod 0644 "${WORK_DIR}/etc/axonwall/release-signing.pub"
+if [[ -s "${CHROOT_SRC}/etc/eluvixos/release-signing.pub" ]]; then
+  cp "${CHROOT_SRC}/etc/eluvixos/release-signing.pub" "${WORK_DIR}/etc/eluvixos/release-signing.pub"
+  chmod 0644 "${WORK_DIR}/etc/eluvixos/release-signing.pub"
 elif [[ "${AXONWALL_ALLOW_ANCHORLESS_DEB:-0}" == "1" ]]; then
   # Hunt S4-11: explicit dev-only escape hatch. An anchorless .deb
   # leaves fresh installs unable to verify updates (refused unless
@@ -599,16 +599,16 @@ else
   # key must be provisioned by the maintainer — see
   # packaging/debian/release-signing.pub.placeholder (never copy the
   # placeholder itself as a key).
-  echo "[!] ERROR: no release-signing.pub found in ${CHROOT_SRC}/etc/axonwall/; refusing to build an anchorless .deb." >&2
+  echo "[!] ERROR: no release-signing.pub found in ${CHROOT_SRC}/etc/eluvixos/; refusing to build an anchorless .deb." >&2
   echo "    Provision the release-signing public key, or set AXONWALL_ALLOW_ANCHORLESS_DEB=1 for a dev-only build." >&2
   exit 1
 fi
-if [[ -d "${CHROOT_SRC}/etc/axonwall/release-signing.d" ]]; then
-  mkdir -p "${WORK_DIR}/etc/axonwall/release-signing.d"
-  for _keyring_pub in "${CHROOT_SRC}"/etc/axonwall/release-signing.d/*.pub; do
+if [[ -d "${CHROOT_SRC}/etc/eluvixos/release-signing.d" ]]; then
+  mkdir -p "${WORK_DIR}/etc/eluvixos/release-signing.d"
+  for _keyring_pub in "${CHROOT_SRC}"/etc/eluvixos/release-signing.d/*.pub; do
     [[ -f "$_keyring_pub" ]] || continue
-    cp "$_keyring_pub" "${WORK_DIR}/etc/axonwall/release-signing.d/"
-    chmod 0644 "${WORK_DIR}/etc/axonwall/release-signing.d/$(basename "$_keyring_pub")"
+    cp "$_keyring_pub" "${WORK_DIR}/etc/eluvixos/release-signing.d/"
+    chmod 0644 "${WORK_DIR}/etc/eluvixos/release-signing.d/$(basename "$_keyring_pub")"
   done
 fi
 # Official APT archive keyring (all editions). Intentionally omits
@@ -625,8 +625,8 @@ if [[ "${EDITION}" != "minimal" ]]; then
     chmod 0644 "${WORK_DIR}/etc/zsh/axonwall.zsh"
   fi
   if [[ -f "${CHROOT_SRC}/etc/zsh/zshenv" ]]; then
-    cp "${CHROOT_SRC}/etc/zsh/zshenv" "${WORK_DIR}/usr/share/axonwall/zshenv"
-    chmod 0644 "${WORK_DIR}/usr/share/axonwall/zshenv"
+    cp "${CHROOT_SRC}/etc/zsh/zshenv" "${WORK_DIR}/usr/share/eluvixos/zshenv"
+    chmod 0644 "${WORK_DIR}/usr/share/eluvixos/zshenv"
   fi
   if [[ -f "${CHROOT_SRC}/etc/skel/.zshrc" ]]; then
     cp "${CHROOT_SRC}/etc/skel/.zshrc" "${WORK_DIR}/etc/skel/.zshrc"
@@ -660,35 +660,35 @@ if [[ -f "${CHROOT_SRC}/etc/systemd/system/ssh.service.d/10-axonwall-hostkeys.co
   chmod 0644 "${WORK_DIR}/etc/systemd/system/ssh.service.d/10-axonwall-hostkeys.conf"
 fi
 
-echo "${VERSION}" > "${WORK_DIR}/etc/axonwall/version"
+echo "${VERSION}" > "${WORK_DIR}/etc/eluvixos/version"
 # D-M9 (marker): the canonical edition file. Every package ships its
 # own edition, so the installed system always carries the record the
 # updater trusts first. (A regular payload file like `version`, not a
 # conffile: the package's edition is authoritative, so an upgrade
 # overwrites a hand-edit — same as `version`.)
-printf '%s\n' "${EDITION}" > "${WORK_DIR}/etc/axonwall/edition"
+printf '%s\n' "${EDITION}" > "${WORK_DIR}/etc/eluvixos/edition"
 # D-M9: the flavor .deb carries its own edition marker, so the package
 # is self-describing on the dpkg path (the updater reads the marker
 # from the installed root, which the rootfs clone carries).
 if [[ "${EDITION}" == "vault" ]]; then
-  touch "${WORK_DIR}/etc/axonwall/.vault-edition"
+  touch "${WORK_DIR}/etc/eluvixos/.vault-edition"
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
-  touch "${WORK_DIR}/etc/axonwall/.k3s-edition"
+  touch "${WORK_DIR}/etc/eluvixos/.k3s-edition"
 elif [[ "${EDITION}" == "beaver" ]]; then
-  touch "${WORK_DIR}/etc/axonwall/.beaver-edition"
-  printf 'beaver-log-server\n' > "${WORK_DIR}/etc/axonwall/starter-packs.seed"
-  mkdir -p "${WORK_DIR}/var/log/axonwall-beaver" "${WORK_DIR}/var/lib/axonwall/beaver/spool"
+  touch "${WORK_DIR}/etc/eluvixos/.beaver-edition"
+  printf 'beaver-log-server\n' > "${WORK_DIR}/etc/eluvixos/starter-packs.seed"
+  mkdir -p "${WORK_DIR}/var/log/eluvixos-beaver" "${WORK_DIR}/var/lib/eluvixos/beaver/spool"
 elif [[ "${EDITION}" == "minimal" ]]; then
-  touch "${WORK_DIR}/etc/axonwall/.minimal-edition"
-  printf 'disabled=true\n' > "${WORK_DIR}/etc/axonwall/workstation.disabled"
-  chmod 0644 "${WORK_DIR}/etc/axonwall/workstation.disabled"
+  touch "${WORK_DIR}/etc/eluvixos/.minimal-edition"
+  printf 'disabled=true\n' > "${WORK_DIR}/etc/eluvixos/workstation.disabled"
+  chmod 0644 "${WORK_DIR}/etc/eluvixos/workstation.disabled"
 fi
 
 # 6. Copy Configurations, Rulesets, Systemd, Sysusers
 # D-M9: the NGFW baseline ruleset ships in axonwall and minimal; the
 # Headscale config is axonwall-only.
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
-  cp "${SCRIPT_DIR}/lockdown.nft" "${WORK_DIR}/usr/share/axonwall/lockdown.nft"
+  cp "${SCRIPT_DIR}/lockdown.nft" "${WORK_DIR}/usr/share/eluvixos/lockdown.nft"
 fi
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/headscale-config.yaml" "${WORK_DIR}/etc/headscale/config.yaml"
@@ -761,7 +761,7 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == 
   fi
 fi
 # D-M9: the vault ships its own sysusers/tmpfiles (the axonwall-vault
-# user + /var/lib/axonwall/vault), mirroring build-iso.sh.
+# user + /var/lib/eluvixos/vault), mirroring build-iso.sh.
 if [[ "${EDITION}" == "vault" ]]; then
   for _vault_sys in sysusers tmpfiles; do
     if [[ -f "${ROOT_DIR}/packaging/vault/axonwall-vault.${_vault_sys}" ]]; then
@@ -773,14 +773,14 @@ if [[ "${EDITION}" == "vault" ]]; then
   done
 fi
 # D-M9: k3s-storage configs. zfs-operator.yaml is consumed by
-# axonwall-k3s-firstboot from /usr/share/axonwall/k3s/; the sysctl and
+# axonwall-k3s-firstboot from /usr/share/eluvixos/k3s/; the sysctl and
 # modules-load configs are the k3s-storage flavor's (build-iso.sh).
 # The flavor nftables.conf is deliberately NOT shipped: the live
 # /etc/nftables.conf is carried by the rootfs clone and
 # apply_staged_tree does not sync it, so a copy here would have no
 # updater-path consumer.
 if [[ "${EDITION}" == "k3s-storage" ]]; then
-  mkdir -p "${WORK_DIR}/usr/share/axonwall/k3s" "${WORK_DIR}/etc/sysctl.d" "${WORK_DIR}/etc/modules-load.d"
+  mkdir -p "${WORK_DIR}/usr/share/eluvixos/k3s" "${WORK_DIR}/etc/sysctl.d" "${WORK_DIR}/etc/modules-load.d"
   for _k3s_cfg in "zfs-operator.yaml:usr/share/axonwall/k3s/zfs-operator.yaml" "90-k3s-storage.conf:etc/sysctl.d/90-k3s-storage.conf" "k3s-storage.modules.conf:etc/modules-load.d/k3s-storage.conf"; do
     _src="${_k3s_cfg%%:*}"
     _dst="${_k3s_cfg#*:}"
@@ -796,70 +796,70 @@ fi
 
 # 7. Bundle Next.js Web Console & Controller
 # D-M9: the web console and controller ship in axonwall and minimal;
-# vault and k3s-storage deliberately omit /opt/axonwall entirely.
+# vault and k3s-storage deliberately omit /opt/eluvixos entirely.
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
 echo "[+] Bundling Next.js Web Console and Controller..."
 if [[ -d "${ROOT_DIR}/apps/axonwall/.next/standalone" ]]; then
-  cp -r "${ROOT_DIR}/apps/axonwall/.next/standalone/"* "${WORK_DIR}/opt/axonwall/"
+  cp -r "${ROOT_DIR}/apps/axonwall/.next/standalone/"* "${WORK_DIR}/opt/eluvixos/"
   # Hunt S4 suspected: the standalone tree is copied wholesale, so a
   # build-tree .env (or key material) in a subdirectory would ship
   # in the .deb. Prune env/secret-shaped files from the staged copy.
-  find "${WORK_DIR}/opt/axonwall" \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' \) -type f -print -delete 2>/dev/null | while IFS= read -r _pruned; do
+  find "${WORK_DIR}/opt/eluvixos" \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' \) -type f -print -delete 2>/dev/null | while IFS= read -r _pruned; do
     echo "[!] Pruned secret-shaped file from .next standalone copy: ${_pruned}" >&2
   done
-  mkdir -p "${WORK_DIR}/opt/axonwall/apps/axonwall/.next/"
-  mkdir -p "${WORK_DIR}/opt/axonwall/.next/"
+  mkdir -p "${WORK_DIR}/opt/eluvixos/apps/axonwall/.next/"
+  mkdir -p "${WORK_DIR}/opt/eluvixos/.next/"
   if [[ -d "${ROOT_DIR}/apps/axonwall/.next/static" ]]; then
-    cp -r "${ROOT_DIR}/apps/axonwall/.next/static" "${WORK_DIR}/opt/axonwall/apps/axonwall/.next/"
-    cp -r "${ROOT_DIR}/apps/axonwall/.next/static" "${WORK_DIR}/opt/axonwall/.next/"
+    cp -r "${ROOT_DIR}/apps/axonwall/.next/static" "${WORK_DIR}/opt/eluvixos/apps/axonwall/.next/"
+    cp -r "${ROOT_DIR}/apps/axonwall/.next/static" "${WORK_DIR}/opt/eluvixos/.next/"
   fi
   if [[ -d "${ROOT_DIR}/apps/axonwall/public" ]]; then
-    cp -r "${ROOT_DIR}/apps/axonwall/public" "${WORK_DIR}/opt/axonwall/apps/axonwall/"
-    cp -r "${ROOT_DIR}/apps/axonwall/public" "${WORK_DIR}/opt/axonwall/"
+    cp -r "${ROOT_DIR}/apps/axonwall/public" "${WORK_DIR}/opt/eluvixos/apps/axonwall/"
+    cp -r "${ROOT_DIR}/apps/axonwall/public" "${WORK_DIR}/opt/eluvixos/"
   fi
 else
   echo "[!] ERROR: apps/axonwall/.next/standalone is missing (run the Next.js production build first); cannot build deb without the web console." >&2
   exit 1
 fi
 
-if [[ -f "${ROOT_DIR}/apps/axonwall-controller/dist/index.js" ]]; then
-  cp "${ROOT_DIR}/apps/axonwall-controller/dist/index.js" "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist/"
-  cp "${ROOT_DIR}/apps/axonwall-controller/package.json" "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/"
+if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/index.js" ]]; then
+  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/index.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
+  cp "${ROOT_DIR}/apps/eluvixos-controller/package.json" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/"
 else
-  echo "[!] ERROR: apps/axonwall-controller/dist/index.js is missing (run the controller build first); cannot build deb without the controller." >&2
+  echo "[!] ERROR: apps/eluvixos-controller/dist/index.js is missing (run the controller build first); cannot build deb without the controller." >&2
   exit 1
 fi
-if [[ -f "${ROOT_DIR}/apps/axonwall-controller/dist/axonwallctl.js" ]]; then
-  cp "${ROOT_DIR}/apps/axonwall-controller/dist/axonwallctl.js" "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist/"
+if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwallctl.js" ]]; then
+  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwallctl.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
 fi
-if [[ -f "${ROOT_DIR}/apps/axonwall-controller/dist/axonwall-mcp.js" ]]; then
-  cp "${ROOT_DIR}/apps/axonwall-controller/dist/axonwall-mcp.js" "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist/"
+if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-mcp.js" ]]; then
+  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-mcp.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
 fi
-if [[ -f "${ROOT_DIR}/apps/axonwall-controller/dist/axonwall-tui.js" ]]; then
-  cp "${ROOT_DIR}/apps/axonwall-controller/dist/axonwall-tui.js" "${WORK_DIR}/opt/axonwall/apps/axonwall-controller/dist/"
+if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
+  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/axonwall-tui.js" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
 fi
 # Stage bundled Vigilante Helm charts locally so K3s HelmChart deployments never rely on external charts.vigilante.local DNS
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   for _vchart in "${ROOT_DIR}"/packages/vigilante_lib/src/modules/*/charts/*; do
     if [[ -d "${_vchart}" ]]; then
       _cname="$(basename "${_vchart}")"
-      mkdir -p "${WORK_DIR}/usr/share/axonwall/vigilante/charts/${_cname}"
-      cp -r "${_vchart}/." "${WORK_DIR}/usr/share/axonwall/vigilante/charts/${_cname}/"
+      mkdir -p "${WORK_DIR}/usr/share/eluvixos/vigilante/charts/${_cname}"
+      cp -r "${_vchart}/." "${WORK_DIR}/usr/share/eluvixos/vigilante/charts/${_cname}/"
     fi
   done
 fi
 fi # EDITION == axonwall|minimal: end of Next.js + controller bundle
 
 # 7b. Declare all packaged /etc files in DEBIAN/conffiles so dpkg preserves operator edits
-# D-L7: exclude generated state -- /etc/axonwall/version and
-# /etc/axonwall/release-signing.pub are written by the build, not by the
+# D-L7: exclude generated state -- /etc/eluvixos/version and
+# /etc/eluvixos/release-signing.pub are written by the build, not by the
 # operator. Listing them as conffiles lets an upgrade with
 # --force-confold (as the updater's apt path uses) keep a stale version
 # string / stale trust anchor instead of the shipped ones.
 # (Main's fc576368 excludes the same two files; the grep -vE form below
 # is its equivalent implementation.)
 if [[ -d "${WORK_DIR}/etc" ]]; then
-  (cd "${WORK_DIR}" && find etc -type f | sed 's|^|/|' | grep -vE '^/etc/axonwall/(version|edition|\.(minimal|vault|k3s|beaver)-edition|workstation\.disabled|release-signing\.pub|release-signing\.d/.*)$' | LC_ALL=C sort) > "${WORK_DIR}/DEBIAN/conffiles"
+  (cd "${WORK_DIR}" && find etc -type f | sed 's|^|/|' | grep -vE '^/etc/eluvixos/(version|edition|\.(minimal|vault|k3s|beaver)-edition|workstation\.disabled|release-signing\.pub|release-signing\.d/.*)$' | LC_ALL=C sort) > "${WORK_DIR}/DEBIAN/conffiles"
   chmod 0644 "${WORK_DIR}/DEBIAN/conffiles"
 fi
 
@@ -888,24 +888,24 @@ if [[ "${EDITION}" == "vault" || "${EDITION}" == "k3s-storage" ]]; then
   # Content, not mere existence: the skeleton dirs above are created
   # for the axonwall/minimal editions only, but a future unconditional
   # mkdir must not trip this — only an actual payload file does.
-  if [[ -d "${WORK_DIR}/opt/axonwall" ]] && [[ -n "$(find "${WORK_DIR}/opt/axonwall" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
-    echo "[!] ERROR: flavor package '${PKG_NAME}' contains /opt/axonwall (web console + controller); refusing to build." >&2
+  if [[ -d "${WORK_DIR}/opt/eluvixos" ]] && [[ -n "$(find "${WORK_DIR}/opt/eluvixos" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+    echo "[!] ERROR: flavor package '${PKG_NAME}' contains /opt/eluvixos (web console + controller); refusing to build." >&2
     exit 1
   fi
   if [[ "${EDITION}" == "vault" ]]; then
-    [[ -f "${WORK_DIR}/etc/axonwall/.vault-edition" ]] || { echo "[!] ERROR: vault package is missing its .vault-edition marker." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/etc/eluvixos/.vault-edition" ]] || { echo "[!] ERROR: vault package is missing its .vault-edition marker." >&2; exit 1; }
     [[ -x "${WORK_DIR}/usr/sbin/weed" ]] || { echo "[!] ERROR: vault package is missing the weed binary." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/seaweedfs.service" ]] || { echo "[!] ERROR: vault package is missing seaweedfs.service." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-firstboot.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-firstboot.service." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-provision.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-provision.service." >&2; exit 1; }
   elif [[ "${EDITION}" == "k3s-storage" ]]; then
-    [[ -f "${WORK_DIR}/etc/axonwall/.k3s-edition" ]] || { echo "[!] ERROR: k3s-storage package is missing its .k3s-edition marker." >&2; exit 1; }
-    [[ -x "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k3s" ]] || { echo "[!] ERROR: k3s-storage package is missing the k3s binary." >&2; exit 1; }
-    [[ -x "${WORK_DIR}/var/lib/axonwall/core-k3s/bin/k9s" ]] || { echo "[!] ERROR: k3s-storage package is missing the k9s binary." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/var/lib/axonwall/core-k3s/bundled.json" ]] || { echo "[!] ERROR: k3s-storage package is missing the core-k3s bundled.json verification record." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/etc/eluvixos/.k3s-edition" ]] || { echo "[!] ERROR: k3s-storage package is missing its .k3s-edition marker." >&2; exit 1; }
+    [[ -x "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s" ]] || { echo "[!] ERROR: k3s-storage package is missing the k3s binary." >&2; exit 1; }
+    [[ -x "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k9s" ]] || { echo "[!] ERROR: k3s-storage package is missing the k9s binary." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/var/lib/eluvixos/core-k3s/bundled.json" ]] || { echo "[!] ERROR: k3s-storage package is missing the core-k3s bundled.json verification record." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/k3s.service" ]] || { echo "[!] ERROR: k3s-storage package is missing k3s.service." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/k3s-agent.service" ]] || { echo "[!] ERROR: k3s-storage package is missing k3s-agent.service." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/usr/share/axonwall/k3s/zfs-operator.yaml" ]] || { echo "[!] ERROR: k3s-storage package is missing zfs-operator.yaml." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/usr/share/eluvixos/k3s/zfs-operator.yaml" ]] || { echo "[!] ERROR: k3s-storage package is missing zfs-operator.yaml." >&2; exit 1; }
   fi
 elif [[ "${EDITION}" == "minimal" ]]; then
   for _min_forbidden in \
@@ -934,7 +934,7 @@ elif [[ "${EDITION}" == "minimal" ]]; then
   for _min_req in \
     etc/axonwall/.minimal-edition etc/axonwall/workstation.disabled \
     usr/sbin/axonwalld usr/sbin/axonwall-console \
-    opt/axonwall/apps/axonwall-controller/dist/index.js \
+    opt/axonwall/apps/eluvixos-controller/dist/index.js \
     lib/systemd/system/axonwalld.service \
     lib/systemd/system/axonwall-ui.service \
     lib/systemd/system/axonwall-controller.service \
@@ -951,8 +951,8 @@ fi
 # with exactly its own edition — the updater trusts this file first,
 # so a package without it (or with the wrong value) would leave the
 # installed box's edition in question.
-if [[ "$(tr -d ' \t\r\n' < "${WORK_DIR}/etc/axonwall/edition" 2>/dev/null || true)" != "${EDITION}" ]]; then
-  echo "[!] ERROR: package '${PKG_NAME}' is missing /etc/axonwall/edition or it does not contain '${EDITION}'." >&2
+if [[ "$(tr -d ' \t\r\n' < "${WORK_DIR}/etc/eluvixos/edition" 2>/dev/null || true)" != "${EDITION}" ]]; then
+  echo "[!] ERROR: package '${PKG_NAME}' is missing /etc/eluvixos/edition or it does not contain '${EDITION}'." >&2
   exit 1
 fi
 

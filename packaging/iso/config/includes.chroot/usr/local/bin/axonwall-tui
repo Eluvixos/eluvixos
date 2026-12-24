@@ -4,9 +4,9 @@
 # ==============================================================================
 set -euo pipefail
 
-# Elevate via sudo if running as a non-root admin user without direct access to /etc/axonwall
+# Elevate via sudo if running as a non-root admin user without direct access to /etc/eluvixos
 if [[ "${EUID:-$(id -u)}" -ne 0 ]] && [[ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ]]; then
-  if [[ ! -r "/etc/axonwall/system.yaml" ]] || [[ ! -w "/etc/axonwall/system.yaml" && "$*" != *"--readonly"* && "$*" != *"-r"* ]]; then
+  if [[ ! -r "/etc/eluvixos/system.yaml" ]] || [[ ! -w "/etc/eluvixos/system.yaml" && "$*" != *"--readonly"* && "$*" != *"-r"* ]]; then
     if command -v sudo >/dev/null 2>&1 && (sudo -n true 2>/dev/null || id -Gn 2>/dev/null | grep -qw sudo); then
       export AXONWALL_NO_SUDO_ELEVATE=1
       exec sudo -E "$0" "$@"
@@ -15,15 +15,15 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]] && [[ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ]]; 
 fi
 
 # Locate bundled axonwall-tui.js
-if [[ -f "/opt/axonwall/apps/axonwall-controller/dist/axonwall-tui.js" ]]; then
-  exec node "/opt/axonwall/apps/axonwall-controller/dist/axonwall-tui.js" "$@"
+if [[ -f "/opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
+  exec node "/opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" "$@"
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIST="${SCRIPT_DIR}/../../../../../apps/axonwall-controller/dist/axonwall-tui.js"
+REPO_DIST="${SCRIPT_DIR}/../../../../../apps/eluvixos-controller/dist/axonwall-tui.js"
 if [[ -f "${REPO_DIST}" ]]; then
   exec node "${REPO_DIST}" "$@"
 fi
 
-echo "Error: axonwall-tui bundle not found at /opt/axonwall/apps/axonwall-controller/dist/axonwall-tui.js" >&2
+echo "Error: axonwall-tui bundle not found at /opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" >&2
 exit 1

@@ -69,11 +69,11 @@ certs/
 
 # Go daemon built binaries
 
-apps/axonwalld/axonwalld
+apps/eluvixd/axonwalld
 
 apps/axonwall-satellite/axonwall-satellite
 
-apps/axonwall-console/axonwall-console
+apps/eluvixos-console/axonwall-console
 
 apps/terraform-provider-axonwall/terraform-provider-axonwall
 

@@ -4,7 +4,7 @@
 # the provision tool's --ensure (bucket create + retention + live
 # posture probes) against the local TLS endpoint, pinning the hub leaf
 # directly (provisioning-time only; leaf renewal never invalidates
-# stored credentials, and the CA cert at /etc/axonwall/certs/ca.crt is
+# stored credentials, and the CA cert at /etc/eluvixos/certs/ca.crt is
 # what backup clients should pin for the long term). The firstboot
 # marker is removed only on success, so a failed run retries at the
 # next boot — the same gate the Debian service uses.
@@ -20,18 +20,18 @@ depend() {
 }
 
 start() {
-    if [ -f /etc/axonwall/.vault-firstboot ]; then
+    if [ -f /etc/eluvixos/.vault-firstboot ]; then
         ebegin "Provisioning Axonwall Vault bucket"
-        if [ -f /etc/axonwall/vault.env ]; then
+        if [ -f /etc/eluvixos/vault.env ]; then
             set -a
             # shellcheck disable=SC1091
-            . /etc/axonwall/vault.env
+            . /etc/eluvixos/vault.env
             set +a
         fi
         /usr/local/bin/axonwall-vault-provision --ensure
         rc=$?
         if [ $rc -eq 0 ]; then
-            rm -f /etc/axonwall/.vault-firstboot
+            rm -f /etc/eluvixos/.vault-firstboot
         fi
         eend $rc
     fi

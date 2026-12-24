@@ -33,7 +33,7 @@ fi
 if command -v zpool >/dev/null 2>&1; then
 	zpool export -a 2>/dev/null || true
 fi
-for mp in /target/boot/efi /target/var/log /target/var/lib/axonwall /target/mnt/* /target; do
+for mp in /target/boot/efi /target/var/log /target/var/lib/eluvixos /target/mnt/* /target; do
 	umount -f "$mp" 2>/dev/null || true
 done
 udevadm settle 2>/dev/null || true
@@ -56,15 +56,15 @@ db_set partman-base/exception_handler "Ignore" 2>/dev/null || true
 db_fset partman-base/exception_handler seen true 2>/dev/null || true
 
 # Load Axonwall debconf templates into live cdebconf daemon (and fallback to debconf-loadtemplate)
-if [ -f /usr/lib/axonwall/axonwall.templates ]; then
+if [ -f /usr/lib/eluvixos/axonwall.templates ]; then
 	if type db_x_loadtemplatefile >/dev/null 2>&1; then
-		db_x_loadtemplatefile /usr/lib/axonwall/axonwall.templates axonwall 2>/dev/null || true
-		db_x_loadtemplatefile /usr/lib/axonwall/axonwall.templates partman 2>/dev/null || true
-		db_x_loadtemplatefile /usr/lib/axonwall/axonwall.templates passwd 2>/dev/null || true
-		db_x_loadtemplatefile /usr/lib/axonwall/axonwall.templates user-setup 2>/dev/null || true
+		db_x_loadtemplatefile /usr/lib/eluvixos/axonwall.templates axonwall 2>/dev/null || true
+		db_x_loadtemplatefile /usr/lib/eluvixos/axonwall.templates partman 2>/dev/null || true
+		db_x_loadtemplatefile /usr/lib/eluvixos/axonwall.templates passwd 2>/dev/null || true
+		db_x_loadtemplatefile /usr/lib/eluvixos/axonwall.templates user-setup 2>/dev/null || true
 	else
-		env -u DEBIAN_HAS_FRONTEND debconf-loadtemplate axonwall /usr/lib/axonwall/axonwall.templates 2>/dev/null || true
-		env -u DEBIAN_HAS_FRONTEND debconf-loadtemplate partman /usr/lib/axonwall/axonwall.templates 2>/dev/null || true
+		env -u DEBIAN_HAS_FRONTEND debconf-loadtemplate axonwall /usr/lib/eluvixos/axonwall.templates 2>/dev/null || true
+		env -u DEBIAN_HAS_FRONTEND debconf-loadtemplate partman /usr/lib/eluvixos/axonwall.templates 2>/dev/null || true
 	fi
 fi
 
@@ -76,8 +76,8 @@ ask_critical() {
 }
 
 # Check for attached Cloud-Init or Autoinstall media if not already extracted during file-preseed
-if [ ! -s /var/lib/partman/cloud-config.yaml ] && [ -f /usr/lib/axonwall/detect-cloudinit ]; then
-	sh /usr/lib/axonwall/detect-cloudinit 2>/dev/null || true
+if [ ! -s /var/lib/partman/cloud-config.yaml ] && [ -f /usr/lib/eluvixos/detect-cloudinit ]; then
+	sh /usr/lib/eluvixos/detect-cloudinit 2>/dev/null || true
 fi
 
 seed_dev="$(cat /var/lib/partman/cloudinit-seed-dev 2>/dev/null || true)"
@@ -1243,7 +1243,7 @@ LOGS_BLOCK
 		format{ }
 		use_filesystem{ }
 		filesystem{ ${data_fstype} }
-		mountpoint{ /var/lib/axonwall } .
+		mountpoint{ /var/lib/eluvixos } .
 	1024 ${zfs_mb} ${zfs_mb} ext4
 		method{ format }
 		format{ }
@@ -1258,7 +1258,7 @@ DATA_ZFS_CUSTOM_BLOCK
 		format{ }
 		use_filesystem{ }
 		filesystem{ ${data_fstype} }
-		mountpoint{ /var/lib/axonwall } .
+		mountpoint{ /var/lib/eluvixos } .
 	1024 10000 -1 ext4
 		method{ format }
 		format{ }
@@ -1275,7 +1275,7 @@ DATA_ZFS_REM_BLOCK
 		format{ }
 		use_filesystem{ }
 		filesystem{ ${data_fstype} }
-		mountpoint{ /var/lib/axonwall } .
+		mountpoint{ /var/lib/eluvixos } .
 DATA_EXPLICIT_BLOCK
 			else
 				cat << DATA_BLOCK >> /tmp/axonwall-ab-recipe
@@ -1284,7 +1284,7 @@ DATA_EXPLICIT_BLOCK
 		format{ }
 		use_filesystem{ }
 		filesystem{ ${data_fstype} }
-		mountpoint{ /var/lib/axonwall } .
+		mountpoint{ /var/lib/eluvixos } .
 DATA_BLOCK
 			fi
 		fi

@@ -129,19 +129,19 @@ spec:
             - -e
             - |
               const fs = require('fs');
-              const nf = JSON.parse(fs.readFileSync('/etc/axonwall/templates/netflow_config.json', 'utf8'));
+              const nf = JSON.parse(fs.readFileSync('/etc/eluvixos/templates/netflow_config.json', 'utf8'));
               nf.config = nf.config || {};
               nf.config.storage = nf.config.storage || {};
               nf.config.storage.clickhouse = nf.config.storage.clickhouse || {};
               nf.config.storage.clickhouse.password = process.env.CLICKHOUSE_PASSWORD || '';
-              fs.writeFileSync('/etc/axonwall/managed/netflow_config.json', JSON.stringify(nf, null, 2) + '\n', { mode: 0o600 });
-              fs.copyFileSync('/etc/axonwall/templates/observability_config.json', '/etc/axonwall/managed/observability_config.json');
+              fs.writeFileSync('/etc/eluvixos/managed/netflow_config.json', JSON.stringify(nf, null, 2) + '\n', { mode: 0o600 });
+              fs.copyFileSync('/etc/eluvixos/templates/observability_config.json', '/etc/eluvixos/managed/observability_config.json');
           volumeMounts:
             - name: collector-config-templates
-              mountPath: /etc/axonwall/templates
+              mountPath: /etc/eluvixos/templates
               readOnly: true
             - name: collector-config-managed
-              mountPath: /etc/axonwall/managed
+              mountPath: /etc/eluvixos/managed
       containers:
         - name: axonwalld
           image: "{{ .Values.collector.axonwalld.image.repository }}:{{ .Values.collector.axonwalld.image.tag }}{{- if .Values.collector.axonwalld.image.digest }}@{{ .Values.collector.axonwalld.image.digest }}{{- end }}"
@@ -149,9 +149,9 @@ spec:
           args:
             - "--mode=collector"
             - "--socket"
-            - "/run/axonwall/agent.sock"
+            - "/run/eluvixos/agent.sock"
             - "--bundle-dir"
-            - "/var/lib/axonwall/bundles"
+            - "/var/lib/eluvixos/bundles"
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -166,9 +166,9 @@ spec:
             - name: AXONWALL_COLLECTOR_ONLY
               value: "1"
             - name: AXONWALL_ETC_DIR
-              value: "/etc/axonwall"
+              value: "/etc/eluvixos"
             - name: AXONWALL_STATE_DIR
-              value: "/var/lib/axonwall"
+              value: "/var/lib/eluvixos"
             - name: AXONWALL_AGENT_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -198,11 +198,11 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: runtime-sock
-              mountPath: /run/axonwall
+              mountPath: /run/eluvixos
             - name: collector-state
-              mountPath: /var/lib/axonwall
+              mountPath: /var/lib/eluvixos
             - name: collector-config-managed
-              mountPath: /etc/axonwall/managed
+              mountPath: /etc/eluvixos/managed
               readOnly: true
         {{- if .Values.collector.ui.enabled }}
         - name: axonwall-ui
@@ -255,13 +255,13 @@ spec:
                   name: {{ include "axonwall-analytics.secretName" . }}
                   key: local-admin-password
             - name: AGENT_SOCKET
-              value: "/run/axonwall/agent.sock"
+              value: "/run/eluvixos/agent.sock"
             - name: AGENT_API_SOCKET
-              value: "/run/axonwall/agent-api.sock"
+              value: "/run/eluvixos/agent-api.sock"
             - name: AXONWALL_ETC_DIR
-              value: "/etc/axonwall"
+              value: "/etc/eluvixos"
             - name: AXONWALL_STATE_DIR
-              value: "/var/lib/axonwall"
+              value: "/var/lib/eluvixos"
             - name: CLICKHOUSE_URL
               value: "http://{{ $fullname }}-clickhouse:8123"
             - name: CLICKHOUSE_USER
@@ -291,11 +291,11 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: runtime-sock
-              mountPath: /run/axonwall
+              mountPath: /run/eluvixos
             - name: collector-state
-              mountPath: /var/lib/axonwall
+              mountPath: /var/lib/eluvixos
             - name: collector-config-managed
-              mountPath: /etc/axonwall/managed
+              mountPath: /etc/eluvixos/managed
               readOnly: true
         {{- end }}
         {{- if .Values.controller.enabled }}
@@ -318,7 +318,7 @@ spec:
             - name: AXONWALL_FLEET_ENABLED
               value: "1"
             - name: AXONWALL_AGENT_API_SOCK
-              value: "/run/axonwall/agent-api.sock"
+              value: "/run/eluvixos/agent-api.sock"
             - name: AXONWALL_VM_IMPORT_URL
               value: "http://{{ $fullname }}-vm:8428/vm/api/v1/import/prometheus"
             - name: AXONWALL_VL_INSERT_URL
@@ -358,9 +358,9 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: runtime-sock
-              mountPath: /run/axonwall
+              mountPath: /run/eluvixos
             - name: collector-state
-              mountPath: /var/lib/axonwall
+              mountPath: /var/lib/eluvixos
         {{- end }}
       volumes:
         - name: tmp

@@ -25,7 +25,7 @@ write_probe() {
   lab_ssh "$host" "LAB_USERNAME='$username' sudo -n bash -s" <<'EOS'
 set -uo pipefail
 token=""
-for f in /etc/axonwall/agent.token /var/lib/axonwall/etc-axonwall/agent.token /run/axonwall/agent.token; do
+for f in /etc/eluvixos/agent.token /var/lib/eluvixos/etc-axonwall/agent.token /run/eluvixos/agent.token; do
   [[ -r "$f" ]] && { token="$(tr -d '\n' <"$f")"; break; }
 done
 python3 - <<'PY' >/tmp/lab-write-probe.json
@@ -33,7 +33,7 @@ import json, os, secrets, string
 pw = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24))
 print(json.dumps({"username": os.environ["LAB_USERNAME"], "comment": "lab proof", "password": pw, "shell": "/bin/bash"}))
 PY
-args=(--silent --show-error --unix-socket /run/axonwall/agent.sock
+args=(--silent --show-error --unix-socket /run/eluvixos/agent.sock
       -H 'Content-Type: application/json' --data @/tmp/lab-write-probe.json)
 [[ -n "$token" ]] && args+=(-H "X-Axonwall-Agent-Token: $token")
 out="$(curl "${args[@]}" http://localhost/v1/system/users 2>&1)"
@@ -196,7 +196,7 @@ break_glass() {
     "sudo -n axonwalld -ha-break-glass-end -ha-break-glass-actor lab-proof" || true
   assert_write c refused
   lab_capture break-glass-audit lab_ssh "$(lab_node_host c)" \
-    'sudo -n tail -20 /var/lib/axonwall/ha-fencing-audit.jsonl' || true
+    'sudo -n tail -20 /var/lib/eluvixos/ha-fencing-audit.jsonl' || true
   lab_assert_contains "break-glass audit recorded" \
     "$(cat "$LAB_EVIDENCE_DIR/break-glass-audit.log")" "break-glass"
   heal_node c

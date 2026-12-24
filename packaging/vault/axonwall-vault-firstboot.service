@@ -3,7 +3,7 @@ Description=Axonwall Vault Firstboot Provisioner
 After=network-online.target zfs-import.target
 Wants=network-online.target zfs-import.target
 Before=seaweedfs.service ssh.service sshd.service
-ConditionPathExists=/etc/axonwall/.vault-firstboot
+ConditionPathExists=/etc/eluvixos/.vault-firstboot
 ConditionKernelCommandLine=!axonwall_install=1
 ConditionKernelCommandLine=!axonwall.install=1
 ConditionKernelCommandLine=!axonwall.unattended=1

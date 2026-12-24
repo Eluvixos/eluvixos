@@ -194,7 +194,7 @@ fi
 chmod +x config/hooks/live/* config/hooks/normal/* 2>/dev/null || true
 
 # Copy branded GRUB2 & ISOLINUX bootloader templates and splash artwork
-mkdir -p config/bootloaders/isolinux config/bootloaders/grub-pc/live-theme config/includes.chroot/etc/axonwall/branding config/includes.chroot/boot/grub/themes/axonwall config/includes.chroot/etc/default/grub.d
+mkdir -p config/bootloaders/isolinux config/bootloaders/grub-pc/live-theme config/includes.chroot/etc/eluvixos/branding config/includes.chroot/boot/grub/themes/axonwall config/includes.chroot/etc/default/grub.d
 if [[ -d "${SCRIPT_DIR}/config/bootloaders" ]]; then
   cp -r "${SCRIPT_DIR}/config/bootloaders/"* config/bootloaders/
 fi
@@ -208,20 +208,20 @@ if [[ ( ! -f "${SPLASH_SRC}" || ! -f "${SPLASH_BMP}" ) ]] && command -v python3 
   python3 "${SCRIPT_DIR}/branding/generate-splash.py" "${SCRIPT_DIR}/branding" || true
 fi
 if [[ -f "${SPLASH_SRC}" ]]; then
-  cp "${SPLASH_SRC}" config/includes.chroot/etc/axonwall/branding/splash.png
+  cp "${SPLASH_SRC}" config/includes.chroot/etc/eluvixos/branding/splash.png
   cp "${SPLASH_SRC}" config/includes.chroot/boot/grub/themes/axonwall/splash.png
   cp "${SPLASH_SRC}" config/includes.chroot/boot/grub/splash.png
   cp "${SPLASH_SRC}" config/bootloaders/isolinux/splash.png
   cp "${SPLASH_SRC}" config/bootloaders/grub-pc/live-theme/splash.png
 fi
 if [[ -f "${SPLASH_BMP}" ]]; then
-  mkdir -p config/includes.chroot/etc/axonwall/branding config/includes.chroot/etc/zfsbootmenu
-  cp "${SPLASH_BMP}" config/includes.chroot/etc/axonwall/branding/splash.bmp
+  mkdir -p config/includes.chroot/etc/eluvixos/branding config/includes.chroot/etc/zfsbootmenu
+  cp "${SPLASH_BMP}" config/includes.chroot/etc/eluvixos/branding/splash.bmp
   cp "${SPLASH_BMP}" config/includes.chroot/etc/zfsbootmenu/splash.bmp
 fi
 if [[ -f "${SCRIPT_DIR}/config/bootloaders/grub-pc/live-theme/theme.txt" ]]; then
   cp "${SCRIPT_DIR}/config/bootloaders/grub-pc/live-theme/theme.txt" config/includes.chroot/boot/grub/themes/axonwall/theme.txt
-  cp "${SCRIPT_DIR}/config/bootloaders/grub-pc/live-theme/theme.txt" config/includes.chroot/etc/axonwall/branding/theme.txt
+  cp "${SCRIPT_DIR}/config/bootloaders/grub-pc/live-theme/theme.txt" config/includes.chroot/etc/eluvixos/branding/theme.txt
 fi
 if [[ -d "${SCRIPT_DIR}/branding/plymouth/axonwall" ]]; then
   mkdir -p config/includes.chroot/usr/share/plymouth/themes/axonwall
@@ -229,10 +229,10 @@ if [[ -d "${SCRIPT_DIR}/branding/plymouth/axonwall" ]]; then
 fi
 
 # Stage detect-cloudinit into Live chroot so unattended/live installer can discover NoCloud seeds
-if [[ -f "${SCRIPT_DIR}/config/includes.installer/usr/lib/axonwall/detect-cloudinit" ]]; then
-  mkdir -p config/includes.chroot/usr/lib/axonwall
-  cp "${SCRIPT_DIR}/config/includes.installer/usr/lib/axonwall/detect-cloudinit" config/includes.chroot/usr/lib/axonwall/detect-cloudinit
-  chmod +x config/includes.chroot/usr/lib/axonwall/detect-cloudinit
+if [[ -f "${SCRIPT_DIR}/config/includes.installer/usr/lib/eluvixos/detect-cloudinit" ]]; then
+  mkdir -p config/includes.chroot/usr/lib/eluvixos
+  cp "${SCRIPT_DIR}/config/includes.installer/usr/lib/eluvixos/detect-cloudinit" config/includes.chroot/usr/lib/eluvixos/detect-cloudinit
+  chmod +x config/includes.chroot/usr/lib/eluvixos/detect-cloudinit
 fi
 
 if [[ "${FLAVOR}" == "vault" ]]; then
@@ -252,7 +252,7 @@ if [[ "${FLAVOR}" == "vault" ]]; then
   # persists across builds, so a staged core-k3s plugin dir left by
   # an earlier axonwall-flavor build must go, not just the binaries
   # the vault branch never downloads.
-  rm -rf config/includes.chroot/var/lib/axonwall/core-k3s
+  rm -rf config/includes.chroot/var/lib/eluvixos/core-k3s
   rm -rf config/includes.chroot/etc/systemd/system/suricata.service.d
   rm -f config/includes.chroot/usr/lib/sysusers.d/axonwall.conf \
         config/includes.chroot/usr/lib/tmpfiles.d/axonwall.conf
@@ -260,9 +260,9 @@ if [[ "${FLAVOR}" == "vault" ]]; then
   # Vault markers: .vault-edition tells shared hooks (e.g. the
   # installer's credentials step) to stand down; .vault-firstboot
   # gates the vault firstboot service.
-  mkdir -p config/includes.chroot/etc/axonwall/
-  touch config/includes.chroot/etc/axonwall/.vault-firstboot
-  touch config/includes.chroot/etc/axonwall/.vault-edition
+  mkdir -p config/includes.chroot/etc/eluvixos/
+  touch config/includes.chroot/etc/eluvixos/.vault-firstboot
+  touch config/includes.chroot/etc/eluvixos/.vault-edition
   # Static vault firewall ruleset + vault preseeds.
   cp "${SCRIPT_DIR}/../vault/nftables.conf" config/includes.chroot/etc/nftables.conf
   cp "${SCRIPT_DIR}/../vault/preseed-vault.cfg" config/includes.installer/preseed.cfg
@@ -272,12 +272,12 @@ elif [[ "${FLAVOR}" == "beaver" ]]; then
   # Beaver is a variant preset, not a stripped edition: the full
   # Axonwall payload stays (mix-and-match after install); only the
   # marker, preseed, and seeded starter pack differ.
-  mkdir -p config/includes.chroot/etc/axonwall/ \
-           config/includes.chroot/var/log/axonwall-beaver \
-           config/includes.chroot/var/lib/axonwall/beaver/spool
-  touch config/includes.chroot/etc/axonwall/.beaver-edition
-  touch config/includes.chroot/etc/axonwall/.firstboot
-  printf 'beaver-log-server\n' > config/includes.chroot/etc/axonwall/starter-packs.seed
+  mkdir -p config/includes.chroot/etc/eluvixos/ \
+           config/includes.chroot/var/log/eluvixos-beaver \
+           config/includes.chroot/var/lib/eluvixos/beaver/spool
+  touch config/includes.chroot/etc/eluvixos/.beaver-edition
+  touch config/includes.chroot/etc/eluvixos/.firstboot
+  printf 'beaver-log-server\n' > config/includes.chroot/etc/eluvixos/starter-packs.seed
   cp "${SCRIPT_DIR}/../beaver/preseed-beaver.cfg" config/includes.installer/preseed.cfg
   cp "${SCRIPT_DIR}/../beaver/preseed-beaver-binary.cfg" config/includes.binary/preseed.cfg
 elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
@@ -294,16 +294,16 @@ elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
   rm -f config/includes.chroot/usr/lib/sysusers.d/axonwall.conf \
         config/includes.chroot/usr/lib/tmpfiles.d/axonwall.conf
   rmdir config/includes.chroot/etc/headscale 2>/dev/null || true
-  mkdir -p config/includes.chroot/etc/axonwall/ \
+  mkdir -p config/includes.chroot/etc/eluvixos/ \
            config/includes.chroot/etc/sysctl.d/ \
            config/includes.chroot/etc/modules-load.d/ \
-           config/includes.chroot/usr/share/axonwall/k3s/
-  touch config/includes.chroot/etc/axonwall/.k3s-firstboot
-  touch config/includes.chroot/etc/axonwall/.k3s-edition
+           config/includes.chroot/usr/share/eluvixos/k3s/
+  touch config/includes.chroot/etc/eluvixos/.k3s-firstboot
+  touch config/includes.chroot/etc/eluvixos/.k3s-edition
   cp "${SCRIPT_DIR}/../k3s-storage/nftables.conf" config/includes.chroot/etc/nftables.conf
   cp "${SCRIPT_DIR}/../k3s-storage/90-k3s-storage.conf" config/includes.chroot/etc/sysctl.d/90-k3s-storage.conf
   cp "${SCRIPT_DIR}/../k3s-storage/k3s-storage.modules.conf" config/includes.chroot/etc/modules-load.d/k3s-storage.conf
-  cp "${SCRIPT_DIR}/../k3s-storage/zfs-operator.yaml" config/includes.chroot/usr/share/axonwall/k3s/zfs-operator.yaml
+  cp "${SCRIPT_DIR}/../k3s-storage/zfs-operator.yaml" config/includes.chroot/usr/share/eluvixos/k3s/zfs-operator.yaml
   cp "${SCRIPT_DIR}/../k3s-storage/preseed-k3s-storage.cfg" config/includes.installer/preseed.cfg
   cp "${SCRIPT_DIR}/../k3s-storage/preseed-k3s-storage-binary.cfg" config/includes.binary/preseed.cfg
 elif [[ "${FLAVOR}" == "minimal" ]]; then
@@ -317,8 +317,8 @@ elif [[ "${FLAVOR}" == "minimal" ]]; then
          config/includes.chroot/etc/headscale \
          config/includes.chroot/etc/systemd/system/suricata.service.d \
          config/includes.chroot/etc/rkhunter.conf.local \
-         config/includes.chroot/etc/axonwall/starship.toml \
-         config/includes.chroot/etc/axonwall/yara \
+         config/includes.chroot/etc/eluvixos/starship.toml \
+         config/includes.chroot/etc/eluvixos/yara \
          config/includes.chroot/etc/zsh \
          config/includes.chroot/etc/skel/.zshrc \
          config/includes.chroot/etc/vim/vimrc.local \
@@ -326,8 +326,8 @@ elif [[ "${FLAVOR}" == "minimal" ]]; then
          config/includes.chroot/usr/share/oh-my-zsh \
          config/includes.chroot/usr/share/dns/root.key \
          config/includes.chroot/var/lib/unbound \
-         config/includes.chroot/var/lib/axonwall/core-k3s \
-         config/includes.chroot/var/lib/axonwall/cli-workstation
+         config/includes.chroot/var/lib/eluvixos/core-k3s \
+         config/includes.chroot/var/lib/eluvixos/cli-workstation
   if [[ -f config/includes.chroot/usr/lib/sysusers.d/axonwall.conf ]]; then
     sed -i '/headscale/d' config/includes.chroot/usr/lib/sysusers.d/axonwall.conf
   fi
@@ -339,25 +339,25 @@ elif [[ "${FLAVOR}" == "minimal" ]]; then
   fi
   cp "${SCRIPT_DIR}/config/includes.installer/preseed-minimal.cfg" config/includes.installer/preseed.cfg
   cp "${SCRIPT_DIR}/config/includes.installer/preseed-minimal.cfg" config/includes.binary/preseed.cfg
-  mkdir -p config/includes.chroot/etc/axonwall config/includes.chroot/var/lib/axonwall
-  touch config/includes.chroot/etc/axonwall/.minimal-edition
-  touch config/includes.chroot/etc/axonwall/.firstboot
-  printf 'disabled=true\n' > config/includes.chroot/etc/axonwall/workstation.disabled
-  printf '{"core-firewall":true,"core-nas":true,"core-k3s":true,"core-virt":true,"core-vigilante":true,"cli-workstation":true,"host-malware-rootkit":true,"coroot-ebpf-apm":true}\n' > config/includes.chroot/var/lib/axonwall/plugins-disabled.json
+  mkdir -p config/includes.chroot/etc/eluvixos config/includes.chroot/var/lib/eluvixos
+  touch config/includes.chroot/etc/eluvixos/.minimal-edition
+  touch config/includes.chroot/etc/eluvixos/.firstboot
+  printf 'disabled=true\n' > config/includes.chroot/etc/eluvixos/workstation.disabled
+  printf '{"core-firewall":true,"core-nas":true,"core-k3s":true,"core-virt":true,"core-vigilante":true,"cli-workstation":true,"host-malware-rootkit":true,"coroot-ebpf-apm":true}\n' > config/includes.chroot/var/lib/eluvixos/plugins-disabled.json
 fi
 
 # D-M9 (marker): the canonical edition file for the live installer
 # environment (and, via this chroot, for the cloud image and every
 # install the TUI/d-i paths perform from this ISO). FLAVOR is the
 # builder's edition axis, validated to axonwall|minimal|vault|beaver|k3s-storage.
-mkdir -p config/includes.chroot/etc/axonwall/
-printf '%s\n' "${FLAVOR}" > config/includes.chroot/etc/axonwall/edition
-printf 'stable\n' > config/includes.chroot/etc/axonwall/release-channel
-chmod 0644 config/includes.chroot/etc/axonwall/release-channel
+mkdir -p config/includes.chroot/etc/eluvixos/
+printf '%s\n' "${FLAVOR}" > config/includes.chroot/etc/eluvixos/edition
+printf 'stable\n' > config/includes.chroot/etc/eluvixos/release-channel
+chmod 0644 config/includes.chroot/etc/eluvixos/release-channel
 
 # Ensure firstboot marker directory and service enable symlink exist
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
-  touch config/includes.chroot/etc/axonwall/.firstboot
+  touch config/includes.chroot/etc/eluvixos/.firstboot
 fi
 mkdir -p config/includes.chroot/etc/systemd/system/multi-user.target.wants/
 if [[ -f config/includes.chroot/etc/systemd/system/axonwall-firstboot.service ]]; then
@@ -394,8 +394,8 @@ if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/../debian/headscale-config.yaml" config/includes.chroot/etc/headscale/config.yaml
 
   # Copy default baseline lockdown ruleset
-  mkdir -p config/includes.chroot/usr/share/axonwall/
-  cp "${SCRIPT_DIR}/../debian/lockdown.nft" config/includes.chroot/usr/share/axonwall/
+  mkdir -p config/includes.chroot/usr/share/eluvixos/
+  cp "${SCRIPT_DIR}/../debian/lockdown.nft" config/includes.chroot/usr/share/eluvixos/
 elif [[ "${FLAVOR}" == "minimal" ]]; then
   cp "${SCRIPT_DIR}/../debian/axonwalld.service" config/includes.chroot/etc/systemd/system/
   ln -sf /etc/systemd/system/axonwalld.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwalld.service
@@ -405,8 +405,8 @@ elif [[ "${FLAVOR}" == "minimal" ]]; then
   ln -sf /etc/systemd/system/axonwall-ui.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-ui.service
 
   # Copy default baseline lockdown ruleset
-  mkdir -p config/includes.chroot/usr/share/axonwall/
-  cp "${SCRIPT_DIR}/../debian/lockdown.nft" config/includes.chroot/usr/share/axonwall/
+  mkdir -p config/includes.chroot/usr/share/eluvixos/
+  cp "${SCRIPT_DIR}/../debian/lockdown.nft" config/includes.chroot/usr/share/eluvixos/
 elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
   # K3s + OpenZFS Storage Host units & CLI helpers
   for kunit in k3s.service k3s-agent.service axonwall-k3s-firstboot.service axonwall-k3s-verify.service; do
@@ -506,7 +506,7 @@ if [ -z "$VERSION" ]; then
   echo "[-] ERROR: cannot determine release version (package.json missing or unreadable); refusing to stamp a hardcoded fallback version." >&2
   exit 1
 fi
-echo "${VERSION}" > config/includes.chroot/etc/axonwall/version
+echo "${VERSION}" > config/includes.chroot/etc/eluvixos/version
 
 # Copy compiled daemon binaries if present
 mkdir -p config/includes.chroot/usr/sbin/
@@ -516,7 +516,7 @@ ZBM_VERSION="3.1.0"
 ZBM_KVER="linux6.12"
 ZBM_SHA256="131d55c7b385df8cd319d267b6aa15d97f8c32c94f5149bd906556715fadf4e7"
 ZBM_CACHE="${WORK_DIR}/cache/zfsbootmenu-release-x86_64-v${ZBM_VERSION}-${ZBM_KVER}.EFI"
-mkdir -p "${WORK_DIR}/cache" config/includes.chroot/usr/lib/zfsbootmenu config/includes.chroot/usr/lib/axonwall
+mkdir -p "${WORK_DIR}/cache" config/includes.chroot/usr/lib/zfsbootmenu config/includes.chroot/usr/lib/eluvixos
 if [[ ! -f "${ZBM_CACHE}" ]]; then
   echo "[+] Fetching ZFSBootMenu v${ZBM_VERSION} (${ZBM_KVER}) UKI..."
   curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${ZBM_CACHE}" "https://github.com/zbm-dev/zfsbootmenu/releases/download/v${ZBM_VERSION}/zfsbootmenu-release-x86_64-v${ZBM_VERSION}-${ZBM_KVER}.EFI"
@@ -536,12 +536,12 @@ fi
 chmod 0644 config/includes.chroot/usr/lib/zfsbootmenu/vmlinuz.efi
 
 if [[ -f "${SCRIPT_DIR}/branding/theme-zbm-uki.py" ]]; then
-  cp -f "${SCRIPT_DIR}/branding/theme-zbm-uki.py" config/includes.chroot/usr/lib/axonwall/theme-zbm-uki.py
-  chmod +x config/includes.chroot/usr/lib/axonwall/theme-zbm-uki.py
+  cp -f "${SCRIPT_DIR}/branding/theme-zbm-uki.py" config/includes.chroot/usr/lib/eluvixos/theme-zbm-uki.py
+  chmod +x config/includes.chroot/usr/lib/eluvixos/theme-zbm-uki.py
 fi
 
 # Plugin-bundled binaries (core-k3s): k3s + k9s live in the plugin
-# dir <root>/var/lib/axonwall/core-k3s/bin/ now, not /usr/local/bin.
+# dir <root>/var/lib/eluvixos/core-k3s/bin/ now, not /usr/local/bin.
 # This chroot tree persists in the repo across builds, so drop any
 # pre-migration copies at the old location: a stale /usr/local/bin
 # binary would otherwise ship alongside the plugin dir, unreferenced
@@ -691,21 +691,21 @@ if [[ ! -f config/includes.chroot/usr/local/bin/helm ]]; then
 fi
 
 # Lean Core omits pre-staged kubectl/k3s/k9s (installed on demand when core-k3s is activated).
-rm -rf config/includes.chroot/var/lib/axonwall/core-k3s \
+rm -rf config/includes.chroot/var/lib/eluvixos/core-k3s \
        config/includes.chroot/usr/local/bin/kubectl
 
-# Stage Vault Edition payload into /usr/share/axonwall/vault/ so the unified
+# Stage Vault Edition payload into /usr/share/eluvixos/vault/ so the unified
 # main ISO can install EITHER Axonwall NGFW OR Axonwall Vault Edition.
-mkdir -p config/includes.chroot/usr/share/axonwall/vault
+mkdir -p config/includes.chroot/usr/share/eluvixos/vault
 WEED_VERSION="4.48"
 WEED_SHA256="4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
-if [[ ! -f config/includes.chroot/usr/share/axonwall/vault/weed ]]; then
+if [[ ! -f config/includes.chroot/usr/share/eluvixos/vault/weed ]]; then
   echo "[+] Fetching SeaweedFS v${WEED_VERSION} for unified Vault Edition installer support..."
   WEED_TAR="$(mktemp -t seaweedfs-XXXXXX.tar.gz)"
   curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
   echo "${WEED_SHA256}  ${WEED_TAR}" | sha256sum -c -
-  tar -xzf "${WEED_TAR}" -C config/includes.chroot/usr/share/axonwall/vault/ weed
-  chmod +x config/includes.chroot/usr/share/axonwall/vault/weed
+  tar -xzf "${WEED_TAR}" -C config/includes.chroot/usr/share/eluvixos/vault/ weed
+  chmod +x config/includes.chroot/usr/share/eluvixos/vault/weed
   rm -f "${WEED_TAR}"
 fi
 cp "${SCRIPT_DIR}/../vault/seaweedfs.service" \
@@ -717,23 +717,23 @@ cp "${SCRIPT_DIR}/../vault/seaweedfs.service" \
    "${SCRIPT_DIR}/../vault/axonwall-vault-status" \
    "${SCRIPT_DIR}/../vault/axonwall-vault-firstboot" \
    "${SCRIPT_DIR}/../vault/nftables.conf" \
-   config/includes.chroot/usr/share/axonwall/vault/
-chmod +x config/includes.chroot/usr/share/axonwall/vault/axonwall-vault-provision \
-         config/includes.chroot/usr/share/axonwall/vault/axonwall-vault-status \
-         config/includes.chroot/usr/share/axonwall/vault/axonwall-vault-firstboot
+   config/includes.chroot/usr/share/eluvixos/vault/
+chmod +x config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-provision \
+         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-status \
+         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-firstboot
   if [[ -f "${SCRIPT_DIR}/branding/splash-vault.png" ]]; then
-    cp "${SCRIPT_DIR}/branding/splash-vault.png" config/includes.chroot/usr/share/axonwall/vault/splash-vault.png
+    cp "${SCRIPT_DIR}/branding/splash-vault.png" config/includes.chroot/usr/share/eluvixos/vault/splash-vault.png
   fi
 
   # Stage K3s + ZFS Storage Host payload (units/configs, but NO k3s
-  # binary since 812155692) into /usr/share/axonwall/k3s-storage/
-  # and OpenEBS manifest into /usr/share/axonwall/k3s/zfs-operator.yaml
+  # binary since 812155692) into /usr/share/eluvixos/k3s-storage/
+  # and OpenEBS manifest into /usr/share/eluvixos/k3s/zfs-operator.yaml
   # while keeping NGFW Lean Core clean and staying under the 1.9 GiB
   # release asset limit. R5-C-M5: the unified ISO can NO LONGER install
   # k3s-storage — axonwall-install fails closed when the binary is
   # absent; use the dedicated k3s-storage flavor ISO for that edition.
-  mkdir -p config/includes.chroot/usr/share/axonwall/k3s-storage \
-           config/includes.chroot/usr/share/axonwall/k3s
+  mkdir -p config/includes.chroot/usr/share/eluvixos/k3s-storage \
+           config/includes.chroot/usr/share/eluvixos/k3s
   cp "${SCRIPT_DIR}/../k3s-storage/nftables.conf" \
      "${SCRIPT_DIR}/../k3s-storage/90-k3s-storage.conf" \
      "${SCRIPT_DIR}/../k3s-storage/k3s-storage.modules.conf" \
@@ -747,42 +747,42 @@ chmod +x config/includes.chroot/usr/share/axonwall/vault/axonwall-vault-provisio
      "${SCRIPT_DIR}/../k3s-storage/axonwall-k3s-status" \
      "${SCRIPT_DIR}/../k3s-storage/axonwall-k3s-sync-staged" \
      "${SCRIPT_DIR}/../k3s-storage/axonwall-k3s-pair" \
-     config/includes.chroot/usr/share/axonwall/k3s-storage/
-  chmod +x config/includes.chroot/usr/share/axonwall/k3s-storage/axonwall-k3s-firstboot \
-           config/includes.chroot/usr/share/axonwall/k3s-storage/axonwall-k3s-verify \
-           config/includes.chroot/usr/share/axonwall/k3s-storage/axonwall-k3s-status \
-           config/includes.chroot/usr/share/axonwall/k3s-storage/axonwall-k3s-sync-staged \
-           config/includes.chroot/usr/share/axonwall/k3s-storage/axonwall-k3s-pair
-  cp "${SCRIPT_DIR}/../k3s-storage/zfs-operator.yaml" config/includes.chroot/usr/share/axonwall/k3s/zfs-operator.yaml
+     config/includes.chroot/usr/share/eluvixos/k3s-storage/
+  chmod +x config/includes.chroot/usr/share/eluvixos/k3s-storage/axonwall-k3s-firstboot \
+           config/includes.chroot/usr/share/eluvixos/k3s-storage/axonwall-k3s-verify \
+           config/includes.chroot/usr/share/eluvixos/k3s-storage/axonwall-k3s-status \
+           config/includes.chroot/usr/share/eluvixos/k3s-storage/axonwall-k3s-sync-staged \
+           config/includes.chroot/usr/share/eluvixos/k3s-storage/axonwall-k3s-pair
+  cp "${SCRIPT_DIR}/../k3s-storage/zfs-operator.yaml" config/includes.chroot/usr/share/eluvixos/k3s/zfs-operator.yaml
 elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
   # Fetch K3s binary for Barebones K3s + OpenZFS Storage Host
   # Staged into the plugin dir, not /usr/local/bin (see the
   # axonwall-flavor block above for the layout). A pre-existing
   # staged binary is kept only if its sha256 still matches the
   # resolved pin.
-  stage_pinned_k3s "config/includes.chroot/var/lib/axonwall/core-k3s/bin/k3s"
+  stage_pinned_k3s "config/includes.chroot/var/lib/eluvixos/core-k3s/bin/k3s"
   # A pre-existing staged k9s is always re-downloaded and
   # re-extracted: the pinned sha256 covers the tarball, not the
   # extracted binary, so there is no digest a staged binary could
   # be verified against.
   K9S_VERSION="0.51.0"
   K9S_SHA256="c3752ad51a5a4015a113819c4eeb6e55a4d0e4b8e652494797532f6fc8161dd7"
-  rm -f config/includes.chroot/var/lib/axonwall/core-k3s/bin/k9s
+  rm -f config/includes.chroot/var/lib/eluvixos/core-k3s/bin/k9s
   echo "[+] Fetching K9s v${K9S_VERSION}..."
   K9S_TAR="$(mktemp -t k9s-XXXXXX.tar.gz)"
   curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${K9S_TAR}" "https://github.com/derailed/k9s/releases/download/v${K9S_VERSION}/k9s_Linux_amd64.tar.gz"
   echo "${K9S_SHA256}  ${K9S_TAR}" | sha256sum -c -
-  tar -xzf "${K9S_TAR}" -C config/includes.chroot/var/lib/axonwall/core-k3s/bin/ k9s
-  chmod 0755 config/includes.chroot/var/lib/axonwall/core-k3s/bin/k9s
+  tar -xzf "${K9S_TAR}" -C config/includes.chroot/var/lib/eluvixos/core-k3s/bin/ k9s
+  chmod 0755 config/includes.chroot/var/lib/eluvixos/core-k3s/bin/k9s
   rm -f "${K9S_TAR}"
   # k3s multicall symlinks in the plugin bin dir (kubectl, crictl,
   # ctr -> k3s). The daemon recreates them on core-k3s reconfigure
   # if they are ever deleted; nothing is linked into /usr/local/bin.
   for _klink in kubectl crictl ctr; do
-    ln -sf k3s "config/includes.chroot/var/lib/axonwall/core-k3s/bin/${_klink}"
+    ln -sf k3s "config/includes.chroot/var/lib/eluvixos/core-k3s/bin/${_klink}"
   done
   # Verification record for the staged tree (see the helper above).
-  write_core_k3s_bundled_json config/includes.chroot/var/lib/axonwall/core-k3s "${K3S_SHA256:-}" "${K9S_SHA256:-}"
+  write_core_k3s_bundled_json config/includes.chroot/var/lib/eluvixos/core-k3s "${K3S_SHA256:-}" "${K9S_SHA256:-}"
 elif [[ "${FLAVOR}" == "vault" ]]; then
 # Fetch SeaweedFS binary (Vault Edition storage engine)
 WEED_VERSION="4.48"
@@ -805,24 +805,24 @@ fi
 fi
 
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
-  if [[ -f "${SCRIPT_DIR}/../../apps/axonwalld/bin/axonwalld" ]]; then
-    cp "${SCRIPT_DIR}/../../apps/axonwalld/bin/axonwalld" config/includes.chroot/usr/sbin/
+  if [[ -f "${SCRIPT_DIR}/../../apps/eluvixd/bin/axonwalld" ]]; then
+    cp "${SCRIPT_DIR}/../../apps/eluvixd/bin/axonwalld" config/includes.chroot/usr/sbin/
     chmod +x config/includes.chroot/usr/sbin/axonwalld
   else
-    echo "[!] ERROR: apps/axonwalld/bin/axonwalld is missing; cannot build ISO without the daemon." >&2
+    echo "[!] ERROR: apps/eluvixd/bin/axonwalld is missing; cannot build ISO without the daemon." >&2
     exit 1
   fi
 fi
 
 if command -v go &>/dev/null; then
   echo "[+] Compiling axonwall-console TUI & Next-Gen Installer..."
-  (cd "${SCRIPT_DIR}/../../apps/axonwall-console" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/axonwall-console .)
+  (cd "${SCRIPT_DIR}/../../apps/eluvixos-console" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/axonwall-console .)
 fi
-if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-console/bin/axonwall-console" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/axonwall-console/bin/axonwall-console" config/includes.chroot/usr/sbin/
+if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-console/bin/axonwall-console" ]]; then
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-console/bin/axonwall-console" config/includes.chroot/usr/sbin/
   chmod +x config/includes.chroot/usr/sbin/axonwall-console
 else
-  echo "[!] ERROR: apps/axonwall-console/bin/axonwall-console is missing; cannot build ISO without Next-Gen Installer TUI." >&2
+  echo "[!] ERROR: apps/eluvixos-console/bin/axonwall-console is missing; cannot build ISO without Next-Gen Installer TUI." >&2
   exit 1
 fi
 
@@ -843,64 +843,64 @@ elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
 fi
 
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
-mkdir -p config/includes.chroot/usr/share/axonwall/satellites/
+mkdir -p config/includes.chroot/usr/share/eluvixos/satellites/
 if [[ -d "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin" ]]; then
-  cp -r "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/"* config/includes.chroot/usr/share/axonwall/satellites/ 2>/dev/null || true
+  cp -r "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/"* config/includes.chroot/usr/share/eluvixos/satellites/ 2>/dev/null || true
 fi
 if [[ -f "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
-  mkdir -p config/includes.chroot/usr/lib/axonwall/edge/slot-A
-  cp "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" config/includes.chroot/usr/lib/axonwall/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
-  chmod 0644 config/includes.chroot/usr/lib/axonwall/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
+  mkdir -p config/includes.chroot/usr/lib/eluvixos/edge/slot-A
+  cp "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
+  chmod 0644 config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
 fi
 # Stage bundled Vigilante Helm charts locally so K3s HelmChart deployments never rely on external charts.vigilante.local DNS
-rm -rf config/includes.chroot/usr/share/axonwall/vigilante/charts
+rm -rf config/includes.chroot/usr/share/eluvixos/vigilante/charts
 for _vchart in "${SCRIPT_DIR}"/../../packages/vigilante_lib/src/modules/*/charts/*; do
   if [[ -d "${_vchart}" ]]; then
     _cname="$(basename "${_vchart}")"
-    mkdir -p "config/includes.chroot/usr/share/axonwall/vigilante/charts/${_cname}"
-    cp -r "${_vchart}/." "config/includes.chroot/usr/share/axonwall/vigilante/charts/${_cname}/"
+    mkdir -p "config/includes.chroot/usr/share/eluvixos/vigilante/charts/${_cname}"
+    cp -r "${_vchart}/." "config/includes.chroot/usr/share/eluvixos/vigilante/charts/${_cname}/"
   fi
 done
 fi
 
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
-# Bundle Axonwall Web Console (Next.js standalone) and Controller into /opt/axonwall/
-echo "[+] Bundling Axonwall Web Console & Controller into /opt/axonwall..."
-mkdir -p config/includes.chroot/opt/axonwall/apps/axonwall
-mkdir -p config/includes.chroot/opt/axonwall/apps/axonwall-controller/dist
+# Bundle Axonwall Web Console (Next.js standalone) and Controller into /opt/eluvixos/
+echo "[+] Bundling Axonwall Web Console & Controller into /opt/eluvixos..."
+mkdir -p config/includes.chroot/opt/eluvixos/apps/axonwall
+mkdir -p config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist
 
 if [[ -d "${SCRIPT_DIR}/../../apps/axonwall/.next/standalone" ]]; then
-  cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/standalone/"* config/includes.chroot/opt/axonwall/
-  mkdir -p config/includes.chroot/opt/axonwall/apps/axonwall/.next/
-  mkdir -p config/includes.chroot/opt/axonwall/.next/
+  cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/standalone/"* config/includes.chroot/opt/eluvixos/
+  mkdir -p config/includes.chroot/opt/eluvixos/apps/axonwall/.next/
+  mkdir -p config/includes.chroot/opt/eluvixos/.next/
   if [[ -d "${SCRIPT_DIR}/../../apps/axonwall/.next/static" ]]; then
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/static" config/includes.chroot/opt/axonwall/apps/axonwall/.next/
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/static" config/includes.chroot/opt/axonwall/.next/
+    cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/static" config/includes.chroot/opt/eluvixos/apps/axonwall/.next/
+    cp -r "${SCRIPT_DIR}/../../apps/axonwall/.next/static" config/includes.chroot/opt/eluvixos/.next/
   fi
   if [[ -d "${SCRIPT_DIR}/../../apps/axonwall/public" ]]; then
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/public" config/includes.chroot/opt/axonwall/apps/axonwall/
-    cp -r "${SCRIPT_DIR}/../../apps/axonwall/public" config/includes.chroot/opt/axonwall/
+    cp -r "${SCRIPT_DIR}/../../apps/axonwall/public" config/includes.chroot/opt/eluvixos/apps/axonwall/
+    cp -r "${SCRIPT_DIR}/../../apps/axonwall/public" config/includes.chroot/opt/eluvixos/
   fi
 else
   echo "[!] ERROR: apps/axonwall/.next/standalone is missing (run the Next.js production build first); cannot build ISO without the web console." >&2
   exit 1
 fi
 
-if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/index.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/index.js" config/includes.chroot/opt/axonwall/apps/axonwall-controller/dist/
-  cp "${SCRIPT_DIR}/../../apps/axonwall-controller/package.json" config/includes.chroot/opt/axonwall/apps/axonwall-controller/
+if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/index.js" ]]; then
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/index.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/package.json" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/
 else
-  echo "[!] ERROR: apps/axonwall-controller/dist/index.js is missing (run the controller build first); cannot build ISO without the controller." >&2
+  echo "[!] ERROR: apps/eluvixos-controller/dist/index.js is missing (run the controller build first); cannot build ISO without the controller." >&2
   exit 1
 fi
-if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/axonwallctl.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/axonwallctl.js" config/includes.chroot/opt/axonwall/apps/axonwall-controller/dist/
+if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwallctl.js" ]]; then
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwallctl.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
 fi
-if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/axonwall-mcp.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/axonwall-mcp.js" config/includes.chroot/opt/axonwall/apps/axonwall-controller/dist/
+if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-mcp.js" ]]; then
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-mcp.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
 fi
-if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/axonwall-tui.js" ]]; then
-  cp "${SCRIPT_DIR}/../../apps/axonwall-controller/dist/axonwall-tui.js" config/includes.chroot/opt/axonwall/apps/axonwall-controller/dist/
+if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/axonwall-tui.js" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
 fi
 if [[ -f config/includes.chroot/usr/local/bin/axonwallctl ]]; then
   chmod +x config/includes.chroot/usr/local/bin/axonwallctl
@@ -912,11 +912,11 @@ fi
 
 # NOTE: TLS certificates are intentionally NOT generated here. A key baked into the
 # ISO would be identical on every appliance. axonwall-firstboot generates a unique one.
-rm -rf config/includes.chroot/etc/axonwall/certs
+rm -rf config/includes.chroot/etc/eluvixos/certs
 
 # Ensure post-base-installer and finish-install hooks in installer are executable
 find config/includes.installer/ -type f -path "*.d/*" -exec chmod +x {} + 2>/dev/null || true
-chmod +x config/includes.installer/usr/lib/axonwall/* 2>/dev/null || true
+chmod +x config/includes.installer/usr/lib/eluvixos/* 2>/dev/null || true
 
 # Pre-cache bootloader packages so debian-installer offline installations succeed without network/disc prompts
 # R4-D-M5: this block exists so offline d-i installs have GRUB cached. A
@@ -1415,12 +1415,12 @@ fi
 # Stage Axonwall Custom Hardened Kernel Builder onto deployed hosts
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" || "${FLAVOR}" == "k3s-storage" ]]; then
   if [[ -d "${SCRIPT_DIR}/../kernel/fragments" && -f "${SCRIPT_DIR}/../kernel/build-kernel.sh" ]]; then
-    echo "[+] Staging Axonwall Hardened Kernel Builder (/usr/share/axonwall/kernel-builder)..."
-    mkdir -p config/includes.chroot/usr/share/axonwall/kernel-builder/fragments
-    cp "${SCRIPT_DIR}/../kernel/build-kernel.sh" config/includes.chroot/usr/share/axonwall/kernel-builder/build-kernel.sh
-    cp "${SCRIPT_DIR}/../kernel/README.md" config/includes.chroot/usr/share/axonwall/kernel-builder/README.md || true
-    cp "${SCRIPT_DIR}/../kernel/fragments/"* config/includes.chroot/usr/share/axonwall/kernel-builder/fragments/
-    chmod 0755 config/includes.chroot/usr/share/axonwall/kernel-builder/build-kernel.sh
+    echo "[+] Staging Axonwall Hardened Kernel Builder (/usr/share/eluvixos/kernel-builder)..."
+    mkdir -p config/includes.chroot/usr/share/eluvixos/kernel-builder/fragments
+    cp "${SCRIPT_DIR}/../kernel/build-kernel.sh" config/includes.chroot/usr/share/eluvixos/kernel-builder/build-kernel.sh
+    cp "${SCRIPT_DIR}/../kernel/README.md" config/includes.chroot/usr/share/eluvixos/kernel-builder/README.md || true
+    cp "${SCRIPT_DIR}/../kernel/fragments/"* config/includes.chroot/usr/share/eluvixos/kernel-builder/fragments/
+    chmod 0755 config/includes.chroot/usr/share/eluvixos/kernel-builder/build-kernel.sh
   fi
 fi
 

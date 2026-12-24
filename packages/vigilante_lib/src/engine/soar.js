@@ -295,7 +295,7 @@ function collectDynamicProtectedTargets() {
     // Config may be uninitialized
   }
 
-  const k8sConfigPath = soarTestOverrides?.k8sConfigPath ?? '/etc/axonwall/managed/k3s_config.json';
+  const k8sConfigPath = soarTestOverrides?.k8sConfigPath ?? '/etc/eluvixos/managed/k3s_config.json';
   try {
     if (k8sConfigPath && fsSync.existsSync(k8sConfigPath)) {
       const k3sMeta = JSON.parse(fsSync.readFileSync(k8sConfigPath, 'utf8'));
@@ -597,14 +597,14 @@ export async function freezePod(arg1, arg2 = 'default', arg3 = {}) {
 }
 
 async function postToAxonwalldAgentSocket(apiPath, bodyObj) {
-  const sockPath = process.env.AXONWALL_AGENT_API_SOCK || '/run/axonwall/agent-api.sock';
+  const sockPath = process.env.AXONWALL_AGENT_API_SOCK || '/run/eluvixos/agent-api.sock';
   if (!fsSync.existsSync(sockPath)) {
     return { socketPresent: false, status: 0, data: {} };
   }
   const httpMod = await import('node:http');
   let agentToken = process.env.AXONWALL_AGENT_TOKEN || '';
   if (!agentToken) {
-    for (const p of ['/etc/axonwall/agent.token', '/var/lib/axonwall/etc-axonwall/agent.token']) {
+    for (const p of ['/etc/eluvixos/agent.token', '/var/lib/eluvixos/etc-axonwall/agent.token']) {
       if (fsSync.existsSync(p)) {
         agentToken = fsSync.readFileSync(p, 'utf8').trim();
         if (agentToken) break;
@@ -833,7 +833,7 @@ export async function releaseContainment(containmentId) {
   }
 
   if (record.mcpLeaseId) {
-    const sockPath = process.env.AXONWALL_AGENT_API_SOCK || '/run/axonwall/agent-api.sock';
+    const sockPath = process.env.AXONWALL_AGENT_API_SOCK || '/run/eluvixos/agent-api.sock';
     const revertResp = await postToAxonwalldAgentSocket('/v1/mcp/revert', { leaseId: record.mcpLeaseId });
     if (!revertResp.socketPresent) {
       throw new Error(`Cannot revert MCP blackhole lease '${record.mcpLeaseId}': axonwalld socket not found at ${sockPath}`);

@@ -64,12 +64,12 @@ spec:
             {{- toYaml .Values.nodeFirewall.resources | nindent 12 }}
           readinessProbe:
             exec:
-              command: ["test", "-S", "/run/axonwalld/agent.sock"]
+              command: ["test", "-S", "/run/eluvixosd/agent.sock"]
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
             exec:
-              command: ["test", "-S", "/run/axonwalld/agent.sock"]
+              command: ["test", "-S", "/run/eluvixosd/agent.sock"]
             initialDelaySeconds: 15
             periodSeconds: 30
           volumeMounts:
@@ -78,9 +78,9 @@ spec:
             - name: run
               mountPath: /run
             - name: run-axonwalld
-              mountPath: /run/axonwalld
+              mountPath: /run/eluvixosd
             - name: var-lib-axonwall
-              mountPath: /var/lib/axonwall
+              mountPath: /var/lib/eluvixos
             - name: lib-modules
               mountPath: /lib/modules
               readOnly: true
@@ -91,11 +91,11 @@ spec:
           emptyDir: {}
         - name: run-axonwalld
           hostPath:
-            path: /run/axonwalld
+            path: /run/eluvixosd
             type: DirectoryOrCreate
         - name: var-lib-axonwall
           hostPath:
-            path: /var/lib/axonwall
+            path: /var/lib/eluvixos
             type: DirectoryOrCreate
         - name: lib-modules
           hostPath:
@@ -144,7 +144,7 @@ spec:
               drop: ["ALL"]
           env:
             - name: AGENT_API_SOCKET
-              value: /run/axonwalld/agent-api.sock
+              value: /run/eluvixosd/agent-api.sock
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -192,7 +192,7 @@ spec:
             # read-write hostPath mount let a compromised UI tamper
             # with/replace the socket directory on its node.
             - name: run-axonwalld
-              mountPath: /run/axonwalld
+              mountPath: /run/eluvixosd
               readOnly: true
           ports:
             - name: http
@@ -205,7 +205,7 @@ spec:
           emptyDir: {}
         - name: run-axonwalld
           hostPath:
-            path: /run/axonwalld
+            path: /run/eluvixosd
             # Hunt S6-8: fail if the daemon has not created it;
             # the UI must not create the socket dir itself.
             type: Directory

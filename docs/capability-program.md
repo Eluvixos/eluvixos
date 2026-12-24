@@ -54,7 +54,7 @@ can declare its records without redesign.
   co-enabled — directory-ldap is shadowed at cutover, never
   co-resident on host 389/636.
 - Consumers bind through the directory-provider abstraction: the
-  binding-file contract (`/etc/axonwall/ldap-plugins/<id>.{json,env}`)
+  binding-file contract (`/etc/eluvixos/ldap-plugins/<id>.{json,env}`)
   is stable, only the values inside change per backend. Unbound
   provider state errors loudly rather than silently skipping.
 
@@ -78,7 +78,7 @@ apply path.
 - Strictly a Helm chart in k3s — no host-package shape, no
   privileged/hostNetwork workaround. Chart `freeipa` **0.1.3**
   (appVersion 4.13.4, ghcr image-mirror default) from
-  `oci://ghcr.io/axonwall/charts`,
+  `oci://ghcr.io/eluvixos/charts`,
   version-pinned in the HelmChart CR and allowlisted in the
   daemon bundle validator; one Helm release per FreeIPA server
   (`freeipa`, `freeipa-2`, …), never `replicas: N` of identical
@@ -277,7 +277,7 @@ Capability names are validated (lowercase slug, no duplicates).
 ## DesiredState reference (capability sections)
 
 Authoritative shapes live in
-`packages/axonwall_lib/src/schemas/index.ts`; defaults below are
+`packages/eluvixos_lib/src/schemas/index.ts`; defaults below are
 the schema defaults. Secrets never appear as values — only
 secret names/references.
 

@@ -20,22 +20,22 @@ FLAVOR_TITLE="Axonwall OS"
 LIVE_HOST="axonwall"
 SPLASH_SRC=""
 
-if [ -f "${CHROOT_DIR}/etc/axonwall/.vault-edition" ] || grep -qi "Vault" "${BIN_DIR}/.disk/info" 2>/dev/null; then
+if [ -f "${CHROOT_DIR}/etc/eluvixos/.vault-edition" ] || grep -qi "Vault" "${BIN_DIR}/.disk/info" 2>/dev/null; then
   FLAVOR_ID="vault"
   FLAVOR_TITLE="Axonwall Vault OS"
   LIVE_HOST="axonwall-vault"
-elif [ -f "${CHROOT_DIR}/etc/axonwall/.k3s-edition" ] || grep -qi "K3s" "${BIN_DIR}/.disk/info" 2>/dev/null; then
+elif [ -f "${CHROOT_DIR}/etc/eluvixos/.k3s-edition" ] || grep -qi "K3s" "${BIN_DIR}/.disk/info" 2>/dev/null; then
   FLAVOR_ID="k3s-storage"
   FLAVOR_TITLE="Axonwall K3s Storage Host"
   LIVE_HOST="axonwall-storage"
-elif [ -f "${CHROOT_DIR}/etc/axonwall/.minimal-edition" ] || grep -qi "Minimal" "${BIN_DIR}/.disk/info" 2>/dev/null; then
+elif [ -f "${CHROOT_DIR}/etc/eluvixos/.minimal-edition" ] || grep -qi "Minimal" "${BIN_DIR}/.disk/info" 2>/dev/null; then
   FLAVOR_ID="minimal"
   FLAVOR_TITLE="Axonwall Minimal"
   LIVE_HOST="axonwall-minimal"
 fi
 
 for cand in \
-  "${CHROOT_DIR}/etc/axonwall/branding/splash.png" \
+  "${CHROOT_DIR}/etc/eluvixos/branding/splash.png" \
   "${BIN_DIR}/boot/grub/live-theme/splash.png" \
   "${BIN_DIR}/isolinux/splash.png" \
   "../config/bootloaders/isolinux/splash.png" \

@@ -17,10 +17,10 @@ _axonwallctl_completion() {
   local -a subcmds sections plugin_cmds plugin_ids mcp_cmds zbm_cmds shells slots
   subcmds=(
     'status:Show live appliance health, YAML validation state, and daemon connectivity'
-    'validate:Validate syntax and Zod schema of /etc/axonwall/*.yaml'
+    'validate:Validate syntax and Zod schema of /etc/eluvixos/*.yaml'
     'check:Alias for validate'
-    'diff:Show pending changes between /etc/axonwall/*.yaml and live state'
-    'apply:Compile and apply /etc/axonwall/*.yaml with Commit-Confirm safety'
+    'diff:Show pending changes between /etc/eluvixos/*.yaml and live state'
+    'apply:Compile and apply /etc/eluvixos/*.yaml with Commit-Confirm safety'
     'reload:Alias for apply — reload all services and Web GUI state'
     'confirm:Confirm active candidate configuration before rollback timer expires'
     'rollback:Immediately revert to Last-Known-Good (LKG) configuration'
@@ -36,9 +36,9 @@ _axonwallctl_completion() {
     'config:Launch Neovim Super Configurator (zero-chrome Lua TUI + full Vim motions)'
     'nvim:Alias for config — launch Neovim Super Configurator'
     'super:Alias for config — launch Neovim Super Configurator'
-    'edit:Open /etc/axonwall/<section>.yaml in $EDITOR, validate, and apply'
+    'edit:Open /etc/eluvixos/<section>.yaml in $EDITOR, validate, and apply'
     'dump-json:Export validated DesiredState as JSON to stdout'
-    'save-json:Validate and persist DesiredState JSON to /etc/axonwall/*.yaml'
+    'save-json:Validate and persist DesiredState JSON to /etc/eluvixos/*.yaml'
     'export:Export unified running configuration to stdout as YAML'
     'completion:Output shell completion script (zsh, bash, fish)'
     'help:Show axonwallctl usage and available YAML sections'
@@ -88,7 +88,7 @@ _axonwallctl_completion() {
   )
   mcp_cmds=(
     'status:Show MCP server master switch status (disabled by default)'
-    'enable:Explicitly enable the MCP server in /etc/axonwall/mcp-settings.json'
+    'enable:Explicitly enable the MCP server in /etc/eluvixos/mcp-settings.json'
     'disable:Disable the MCP server and flush active AI tactical leases'
     'flush:Emergency panic flush of all active MCP tactical leases'
   )

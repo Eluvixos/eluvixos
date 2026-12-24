@@ -2,22 +2,22 @@
 # axonwall-k3s-verify -- post-firstboot readiness check for K3s Storage Host.
 #
 # Ordered AFTER `k3s.service` and `k3s-agent.service` and gated by
-# `/etc/axonwall/.k3s-firstboot`. Polls up to 60s for the K3s control plane
+# `/etc/eluvixos/.k3s-firstboot`. Polls up to 60s for the K3s control plane
 # (`k3s kubectl get nodes`) or worker agent (service active AND this node
 # registered with the cluster), logs health, and clears
-# `/etc/axonwall/.k3s-firstboot`.
+# `/etc/eluvixos/.k3s-firstboot`.
 set -u
 
-MARKER="/etc/axonwall/.k3s-firstboot"
+MARKER="/etc/eluvixos/.k3s-firstboot"
 AGENT_FLAG="/etc/rancher/k3s/agent-mode"
 KUBELET_KUBECONFIG="/var/lib/rancher/k3s/agent/kubelet.kubeconfig"
 # k3s lives in the core-k3s plugin dir now. Fall back to PATH (a
 # pre-migration /usr/local/bin install) when the plugin binary is
 # not staged, so this check still works on boxes upgraded before
 # the plugin tree was ensured.
-K3S_BIN="/var/lib/axonwall/core-k3s/bin/k3s"
+K3S_BIN="/var/lib/eluvixos/core-k3s/bin/k3s"
 if [ ! -x "$K3S_BIN" ]; then
-    K3S_BIN="$(command -v k3s 2>/dev/null || echo /var/lib/axonwall/core-k3s/bin/k3s)"
+    K3S_BIN="$(command -v k3s 2>/dev/null || echo /var/lib/eluvixos/core-k3s/bin/k3s)"
 fi
 
 K3S_AGENT_CONFIG="/etc/rancher/k3s/config.yaml"

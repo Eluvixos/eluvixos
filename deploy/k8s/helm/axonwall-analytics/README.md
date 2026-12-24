@@ -36,5 +36,5 @@ For non-Kubernetes Linux/ZFS hosts, run `docker compose -f deploy/docker/compose
 ## Configuring Edge Routers
 
 1. Mint a scoped service token (`axw_svc_*`) in the central Web Console under **Reporting → Observability (`/reporting/observability`)** (or `POST /api/v1/system/service-tokens`).
-2. Configure `observability.offload` in `/etc/axonwall/system.yaml` and `netflow.mode: exporter` in `/etc/axonwall/netflow.yaml` on each edge router pointing at the central host's WireGuard or management IP.
+2. Configure `observability.offload` in `/etc/eluvixos/system.yaml` and `netflow.mode: exporter` in `/etc/eluvixos/netflow.yaml` on each edge router pointing at the central host's WireGuard or management IP.
 3. Optional `remoteEdgeMitigation` allows the central Hub / MCP server to push bounded-TTL `XDP_DROP` blocks to edge nodes while respecting anti-lockout `protectedCidrs`.

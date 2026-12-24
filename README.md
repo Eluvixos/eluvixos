@@ -6,7 +6,7 @@
 
 *Reimagining perimeter & infrastructure security: from legacy FreeBSD `pf` & PHP to **Linux 6.12+ LTS `nftables`**, **Hardened KSPP Universal & Hardware-Locked Kernels**, **Zero-Shell UEFI UKIs**, **Post-Quantum Dual-KEM & Hardened WAN Mesh Invites**, **CO-RE BPF-LSM & Blackbox Threat-LLM Harvesting**, **Edge-to-Central NetFlow/Prometheus/VictoriaLogs Offload**, **OpenZFS**, **Btrfs + Snapper**, **K3s**, **KVM/LXC**, and **Guardrailed MCP AI**.*
 
-[![Release](https://img.shields.io/github/v/release/axonwall/axonwall?sort=semver&label=Release&color=10b981)](https://github.com/axonwall/axonwall/releases/latest)
+[![Release](https://img.shields.io/github/v/release/axonwall/axonwall?sort=semver&label=Release&color=10b981)](https://github.com/Eluvixos/eluvixos/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Kernel](https://img.shields.io/badge/Kernel-Linux_6.12+_LTS-orange.svg)](https://www.kernel.org/)
 [![Engine](https://img.shields.io/badge/Firewall-nftables_1.1+%20%26%20eBPF%2FXDP-red.svg)](https://netfilter.org/projects/nftables/)
@@ -24,7 +24,7 @@
 
 For more than two decades, open-source firewalls relied on FreeBSD (`m0n0wall`, `pfSense®`, `OPNsense®`) and server-rendered PHP scripts. In modern 10G/25G/100G, cloud-native, and AI-assisted environments, that legacy stack creates severe bottlenecks: single-core `pf` state-table contention, multi-year NIC/Wi-Fi 7 driver lag, instant-lockout applies, and zero native container or hypervisor coexistence.
 
-**Axonwall** replaces that legacy stack from the kernel up—unifying **5 modular Core Roles** and **59 first-party Extension Plugins** (64 plugins total, with SHA-256-verified bundled binary archives and on-demand provisioning) over a strictly validated, declarative **14-file YAML control plane** (`/etc/axonwall/*.yaml`) with Junos-style **Commit-Confirm** automatic rollback.
+**Axonwall** replaces that legacy stack from the kernel up—unifying **5 modular Core Roles** and **59 first-party Extension Plugins** (64 plugins total, with SHA-256-verified bundled binary archives and on-demand provisioning) over a strictly validated, declarative **14-file YAML control plane** (`/etc/eluvixos/*.yaml`) with Junos-style **Commit-Confirm** automatic rollback.
 
 > **Lean Router/NGFW Core Architecture (`v0.16.1+`):** Fresh standard `axonwall` installations start lean with **only `core-firewall` enabled by default** (`nftables`, Kea DHCPv4/v6, Unbound DNS+RPZ, WireGuard, ACME, QoS, GeoIP, Aliases, static/multi-WAN routing, local POSIX users, health/flow/insight reporting, basic diagnostics, backups, updates, and the Plugin Store), while `axonwall-minimal` starts zero-role (`core-firewall` disabled, local break-glass/POSIX auth only). Every advanced NGFW/routing/VPN/directory/HA/observability/AI module installs on demand individually or via **5 Curated Starter Packs** (`enterprise-ngfw`, `remote-access-vpn`, `operator-diagnostics`, `ai-observability`, `enterprise-identity`) or an **Air-Gapped Offline Plugin Cache** (`scripts/build-plugins-bundle.sh`)—while existing `v0.15.x` upgrades automatically preserve active features.
 
@@ -32,7 +32,7 @@ For more than two decades, open-source firewalls relied on FreeBSD (`m0n0wall`, 
                    ┌──────────────────────────────────────────────────────────────────┐
                    │   Web Console (:2966) • Neovim TUI • Ink TUI • Terraform • MCP   │
                    └────────────────────────────────┬─────────────────────────────────┘
-                                                    │ Declarative /etc/axonwall/*.yaml (Zod + Linter)
+                                                    │ Declarative /etc/eluvixos/*.yaml (Zod + Linter)
                                                     ▼
                    ┌──────────────────────────────────────────────────────────────────┐
                    │         axonwall-controller (TS) + axonwalld (Go Ring-0)         │
@@ -74,10 +74,10 @@ Run Axonwall as a lean perimeter router/firewall (`core-firewall` only), deploy 
 
 ## 🔒 Signature Security & Engineering Highlights
 
-- **Enterprise NetFlow / IPFIX / sFlow Collector & Analytics Studio (`netflow-collector`, `/reporting/netflow`, `/etc/axonwall/netflow.yaml`):** Multi-protocol collector supporting NetFlow v5/v9, IPFIX (RFC 7011 over UDP, TCP & TLS 1.3 mTLS), and sFlow v5 with Linux `SO_REUSEPORT` multi-worker scaling, dual-stack IPv4/IPv6 eBPF self-exporter (Templates 256 & 257 with `NETLINK_SOCK_DIAG` kernel TCP RTT & retransmit NPM telemetry), UDP fan-out replicator with optional raw-socket source-IP spoofing (`CAP_NET_RAW`), pure-Go MaxMind `.mmdb` GeoIP/ASN + automated HTTPS updater, live FRR BGP RIB LPM AS-Path, live K3s Pod/Service & conntrack NAT/CGNAT (IEs 225–228) enrichment, persisted 1m/5m/1h Zstd rollups + parameterized ClickHouse FQL→SQL pushdown, 95th/99th-percentile capacity reports (CSV/Markdown/JSON + scheduled snapshots), 168-slot (7d×24h) EWMA/Z-score & first-seen pair baselines, multi-host Fleet Federation across `topology.peers`, Prometheus `/api/v1/netflow/metrics`, and an interactive FQL Studio with brush-zoom, bidirectional session stitching, heatmaps, offline world geo map, and 1-click pivots to XDP Drop, Packet Capture, Firewall Alias, and Topology Studio.
+- **Enterprise NetFlow / IPFIX / sFlow Collector & Analytics Studio (`netflow-collector`, `/reporting/netflow`, `/etc/eluvixos/netflow.yaml`):** Multi-protocol collector supporting NetFlow v5/v9, IPFIX (RFC 7011 over UDP, TCP & TLS 1.3 mTLS), and sFlow v5 with Linux `SO_REUSEPORT` multi-worker scaling, dual-stack IPv4/IPv6 eBPF self-exporter (Templates 256 & 257 with `NETLINK_SOCK_DIAG` kernel TCP RTT & retransmit NPM telemetry), UDP fan-out replicator with optional raw-socket source-IP spoofing (`CAP_NET_RAW`), pure-Go MaxMind `.mmdb` GeoIP/ASN + automated HTTPS updater, live FRR BGP RIB LPM AS-Path, live K3s Pod/Service & conntrack NAT/CGNAT (IEs 225–228) enrichment, persisted 1m/5m/1h Zstd rollups + parameterized ClickHouse FQL→SQL pushdown, 95th/99th-percentile capacity reports (CSV/Markdown/JSON + scheduled snapshots), 168-slot (7d×24h) EWMA/Z-score & first-seen pair baselines, multi-host Fleet Federation across `topology.peers`, Prometheus `/api/v1/netflow/metrics`, and an interactive FQL Studio with brush-zoom, bidirectional session stitching, heatmaps, offline world geo map, and 1-click pivots to XDP Drop, Packet Capture, Firewall Alias, and Topology Studio.
 - **Edge-to-Central-Analytics Telemetry Offload & K3s Analytics Stack (`/reporting/observability`, `/reporting/logs`, `deploy/k8s/helm/axonwall-analytics/`):** Unified `observability.offload` (`system.yaml`) and decoupled `netflow.mode` (`collector`/`exporter`/`both`, `netflow.yaml`) keep edge routers lean while streaming snappy Prometheus Remote-Write metrics, VictoriaLogs NDJSON/gzip logs (native `NETLINK_NETFILTER` NFLOG rate-limited listener, `journald`, Suricata EVE, CrowdSec, Kea DHCP, opt-in Unbound), and IPFIX Enterprise PEN `62999` Options Templates (`258`/`259`) through a bounded RAM ring buffer + opt-in zstd disk spool. Paired with scrypt-hashed **Scoped Service Tokens (`axw_svc_*`)**, unprivileged `axonwalld --mode=collector`, opt-in `remoteEdgeMitigation` with `protectedCidrs`, and a turnkey K3s `axonwall-analytics` Helm chart (`homelab`/`standard`/`enterprise` profiles on `axonwall-zfs-local`).
 - **Hardened WAN Headscale Invite Access & Optional Stateful `nftables` Port Knocking (`headscale.wanInvite`, `/vpn/mesh`, `/invite/[token]`):** Safely onboard remote Mesh VPN users from public WAN via a dedicated SNI/Host-pinned HAProxy path allowlist (`fe_headscale_wan_invite`, `http-request silent-drop` keeping `/login`, `/lobby`, `/vpn`, `/admin`, and `/metrics` off WAN), an auto-closing `headscale_wan_window_ports` `nftables` set reconciled by `HeadscaleWanGateManager` (zero open ports at rest once invites expire/redeem/revoke), optional kernel UDP/TCP stateful port knocking, optional scrypt-hashed 6-digit out-of-band PINs with 5-attempt lockout, and single-page post-redeem QR + `tailscale up` setup.
-- **NetBox v4 DCIM/IPAM, LibreNMS Discovery & Interactive Multi-DC Topology Studio (`netbox`, `librenms`, `topology-studio`, `/topology`, `/etc/axonwall/topology.yaml`):** K3s-native NetBox v4 (with embedded same-origin `/netbox/` UI inside `/services/netbox`, `Authorization: Token` proxy passthrough, local ClusterIP `Host` header override, `ldaps://` pod rewrite, and hierarchical `LDAPGroupQuery` RBAC) + LibreNMS Triad (`ReadWriteMany` `axonwall-zfs-rwx` PVC with `ReadWriteOnce` fallback on non-RWX storage classes and fast startup skipping redundant `vendor/` `chown`), OpenLDAP SSO (`svc-netbox`/`svc-librenms`), idempotent inventory/alert sync, and `@xyflow/react` multi-host/WAN/K3s/cable fabric topology studio with Bi-Directional Multi-DC NetBox Stitching (`dcZone` containers, `pull-all` auto-sync, border Edge UKI auto-detection, single-DC zoom/isolate drill-down), zoom-decoupled LOD (`Auto`/`Compact`/`Standard`/`Detailed`, `D`), Focus Spotlight (`1-Hop`/`2-Hop`, `F`), stack presets & granular `View` controls, persisted view preferences & saved bookmarks (*NOC Wallboard*, *Kaus K3s Debug*, *WAN & VPN Paths*), real-time kernel `rxBps`/`txBps` animated traffic flows (`Live`/`All`/`Off`, `T`) with bidirectional packets, `Health`/`Heatmap`/`Protocol` color modes (`H`), inline 60-sample RX/TX sparklines & NetFlow Top Talkers, Failure-Simulation ("Pull the Cable", `X`) with BFS blast-radius & HA backup detection, expandable K3s namespace grouping (`G`), live Inter-DC TCP RTT latency & rolling packet-loss badges, strict Green/Yellow/Red health probes, WAN-excluded `lldpd`, and phased transactional apply.
+- **NetBox v4 DCIM/IPAM, LibreNMS Discovery & Interactive Multi-DC Topology Studio (`netbox`, `librenms`, `topology-studio`, `/topology`, `/etc/eluvixos/topology.yaml`):** K3s-native NetBox v4 (with embedded same-origin `/netbox/` UI inside `/services/netbox`, `Authorization: Token` proxy passthrough, local ClusterIP `Host` header override, `ldaps://` pod rewrite, and hierarchical `LDAPGroupQuery` RBAC) + LibreNMS Triad (`ReadWriteMany` `axonwall-zfs-rwx` PVC with `ReadWriteOnce` fallback on non-RWX storage classes and fast startup skipping redundant `vendor/` `chown`), OpenLDAP SSO (`svc-netbox`/`svc-librenms`), idempotent inventory/alert sync, and `@xyflow/react` multi-host/WAN/K3s/cable fabric topology studio with Bi-Directional Multi-DC NetBox Stitching (`dcZone` containers, `pull-all` auto-sync, border Edge UKI auto-detection, single-DC zoom/isolate drill-down), zoom-decoupled LOD (`Auto`/`Compact`/`Standard`/`Detailed`, `D`), Focus Spotlight (`1-Hop`/`2-Hop`, `F`), stack presets & granular `View` controls, persisted view preferences & saved bookmarks (*NOC Wallboard*, *Kaus K3s Debug*, *WAN & VPN Paths*), real-time kernel `rxBps`/`txBps` animated traffic flows (`Live`/`All`/`Off`, `T`) with bidirectional packets, `Health`/`Heatmap`/`Protocol` color modes (`H`), inline 60-sample RX/TX sparklines & NetFlow Top Talkers, Failure-Simulation ("Pull the Cable", `X`) with BFS blast-radius & HA backup detection, expandable K3s namespace grouping (`G`), live Inter-DC TCP RTT latency & rolling packet-loss badges, strict Green/Yellow/Red health probes, WAN-excluded `lldpd`, and phased transactional apply.
 
 - **Btrfs + Snapper Root (`installMode: "btrfs"`):** In-kernel Copy-on-Write alternative to ZFSBootMenu without external DKMS modules—featuring single-disk `compress=zstd:1` or native multi-disk Btrfs RAID-1 (`-d raid1 -m raid1`), flat subvolume isolation (`@`, `@snapshots`, `@var_log`, `@var_lib_axonwall` or LUKS2 `axon_data`), pre/post Snapper update & Kernel Studio pairs (`axonwall-update --btrfs`), bootable GRUB2 `Axonwall Btrfs Snapshots` rollback submenu, and atomic rollback via `axonwall-btrfs-grub`, Web UI, `/v1/system/btrfs`, and `axonwall-tui`.
 - **Quad-Edition Unified ISO (`axonwall`, `minimal`, `vault`, & `k3s-storage`):** Select **Standard NGFW**, **Minimal Reduced Attack Surface** (bare-minimum boot/management surface with on-demand role/plugin installation via `/system/plugins`), **Immutable S3 Vault** (Debian ISO only; Alpine ISO builds are currently stopped — `BUILD_ALPINE_ISO: 'false'` in CI, builder code retained in `packaging/alpine/`), or **Barebones K3s + OpenZFS/OpenEBS Storage Host** directly from the Debian 13 UEFI/BIOS bootloader menus (all four editions) or the 5-step `axonwall-console --install` wizard.
@@ -97,7 +97,7 @@ Run Axonwall as a lean perimeter router/firewall (`core-firewall` only), deploy 
 
 ---
 
-## 🗂️ Declarative Configuration (`/etc/axonwall/*.yaml`)
+## 🗂️ Declarative Configuration (`/etc/eluvixos/*.yaml`)
 
 Every subsystem compiles deterministically from 14 human-readable, Git-friendly YAML files (editable via the Web Console, `axonwall-config` 4-pane Neovim IDE, `axonwall-tui`, or `terraform-provider-axonwall`):
 
@@ -162,8 +162,8 @@ Download links below always resolve to the newest tagged release: the ISO, cloud
 ### Option 1: Bare-Metal / VM Unified UEFI ISO (`axonwall`, `minimal`, `vault`, or `k3s-storage` Edition)
 
 ```bash
-wget https://github.com/axonwall/axonwall/releases/latest/download/axonwall-debian13-amd64.iso
-wget https://github.com/axonwall/axonwall/releases/latest/download/axonwall-debian13-amd64.iso.sha256
+wget https://github.com/Eluvixos/eluvixos/releases/latest/download/axonwall-debian13-amd64.iso
+wget https://github.com/Eluvixos/eluvixos/releases/latest/download/axonwall-debian13-amd64.iso.sha256
 sha256sum -c axonwall-debian13-amd64.iso.sha256
 
 # Flash to USB drive:
@@ -178,12 +178,12 @@ sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fs
 
 ### Option 2: Cloud QCOW2 Image, Edge UEFI UKI, or `.deb` Packages
 
-- **KVM / Proxmox Cloud Image:** [`axonwall-debian13-amd64-cloud.qcow2`](https://github.com/axonwall/axonwall/releases/latest/download/axonwall-debian13-amd64-cloud.qcow2)
-- **Zero-Shell Edge NGFW UKI:** [`axonwall-edge-sku-vm-virtio.efi`](https://github.com/axonwall/axonwall/releases/latest/download/axonwall-edge-sku-vm-virtio.efi)
+- **KVM / Proxmox Cloud Image:** [`axonwall-debian13-amd64-cloud.qcow2`](https://github.com/Eluvixos/eluvixos/releases/latest/download/axonwall-debian13-amd64-cloud.qcow2)
+- **Zero-Shell Edge NGFW UKI:** [`axonwall-edge-sku-vm-virtio.efi`](https://github.com/Eluvixos/eluvixos/releases/latest/download/axonwall-edge-sku-vm-virtio.efi)
 - **Debian 12/13 & Ubuntu 24.04 Packages:** (`.deb` asset names embed the version, so resolve the latest tag first)
   ```bash
   VERSION="$(curl -fsSL https://api.github.com/repos/axonwall/axonwall/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
-  wget "https://github.com/axonwall/axonwall/releases/download/v${VERSION}/axonwall_${VERSION}_amd64.deb"
+  wget "https://github.com/Eluvixos/eluvixos/releases/download/v${VERSION}/axonwall_${VERSION}_amd64.deb"
   sudo apt-get update && sudo apt-get install -y "./axonwall_${VERSION}_amd64.deb"
   # Edition packages also published per release:
   #   axonwall-minimal_${VERSION}_amd64.deb | axonwall-vault_${VERSION}_amd64.deb | axonwall-k3s-storage_${VERSION}_amd64.deb
@@ -192,7 +192,7 @@ sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fs
 ### Option 3: Local Developer Setup
 
 ```bash
-git clone --recurse-submodules https://github.com/axonwall/axonwall.git
+git clone --recurse-submodules https://github.com/Eluvixos/eluvixos.git
 cd axonwall
 pnpm install
 pnpm test

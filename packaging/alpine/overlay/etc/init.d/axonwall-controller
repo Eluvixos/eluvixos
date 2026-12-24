@@ -4,12 +4,12 @@ name="axonwall-controller"
 description="Axonwall Changeset & Policy Compiler Controller"
 supervisor="supervise-daemon"
 command="/usr/bin/node"
-command_args="/opt/axonwall/apps/axonwall-controller/dist/index.js"
+command_args="/opt/eluvixos/apps/eluvixos-controller/dist/index.js"
 command_user="axonwall-controller:axonwall-api"
-directory="/opt/axonwall/apps/axonwall-controller"
-pidfile="/run/axonwall-controller.pid"
-output_log="/var/log/axonwall/axonwall-controller.log"
-error_log="/var/log/axonwall/axonwall-controller.log"
+directory="/opt/eluvixos/apps/eluvixos-controller"
+pidfile="/run/eluvixos-controller.pid"
+output_log="/var/log/eluvixos/axonwall-controller.log"
+error_log="/var/log/eluvixos/axonwall-controller.log"
 respawn_delay=5
 respawn_max=0
 
@@ -52,7 +52,7 @@ start_pre() {
         eerror "Installer mode active; skipping axonwall-controller startup"
         return 1
     fi
-    checkpath -d -m 0770 -o axonwall:axonwall-api /var/log/axonwall
-    load_env_file /etc/axonwall/controller.env
+    checkpath -d -m 0770 -o axonwall:axonwall-api /var/log/eluvixos
+    load_env_file /etc/eluvixos/controller.env
     export NODE_ENV=production
 }

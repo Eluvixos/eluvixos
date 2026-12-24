@@ -20,3 +20,4 @@ LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target
+Alias=eluvixos-console.service

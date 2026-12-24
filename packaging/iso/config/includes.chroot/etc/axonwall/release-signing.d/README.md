@@ -1,8 +1,8 @@
-# Release-signing keyring (`/etc/axonwall/release-signing.d/`)
+# Release-signing keyring (`/etc/eluvixos/release-signing.d/`)
 
 `axonwall-update` verifies a downloaded release checksum against **any**
 public key in this keyring: the legacy single anchor
-`/etc/axonwall/release-signing.pub` plus every `*.pub` file in this
+`/etc/eluvixos/release-signing.pub` plus every `*.pub` file in this
 directory. Only `*.pub` (public) keys belong here — never a private key.
 
 ## Why a keyring (E-M2, round-3 bug hunt)
@@ -35,7 +35,7 @@ the following release can be signed by the new key.
    anchor already in their keyring.
 5. Retire the old anchor only after the fleet is past the transition
    release: delete the old `.pub` from this directory (and, for
-   already-deployed boxes, from `/etc/axonwall/release-signing.pub`
+   already-deployed boxes, from `/etc/eluvixos/release-signing.pub`
    or the keyring) in a later release. Until then, keeping both anchors
    is what makes the transition work — an old anchor in the ring does
    not weaken verification, since a signature must still match one of

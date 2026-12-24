@@ -4,12 +4,12 @@ name="axonwall-ui"
 description="Axonwall Web Console & API Server"
 supervisor="supervise-daemon"
 command="/usr/bin/node"
-command_args="/opt/axonwall/apps/axonwall/server.js"
+command_args="/opt/eluvixos/apps/axonwall/server.js"
 command_user="axonwall:axonwall-api"
-directory="/opt/axonwall/apps/axonwall"
-pidfile="/run/axonwall-ui.pid"
-output_log="/var/log/axonwall/axonwall-ui.log"
-error_log="/var/log/axonwall/axonwall-ui.log"
+directory="/opt/eluvixos/apps/axonwall"
+pidfile="/run/eluvixos-ui.pid"
+output_log="/var/log/eluvixos/axonwall-ui.log"
+error_log="/var/log/eluvixos/axonwall-ui.log"
 respawn_delay=5
 respawn_max=0
 
@@ -52,9 +52,9 @@ start_pre() {
         eerror "Installer mode active; skipping axonwall-ui startup"
         return 1
     fi
-    checkpath -d -m 0770 -o axonwall:axonwall-api /var/log/axonwall
-    load_env_file /etc/axonwall/axonwall.env
-    load_env_file /etc/axonwall/admin.env
+    checkpath -d -m 0770 -o axonwall:axonwall-api /var/log/eluvixos
+    load_env_file /etc/eluvixos/axonwall.env
+    load_env_file /etc/eluvixos/admin.env
     export NODE_ENV=production
     export PORT=3000
     export HOSTNAME=127.0.0.1

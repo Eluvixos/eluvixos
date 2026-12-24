@@ -193,10 +193,10 @@ lab_daemon_status() {
   lab_ssh "$host" 'sudo -n bash -s' <<'EOS'
 set -Eeuo pipefail
 token=""
-for f in /etc/axonwall/agent.token /var/lib/axonwall/etc-axonwall/agent.token /run/axonwall/agent.token; do
+for f in /etc/eluvixos/agent.token /var/lib/eluvixos/etc-axonwall/agent.token /run/eluvixos/agent.token; do
   if [[ -r "$f" ]]; then token="$(tr -d '\n' <"$f")"; break; fi
 done
-args=(--fail --silent --show-error --unix-socket /run/axonwall/agent.sock)
+args=(--fail --silent --show-error --unix-socket /run/eluvixos/agent.sock)
 [[ -n "$token" ]] && args+=(-H "X-Axonwall-Agent-Token: $token")
 curl "${args[@]}" http://localhost/v1/ha/sync-trust
 EOS

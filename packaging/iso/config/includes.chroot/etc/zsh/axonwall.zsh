@@ -35,12 +35,12 @@ if [[ -z "${KUBECONFIG:-}" ]]; then
 fi
 
 # Respect explicit workstation plugin disablement (attack-surface reduction mode)
-if [[ -f /etc/axonwall/workstation.disabled ]]; then
+if [[ -f /etc/eluvixos/workstation.disabled ]]; then
   PROMPT='%n@%m:%~%# '
   return 0
 fi
 
-export STARSHIP_CONFIG="/etc/axonwall/starship.toml"
+export STARSHIP_CONFIG="/etc/eluvixos/starship.toml"
 export STARSHIP_LOG="error"
 
 # ==============================================================================
@@ -98,8 +98,8 @@ _axonwall_default_if() {
 
 _axonwall_lan_cidr() {
   local lan_if wan_if cidr
-  lan_if="$(grep '^LAN_INTERFACE=' /etc/axonwall/interfaces.conf 2>/dev/null | cut -d= -f2)"
-  wan_if="$(grep '^WAN_INTERFACE=' /etc/axonwall/interfaces.conf 2>/dev/null | cut -d= -f2)"
+  lan_if="$(grep '^LAN_INTERFACE=' /etc/eluvixos/interfaces.conf 2>/dev/null | cut -d= -f2)"
+  wan_if="$(grep '^WAN_INTERFACE=' /etc/eluvixos/interfaces.conf 2>/dev/null | cut -d= -f2)"
   case "${lan_if:l}" in
     none|-|unassigned|\<none\>) lan_if="" ;;
   esac
@@ -168,10 +168,10 @@ if command -v fzf >/dev/null 2>&1; then
   [[ -f /usr/share/doc/fzf/examples/key-bindings.zsh ]] && source /usr/share/doc/fzf/examples/key-bindings.zsh
   [[ -f /usr/share/doc/fzf/examples/completion.zsh ]] && source /usr/share/doc/fzf/examples/completion.zsh
 
-  # Fuzzy-pick and edit an /etc/axonwall/*.yaml config file
+  # Fuzzy-pick and edit an /etc/eluvixos/*.yaml config file
   fconf() {
     local file
-    file="$(find /etc/axonwall -maxdepth 2 -name '*.yaml' 2>/dev/null | sort | fzf --prompt='Edit Axonwall YAML > ' --height=40% --layout=reverse --border)"
+    file="$(find /etc/eluvixos -maxdepth 2 -name '*.yaml' 2>/dev/null | sort | fzf --prompt='Edit Axonwall YAML > ' --height=40% --layout=reverse --border)"
     [[ -n "$file" ]] && vim "$file"
   }
 
@@ -218,7 +218,7 @@ if command -v starship >/dev/null 2>&1; then
 else
   # Fallback prompt if starship binary is not present
   _axonwall_fallback_commit() {
-    if [[ -f /run/axonwall/commit-confirm.pending ]]; then
+    if [[ -f /run/eluvixos/commit-confirm.pending ]]; then
       echo "%F{yellow}%B[⚠ COMMIT-CONFIRM PENDING — run 'confirm']%b%f "
     fi
   }
@@ -237,8 +237,8 @@ if [[ -o interactive ]] && [[ -z "${AXONWALL_BANNER_SHOWN:-}" ]]; then
   echo "  • \033[1;33maxonwall-config\033[0m: Neovim Super Configurator (\033[36mnui\033[0m / \033[36maxonwallctl config\033[0m — Zero-Chrome Form + Vim Motions)"
   echo "  • \033[1;33maxonwallctl\033[0m    : YAML CLI (\033[36mstatus\033[0m | \033[36mdiff\033[0m | \033[36mapply\033[0m | \033[36mconfirm\033[0m | \033[36mplugin\033[0m | \033[36mmcp\033[0m)"
   echo "  • \033[1;33mOh My Zsh\033[0m      : \033[36mkubectl\033[0m (\033[36mk\033[0m/\033[36mkgp\033[0m/\033[36mklf\033[0m), \033[36mk9s\033[0m (\033[36mk9\033[0m), \033[36mhelm\033[0m, \033[36mzfs\033[0m/\033[36mzpool\033[0m, \033[36mnft\033[0m, \033[36mwg\033[0m, \033[36mvirsh\033[0m, \033[36msystemd\033[0m, \033[36mgit\033[0m"
-  echo "  • \033[1;33mfconf / flog\033[0m   : Fuzzy-edit \033[36m/etc/axonwall/*.yaml\033[0m or search logs (\033[36mfzf\033[0m)"
-  if [[ -f /run/axonwall/commit-confirm.pending ]]; then
+  echo "  • \033[1;33mfconf / flog\033[0m   : Fuzzy-edit \033[36m/etc/eluvixos/*.yaml\033[0m or search logs (\033[36mfzf\033[0m)"
+  if [[ -f /run/eluvixos/commit-confirm.pending ]]; then
     echo "  \033[1;33;41m ⚠ COMMIT-CONFIRM TIMER ACTIVE: Run 'confirm' (or 'axonwallctl confirm') now! \033[0m"
   fi
   echo "\033[1;32m================================================================================\033[0m"

@@ -20,7 +20,7 @@ spec:
       command:
         - sh
         - -c
-        - cp -f /etc/axonwall-seed/* /etc/axonwall/ 2>/dev/null || true
+        - cp -f /etc/eluvixos-seed/* /etc/eluvixos/ 2>/dev/null || true
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -32,10 +32,10 @@ spec:
             - ALL
       volumeMounts:
         - name: config-seed
-          mountPath: /etc/axonwall-seed
+          mountPath: /etc/eluvixos-seed
           readOnly: true
         - name: config
-          mountPath: /etc/axonwall
+          mountPath: /etc/eluvixos
   containers:
     - name: router
       # Hunt S6-5: FAIL-CLOSED digest placeholder — replace the
@@ -66,7 +66,7 @@ spec:
           memory: 2Gi
       volumeMounts:
         - name: config
-          mountPath: /etc/axonwall
+          mountPath: /etc/eluvixos
         - name: tmp
           mountPath: /tmp
         - name: run

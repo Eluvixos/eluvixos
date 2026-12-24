@@ -15,7 +15,7 @@ Rules now enforced:
    `CONFIG_ACPI`, `CONFIG_DMI`, `CONFIG_SYSFS`, `CONFIG_PROC_FS`,
    `CONFIG_DEVTMPFS{,_MOUNT}`) in universal and stripped modes.
 3. **The daemon resolves by MAC.** While names are healthy it learns a
-   device→MAC map (`/var/lib/axonwall/interface-mac-map.json`). On a
+   device→MAC map (`/var/lib/eluvixos/interface-mac-map.json`). On a
    boot where a configured device is absent, it renames the spec to the
    present device carrying the same MAC and logs
    `[Interfaces] device renamed by MAC identity: enp2s0f1->eth1 (...)`.
@@ -31,7 +31,7 @@ without someone on-site (F1-to-boot prompts):
 
 ```sh
 ip -br link                      # note eth*/enp* names + MACs
-grep -A3 'name: lan' /etc/axonwall/interfaces.yaml
+grep -A3 'name: lan' /etc/eluvixos/interfaces.yaml
 # set device: to the present LAN name, add hardwareMac: <its MAC>
 axonwallctl validate && axonwallctl apply
 ip -br addr; ip route            # LAN address + default route present

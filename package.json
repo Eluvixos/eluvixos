@@ -1,6 +1,6 @@
 {
-  "name": "axonwall",
-  "version": "0.27.0",
+  "name": "eluvixos",
+  "version": "0.28.0",
   "private": true,
   "license": "GPL-2.0-or-later",
   "packageManager": "pnpm@12.9.1",
@@ -10,13 +10,13 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
-    "dev:ui": "turbo run dev --filter=axonwall-ui",
-    "dev:daemon": "cd apps/axonwalld && mkdir -p bin && go build -o bin/axonwalld . && sudo --preserve-env=SUDO_UID,SUDO_GID,SUDO_USER,AXONWALL_AGENT_TOKEN,AXONWALL_DEV_MODE ./bin/axonwalld --dev",
+    "dev:ui": "turbo run dev --filter=eluvixos-ui",
+    "dev:daemon": "cd apps/eluvixd && mkdir -p bin && go build -o bin/eluvixd . && sudo --preserve-env=SUDO_UID,SUDO_GID,SUDO_USER,ELUVIXOS_AGENT_TOKEN,ELUVIXOS_DEV_MODE,AXONWALL_AGENT_TOKEN,AXONWALL_DEV_MODE ./bin/eluvixd --dev",
     "lint": "turbo run lint",
     "format": "biome format --write .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:ci": "turbo run test typecheck && bash scripts/ci-preflight.sh --require-build && (cd apps/axonwalld && CGO_ENABLED=0 go test ./...) && (cd apps/axonwall-console && CGO_ENABLED=0 go test ./...) && (cd apps/axonwall-satellite && CGO_ENABLED=0 go test ./...)",
+    "test:ci": "turbo run test typecheck && bash scripts/ci-preflight.sh --require-build && (cd apps/eluvixd && CGO_ENABLED=0 go test ./...) && (cd apps/eluvixos-console && CGO_ENABLED=0 go test ./...) && (cd apps/axonwall-satellite && CGO_ENABLED=0 go test ./...)",
     "clean": "turbo run clean && rm -rf .turbo apps/*/.next apps/*/dist apps/*/out apps/*/bin packages/*/dist packages/*/.turbo coverage *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo node_modules"
   },
   "devDependencies": {

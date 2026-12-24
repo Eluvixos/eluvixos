@@ -16,7 +16,7 @@ depend() {
 }
 
 start() {
-    if [ -f /etc/axonwall/.vault-firstboot ]; then
+    if [ -f /etc/eluvixos/.vault-firstboot ]; then
         ebegin "Running Axonwall Vault Firstboot Provisioner"
         /usr/local/bin/axonwall-vault-firstboot-alpine
         eend $?

@@ -65,7 +65,7 @@ _seed_candidates+=(
   /var/lib/partman/cloud-config.yaml
   /var/lib/cloud/seed/nocloud-net/user-data
   /var/lib/cloud/seed/nocloud/user-data
-  /etc/axonwall/cloud-config.yaml
+  /etc/eluvixos/cloud-config.yaml
 )
 
 for _seed in "${_seed_candidates[@]}"; do
@@ -120,7 +120,7 @@ fi
 
 # Fallback path if axonwallctl is not in PATH
 for candidate in \
-  "/opt/axonwall/apps/axonwall-controller/dist/axonwallctl.js"
+  "/opt/eluvixos/apps/eluvixos-controller/dist/axonwallctl.js"
 do
   if [[ -f "$candidate" ]]; then
     exec node "$candidate" cloudinit "$@"

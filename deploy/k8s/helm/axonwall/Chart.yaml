@@ -9,9 +9,9 @@ keywords:
   - router
   - nftables
   - security
-home: https://github.com/axonwall/axonwall
+home: https://github.com/Eluvixos/eluvixos
 sources:
-  - https://github.com/axonwall/axonwall
+  - https://github.com/Eluvixos/eluvixos
 maintainers:
   - name: Axonwall Team
     email: ops@axonwall.io

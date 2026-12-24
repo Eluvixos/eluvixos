@@ -87,7 +87,7 @@ cleanup_secrets() {
   if [ -n "${CONFIG_FILE:-}" ] && [ -f "${CONFIG_FILE:-}" ]; then
     shred -u "$CONFIG_FILE" 2>/dev/null || rm -f "$CONFIG_FILE" 2>/dev/null || true
   fi
-  for _sec_f in ${TEMP_LUKS_KEY:-} ${PW_TMP:-} ${K3S_PAIR_CODE_FILE:-} ${K3S_PAIR_BUNDLE_PATH:-} ${UKI_PAIR_BUNDLE_PATH:-} ${UKI_STAGED_TEMP:-} /tmp/axonwall-k3s* /tmp/axonwall-luks* /run/axonwall-luks* /run/axonwall-pw* /run/axonwall/k3s-pair* /run/axonwall/uki-pair* /run/axonwall/uki-staged* /var/lib/partman/axonwall-k3s* /mnt/slot_a/tmp/.axonwall_pw_install.tmp /mnt/slot_a/run/axonwall-luks-enroll.key /mnt/slot_a/run/axonwall-pw*; do
+  for _sec_f in ${TEMP_LUKS_KEY:-} ${PW_TMP:-} ${K3S_PAIR_CODE_FILE:-} ${K3S_PAIR_BUNDLE_PATH:-} ${UKI_PAIR_BUNDLE_PATH:-} ${UKI_STAGED_TEMP:-} /tmp/axonwall-k3s* /tmp/axonwall-luks* /run/eluvixos-luks* /run/eluvixos-pw* /run/eluvixos/k3s-pair* /run/eluvixos/uki-pair* /run/eluvixos/uki-staged* /var/lib/partman/axonwall-k3s* /mnt/slot_a/tmp/.axonwall_pw_install.tmp /mnt/slot_a/run/eluvixos-luks-enroll.key /mnt/slot_a/run/eluvixos-pw*; do
     if [ -f "$_sec_f" ]; then
       shred -u "$_sec_f" 2>/dev/null || rm -f "$_sec_f" 2>/dev/null || true
     fi
@@ -103,7 +103,7 @@ on_install_exit() {
   _rc=$?
   cleanup_secrets
   if [ "$_rc" -ne 0 ]; then
-    for _m in /mnt/slot_a/boot/efi /mnt/slot_a/dev /mnt/slot_a/proc /mnt/slot_a/sys /mnt/slot_a/run /mnt/slot_a/var/log /mnt/slot_a/.snapshots /mnt/slot_a/var/lib/rancher /mnt/slot_a/var/lib/axonwall /mnt/data /mnt/slot_a /mnt/slot_b /mnt/squash_ro /mnt/btrfs_top; do
+    for _m in /mnt/slot_a/boot/efi /mnt/slot_a/dev /mnt/slot_a/proc /mnt/slot_a/sys /mnt/slot_a/run /mnt/slot_a/var/log /mnt/slot_a/.snapshots /mnt/slot_a/var/lib/rancher /mnt/slot_a/var/lib/eluvixos /mnt/data /mnt/slot_a /mnt/slot_b /mnt/squash_ro /mnt/btrfs_top; do
       umount "$_m" 2>/dev/null || true
     done
     if command -v zpool >/dev/null 2>&1; then
@@ -113,15 +113,15 @@ on_install_exit() {
     if command -v cryptsetup >/dev/null 2>&1; then
       cryptsetup close axon_crypt_data 2>/dev/null || true
     fi
-    if [ -s "${INSTALL_LOG:-/var/log/axonwall-install.log}" ]; then
-      echo "[!] Installation command failed (exit code ${_rc}). Last log lines from ${INSTALL_LOG:-/var/log/axonwall-install.log}:" >&3 2>/dev/null || true
-      tail -n 15 "${INSTALL_LOG:-/var/log/axonwall-install.log}" >&3 2>/dev/null || true
+    if [ -s "${INSTALL_LOG:-/var/log/eluvixos-install.log}" ]; then
+      echo "[!] Installation command failed (exit code ${_rc}). Last log lines from ${INSTALL_LOG:-/var/log/eluvixos-install.log}:" >&3 2>/dev/null || true
+      tail -n 15 "${INSTALL_LOG:-/var/log/eluvixos-install.log}" >&3 2>/dev/null || true
     fi
   fi
 }
 trap on_install_exit EXIT INT TERM
 
-INSTALL_LOG="/var/log/axonwall-install.log"
+INSTALL_LOG="/var/log/eluvixos-install.log"
 mkdir -p /var/log 2>/dev/null || INSTALL_LOG="/tmp/axonwall-install.log"
 : > "$INSTALL_LOG" 2>/dev/null || true
 chmod 0600 "$INSTALL_LOG" 2>/dev/null || true
@@ -151,7 +151,7 @@ part_dev() {
 # BEGIN selective-partition (dual-boot) helpers
 # SELECTIVE_PARTITIONS=1: erase only explicitly named TARGET_*_PARTITIONs,
 # preserve the partition table and every other partition (Windows, data).
-# Mirrors apps/axonwall-console/selective_partition.go; keep rules in sync.
+# Mirrors apps/eluvixos-console/selective_partition.go; keep rules in sync.
 selective_part_num() {
   # $1=disk $2=partition -> partition number, empty if not a partition of disk
   case "$1" in
@@ -424,7 +424,7 @@ is_booted_installed_system() {
   if [ -d /run/live/medium ]; then
     return 1
   fi
-  if [ -f /etc/axonwall/install-mode ] || [ -f /var/lib/axonwall/install-mode ]; then
+  if [ -f /etc/eluvixos/install-mode ] || [ -f /var/lib/eluvixos/install-mode ]; then
     return 0
   fi
   return 1
@@ -745,14 +745,14 @@ validate_install_starter_packs() {
   INSTALL_STARTER_PACKS="$_clean_packs"
 }
 
-# D-M9 (marker): the live ISO carries /etc/axonwall/edition (written by
+# D-M9 (marker): the live ISO carries /etc/eluvixos/edition (written by
 # the image builder) — trust it first for the default edition, then the
 # legacy markers and the kernel cmdline, in the same order as
 # axonwall-update. A non-empty value that is not a known edition fails
 # the install loudly: the live environment is corrupt, and installing
 # the wrong edition would be worse. (An interactive edition choice
 # later can still override this default.)
-_edition_file="$(tr -d ' \t\r\n' < /etc/axonwall/edition 2>/dev/null || true)"
+_edition_file="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
 case "$_edition_file" in
   vault)
     EDITION_LABEL="Axonwall Vault Edition"
@@ -775,12 +775,12 @@ case "$_edition_file" in
     _k3s_m=0
     _min_m=0
     _beaver_m=0
-    [ -f /etc/axonwall/.vault-edition ] && _vault_m=1
-    [ -f /etc/axonwall/.k3s-edition ] && _k3s_m=1
-    [ -f /etc/axonwall/.minimal-edition ] && _min_m=1
-    [ -f /etc/axonwall/.beaver-edition ] && _beaver_m=1
+    [ -f /etc/eluvixos/.vault-edition ] && _vault_m=1
+    [ -f /etc/eluvixos/.k3s-edition ] && _k3s_m=1
+    [ -f /etc/eluvixos/.minimal-edition ] && _min_m=1
+    [ -f /etc/eluvixos/.beaver-edition ] && _beaver_m=1
     if [ "$((_vault_m + _k3s_m + _min_m + _beaver_m))" -gt 1 ]; then
-      echo "[!] ERROR: multiple conflicting edition markers exist under /etc/axonwall/; refusing to guess edition." >&2
+      echo "[!] ERROR: multiple conflicting edition markers exist under /etc/eluvixos/; refusing to guess edition." >&2
       exit 1
     elif [ "$_vault_m" = "1" ]; then
       EDITION_LABEL="Axonwall Vault Edition"
@@ -832,7 +832,7 @@ case "$_edition_file" in
     fi
     ;;
   *)
-    echo "[!] ERROR: /etc/axonwall/edition contains '${_edition_file}' (expected axonwall, minimal, vault, beaver, or k3s-storage); refusing to install with a corrupt edition record." >&2
+    echo "[!] ERROR: /etc/eluvixos/edition contains '${_edition_file}' (expected axonwall, minimal, vault, beaver, or k3s-storage); refusing to install with a corrupt edition record." >&2
     exit 1
     ;;
 esac
@@ -1026,11 +1026,11 @@ elif [ "$MODE" = "unattended" ]; then
   echo "================================================================================"
   echo "  ${EDITION_LABEL} — Zero-Touch Unattended Installer (${OS_FAMILY})"
   echo "================================================================================"
-  if [ -x /usr/lib/axonwall/detect-cloudinit ]; then
-    /usr/lib/axonwall/detect-cloudinit || true
+  if [ -x /usr/lib/eluvixos/detect-cloudinit ]; then
+    /usr/lib/eluvixos/detect-cloudinit || true
   fi
   CI_FILE=""
-  for cand in /var/lib/partman/cloud-config.yaml /var/lib/cloud/seed/nocloud-net/user-data /etc/axonwall/cloud-config.yaml; do
+  for cand in /var/lib/partman/cloud-config.yaml /var/lib/cloud/seed/nocloud-net/user-data /etc/eluvixos/cloud-config.yaml; do
     if [ -s "$cand" ]; then
       CI_FILE="$cand"
       break
@@ -1366,12 +1366,12 @@ else
               _pair_bin=""
               if command -v axonwall-k3s-pair >/dev/null 2>&1; then
                 _pair_bin="axonwall-k3s-pair"
-              elif [ -x /usr/share/axonwall/k3s-storage/axonwall-k3s-pair ]; then
-                _pair_bin="/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
+              elif [ -x /usr/share/eluvixos/k3s-storage/axonwall-k3s-pair ]; then
+                _pair_bin="/usr/share/eluvixos/k3s-storage/axonwall-k3s-pair"
               fi
               [ -n "$_pair_bin" ] || { echo "[!] Error: axonwall-k3s-pair helper not found." >&2; exit 1; }
-              mkdir -p /run/axonwall && chmod 0700 /run/axonwall
-              K3S_PAIR_BUNDLE_PATH="$(umask 077 && mktemp /run/axonwall/k3s-pair-cli.XXXXXX)"
+              mkdir -p /run/eluvixos && chmod 0700 /run/eluvixos
+              K3S_PAIR_BUNDLE_PATH="$(umask 077 && mktemp /run/eluvixos/k3s-pair-cli.XXXXXX)"
               if ! "$_pair_bin" --server "$K3S_PAIR_SERVER" ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} ${K3S_PAIR_CODE_FILE:+--code-file "$K3S_PAIR_CODE_FILE"} --redeem-only --bundle-out "$K3S_PAIR_BUNDLE_PATH"; then
                 rm -f "$K3S_PAIR_BUNDLE_PATH"
                 K3S_PAIR_BUNDLE_PATH=""
@@ -1504,7 +1504,7 @@ else
     read -r ZFS_SPARE_DISKS
 
     echo ""
-    printf "Enable LUKS2 disk encryption on persistent data volume (/var/lib/axonwall)? (y/N): "
+    printf "Enable LUKS2 disk encryption on persistent data volume (/var/lib/eluvixos)? (y/N): "
     read -r LUKS_ANS
     if [ "$LUKS_ANS" = "y" ] || [ "$LUKS_ANS" = "Y" ]; then
       LUKS_ENABLED=1
@@ -1578,7 +1578,7 @@ else
           exit 1
         fi
         PW_GENERATED=1
-        echo "[+] Generated a 64-character random admin password (saved to /etc/axonwall/initial-admin-password)."
+        echo "[+] Generated a 64-character random admin password (saved to /etc/eluvixos/initial-admin-password)."
         break
       fi
       printf "Confirm the new admin password: "
@@ -1779,8 +1779,8 @@ install_edge_uki_appliance() {
     _uki_layout="uki-compact"
   fi
   _src_mode="${UKI_SOURCE_MODE:-network}"
-  mkdir -p /run/axonwall && chmod 0700 /run/axonwall
-  UKI_STAGED_TEMP="$(umask 077 && mktemp /run/axonwall/uki-img.XXXXXX)"
+  mkdir -p /run/eluvixos && chmod 0700 /run/eluvixos
+  UKI_STAGED_TEMP="$(umask 077 && mktemp /run/eluvixos/uki-img.XXXXXX)"
 
   # Phase 1: Acquire & fail-closed verify UKI .efi BEFORE wiping any target disk!
   emit_phase 1 5 "Acquiring & verifying Edge UKI image (${_uki_sku}, source=${_src_mode})..."
@@ -1792,7 +1792,7 @@ install_edge_uki_appliance() {
       /dev/*:*)
         _media_dev="${_src_path%%:*}"
         _media_rel="${_src_path#*:}"
-        _media_mnt="$(mktemp -d /run/axonwall/uki-media.XXXXXX)"
+        _media_mnt="$(mktemp -d /run/eluvixos/uki-media.XXXXXX)"
         mount -o ro "$_media_dev" "$_media_mnt" || { rmdir "$_media_mnt" 2>/dev/null || true; ui_echo "[!] ERROR: failed mounting ${_media_dev} read-only."; exit 1; }
         _full_src="${_media_mnt}/${_media_rel#/}"
         if [ ! -s "$_full_src" ]; then
@@ -1825,10 +1825,10 @@ install_edge_uki_appliance() {
       fi
     fi
     _ver="0.19.5"
-    if [ -s /etc/axonwall/version ]; then
-      _ver="$(tr -d 'v[:space:]' < /etc/axonwall/version)"
+    if [ -s /etc/eluvixos/version ]; then
+      _ver="$(tr -d 'v[:space:]' < /etc/eluvixos/version)"
     fi
-    _dl_url="${UKI_DOWNLOAD_URL:-https://github.com/axonwall/axonwall/releases/download/v${_ver}/axonwall-edge-${_uki_sku}.efi}"
+    _dl_url="${UKI_DOWNLOAD_URL:-https://github.com/Eluvixos/eluvixos/releases/download/v${_ver}/axonwall-edge-${_uki_sku}.efi}"
     case "$_dl_url" in
       https://*) ;;
       *)
@@ -1843,7 +1843,7 @@ install_edge_uki_appliance() {
         exit 1
       }
       if [ -z "$_expected_sha" ]; then
-        _sha_tmp="$(mktemp /run/axonwall/uki-sha.XXXXXX)"
+        _sha_tmp="$(mktemp /run/eluvixos/uki-sha.XXXXXX)"
         if curl -fsL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 -o "$_sha_tmp" "${_dl_url}.sha256" 2>/dev/null; then
           _expected_sha="$(awk '{print $1; exit}' "$_sha_tmp" | tr '[:upper:]' '[:lower:]')"
         fi
@@ -1937,7 +1937,7 @@ install_edge_uki_appliance() {
 
   # Phase 3: Write A/B UKI slots across every target disk
   emit_phase 3 5 "Imaging verified UKI onto A/B slots across [${SYSTEM_DISKS}]..."
-  _esp_mnt="$(mktemp -d /run/axonwall/uki-esp.XXXXXX)"
+  _esp_mnt="$(mktemp -d /run/eluvixos/uki-esp.XXXXXX)"
   for _d in $SYSTEM_DISKS; do
     if [ "$_uki_layout" = "uki-dual-esp" ]; then
       for _slot_pair in "1:A" "2:B"; do
@@ -1971,7 +1971,7 @@ install_edge_uki_appliance() {
 
   # Phase 4: Build & seed NoCloud cidata (mTLS identity + VRRP + interfaces) on every disk
   emit_phase 4 5 "Seeding NoCloud cidata (mTLS certs, hub link & network-config)..."
-  _seed_dir="$(mktemp -d /run/axonwall/uki-cidata.XXXXXX)"
+  _seed_dir="$(mktemp -d /run/eluvixos/uki-cidata.XXXXXX)"
   chmod 0700 "$_seed_dir"
   _hostname="${HOSTNAME_OVERRIDE:-axonwall-edge}"
   if [ -n "${UKI_PAIR_BUNDLE_PATH:-}" ] && [ -s "${UKI_PAIR_BUNDLE_PATH}" ] && command -v python3 >/dev/null 2>&1; then
@@ -2040,9 +2040,9 @@ if isinstance(vrrp, dict) and vrrp.get("enabled"):
 
 write_entries = []
 for field, dst in [
-    ("caCertPem", "/etc/axonwall/certs/ca.crt"),
-    ("clientCertPem", "/etc/axonwall/certs/satellite.crt"),
-    ("clientKeyPem", "/etc/axonwall/certs/satellite.key"),
+    ("caCertPem", "/etc/eluvixos/certs/ca.crt"),
+    ("clientCertPem", "/etc/eluvixos/certs/satellite.crt"),
+    ("clientKeyPem", "/etc/eluvixos/certs/satellite.key"),
 ]:
     val = (b.get(field) or "").strip()
     if val:
@@ -2078,7 +2078,7 @@ axonwall:
 UDEOF
   fi
 
-  _ci_mnt="$(mktemp -d /run/axonwall/uki-cimnt.XXXXXX)"
+  _ci_mnt="$(mktemp -d /run/eluvixos/uki-cimnt.XXXXXX)"
   for _d in $SYSTEM_DISKS; do
     _ci_pnum=2
     if [ "$_uki_layout" = "uki-dual-esp" ]; then
@@ -2250,7 +2250,7 @@ fi
 
 # Stop any pre-existing swap, ZFS pools, mdadm arrays, or crypt mappings from previous runs
 swapoff -a 2>/dev/null || true
-umount /mnt/slot_a/boot/efi /mnt/slot_a/var/log /mnt/slot_a/.snapshots /mnt/slot_a/var/lib/rancher /mnt/slot_a/var/lib/axonwall /mnt/data /mnt/slot_a /mnt/slot_b /mnt/logs /mnt/squash_ro /mnt/btrfs_top 2>/dev/null || true
+umount /mnt/slot_a/boot/efi /mnt/slot_a/var/log /mnt/slot_a/.snapshots /mnt/slot_a/var/lib/rancher /mnt/slot_a/var/lib/eluvixos /mnt/data /mnt/slot_a /mnt/slot_b /mnt/logs /mnt/squash_ro /mnt/btrfs_top 2>/dev/null || true
 if command -v zpool >/dev/null 2>&1; then
   zpool destroy -f zroot 2>/dev/null || zpool export -f zroot 2>/dev/null || true
   zpool destroy -f tank 2>/dev/null || zpool export -f tank 2>/dev/null || true
@@ -2505,7 +2505,7 @@ for sys_disk in $SYSTEM_DISKS; do
       NEXT_PART=$(( NEXT_PART + 1 ))
     fi
 
-    # Persistent Data Partition (/var/lib/axonwall)
+    # Persistent Data Partition (/var/lib/eluvixos)
     DATA_PART_NUM="$NEXT_PART"
     if [ "$ZFS_MB" -gt 0 ]; then
       parted -s "$sys_disk" mkpart axon_data "${DATA_FSTYPE}" "${CUR_START}MiB" "${END_DATA}MiB"
@@ -2702,7 +2702,7 @@ if [ -n "$DATA_DEV" ]; then
   if [ "${LUKS_ENABLED:-0}" = "1" ] && command -v cryptsetup >/dev/null 2>&1; then
     ui_echo "[+] Initializing LUKS2 AES-XTS-512 encryption on ${DATA_DEV}..."
     mkdir -p /run
-    TEMP_LUKS_KEY="$(umask 077 && mktemp /run/axonwall-luks.XXXXXX)"
+    TEMP_LUKS_KEY="$(umask 077 && mktemp /run/eluvixos-luks.XXXXXX)"
     (
       umask 077
       if [ -n "$LUKS_PASSPHRASE" ]; then
@@ -2732,11 +2732,11 @@ emit_phase 3 8 "Imaging ${EDITION_LABEL} root filesystem..."
 PRIMARY_EFI=$(part_dev "$PRIMARY_DISK" "$EFI_PART_NUM")
 mkdir -p /mnt/slot_a /mnt/slot_b /mnt/data
 
-# D-L3: "unknown" when /etc/axonwall/version is absent -- the version
+# D-L3: "unknown" when /etc/eluvixos/version is absent -- the version
 # is genuinely unknown then; a stale literal mis-stamps slot data.
 INSTALL_VER="unknown"
-if [ -f /etc/axonwall/version ]; then
-  INSTALL_VER="$(head -n1 /etc/axonwall/version | tr -d '\r\n ')"
+if [ -f /etc/eluvixos/version ]; then
+  INSTALL_VER="$(head -n1 /etc/eluvixos/version | tr -d '\r\n ')"
 fi
 INIT_BE="zroot/ROOT/axonwall-${INSTALL_VER}"
 ZROOT_TOPO="stripe"
@@ -2929,7 +2929,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   zfs set "org.axonwall:bootlimit=3" zroot/ROOT
   zfs set "org.axonwall:topology=${ZROOT_TOPO}" zroot/ROOT
 
-  mkdir -p /mnt/slot_a/boot/efi /mnt/slot_a/var/lib/axonwall /mnt/slot_a/var/log
+  mkdir -p /mnt/slot_a/boot/efi /mnt/slot_a/var/lib/eluvixos /mnt/slot_a/var/log
   mount "$PRIMARY_EFI" /mnt/slot_a/boot/efi
 
   if [ -n "$TARGET_DATA_MAPPER" ]; then
@@ -2961,7 +2961,7 @@ elif [ "$INSTALL_MODE" = "btrfs" ]; then
   rmdir /mnt/btrfs_top 2>/dev/null || true
 
   mount -t btrfs -o "${BTRFS_MOUNT_OPTS},subvol=@" "$PRIMARY_BTRFS_DEV" /mnt/slot_a
-  mkdir -p /mnt/slot_a/.snapshots /mnt/slot_a/var/log /mnt/slot_a/var/lib/rancher /mnt/slot_a/var/lib/axonwall /mnt/slot_a/boot/efi
+  mkdir -p /mnt/slot_a/.snapshots /mnt/slot_a/var/log /mnt/slot_a/var/lib/rancher /mnt/slot_a/var/lib/eluvixos /mnt/slot_a/boot/efi
   chmod 0750 /mnt/slot_a/.snapshots
   mount -t btrfs -o "${BTRFS_MOUNT_OPTS},subvol=@snapshots" "$PRIMARY_BTRFS_DEV" /mnt/slot_a/.snapshots
   mount -t btrfs -o "${BTRFS_MOUNT_OPTS},subvol=@var_log" "$PRIMARY_BTRFS_DEV" /mnt/slot_a/var/log
@@ -2977,12 +2977,12 @@ else
   if [ "${LOGS_ENABLED:-0}" = "1" ] && [ -n "${LOGS_DEV:-}" ] && [ -b "$LOGS_DEV" ]; then
     mkdir -p /mnt/slot_a/var/log && mount "$LOGS_DEV" /mnt/slot_a/var/log
   fi
-  mkdir -p /mnt/slot_a/boot/efi /mnt/slot_a/var/lib/axonwall
+  mkdir -p /mnt/slot_a/boot/efi /mnt/slot_a/var/lib/eluvixos
   mount "$PRIMARY_EFI" /mnt/slot_a/boot/efi
   if [ -n "$TARGET_DATA_MAPPER" ]; then
     mount "$TARGET_DATA_MAPPER" /mnt/data
   else
-    mount --bind /mnt/slot_a/var/lib/axonwall /mnt/data
+    mount --bind /mnt/slot_a/var/lib/eluvixos /mnt/data
   fi
 fi
 
@@ -3054,36 +3054,36 @@ mkdir -p /mnt/slot_a/dev /mnt/slot_a/proc /mnt/slot_a/sys /mnt/slot_a/run /mnt/s
 # ==============================================================================
 emit_phase 4 8 "Configuring fstab, LUKS2/TPM2, Cloud-Init & administrator credentials..."
 
-mkdir -p /mnt/data/home /mnt/data/ldap /mnt/data/secrets /mnt/data/etc-axonwall /mnt/slot_a/home /mnt/slot_a/etc/axonwall
-echo "${INSTALL_MODE}" > /mnt/slot_a/etc/axonwall/install-mode
+mkdir -p /mnt/data/home /mnt/data/ldap /mnt/data/secrets /mnt/data/etc-axonwall /mnt/slot_a/home /mnt/slot_a/etc/eluvixos
+echo "${INSTALL_MODE}" > /mnt/slot_a/etc/eluvixos/install-mode
 echo "${INSTALL_MODE}" > /mnt/data/install-mode
 # R5-E-M1: fail closed when the SeaweedFS payload was never staged
 # (the Alpine builder cannot supply it): never stamp the box "vault"
 # or strip the firewall stack without the weed binary. On Debian the
 # builder always stages the payload, so this only fires where the
 # payload cannot exist.
-if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] && [ ! -f /mnt/slot_a/usr/share/axonwall/vault/weed ]; then
-  echo "[!] ERROR: Axonwall Vault Edition requires the SeaweedFS 'weed' payload at /usr/share/axonwall/vault/weed, but it is missing from this install media (the Alpine builder never stages a vault payload). Refusing to install a vault with no storage daemon." >&2
+if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] && [ ! -f /mnt/slot_a/usr/share/eluvixos/vault/weed ]; then
+  echo "[!] ERROR: Axonwall Vault Edition requires the SeaweedFS 'weed' payload at /usr/share/eluvixos/vault/weed, but it is missing from this install media (the Alpine builder never stages a vault payload). Refusing to install a vault with no storage daemon." >&2
   exit 1
 fi
 # D-M9 (marker): the canonical edition file for the installed slot.
 # INSTALL_EDITION is final here (detection + any interactive choice
 # are done); the updater trusts this file first at update time.
-printf '%s\n' "${INSTALL_EDITION:-axonwall}" > /mnt/slot_a/etc/axonwall/edition
+printf '%s\n' "${INSTALL_EDITION:-axonwall}" > /mnt/slot_a/etc/eluvixos/edition
 
 if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
   ui_echo "[+] Configuring target as Axonwall Vault Edition (hardened immutable S3 storage appliance)..."
-  mkdir -p /mnt/slot_a/etc/axonwall /mnt/slot_a/etc/systemd/system/multi-user.target.wants
-  touch /mnt/slot_a/etc/axonwall/.vault-edition /mnt/slot_a/etc/axonwall/.vault-firstboot
-  rm -f /mnt/slot_a/etc/axonwall/.firstboot \
-        /mnt/slot_a/etc/axonwall/.k3s-edition \
-        /mnt/slot_a/etc/axonwall/.k3s-firstboot \
-        /mnt/slot_a/etc/axonwall/.minimal-edition \
-        /mnt/slot_a/etc/axonwall/workstation.disabled \
+  mkdir -p /mnt/slot_a/etc/eluvixos /mnt/slot_a/etc/systemd/system/multi-user.target.wants
+  touch /mnt/slot_a/etc/eluvixos/.vault-edition /mnt/slot_a/etc/eluvixos/.vault-firstboot
+  rm -f /mnt/slot_a/etc/eluvixos/.firstboot \
+        /mnt/slot_a/etc/eluvixos/.k3s-edition \
+        /mnt/slot_a/etc/eluvixos/.k3s-firstboot \
+        /mnt/slot_a/etc/eluvixos/.minimal-edition \
+        /mnt/slot_a/etc/eluvixos/workstation.disabled \
         /mnt/data/etc-axonwall/workstation.disabled
 
-  if [ -d /mnt/slot_a/usr/share/axonwall/vault ]; then
-    VSTAGE="/mnt/slot_a/usr/share/axonwall/vault"
+  if [ -d /mnt/slot_a/usr/share/eluvixos/vault ]; then
+    VSTAGE="/mnt/slot_a/usr/share/eluvixos/vault"
     if [ -f "${VSTAGE}/weed" ]; then
       cp -f "${VSTAGE}/weed" /mnt/slot_a/usr/sbin/weed
       chmod 0755 /mnt/slot_a/usr/sbin/weed
@@ -3106,8 +3106,8 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
     done
     [ -f "${VSTAGE}/nftables.conf" ] && cp -f "${VSTAGE}/nftables.conf" /mnt/slot_a/etc/nftables.conf
     if [ -f "${VSTAGE}/splash-vault.png" ]; then
-      mkdir -p /mnt/slot_a/etc/axonwall/branding
-      cp -f "${VSTAGE}/splash-vault.png" /mnt/slot_a/etc/axonwall/branding/splash.png
+      mkdir -p /mnt/slot_a/etc/eluvixos/branding
+      cp -f "${VSTAGE}/splash-vault.png" /mnt/slot_a/etc/eluvixos/branding/splash.png
     fi
   fi
 
@@ -3123,14 +3123,14 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
       slapd ldap-utils sssd-ldap sssd-common sssd-tools libnss-sss libpam-sss nodejs node-acorn node-corepack \
       qemu-system-x86 qemu-utils ovmf xorriso bridge-utils
   fi
-  rm -rf /mnt/slot_a/opt/axonwall \
+  rm -rf /mnt/slot_a/opt/eluvixos \
          /mnt/slot_a/usr/sbin/axonwalld \
          /mnt/slot_a/usr/sbin/headscale \
          /mnt/slot_a/usr/sbin/litestream \
          /mnt/slot_a/usr/sbin/axonwall-satellite \
-         /mnt/slot_a/usr/share/axonwall/satellites \
-         /mnt/slot_a/usr/share/axonwall/lockdown.nft \
-         /mnt/slot_a/usr/lib/axonwall/edge \
+         /mnt/slot_a/usr/share/eluvixos/satellites \
+         /mnt/slot_a/usr/share/eluvixos/lockdown.nft \
+         /mnt/slot_a/usr/lib/eluvixos/edge \
          /mnt/slot_a/usr/local/bin/axonwall-firstboot \
          /mnt/slot_a/usr/local/bin/axonwallctl \
          /mnt/slot_a/usr/local/bin/axonwall-tui \
@@ -3143,7 +3143,7 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
          /mnt/slot_a/etc/systemd/system/suricata.service.d
 
   chroot /mnt/slot_a systemd-sysusers >/dev/null 2>&1 || \
-    chroot /mnt/slot_a useradd -r -U -d /var/lib/axonwall/vault -s /usr/sbin/nologin axonwall-vault >/dev/null 2>&1 || true
+    chroot /mnt/slot_a useradd -r -U -d /var/lib/eluvixos/vault -s /usr/sbin/nologin axonwall-vault >/dev/null 2>&1 || true
 
   if [ -z "${HOSTNAME_OVERRIDE:-}" ] || [ "${HOSTNAME_OVERRIDE:-}" = "axonwall" ]; then
     HOSTNAME_OVERRIDE="axonwall-vault"
@@ -3155,10 +3155,10 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   _pair_bin=""
   if command -v axonwall-k3s-pair >/dev/null 2>&1; then
     _pair_bin="axonwall-k3s-pair"
-  elif [ -x /mnt/slot_a/usr/share/axonwall/k3s-storage/axonwall-k3s-pair ]; then
-    _pair_bin="/mnt/slot_a/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
-  elif [ -x /usr/share/axonwall/k3s-storage/axonwall-k3s-pair ]; then
-    _pair_bin="/usr/share/axonwall/k3s-storage/axonwall-k3s-pair"
+  elif [ -x /mnt/slot_a/usr/share/eluvixos/k3s-storage/axonwall-k3s-pair ]; then
+    _pair_bin="/mnt/slot_a/usr/share/eluvixos/k3s-storage/axonwall-k3s-pair"
+  elif [ -x /usr/share/eluvixos/k3s-storage/axonwall-k3s-pair ]; then
+    _pair_bin="/usr/share/eluvixos/k3s-storage/axonwall-k3s-pair"
   fi
   if [ -n "${K3S_PAIR_BUNDLE_PATH:-}" ] && [ -s "${K3S_PAIR_BUNDLE_PATH}" ]; then
     [ -n "$_pair_bin" ] || { echo "[!] ERROR: K3S_PAIR_BUNDLE_PATH set but axonwall-k3s-pair helper not found." >&2; exit 1; }
@@ -3182,22 +3182,22 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   # no rescue download (the daemon's on-demand download needs
   # axonwalld, which k3s-storage targets strip), so a binary-less box
   # must abort here, before any marker is stamped or service enabled.
-  if [ ! -x /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s ] && [ ! -f /mnt/slot_a/usr/share/axonwall/k3s-storage/k3s ]; then
-    echo "[!] ERROR: k3s-storage install requires the k3s binary, but it is missing: the unified ISO no longer stages it (see R5-C-M5) and no staged copy was found at /var/lib/axonwall/core-k3s/bin/k3s or /usr/share/axonwall/k3s-storage/k3s. Install via Cluster Pairing or use the dedicated k3s-storage flavor ISO. Refusing to install a binary-less k3s-storage box." >&2
+  if [ ! -x /mnt/slot_a/var/lib/eluvixos/core-k3s/bin/k3s ] && [ ! -f /mnt/slot_a/usr/share/eluvixos/k3s-storage/k3s ]; then
+    echo "[!] ERROR: k3s-storage install requires the k3s binary, but it is missing: the unified ISO no longer stages it (see R5-C-M5) and no staged copy was found at /var/lib/eluvixos/core-k3s/bin/k3s or /usr/share/eluvixos/k3s-storage/k3s. Install via Cluster Pairing or use the dedicated k3s-storage flavor ISO. Refusing to install a binary-less k3s-storage box." >&2
     exit 1
   fi
-  mkdir -p /mnt/slot_a/etc/axonwall \
+  mkdir -p /mnt/slot_a/etc/eluvixos \
            /mnt/slot_a/etc/modprobe.d \
            /mnt/slot_a/etc/sysctl.d \
            /mnt/slot_a/etc/modules-load.d \
            /mnt/slot_a/usr/local/bin \
-           /mnt/slot_a/usr/share/axonwall/k3s
-  touch /mnt/slot_a/etc/axonwall/.k3s-edition /mnt/slot_a/etc/axonwall/.k3s-firstboot
-  rm -f /mnt/slot_a/etc/axonwall/.firstboot \
-        /mnt/slot_a/etc/axonwall/.vault-firstboot \
-        /mnt/slot_a/etc/axonwall/.vault-edition \
-        /mnt/slot_a/etc/axonwall/.minimal-edition \
-        /mnt/slot_a/etc/axonwall/workstation.disabled \
+           /mnt/slot_a/usr/share/eluvixos/k3s
+  touch /mnt/slot_a/etc/eluvixos/.k3s-edition /mnt/slot_a/etc/eluvixos/.k3s-firstboot
+  rm -f /mnt/slot_a/etc/eluvixos/.firstboot \
+        /mnt/slot_a/etc/eluvixos/.vault-firstboot \
+        /mnt/slot_a/etc/eluvixos/.vault-edition \
+        /mnt/slot_a/etc/eluvixos/.minimal-edition \
+        /mnt/slot_a/etc/eluvixos/workstation.disabled \
         /mnt/data/etc-axonwall/workstation.disabled
 
   # Compute dynamic zfs_arc_max bytes BEFORE Phase 6 initramfs generation so
@@ -3227,12 +3227,12 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   printf '# Generated by axonwall-install (k3s-storage)\noptions zfs zfs_arc_max=%s\n' "$_arc_max_bytes" > /mnt/slot_a/etc/modprobe.d/zfs.conf
   chmod 0644 /mnt/slot_a/etc/modprobe.d/zfs.conf
 
-  # Stage k3s-storage payload from /usr/share/axonwall/k3s-storage if installing from unified ISO
-  if [ -d /mnt/slot_a/usr/share/axonwall/k3s-storage ]; then
-    KSTAGE="/mnt/slot_a/usr/share/axonwall/k3s-storage"
+  # Stage k3s-storage payload from /usr/share/eluvixos/k3s-storage if installing from unified ISO
+  if [ -d /mnt/slot_a/usr/share/eluvixos/k3s-storage ]; then
+    KSTAGE="/mnt/slot_a/usr/share/eluvixos/k3s-storage"
     # k3s lives in the core-k3s plugin dir now. R5-C-M5: commit
     # 812155692 removed the pinned k3s binary from the unified ISO
-    # (to stay under the 1.9 GiB limit), so /usr/share/axonwall/k3s-storage
+    # (to stay under the 1.9 GiB limit), so /usr/share/eluvixos/k3s-storage
     # on a unified ISO carries the units/configs but NO k3s binary — the
     # old claim that the unified ISO stages it is false. The binary
     # reaches the plugin dir only from the dedicated k3s-storage flavor
@@ -3243,18 +3243,18 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
     # verifyBundledBinaries passes without a re-download; when it is
     # absent (k3s copied without k9s) no record is written and the
     # daemon downloads the missing binary on first core-k3s install.
-    if [ -f "${KSTAGE}/k3s" ] && [ ! -x /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s ]; then
-      mkdir -p /mnt/slot_a/var/lib/axonwall/core-k3s/bin
-      cp -f "${KSTAGE}/k3s" /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s
-      chmod 0755 /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s
-      [ -f "${KSTAGE}/bundled.json" ] && cp -f "${KSTAGE}/bundled.json" /mnt/slot_a/var/lib/axonwall/core-k3s/bundled.json
+    if [ -f "${KSTAGE}/k3s" ] && [ ! -x /mnt/slot_a/var/lib/eluvixos/core-k3s/bin/k3s ]; then
+      mkdir -p /mnt/slot_a/var/lib/eluvixos/core-k3s/bin
+      cp -f "${KSTAGE}/k3s" /mnt/slot_a/var/lib/eluvixos/core-k3s/bin/k3s
+      chmod 0755 /mnt/slot_a/var/lib/eluvixos/core-k3s/bin/k3s
+      [ -f "${KSTAGE}/bundled.json" ] && cp -f "${KSTAGE}/bundled.json" /mnt/slot_a/var/lib/eluvixos/core-k3s/bundled.json
     fi
     # R5-C-M5: verify the k3s binary actually landed before enabling
     # k3s.service / k3s-agent.service / firstboot / verify below. A
     # binary-less box must fail loudly here, like the d-i hook — never
     # complete the install with the services enabled and no binary.
-    if [ ! -x /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s ]; then
-      echo "[!] ERROR: k3s-storage install requires the k3s binary at /var/lib/axonwall/core-k3s/bin/k3s, but it is missing after staging (unified ISO no longer stages it, see R5-C-M5). Install the dedicated k3s-storage flavor ISO instead. Refusing to complete a binary-less k3s-storage box." >&2
+    if [ ! -x /mnt/slot_a/var/lib/eluvixos/core-k3s/bin/k3s ]; then
+      echo "[!] ERROR: k3s-storage install requires the k3s binary at /var/lib/eluvixos/core-k3s/bin/k3s, but it is missing after staging (unified ISO no longer stages it, see R5-C-M5). Install the dedicated k3s-storage flavor ISO instead. Refusing to complete a binary-less k3s-storage box." >&2
       exit 1
     fi
     if [ "$OS_FAMILY" != "alpine" ]; then
@@ -3270,7 +3270,7 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
     [ -f "${KSTAGE}/90-k3s-storage.conf" ] && cp -f "${KSTAGE}/90-k3s-storage.conf" /mnt/slot_a/etc/sysctl.d/90-k3s-storage.conf
     [ -f "${KSTAGE}/k3s-storage.modules.conf" ] && cp -f "${KSTAGE}/k3s-storage.modules.conf" /mnt/slot_a/etc/modules-load.d/k3s-storage.conf
     [ -f "${KSTAGE}/nftables.conf" ] && cp -f "${KSTAGE}/nftables.conf" /mnt/slot_a/etc/nftables.conf
-    [ -f "${KSTAGE}/zfs-operator.yaml" ] && cp -f "${KSTAGE}/zfs-operator.yaml" /mnt/slot_a/usr/share/axonwall/k3s/zfs-operator.yaml
+    [ -f "${KSTAGE}/zfs-operator.yaml" ] && cp -f "${KSTAGE}/zfs-operator.yaml" /mnt/slot_a/usr/share/eluvixos/k3s/zfs-operator.yaml
     for kbin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged axonwall-k3s-pair; do
       if [ -f "${KSTAGE}/${kbin}" ]; then
         cp -f "${KSTAGE}/${kbin}" "/mnt/slot_a/usr/local/bin/${kbin}"
@@ -3283,10 +3283,10 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   # plugin-dir k3s if absent. They live in the plugin bin dir now,
   # not /usr/local/bin; the /usr/bin guard still wins for a real
   # kubectl installed from apt.
-  if [ -x /mnt/slot_a/var/lib/axonwall/core-k3s/bin/k3s ]; then
+  if [ -x /mnt/slot_a/var/lib/eluvixos/core-k3s/bin/k3s ]; then
     for _klink in kubectl crictl ctr; do
-      if [ ! -e "/mnt/slot_a/var/lib/axonwall/core-k3s/bin/${_klink}" ] && [ ! -e "/mnt/slot_a/usr/bin/${_klink}" ]; then
-        ln -sf k3s "/mnt/slot_a/var/lib/axonwall/core-k3s/bin/${_klink}"
+      if [ ! -e "/mnt/slot_a/var/lib/eluvixos/core-k3s/bin/${_klink}" ] && [ ! -e "/mnt/slot_a/usr/bin/${_klink}" ]; then
+        ln -sf k3s "/mnt/slot_a/var/lib/eluvixos/core-k3s/bin/${_klink}"
       fi
     done
   fi
@@ -3311,8 +3311,8 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   fi
 
   # Write mode-0600 k3s-storage.env with safely single-quoted shell values
-  if [ -s /mnt/slot_a/etc/axonwall/k3s-storage.env ]; then
-    . /mnt/slot_a/etc/axonwall/k3s-storage.env
+  if [ -s /mnt/slot_a/etc/eluvixos/k3s-storage.env ]; then
+    . /mnt/slot_a/etc/eluvixos/k3s-storage.env
   fi
   _esc_sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
   (
@@ -3326,9 +3326,9 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       printf "K3S_NODE_TAINTS='%s'\n" "$(_esc_sq "${K3S_NODE_TAINTS:-}")"
       printf "K3S_CLUSTER_CIDRS='%s'\n" "$(_esc_sq "${K3S_CLUSTER_CIDRS:-}")"
       printf "ZFS_ARC_MAX_MB='%s'\n" "$(_esc_sq "${ZFS_ARC_MAX_MB:-0}")"
-    } > /mnt/slot_a/etc/axonwall/k3s-storage.env
-    chmod 0600 /mnt/slot_a/etc/axonwall/k3s-storage.env
-    cp -f /mnt/slot_a/etc/axonwall/k3s-storage.env /mnt/data/etc-axonwall/k3s-storage.env 2>/dev/null || true
+    } > /mnt/slot_a/etc/eluvixos/k3s-storage.env
+    chmod 0600 /mnt/slot_a/etc/eluvixos/k3s-storage.env
+    cp -f /mnt/slot_a/etc/eluvixos/k3s-storage.env /mnt/data/etc-axonwall/k3s-storage.env 2>/dev/null || true
     chmod 0600 /mnt/data/etc-axonwall/k3s-storage.env 2>/dev/null || true
   )
 
@@ -3344,13 +3344,13 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       slapd ldap-utils sssd-ldap sssd-common sssd-tools libnss-sss libpam-sss nodejs node-acorn node-corepack \
       qemu-system-x86 qemu-utils ovmf xorriso
   fi
-  rm -rf /mnt/slot_a/opt/axonwall \
+  rm -rf /mnt/slot_a/opt/eluvixos \
          /mnt/slot_a/usr/sbin/axonwalld \
          /mnt/slot_a/usr/sbin/headscale \
          /mnt/slot_a/usr/sbin/litestream \
-         /mnt/slot_a/usr/share/axonwall/satellites \
-         /mnt/slot_a/usr/share/axonwall/lockdown.nft \
-         /mnt/slot_a/usr/lib/axonwall/edge \
+         /mnt/slot_a/usr/share/eluvixos/satellites \
+         /mnt/slot_a/usr/share/eluvixos/lockdown.nft \
+         /mnt/slot_a/usr/lib/eluvixos/edge \
          /mnt/slot_a/usr/local/bin/axonwall-firstboot \
          /mnt/slot_a/usr/local/bin/axonwallctl \
          /mnt/slot_a/usr/local/bin/axonwall-tui \
@@ -3367,24 +3367,24 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   fi
 elif [ "${INSTALL_EDITION:-axonwall}" = "minimal" ]; then
   ui_echo "[+] Configuring target as Axonwall Minimal Edition (reduced attack surface host)..."
-  mkdir -p /mnt/slot_a/etc/axonwall /mnt/data/etc-axonwall /mnt/slot_a/var/lib/axonwall /mnt/data
-  printf 'minimal\n' > /mnt/slot_a/etc/axonwall/edition
-  touch /mnt/slot_a/etc/axonwall/.minimal-edition /mnt/slot_a/etc/axonwall/.firstboot
-  printf 'disabled=true\n' > /mnt/slot_a/etc/axonwall/workstation.disabled
+  mkdir -p /mnt/slot_a/etc/eluvixos /mnt/data/etc-axonwall /mnt/slot_a/var/lib/eluvixos /mnt/data
+  printf 'minimal\n' > /mnt/slot_a/etc/eluvixos/edition
+  touch /mnt/slot_a/etc/eluvixos/.minimal-edition /mnt/slot_a/etc/eluvixos/.firstboot
+  printf 'disabled=true\n' > /mnt/slot_a/etc/eluvixos/workstation.disabled
   printf 'disabled=true\n' > /mnt/data/etc-axonwall/workstation.disabled
-  rm -f /mnt/slot_a/etc/axonwall/.vault-edition \
-        /mnt/slot_a/etc/axonwall/.vault-firstboot \
-        /mnt/slot_a/etc/axonwall/.k3s-edition \
-        /mnt/slot_a/etc/axonwall/.k3s-firstboot \
-        /mnt/slot_a/etc/axonwall/k3s-storage.env \
-        /mnt/slot_a/etc/axonwall/*.yaml \
-        /mnt/slot_a/etc/axonwall/state.json \
+  rm -f /mnt/slot_a/etc/eluvixos/.vault-edition \
+        /mnt/slot_a/etc/eluvixos/.vault-firstboot \
+        /mnt/slot_a/etc/eluvixos/.k3s-edition \
+        /mnt/slot_a/etc/eluvixos/.k3s-firstboot \
+        /mnt/slot_a/etc/eluvixos/k3s-storage.env \
+        /mnt/slot_a/etc/eluvixos/*.yaml \
+        /mnt/slot_a/etc/eluvixos/state.json \
         /mnt/data/state.json \
         /mnt/data/etc-axonwall/*.yaml \
         /mnt/data/etc-axonwall/state.json
-  rm -rf /mnt/slot_a/etc/axonwall/conf.d /mnt/data/etc-axonwall/conf.d
-  printf '{"core-firewall":true,"core-nas":true,"core-k3s":true,"core-virt":true,"core-vigilante":true,"cli-workstation":true,"host-malware-rootkit":true,"coroot-ebpf-apm":true}\n' > /mnt/slot_a/var/lib/axonwall/plugins-disabled.json
-  cp -f /mnt/slot_a/var/lib/axonwall/plugins-disabled.json /mnt/data/plugins-disabled.json 2>/dev/null || true
+  rm -rf /mnt/slot_a/etc/eluvixos/conf.d /mnt/data/etc-axonwall/conf.d
+  printf '{"core-firewall":true,"core-nas":true,"core-k3s":true,"core-virt":true,"core-vigilante":true,"cli-workstation":true,"host-malware-rootkit":true,"coroot-ebpf-apm":true}\n' > /mnt/slot_a/var/lib/eluvixos/plugins-disabled.json
+  cp -f /mnt/slot_a/var/lib/eluvixos/plugins-disabled.json /mnt/data/plugins-disabled.json 2>/dev/null || true
 
   for min_unit in headscale.service axonwall-satellite.service k3s.service k3s-agent.service suricata.service kea-dhcp4-server.service kea-dhcp6-server.service kea-ctrl-agent.service unbound.service frr.service strongswan.service strongswan-starter.service openvpn.service conntrackd.service keepalived.service smbd.service nmbd.service winbind.service nfs-kernel-server.service nfs-server.service open-iscsi.service tgt.service libvirtd.service virtlogd.service lxc.service lxc-net.service sysstat.service rkhunter.timer; do
     rm -f "/mnt/slot_a/etc/systemd/system/${min_unit}" \
@@ -3431,10 +3431,10 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "minimal" ]; then
   rm -rf /mnt/slot_a/usr/sbin/headscale \
          /mnt/slot_a/usr/sbin/litestream \
          /mnt/slot_a/usr/sbin/axonwall-satellite \
-         /mnt/slot_a/usr/share/axonwall/satellites \
-         /mnt/slot_a/usr/share/axonwall/k3s \
-         /mnt/slot_a/usr/lib/axonwall/edge \
-         /mnt/slot_a/usr/share/axonwall/kernel-builder \
+         /mnt/slot_a/usr/share/eluvixos/satellites \
+         /mnt/slot_a/usr/share/eluvixos/k3s \
+         /mnt/slot_a/usr/lib/eluvixos/edge \
+         /mnt/slot_a/usr/share/eluvixos/kernel-builder \
          /mnt/slot_a/usr/local/bin/axonwall-ha-notify \
          /mnt/slot_a/usr/local/bin/axonwall-import \
          /mnt/slot_a/usr/local/bin/axonwall-hunt-rootkits \
@@ -3457,20 +3457,20 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "minimal" ]; then
          /mnt/slot_a/bin/zsh \
          /mnt/slot_a/usr/share/oh-my-zsh \
          /mnt/slot_a/etc/zsh \
-         /mnt/slot_a/usr/share/axonwall/zshenv \
+         /mnt/slot_a/usr/share/eluvixos/zshenv \
          /mnt/slot_a/etc/skel/.zshrc \
          /mnt/slot_a/root/.zshrc \
          /mnt/slot_a/root/.oh-my-zsh \
          /mnt/slot_a/etc/vim/vimrc.local \
          /mnt/slot_a/etc/tmux.conf \
-         /mnt/slot_a/etc/axonwall/starship.toml \
-         /mnt/slot_a/etc/axonwall/yara \
+         /mnt/slot_a/etc/eluvixos/starship.toml \
+         /mnt/slot_a/etc/eluvixos/yara \
          /mnt/slot_a/etc/rkhunter.conf.local \
          /mnt/slot_a/etc/headscale \
          /mnt/slot_a/etc/systemd/system/suricata.service.d \
-         /mnt/slot_a/var/lib/axonwall/core-k3s \
-         /mnt/slot_a/var/lib/axonwall/cli-workstation \
-         /mnt/slot_a/var/lib/axonwall/headscale \
+         /mnt/slot_a/var/lib/eluvixos/core-k3s \
+         /mnt/slot_a/var/lib/eluvixos/cli-workstation \
+         /mnt/slot_a/var/lib/eluvixos/headscale \
          /mnt/data/cli-workstation \
          /mnt/data/core-k3s
 
@@ -3505,57 +3505,57 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "minimal" ]; then
     HOSTNAME_OVERRIDE="axonwall-minimal"
   fi
 else
-  rm -f /mnt/slot_a/etc/axonwall/.vault-edition \
-        /mnt/slot_a/etc/axonwall/.vault-firstboot \
-        /mnt/slot_a/etc/axonwall/.k3s-edition \
-        /mnt/slot_a/etc/axonwall/.k3s-firstboot \
-        /mnt/slot_a/etc/axonwall/.minimal-edition \
-        /mnt/slot_a/etc/axonwall/.beaver-edition \
-        /mnt/slot_a/etc/axonwall/workstation.disabled \
+  rm -f /mnt/slot_a/etc/eluvixos/.vault-edition \
+        /mnt/slot_a/etc/eluvixos/.vault-firstboot \
+        /mnt/slot_a/etc/eluvixos/.k3s-edition \
+        /mnt/slot_a/etc/eluvixos/.k3s-firstboot \
+        /mnt/slot_a/etc/eluvixos/.minimal-edition \
+        /mnt/slot_a/etc/eluvixos/.beaver-edition \
+        /mnt/slot_a/etc/eluvixos/workstation.disabled \
         /mnt/data/etc-axonwall/workstation.disabled
-  touch /mnt/slot_a/etc/axonwall/.firstboot
+  touch /mnt/slot_a/etc/eluvixos/.firstboot
   if [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; then
     # Beaver is full Axonwall plus the seeded log-server pack; the
     # marker only records the variant preset for console/status.
-    touch /mnt/slot_a/etc/axonwall/.beaver-edition
-    mkdir -p /mnt/slot_a/var/log/axonwall-beaver /mnt/slot_a/var/lib/axonwall/beaver/spool
+    touch /mnt/slot_a/etc/eluvixos/.beaver-edition
+    mkdir -p /mnt/slot_a/var/log/eluvixos-beaver /mnt/slot_a/var/lib/eluvixos/beaver/spool
     if [ -z "${HOSTNAME_OVERRIDE:-}" ] || [ "${HOSTNAME_OVERRIDE:-}" = "axonwall" ]; then
       HOSTNAME_OVERRIDE="axonwall-beaver"
     fi
   fi
 fi
-rm -f /mnt/slot_a/etc/axonwall/starter-packs.seed /mnt/data/etc-axonwall/starter-packs.seed 2>/dev/null || true
+rm -f /mnt/slot_a/etc/eluvixos/starter-packs.seed /mnt/data/etc-axonwall/starter-packs.seed 2>/dev/null || true
 if [ "${INSTALL_EDITION:-axonwall}" = "beaver" ] && [ -z "${INSTALL_STARTER_PACKS:-}" ]; then
   INSTALL_STARTER_PACKS="beaver-log-server"
 fi
 if { [ "${INSTALL_EDITION:-axonwall}" = "axonwall" ] || [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; } && [ -n "${INSTALL_STARTER_PACKS:-}" ]; then
   validate_install_starter_packs
-  mkdir -p /mnt/slot_a/etc/axonwall /mnt/data/etc-axonwall
-  printf '%s\n' "$INSTALL_STARTER_PACKS" | tr ',' '\n' > /mnt/slot_a/etc/axonwall/starter-packs.seed
-  cp -a /mnt/slot_a/etc/axonwall/starter-packs.seed /mnt/data/etc-axonwall/starter-packs.seed 2>/dev/null || true
+  mkdir -p /mnt/slot_a/etc/eluvixos /mnt/data/etc-axonwall
+  printf '%s\n' "$INSTALL_STARTER_PACKS" | tr ',' '\n' > /mnt/slot_a/etc/eluvixos/starter-packs.seed
+  cp -a /mnt/slot_a/etc/eluvixos/starter-packs.seed /mnt/data/etc-axonwall/starter-packs.seed 2>/dev/null || true
 fi
 if [ "${INSTALL_EDITION:-axonwall}" = "axonwall" ] || [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ] || [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; then
-  if [ -d /mnt/slot_a/var/lib/axonwall/core-k3s ]; then
+  if [ -d /mnt/slot_a/var/lib/eluvixos/core-k3s ]; then
     mkdir -p /mnt/data
     rm -rf /mnt/data/core-k3s
-    cp -a /mnt/slot_a/var/lib/axonwall/core-k3s /mnt/data/core-k3s
+    cp -a /mnt/slot_a/var/lib/eluvixos/core-k3s /mnt/data/core-k3s
   fi
 fi
-rm -rf /mnt/slot_a/usr/share/axonwall/vault /mnt/slot_a/usr/share/axonwall/k3s-storage
+rm -rf /mnt/slot_a/usr/share/eluvixos/vault /mnt/slot_a/usr/share/eluvixos/k3s-storage
 if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
-  rm -rf /mnt/slot_a/usr/share/axonwall/k3s
+  rm -rf /mnt/slot_a/usr/share/eluvixos/k3s
 fi
 
 # Preserve any live-configured network interfaces, state.json, and YAML configs modified during Live session
-if [ -f /etc/axonwall/.interfaces_configured ] || [ -f /var/lib/axonwall/etc-axonwall/.interfaces_configured ]; then
-  if [ -s /etc/axonwall/interfaces.conf ]; then
-    cp -a /etc/axonwall/interfaces.conf /mnt/slot_a/etc/axonwall/interfaces.conf 2>/dev/null || true
-    cp -a /etc/axonwall/interfaces.conf /mnt/data/etc-axonwall/interfaces.conf 2>/dev/null || true
-  elif [ -s /var/lib/axonwall/etc-axonwall/interfaces.conf ]; then
-    cp -a /var/lib/axonwall/etc-axonwall/interfaces.conf /mnt/slot_a/etc/axonwall/interfaces.conf 2>/dev/null || true
-    cp -a /var/lib/axonwall/etc-axonwall/interfaces.conf /mnt/data/etc-axonwall/interfaces.conf 2>/dev/null || true
+if [ -f /etc/eluvixos/.interfaces_configured ] || [ -f /var/lib/eluvixos/etc-axonwall/.interfaces_configured ]; then
+  if [ -s /etc/eluvixos/interfaces.conf ]; then
+    cp -a /etc/eluvixos/interfaces.conf /mnt/slot_a/etc/eluvixos/interfaces.conf 2>/dev/null || true
+    cp -a /etc/eluvixos/interfaces.conf /mnt/data/etc-axonwall/interfaces.conf 2>/dev/null || true
+  elif [ -s /var/lib/eluvixos/etc-axonwall/interfaces.conf ]; then
+    cp -a /var/lib/eluvixos/etc-axonwall/interfaces.conf /mnt/slot_a/etc/eluvixos/interfaces.conf 2>/dev/null || true
+    cp -a /var/lib/eluvixos/etc-axonwall/interfaces.conf /mnt/data/etc-axonwall/interfaces.conf 2>/dev/null || true
   fi
-  touch /mnt/slot_a/etc/axonwall/.interfaces_configured /mnt/data/etc-axonwall/.interfaces_configured 2>/dev/null || true
+  touch /mnt/slot_a/etc/eluvixos/.interfaces_configured /mnt/data/etc-axonwall/.interfaces_configured 2>/dev/null || true
   if [ -s /etc/network/interfaces ]; then
     mkdir -p /mnt/slot_a/etc/network
     cp -a /etc/network/interfaces /mnt/slot_a/etc/network/interfaces 2>/dev/null || true
@@ -3565,28 +3565,28 @@ if [ -f /etc/axonwall/.interfaces_configured ] || [ -f /var/lib/axonwall/etc-axo
     cp -L /etc/resolv.conf /mnt/slot_a/etc/resolv.conf 2>/dev/null || true
   fi
   if [ "${INSTALL_EDITION:-axonwall}" != "minimal" ]; then
-    for _yfile in /etc/axonwall/*.yaml; do
+    for _yfile in /etc/eluvixos/*.yaml; do
       if [ -s "$_yfile" ]; then
-        cp -a "$_yfile" "/mnt/slot_a/etc/axonwall/$(basename "$_yfile")" 2>/dev/null || true
+        cp -a "$_yfile" "/mnt/slot_a/etc/eluvixos/$(basename "$_yfile")" 2>/dev/null || true
         cp -a "$_yfile" "/mnt/data/etc-axonwall/$(basename "$_yfile")" 2>/dev/null || true
       fi
     done
-    if [ -d /etc/axonwall/conf.d ]; then
-      mkdir -p /mnt/slot_a/etc/axonwall/conf.d /mnt/data/etc-axonwall/conf.d
-      cp -a /etc/axonwall/conf.d/. /mnt/slot_a/etc/axonwall/conf.d/ 2>/dev/null || true
-      cp -a /etc/axonwall/conf.d/. /mnt/data/etc-axonwall/conf.d/ 2>/dev/null || true
+    if [ -d /etc/eluvixos/conf.d ]; then
+      mkdir -p /mnt/slot_a/etc/eluvixos/conf.d /mnt/data/etc-axonwall/conf.d
+      cp -a /etc/eluvixos/conf.d/. /mnt/slot_a/etc/eluvixos/conf.d/ 2>/dev/null || true
+      cp -a /etc/eluvixos/conf.d/. /mnt/data/etc-axonwall/conf.d/ 2>/dev/null || true
     fi
-    for _sfile in /var/lib/axonwall/state.json /etc/axonwall/state.json; do
+    for _sfile in /var/lib/eluvixos/state.json /etc/eluvixos/state.json; do
       if [ -s "$_sfile" ]; then
-        cp -a "$_sfile" /mnt/slot_a/etc/axonwall/state.json 2>/dev/null || true
+        cp -a "$_sfile" /mnt/slot_a/etc/eluvixos/state.json 2>/dev/null || true
         cp -a "$_sfile" /mnt/data/state.json 2>/dev/null || true
         cp -a "$_sfile" /mnt/data/etc-axonwall/state.json 2>/dev/null || true
         break
       fi
     done
   fi
-  if [ -s /usr/share/axonwall/lockdown.nft ] && [ -d /mnt/slot_a/usr/share/axonwall ]; then
-    cp -a /usr/share/axonwall/lockdown.nft /mnt/slot_a/usr/share/axonwall/lockdown.nft 2>/dev/null || true
+  if [ -s /usr/share/eluvixos/lockdown.nft ] && [ -d /mnt/slot_a/usr/share/eluvixos ]; then
+    cp -a /usr/share/eluvixos/lockdown.nft /mnt/slot_a/usr/share/eluvixos/lockdown.nft 2>/dev/null || true
   fi
 fi
 
@@ -3613,13 +3613,13 @@ if [ "${LUKS_ENABLED:-0}" = "1" ] && [ -n "$TEMP_LUKS_KEY" ] && [ -f "$TEMP_LUKS
   if [ "$TPM2_SUCCESS" = "1" ]; then
     echo "axon_crypt_data UUID=${DATA_UUID} none luks,discard,tpm2-device=auto" > /mnt/slot_a/etc/crypttab
   elif [ -z "$LUKS_PASSPHRASE" ]; then
-    ui_echo "[+] Persisting root-only LUKS keyfile (/etc/axonwall/luks-data.key) since no passphrase was specified and TPM 2.0 is unavailable..."
-    mkdir -p /mnt/slot_a/etc/axonwall /mnt/slot_a/etc/axonwall/luks
-    ( umask 077 && cp "$TEMP_LUKS_KEY" /mnt/slot_a/etc/axonwall/luks-data.key )
-    ( umask 077 && cp "$TEMP_LUKS_KEY" /mnt/slot_a/etc/axonwall/luks/data.key )
-    chown root:root /mnt/slot_a/etc/axonwall/luks-data.key /mnt/slot_a/etc/axonwall/luks/data.key 2>/dev/null || true
-    chmod 0400 /mnt/slot_a/etc/axonwall/luks-data.key /mnt/slot_a/etc/axonwall/luks/data.key
-    echo "axon_crypt_data UUID=${DATA_UUID} /etc/axonwall/luks-data.key luks,discard" > /mnt/slot_a/etc/crypttab
+    ui_echo "[+] Persisting root-only LUKS keyfile (/etc/eluvixos/luks-data.key) since no passphrase was specified and TPM 2.0 is unavailable..."
+    mkdir -p /mnt/slot_a/etc/eluvixos /mnt/slot_a/etc/eluvixos/luks
+    ( umask 077 && cp "$TEMP_LUKS_KEY" /mnt/slot_a/etc/eluvixos/luks-data.key )
+    ( umask 077 && cp "$TEMP_LUKS_KEY" /mnt/slot_a/etc/eluvixos/luks/data.key )
+    chown root:root /mnt/slot_a/etc/eluvixos/luks-data.key /mnt/slot_a/etc/eluvixos/luks/data.key 2>/dev/null || true
+    chmod 0400 /mnt/slot_a/etc/eluvixos/luks-data.key /mnt/slot_a/etc/eluvixos/luks/data.key
+    echo "axon_crypt_data UUID=${DATA_UUID} /etc/eluvixos/luks-data.key luks,discard" > /mnt/slot_a/etc/crypttab
   else
     echo "axon_crypt_data UUID=${DATA_UUID} none luks,discard" > /mnt/slot_a/etc/crypttab
   fi
@@ -3629,7 +3629,7 @@ if [ "${LUKS_ENABLED:-0}" = "1" ] && [ -n "$TEMP_LUKS_KEY" ] && [ -f "$TEMP_LUKS
     cat << DMCRYPT_EOF > /mnt/slot_a/etc/conf.d/dmcrypt
 target='axon_crypt_data'
 source="UUID=${LUKS_PART_UUID}"
-key='/etc/axonwall/luks/data.key'
+key='/etc/eluvixos/luks/data.key'
 DMCRYPT_EOF
     if [ -n "$LUKS_PASSPHRASE" ]; then
       sed -i '/^key=/d' /mnt/slot_a/etc/conf.d/dmcrypt
@@ -3651,16 +3651,16 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   [ -f /etc/zfs/zpool.cache ] && cp -f /etc/zfs/zpool.cache /mnt/slot_a/etc/zfs/zpool.cache 2>/dev/null || true
 
   if [ -n "$TARGET_DATA_MAPPER" ]; then
-    ZBM_DATA_FSTAB_LINE="${DATA_FSTAB_SRC}   /var/lib/axonwall   ${DATA_FSTYPE}    defaults,noatime        0 2"
+    ZBM_DATA_FSTAB_LINE="${DATA_FSTAB_SRC}   /var/lib/eluvixos   ${DATA_FSTYPE}    defaults,noatime        0 2"
   else
-    ZBM_DATA_FSTAB_LINE="zroot/data/axonwall /var/lib/axonwall   zfs     defaults,noatime        0 0"
+    ZBM_DATA_FSTAB_LINE="zroot/data/axonwall /var/lib/eluvixos   zfs     defaults,noatime        0 0"
   fi
 
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 # /etc/fstab: ZFSBootMenu Root-on-ZFS (/ is mounted automatically from ${INIT_BE})
 ${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077              0 2
 ${ZBM_DATA_FSTAB_LINE}
-/var/lib/axonwall/home /home            none    bind,nofail             0 0
+/var/lib/eluvixos/home /home            none    bind,nofail             0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev            0 0
 FSTAB_EOF
   if [ "$LOGS_MB" -gt 0 ]; then
@@ -3669,9 +3669,9 @@ FSTAB_EOF
 elif [ "$INSTALL_MODE" = "btrfs" ]; then
   BTRFS_FSTAB_OPTS="compress=zstd:1,noatime,space_cache=v2"
   if [ -n "$TARGET_DATA_MAPPER" ]; then
-    BTRFS_DATA_FSTAB_LINE="${DATA_FSTAB_SRC}   /var/lib/axonwall   ${DATA_FSTYPE}    defaults,noatime        0 2"
+    BTRFS_DATA_FSTAB_LINE="${DATA_FSTAB_SRC}   /var/lib/eluvixos   ${DATA_FSTYPE}    defaults,noatime        0 2"
   else
-    BTRFS_DATA_FSTAB_LINE="LABEL=axon_btrfs    /var/lib/axonwall   btrfs   subvol=@var_lib_axonwall,${BTRFS_FSTAB_OPTS} 0 0"
+    BTRFS_DATA_FSTAB_LINE="LABEL=axon_btrfs    /var/lib/eluvixos   btrfs   subvol=@var_lib_axonwall,${BTRFS_FSTAB_OPTS} 0 0"
   fi
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 # /etc/fstab: Axonwall Btrfs + Snapper Root (subvol=@ mounted via GRUB rootflags=subvol=@; omit subvol= here for snapshot/rollback safety)
@@ -3681,7 +3681,7 @@ LABEL=axon_btrfs    /var/log            btrfs   subvol=@var_log,${BTRFS_FSTAB_OP
 LABEL=axon_btrfs    /var/lib/rancher    btrfs   subvol=@var_lib_rancher,${BTRFS_FSTAB_OPTS} 0 0
 ${BTRFS_DATA_FSTAB_LINE}
 ${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077                            0 2
-/var/lib/axonwall/home /home            none    bind,nofail                           0 0
+/var/lib/eluvixos/home /home            none    bind,nofail                           0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev                          0 0
 FSTAB_EOF
 
@@ -3722,7 +3722,7 @@ if [ -f /snap_lower/etc/fstab ]; then
   awk '$1 ~ /^#/ || $2 != "/" { print }' /snap_lower/etc/fstab > "${rootmnt}/etc/fstab" 2>/dev/null || true
 fi
 mkdir -p /run 2>/dev/null || true
-: > /run/axonwall-snapshot-overlay 2>/dev/null || true
+: > /run/eluvixos-snapshot-overlay 2>/dev/null || true
 exit 0
 BTRFS_OVERLAY_EOF
     chmod 0755 /mnt/slot_a/etc/initramfs-tools/scripts/init-bottom/axonwall-btrfs-snapshot
@@ -3788,8 +3788,8 @@ else
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
 LABEL=${ROOT_A_LABEL}   /                   ${ROOT_FSTYPE}    defaults,noatime        0 1
 ${ESP_FSTAB_SRC}      /boot/efi           vfat    umask=0077              0 2
-${DATA_FSTAB_SRC}   /var/lib/axonwall   ${DATA_FSTYPE}    defaults,noatime        0 2
-/var/lib/axonwall/home /home            none    bind,nofail             0 0
+${DATA_FSTAB_SRC}   /var/lib/eluvixos   ${DATA_FSTYPE}    defaults,noatime        0 2
+/var/lib/eluvixos/home /home            none    bind,nofail             0 0
 tmpfs               /tmp                tmpfs   nosuid,nodev            0 0
 FSTAB_EOF
 
@@ -3806,13 +3806,13 @@ if [ "$SYSTEM_RAID_MODE" = "mirror" ] && command -v mdadm >/dev/null 2>&1; then
 fi
 
 # Seed Cloud-Init configuration into target if present
-for ci_src in /var/lib/partman/cloud-config.yaml /var/lib/cloud/seed/nocloud-net/user-data /etc/axonwall/cloud-config.yaml; do
+for ci_src in /var/lib/partman/cloud-config.yaml /var/lib/cloud/seed/nocloud-net/user-data /etc/eluvixos/cloud-config.yaml; do
   if [ -s "$ci_src" ]; then
     ui_echo "[+] Copying Cloud-Init configuration into installed target..."
-    mkdir -p /mnt/slot_a/var/lib/cloud/seed/nocloud-net /mnt/slot_a/etc/axonwall
+    mkdir -p /mnt/slot_a/var/lib/cloud/seed/nocloud-net /mnt/slot_a/etc/eluvixos
     cp "$ci_src" /mnt/slot_a/var/lib/cloud/seed/nocloud-net/user-data
-    cp "$ci_src" /mnt/slot_a/etc/axonwall/cloud-config.yaml
-    chmod 0600 /mnt/slot_a/etc/axonwall/cloud-config.yaml /mnt/slot_a/var/lib/cloud/seed/nocloud-net/user-data 2>/dev/null || true
+    cp "$ci_src" /mnt/slot_a/etc/eluvixos/cloud-config.yaml
+    chmod 0600 /mnt/slot_a/etc/eluvixos/cloud-config.yaml /mnt/slot_a/var/lib/cloud/seed/nocloud-net/user-data 2>/dev/null || true
     echo "instance-id: $(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "axonwall-01")" > /mnt/slot_a/var/lib/cloud/seed/nocloud-net/meta-data
     break
   fi
@@ -3854,7 +3854,7 @@ fi
 PW_TMP=""
 if [ -n "$ADMIN_PASSWORD" ]; then
   mkdir -p /run
-  PW_TMP="$(umask 077 && mktemp /run/axonwall-pw.XXXXXX)"
+  PW_TMP="$(umask 077 && mktemp /run/eluvixos-pw.XXXXXX)"
   (
     umask 077
     printf '%s' "$ADMIN_PASSWORD" > "$PW_TMP"
@@ -3906,35 +3906,35 @@ except Exception:
   fi
 
   # Provision admin credentials for ALL editions (axonwall, k3s-storage, vault)
-  mkdir -p /mnt/slot_a/etc/axonwall /mnt/data/etc-axonwall 2>/dev/null || true
+  mkdir -p /mnt/slot_a/etc/eluvixos /mnt/data/etc-axonwall 2>/dev/null || true
   (
     umask 077
-    printf 'LOCAL_ADMIN_USER=%s\nLOCAL_ADMIN_PASSWORD=%s\n' "${ADMIN_USER:-admin}" "$SCRYPT_HASH" > /mnt/slot_a/etc/axonwall/admin.env
-    chmod 0600 /mnt/slot_a/etc/axonwall/admin.env 2>/dev/null || true
-    chroot /mnt/slot_a chown axonwall:axonwall /etc/axonwall/admin.env 2>/dev/null || true
-    cp -a /mnt/slot_a/etc/axonwall/admin.env /mnt/data/etc-axonwall/admin.env 2>/dev/null || true
+    printf 'LOCAL_ADMIN_USER=%s\nLOCAL_ADMIN_PASSWORD=%s\n' "${ADMIN_USER:-admin}" "$SCRYPT_HASH" > /mnt/slot_a/etc/eluvixos/admin.env
+    chmod 0600 /mnt/slot_a/etc/eluvixos/admin.env 2>/dev/null || true
+    chroot /mnt/slot_a chown axonwall:axonwall /etc/eluvixos/admin.env 2>/dev/null || true
+    cp -a /mnt/slot_a/etc/eluvixos/admin.env /mnt/data/etc-axonwall/admin.env 2>/dev/null || true
     chmod 0600 /mnt/data/etc-axonwall/admin.env 2>/dev/null || true
-    chroot /mnt/slot_a chown axonwall:axonwall /var/lib/axonwall/etc-axonwall/admin.env 2>/dev/null || true
+    chroot /mnt/slot_a chown axonwall:axonwall /var/lib/eluvixos/etc-axonwall/admin.env 2>/dev/null || true
   )
 
   if [ "$CUSTOM_PW_SET" -eq 1 ]; then
-    rm -f /mnt/slot_a/etc/axonwall/initial-admin-password /mnt/data/etc-axonwall/initial-admin-password
+    rm -f /mnt/slot_a/etc/eluvixos/initial-admin-password /mnt/data/etc-axonwall/initial-admin-password
     NOW_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "installed")"
-    printf '%s\n' "$NOW_TS" > /mnt/slot_a/etc/axonwall/.password_changed
+    printf '%s\n' "$NOW_TS" > /mnt/slot_a/etc/eluvixos/.password_changed
     printf '%s\n' "$NOW_TS" > /mnt/data/.password_changed
     ui_echo "[+] Provisioned custom administrator credentials for '${ADMIN_USER:-admin}'."
   else
-    rm -f /mnt/slot_a/etc/axonwall/.password_changed /mnt/data/.password_changed
+    rm -f /mnt/slot_a/etc/eluvixos/.password_changed /mnt/data/.password_changed
     (
       umask 077
-      printf '%s\n' "$ADMIN_PASSWORD" > /mnt/slot_a/etc/axonwall/initial-admin-password
-      chown root:root /mnt/slot_a/etc/axonwall/initial-admin-password 2>/dev/null || true
-      chmod 0600 /mnt/slot_a/etc/axonwall/initial-admin-password
+      printf '%s\n' "$ADMIN_PASSWORD" > /mnt/slot_a/etc/eluvixos/initial-admin-password
+      chown root:root /mnt/slot_a/etc/eluvixos/initial-admin-password 2>/dev/null || true
+      chmod 0600 /mnt/slot_a/etc/eluvixos/initial-admin-password
       printf '%s\n' "$ADMIN_PASSWORD" > /mnt/data/etc-axonwall/initial-admin-password 2>/dev/null || true
       chown root:root /mnt/data/etc-axonwall/initial-admin-password 2>/dev/null || true
       chmod 0600 /mnt/data/etc-axonwall/initial-admin-password 2>/dev/null || true
     )
-    ui_echo "[+] Provisioned random initial administrator credentials for '${ADMIN_USER:-admin}' (see /etc/axonwall/initial-admin-password — password change required on first login)."
+    ui_echo "[+] Provisioned random initial administrator credentials for '${ADMIN_USER:-admin}' (see /etc/eluvixos/initial-admin-password — password change required on first login)."
   fi
 
   if [ -n "${ADMIN_SSH_KEYS:-}" ]; then
@@ -3955,7 +3955,7 @@ except Exception:
 
   case "$ADMIN_PASSWORD" in
     scrypt\$*)
-      if [ -f /etc/axonwall/.password_changed ] && [ -f /etc/shadow ] && [ -f /mnt/slot_a/etc/shadow ]; then
+      if [ -f /etc/eluvixos/.password_changed ] && [ -f /etc/shadow ] && [ -f /mnt/slot_a/etc/shadow ]; then
         for _u in root admin; do
           _live_hash="$(awk -F: -v u="$_u" '$1 == u {print $2; exit}' /etc/shadow 2>/dev/null || true)"
           case "$_live_hash" in
@@ -4023,11 +4023,11 @@ fi
 # ==============================================================================
 emit_phase 5 8 "Synchronizing Standby Slot B & recording slot metadata..."
 
-# D-L3: "unknown" when /mnt/slot_a/etc/axonwall/version is absent;
+# D-L3: "unknown" when /mnt/slot_a/etc/eluvixos/version is absent;
 # see the PHASE 3 default above.
 INSTALL_VER="unknown"
-if [ -f /mnt/slot_a/etc/axonwall/version ]; then
-  INSTALL_VER="$(head -n1 /mnt/slot_a/etc/axonwall/version | tr -d '\r\n ')"
+if [ -f /mnt/slot_a/etc/eluvixos/version ]; then
+  INSTALL_VER="$(head -n1 /mnt/slot_a/etc/eluvixos/version | tr -d '\r\n ')"
 fi
 
 if [ "$INSTALL_MODE" = "ab" ] && [ -n "$ROOT_B_DEV" ]; then
@@ -4036,7 +4036,7 @@ if [ "$INSTALL_MODE" = "ab" ] && [ -n "$ROOT_B_DEV" ]; then
   if command -v rsync >/dev/null 2>&1; then
     rsync -aAX --delete \
       --exclude='/boot/efi/*' \
-      --exclude='/var/lib/axonwall/*' \
+      --exclude='/var/lib/eluvixos/*' \
       --exclude='/var/log/*' \
       --exclude='/proc/*' \
       --exclude='/sys/*' \
@@ -4064,8 +4064,8 @@ if [ "$INSTALL_MODE" = "ab" ] && [ -n "$ROOT_B_DEV" ]; then
   sed -i 's/LABEL=axon_root_a/LABEL=axon_root_b/' /mnt/slot_b/etc/fstab
 
   INIT_SLOT_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "%s (Factory Standby)",\n  "updatedAt": "%s"\n}\n' "$INSTALL_VER" "$INSTALL_VER" "$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")")"
-  printf '%s' "$INIT_SLOT_JSON" > /mnt/slot_a/etc/axonwall/slot_versions.json
-  printf '%s' "$INIT_SLOT_JSON" > /mnt/slot_b/etc/axonwall/slot_versions.json
+  printf '%s' "$INIT_SLOT_JSON" > /mnt/slot_a/etc/eluvixos/slot_versions.json
+  printf '%s' "$INIT_SLOT_JSON" > /mnt/slot_b/etc/eluvixos/slot_versions.json
   printf '%s' "$INIT_SLOT_JSON" > /mnt/data/slot_versions.json
   umount /mnt/slot_b
 else
@@ -4076,7 +4076,7 @@ else
     SLOT_B_DESC="Snapper #1 (Factory Initial)"
   fi
   INIT_SLOT_JSON="$(printf '{\n  "slotA": "%s",\n  "slotB": "%s",\n  "updatedAt": "%s"\n}\n' "$INSTALL_VER" "$SLOT_B_DESC" "$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")")"
-  printf '%s' "$INIT_SLOT_JSON" > /mnt/slot_a/etc/axonwall/slot_versions.json
+  printf '%s' "$INIT_SLOT_JSON" > /mnt/slot_a/etc/eluvixos/slot_versions.json
   printf '%s' "$INIT_SLOT_JSON" > /mnt/data/slot_versions.json
 fi
 
@@ -4115,18 +4115,18 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
 
   # Locate and stage Axonwall branded ZFSBootMenu splash bitmap
   SPLASH_BMP="splash.bmp"
-  if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] || [ -f /mnt/slot_a/etc/axonwall/.vault-edition ]; then
+  if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] || [ -f /mnt/slot_a/etc/eluvixos/.vault-edition ]; then
     SPLASH_BMP="splash-vault.bmp"
   fi
 
   ZBM_BMP=""
   for bcand in \
     "/etc/zfsbootmenu/${SPLASH_BMP}" \
-    "/etc/axonwall/branding/${SPLASH_BMP}" \
+    "/etc/eluvixos/branding/${SPLASH_BMP}" \
     "/mnt/slot_a/etc/zfsbootmenu/${SPLASH_BMP}" \
-    "/mnt/slot_a/etc/axonwall/branding/${SPLASH_BMP}" \
+    "/mnt/slot_a/etc/eluvixos/branding/${SPLASH_BMP}" \
     "/etc/zfsbootmenu/splash.bmp" \
-    "/etc/axonwall/branding/splash.bmp"; do
+    "/etc/eluvixos/branding/splash.bmp"; do
     if [ -f "$bcand" ]; then
       ZBM_BMP="$bcand"
       break
@@ -4176,9 +4176,9 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
 
   # Ensure UKI has .splash, embedded initramfs hooks, and normalized cmdline parameters
   THEMED_SUCCESS=0
-  if command -v python3 >/dev/null 2>&1 && [ -x /usr/lib/axonwall/theme-zbm-uki.py ] && [ -n "$ZBM_BMP" ]; then
+  if command -v python3 >/dev/null 2>&1 && [ -x /usr/lib/eluvixos/theme-zbm-uki.py ] && [ -n "$ZBM_BMP" ]; then
     ui_echo "[+] Embedding Axonwall splash bitmap and console styling into target UKI..."
-    if python3 /usr/lib/axonwall/theme-zbm-uki.py "$ZBM_UKI" \
+    if python3 /usr/lib/eluvixos/theme-zbm-uki.py "$ZBM_UKI" \
       -o /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ.EFI \
       -s "$ZBM_BMP" \
       --extract-linux /mnt/slot_a/boot/efi/EFI/ZBM/vmlinuz-bootmenu \
@@ -4196,16 +4196,16 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   fi
 
   # Install axonwall-zbm-theme, generate-zbm, and zbm-kcl utilities onto target system
-  mkdir -p /mnt/slot_a/usr/local/bin /mnt/slot_a/usr/lib/axonwall
+  mkdir -p /mnt/slot_a/usr/local/bin /mnt/slot_a/usr/lib/eluvixos
   if [ -f /usr/local/bin/axonwall-zbm-theme ]; then
     cp -f /usr/local/bin/axonwall-zbm-theme /mnt/slot_a/usr/local/bin/axonwall-zbm-theme
     chmod +x /mnt/slot_a/usr/local/bin/axonwall-zbm-theme
     ln -sf axonwall-zbm-theme /mnt/slot_a/usr/local/bin/generate-zbm
     ln -sf axonwall-zbm-theme /mnt/slot_a/usr/local/bin/zbm-kcl
   fi
-  if [ -f /usr/lib/axonwall/theme-zbm-uki.py ]; then
-    cp -f /usr/lib/axonwall/theme-zbm-uki.py /mnt/slot_a/usr/lib/axonwall/theme-zbm-uki.py
-    chmod +x /mnt/slot_a/usr/lib/axonwall/theme-zbm-uki.py
+  if [ -f /usr/lib/eluvixos/theme-zbm-uki.py ]; then
+    cp -f /usr/lib/eluvixos/theme-zbm-uki.py /mnt/slot_a/usr/lib/eluvixos/theme-zbm-uki.py
+    chmod +x /mnt/slot_a/usr/lib/eluvixos/theme-zbm-uki.py
   fi
 
   # Extract .linux (bzImage) and .initrd (cpio.zst) PE sections if not already extracted by theme-zbm-uki.py
@@ -4375,22 +4375,22 @@ else
   fi
 
   # Copy branded Axonwall splash image, fonts, and theme into installed /boot/grub/
-  mkdir -p /mnt/slot_a/boot/grub/themes/axonwall /mnt/slot_a/etc/axonwall/branding
+  mkdir -p /mnt/slot_a/boot/grub/themes/axonwall /mnt/slot_a/etc/eluvixos/branding
 
   SPLASH_IMG="splash.png"
-  if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] || [ -f /mnt/slot_a/etc/axonwall/.vault-edition ]; then
+  if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] || [ -f /mnt/slot_a/etc/eluvixos/.vault-edition ]; then
     SPLASH_IMG="splash-vault.png"
   fi
 
   for cand in \
-    "/mnt/slot_a/etc/axonwall/branding/${SPLASH_IMG}" \
-    "/mnt/slot_a/usr/share/axonwall/branding/${SPLASH_IMG}" \
+    "/mnt/slot_a/etc/eluvixos/branding/${SPLASH_IMG}" \
+    "/mnt/slot_a/usr/share/eluvixos/branding/${SPLASH_IMG}" \
     "/mnt/slot_a/boot/grub/themes/axonwall/${SPLASH_IMG}" \
-    "/etc/axonwall/branding/${SPLASH_IMG}" \
+    "/etc/eluvixos/branding/${SPLASH_IMG}" \
     "/boot/grub/themes/axonwall/${SPLASH_IMG}" \
     "/boot/grub/live-theme/${SPLASH_IMG}" \
-    "/mnt/slot_a/etc/axonwall/branding/splash.png" \
-    "/etc/axonwall/branding/splash.png" \
+    "/mnt/slot_a/etc/eluvixos/branding/splash.png" \
+    "/etc/eluvixos/branding/splash.png" \
     "/boot/grub/splash.png" \
     "/run/live/medium/boot/grub/live-theme/${SPLASH_IMG}" \
     "/run/live/medium/boot/grub/live-theme/splash.png" \
@@ -4399,7 +4399,7 @@ else
     if [ -s "$cand" ]; then
       cp -f "$cand" /mnt/slot_a/boot/grub/themes/axonwall/splash.png 2>/dev/null || true
       cp -f "$cand" /mnt/slot_a/boot/grub/splash.png 2>/dev/null || true
-      cp -f "$cand" /mnt/slot_a/etc/axonwall/branding/splash.png 2>/dev/null || true
+      cp -f "$cand" /mnt/slot_a/etc/eluvixos/branding/splash.png 2>/dev/null || true
       break
     fi
   done
@@ -4407,13 +4407,13 @@ else
   THEME_COPIED=0
   for tcand in \
     "/mnt/slot_a/boot/grub/themes/axonwall/theme.txt" \
-    "/mnt/slot_a/etc/axonwall/branding/theme.txt" \
-    "/etc/axonwall/branding/theme.txt" \
+    "/mnt/slot_a/etc/eluvixos/branding/theme.txt" \
+    "/etc/eluvixos/branding/theme.txt" \
     "/boot/grub/themes/axonwall/theme.txt" \
     "/boot/grub/live-theme/theme.txt"; do
     if [ -f "$tcand" ]; then
       cp -f "$tcand" /mnt/slot_a/boot/grub/themes/axonwall/theme.txt 2>/dev/null || true
-      cp -f "$tcand" /mnt/slot_a/etc/axonwall/branding/theme.txt 2>/dev/null || true
+      cp -f "$tcand" /mnt/slot_a/etc/eluvixos/branding/theme.txt 2>/dev/null || true
       THEME_COPIED=1
       break
     fi
@@ -4470,7 +4470,7 @@ terminal-font: "Unifont Regular 16"
 	text = "@TIMEOUT_NOTIFICATION_LONG@"
 }
 THEME_EOF
-    cp -f /mnt/slot_a/boot/grub/themes/axonwall/theme.txt /mnt/slot_a/etc/axonwall/branding/theme.txt 2>/dev/null || true
+    cp -f /mnt/slot_a/boot/grub/themes/axonwall/theme.txt /mnt/slot_a/etc/eluvixos/branding/theme.txt 2>/dev/null || true
   fi
 
   for fcand in \
@@ -4939,26 +4939,26 @@ emit_phase 8 8 "Finalizing installation & flushing storage caches..."
 
 cleanup_secrets
 if [ -f "$INSTALL_LOG" ] && [ -d /mnt/slot_a/var/log ]; then
-  cp -f "$INSTALL_LOG" /mnt/slot_a/var/log/axonwall-install.log 2>/dev/null || true
-  chmod 0600 /mnt/slot_a/var/log/axonwall-install.log 2>/dev/null || true
+  cp -f "$INSTALL_LOG" /mnt/slot_a/var/log/eluvixos-install.log 2>/dev/null || true
+  chmod 0600 /mnt/slot_a/var/log/eluvixos-install.log 2>/dev/null || true
 fi
-if [ -f /var/log/axonwall-installer-diagnostics.log ] && [ -d /mnt/slot_a/var/log ]; then
-  cp -f /var/log/axonwall-installer-diagnostics.log /mnt/slot_a/var/log/axonwall-installer-diagnostics.log 2>/dev/null || true
-  chmod 0600 /mnt/slot_a/var/log/axonwall-installer-diagnostics.log 2>/dev/null || true
+if [ -f /var/log/eluvixos-installer-diagnostics.log ] && [ -d /mnt/slot_a/var/log ]; then
+  cp -f /var/log/eluvixos-installer-diagnostics.log /mnt/slot_a/var/log/eluvixos-installer-diagnostics.log 2>/dev/null || true
+  chmod 0600 /mnt/slot_a/var/log/eluvixos-installer-diagnostics.log 2>/dev/null || true
 fi
-if [ -f /var/log/axonwall-console-capture.log ] && [ -d /mnt/slot_a/var/log ]; then
-  cp -f /var/log/axonwall-console-capture.log /mnt/slot_a/var/log/axonwall-console-capture.log 2>/dev/null || true
-  chmod 0600 /mnt/slot_a/var/log/axonwall-console-capture.log 2>/dev/null || true
+if [ -f /var/log/eluvixos-console-capture.log ] && [ -d /mnt/slot_a/var/log ]; then
+  cp -f /var/log/eluvixos-console-capture.log /mnt/slot_a/var/log/eluvixos-console-capture.log 2>/dev/null || true
+  chmod 0600 /mnt/slot_a/var/log/eluvixos-console-capture.log 2>/dev/null || true
 fi
 if [ -f /var/log/cloud-init-output.log ] && [ -d /mnt/slot_a/var/log ]; then
-  cp -f /var/log/cloud-init-output.log /mnt/slot_a/var/log/axonwall-live-cloud-init.log 2>/dev/null || true
-  chmod 0600 /mnt/slot_a/var/log/axonwall-live-cloud-init.log 2>/dev/null || true
+  cp -f /var/log/cloud-init-output.log /mnt/slot_a/var/log/eluvixos-live-cloud-init.log 2>/dev/null || true
+  chmod 0600 /mnt/slot_a/var/log/eluvixos-live-cloud-init.log 2>/dev/null || true
 fi
 umount /mnt/slot_a/boot/efi 2>/dev/null || true
 umount /mnt/slot_a/var/log 2>/dev/null || true
 umount /mnt/slot_a/.snapshots 2>/dev/null || true
 umount /mnt/slot_a/var/lib/rancher 2>/dev/null || true
-umount /mnt/slot_a/var/lib/axonwall 2>/dev/null || true
+umount /mnt/slot_a/var/lib/eluvixos 2>/dev/null || true
 umount /mnt/data 2>/dev/null || true
 umount /mnt/slot_a 2>/dev/null || zfs unmount -a 2>/dev/null || true
 if command -v zpool >/dev/null 2>&1; then
@@ -4971,7 +4971,7 @@ sync
 
 ui_echo "================================================================================"
 ui_echo "[✓] ${EDITION_LABEL} Installation Complete (${INSTALL_MODE}, ${SYSTEM_RAID_MODE}: ${SYSTEM_DISKS})!"
-ui_echo "    Full installation log saved to /var/log/axonwall-install.log"
+ui_echo "    Full installation log saved to /var/log/eluvixos-install.log"
 ui_echo "    Remove installation media and reboot the appliance."
 ui_echo "================================================================================"
 

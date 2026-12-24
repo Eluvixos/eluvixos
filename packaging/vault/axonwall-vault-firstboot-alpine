@@ -6,7 +6,7 @@
 # format here is ext4/btrfs instead of ZFS).
 #
 # Runs from the axonwall-vault-firstboot OpenRC service while
-# /etc/axonwall/.vault-firstboot exists. Deliberately never starts any
+# /etc/eluvixos/.vault-firstboot exists. Deliberately never starts any
 # service: ordering belongs to OpenRC (axonwall-vault-firstboot is
 # ordered before seaweedfs, the provision service runs after it) —
 # the Debian flavor's first version deadlocked its boot by starting a
@@ -23,23 +23,23 @@
 #      readable by the seaweedfs service user without being
 #      world-readable.
 #   3. OPTIONAL dedicated data device: if VAULT_DATA_DEVICE is set in
-#      /etc/axonwall/vault.env and the device carries NO filesystem
+#      /etc/eluvixos/vault.env and the device carries NO filesystem
 #      signature, format it (ext4, or btrfs when VAULT_DATA_FS=btrfs)
-#      and mount it at /var/lib/axonwall/vault with an fstab entry. A
+#      and mount it at /var/lib/eluvixos/vault with an fstab entry. A
 #      signed device is NEVER formatted unless
 #      VAULT_DATA_DEVICE_FORCE=1. Without a data device, vault data
 #      lives on the root filesystem (fine for try-outs; a dedicated
 #      device is the supported layout).
 set -u
 
-CONF_DIR=/etc/axonwall
+CONF_DIR=/etc/eluvixos
 CERT_DIR=$CONF_DIR/certs
-DATA_DIR=/var/lib/axonwall/vault
+DATA_DIR=/var/lib/eluvixos/vault
 VAULT_GROUP=axonwall-vault
 
 log() { echo "[vault-firstboot] $*"; }
 
-mkdir -p "$CERT_DIR" "$CONF_DIR" "$DATA_DIR" /var/log/axonwall
+mkdir -p "$CERT_DIR" "$CONF_DIR" "$DATA_DIR" /var/log/eluvixos
 chmod 0750 "$DATA_DIR"
 
 # Operator knobs (VAULT_DATA_DEVICE, VAULT_DATA_FS, ...).

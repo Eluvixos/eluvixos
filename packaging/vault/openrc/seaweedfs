@@ -22,12 +22,12 @@
 name="seaweedfs"
 description="Axonwall Vault storage (SeaweedFS)"
 command="/usr/sbin/weed"
-command_args="server -dir=/var/lib/axonwall/vault -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.port=9333 -volume.port=8080 -master.volumeSizeLimitMB=5120 -filer.port=8888 -filer.disableHttp=true -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.port.iceberg=0 -s3.port.lance=0 -s3.config=/etc/axonwall/seaweedfs-s3.json -s3.allowDeleteBucketNotEmpty=false -s3.autoCreateBucket=false -s3.cert.file=/etc/axonwall/certs/hub.crt -s3.key.file=/etc/axonwall/certs/hub.key"
+command_args="server -dir=/var/lib/eluvixos/vault -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.port=9333 -volume.port=8080 -master.volumeSizeLimitMB=5120 -filer.port=8888 -filer.disableHttp=true -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.port.iceberg=0 -s3.port.lance=0 -s3.config=/etc/eluvixos/seaweedfs-s3.json -s3.allowDeleteBucketNotEmpty=false -s3.autoCreateBucket=false -s3.cert.file=/etc/eluvixos/certs/hub.crt -s3.key.file=/etc/eluvixos/certs/hub.key"
 command_user="axonwall-vault:axonwall-vault"
 command_background="yes"
 pidfile="/run/seaweedfs.pid"
-output_log="/var/log/axonwall/seaweedfs.log"
-error_log="/var/log/axonwall/seaweedfs.err.log"
+output_log="/var/log/eluvixos/seaweedfs.log"
+error_log="/var/log/eluvixos/seaweedfs.err.log"
 # weed takes ~20s to release its ports on SIGTERM; give it room
 # before the stop escalates.
 retry="TERM/90/KILL/5"
@@ -41,13 +41,13 @@ depend() {
 start_pre() {
     if ! id -u axonwall-vault >/dev/null 2>&1; then
         addgroup -S axonwall-vault 2>/dev/null
-        adduser -S -D -H -h /var/lib/axonwall/vault -s /sbin/nologin \
+        adduser -S -D -H -h /var/lib/eluvixos/vault -s /sbin/nologin \
             -G axonwall-vault axonwall-vault 2>/dev/null
     fi
-    checkpath -d -m 0750 -o axonwall-vault:axonwall-vault /var/lib/axonwall/vault
-    checkpath -d -m 0755 -o root:root /var/log/axonwall
-    if [ ! -f /etc/axonwall/seaweedfs-s3.json ]; then
-        eerror "seaweedfs: /etc/axonwall/seaweedfs-s3.json missing (vault firstboot has not provisioned it)"
+    checkpath -d -m 0750 -o axonwall-vault:axonwall-vault /var/lib/eluvixos/vault
+    checkpath -d -m 0755 -o root:root /var/log/eluvixos
+    if [ ! -f /etc/eluvixos/seaweedfs-s3.json ]; then
+        eerror "seaweedfs: /etc/eluvixos/seaweedfs-s3.json missing (vault firstboot has not provisioned it)"
         return 1
     fi
     return 0

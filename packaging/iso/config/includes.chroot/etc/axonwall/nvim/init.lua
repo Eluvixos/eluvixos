@@ -1,5 +1,5 @@
 -- ============================================================================
--- 🛡️ AXONWALL NEOVIM SUPER CONFIGURATOR (/etc/axonwall/nvim/init.lua)
+-- 🛡️ AXONWALL NEOVIM SUPER CONFIGURATOR (/etc/eluvixos/nvim/init.lua)
 -- Hyperfocused Lua Form & Table TUI with 100% Native Vim Motions in Every Field
 -- ============================================================================
 
@@ -135,8 +135,8 @@ local function resolve_ctl_cmd()
     return { "axonwallctl" }
   end
   for _, candidate in ipairs({
-    "/opt/axonwall/apps/axonwall-controller/dist/axonwallctl.js",
-    fn.getcwd() .. "/apps/axonwall-controller/dist/axonwallctl.js",
+    "/opt/eluvixos/apps/eluvixos-controller/dist/axonwallctl.js",
+    fn.getcwd() .. "/apps/eluvixos-controller/dist/axonwallctl.js",
     fn.getcwd() .. "/dist/axonwallctl.js",
   }) do
     if fn.filereadable(candidate) == 1 then
@@ -395,7 +395,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "🖥️  Appliance Identity & Management Plane",
-      card_subtitle = "/etc/axonwall/system.yaml",
+      card_subtitle = "/etc/eluvixos/system.yaml",
       label = "Hostname",
       vtype = "string",
       desc = "System hostname broadcast via DHCP, LLDP, and TLS SANs.",
@@ -991,7 +991,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "🌐 FRRouting Dynamic Routing (BGP & OSPF)",
-      card_subtitle = "/etc/axonwall/routing.yaml · Press [n] to add a Static Route above",
+      card_subtitle = "/etc/eluvixos/routing.yaml · Press [n] to add a Static Route above",
       label = "BGP Daemon Enabled",
       vtype = "boolean",
       desc = "Enable FRR bgpd dynamic routing protocol.",
@@ -1030,7 +1030,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "📡 Unbound Recursive/Forwarding DNS Resolver",
-      card_subtitle = "/etc/axonwall/services.yaml",
+      card_subtitle = "/etc/eluvixos/services.yaml",
       label = "Unbound DNS Enabled",
       vtype = "boolean",
       desc = "Enable local caching DNS resolver with DNSBL sinkhole support.",
@@ -1107,7 +1107,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "🔐 WireGuard Kernel VPN Tunnel",
-      card_subtitle = "/etc/axonwall/vpn.yaml",
+      card_subtitle = "/etc/eluvixos/vpn.yaml",
       label = "WireGuard Enabled",
       vtype = "boolean",
       desc = "Enable kernel-space WireGuard interface wg0.",
@@ -1190,7 +1190,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "🚨 Suricata Multi-Threaded IDS/IPS Engine",
-      card_subtitle = "/etc/axonwall/security.yaml",
+      card_subtitle = "/etc/eluvixos/security.yaml",
       label = "Suricata Enabled",
       vtype = "boolean",
       desc = "Enable deep packet inspection and Emerging Threats signature matching.",
@@ -1292,7 +1292,7 @@ local function build_domain_fields(domain_id)
     st.ha = st.ha or { enabled = false, nodeRole = "master", syncInterface = "lan", peerIp = "", virtualRouterId = 51 }
     add({
       card_title = "⚡ High Availability Active/Passive Cluster (VRRP + Conntrackd)",
-      card_subtitle = "/etc/axonwall/ha.yaml · Sub-second stateful failover & mTLS config sync",
+      card_subtitle = "/etc/eluvixos/ha.yaml · Sub-second stateful failover & mTLS config sync",
       label = "HA Cluster Enabled",
       vtype = "boolean",
       desc = "Enable Keepalived VRRP, conntrackd state sync, and mTLS config replication.",
@@ -1337,7 +1337,7 @@ local function build_domain_fields(domain_id)
     st.nas = st.nas or { enabled = false, workgroup = "WORKGROUP", serverString = "Axonwall ZFS NAS", pools = {}, datasets = {} }
     add({
       card_title = "💾 OpenZFS Enterprise Storage & NAS Engine",
-      card_subtitle = "/etc/axonwall/storage.yaml",
+      card_subtitle = "/etc/eluvixos/storage.yaml",
       label = "ZFS NAS Role Enabled",
       vtype = "boolean",
       desc = "Enable ZFS pool management, automated snapshots, and SMB/NFS sharing.",
@@ -1371,7 +1371,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "☸️  Embedded K3s Kubernetes & OpenEBS ZFS-LocalPV",
-      card_subtitle = "/etc/axonwall/k3s.yaml",
+      card_subtitle = "/etc/eluvixos/k3s.yaml",
       label = "K3s Cluster Enabled",
       vtype = "boolean",
       desc = "Run embedded K3s Kubernetes control plane and OpenEBS CSI driver.",
@@ -1410,7 +1410,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = "🧇 Vigilant Octo Waffle (VOW) — K8s GitOps & App Platform",
-      card_subtitle = "/etc/axonwall/k3s.yaml • Requires plugin dependency: core-k3s",
+      card_subtitle = "/etc/eluvixos/k3s.yaml • Requires plugin dependency: core-k3s",
       label = "VOW Platform Enabled",
       vtype = "boolean",
       desc = "Enable Vigilant Octo Waffle GitOps platform (auto-enables required core-k3s dependency).",
@@ -1471,7 +1471,7 @@ local function build_domain_fields(domain_id)
 
     add({
       card_title = " 🖥️  KVM/LXC Virtualization & Vigilante Autonomous SOC",
-      card_subtitle = "/etc/axonwall/virt.yaml & /etc/axonwall/vigilante.yaml",
+      card_subtitle = "/etc/eluvixos/virt.yaml & /etc/eluvixos/vigilante.yaml",
       label = "KVM/LXC Hypervisor Enabled",
       vtype = "boolean",
       desc = "Enable libvirtd QEMU/KVM virtual machines and LXC containers.",
@@ -1534,7 +1534,7 @@ local function render_header()
   local cols = vim.o.columns
   local host = (App.state.system and App.state.system.hostname) or "axonwall"
   local dom = (App.state.system and App.state.system.domain) or "local.lan"
-  local state_badge = App.dirty and " ● UNSAVED EDITS (<C-s> Save & Apply) " or " ✔ SYNCED WITH /etc/axonwall/*.yaml "
+  local state_badge = App.dirty and " ● UNSAVED EDITS (<C-s> Save & Apply) " or " ✔ SYNCED WITH /etc/eluvixos/*.yaml "
   local line1 = string.format(
     " 🛡️  AXONWALL NEOVIM SUPER CONFIGURATOR   │   Host: %s.%s   │   %s",
     host,
@@ -1696,7 +1696,7 @@ local function render_inspector()
     local cur_line = (api.nvim_buf_get_lines(App.bufs.form, lnum - 1, lnum, false)[1]) or ""
     local ok, _, badge = validate_field_value(field, cur_line)
     table.insert(lines, " Domain : " .. dom.label)
-    table.insert(lines, " File   : /etc/axonwall/" .. dom.yaml)
+    table.insert(lines, " File   : /etc/eluvixos/" .. dom.yaml)
     table.insert(lines, " Field  : " .. field.label)
     table.insert(lines, " Type   : " .. (field.vtype or "string"):upper())
     table.insert(lines, " Status : " .. badge)
@@ -1779,7 +1779,7 @@ local function load_domain_into_form(domain_idx, preserve_cursor)
     local target_row = math.min(math.max(1, old_cursor[1]), math.max(1, #lines))
     pcall(api.nvim_win_set_cursor, App.wins.form, { target_row, 0 })
     pcall(api.nvim_win_set_config, App.wins.form, {
-      title = string.format(" %s %s (/etc/axonwall/%s) — %d Editable Fields ", dom.icon, dom.label, dom.yaml, #lines),
+      title = string.format(" %s %s (/etc/eluvixos/%s) — %d Editable Fields ", dom.icon, dom.label, dom.yaml, #lines),
       title_pos = "center",
     })
   end
@@ -2132,12 +2132,12 @@ local function save_state_to_yaml(trigger_apply)
   if trigger_apply then
     local apply_out, apply_code = run_ctl({ "apply" })
     if apply_code == 0 then
-      App.status_msg = "✔ Saved to /etc/axonwall/*.yaml & applied live nftables ruleset!"
+      App.status_msg = "✔ Saved to /etc/eluvixos/*.yaml & applied live nftables ruleset!"
     else
-      App.status_msg = "✔ Saved to /etc/axonwall/*.yaml (daemon offline; will apply on boot)."
+      App.status_msg = "✔ Saved to /etc/eluvixos/*.yaml (daemon offline; will apply on boot)."
     end
   else
-    App.status_msg = "✔ Saved all changes to /etc/axonwall/*.yaml!"
+    App.status_msg = "✔ Saved all changes to /etc/eluvixos/*.yaml!"
   end
 
   render_header()
@@ -2156,7 +2156,7 @@ end
 local function open_raw_yaml_drawer()
   save_state_to_yaml(false)
   local dom = DOMAINS[App.active_domain_idx]
-  local etc_dir = vim.env.AXONWALL_CONFIG_DIR or "/etc/axonwall"
+  local etc_dir = vim.env.AXONWALL_CONFIG_DIR or "/etc/eluvixos"
   local ypath = etc_dir .. "/" .. dom.yaml
   local ylines = {}
   if fn.filereadable(ypath) == 1 then

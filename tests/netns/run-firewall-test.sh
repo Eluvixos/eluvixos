@@ -26,7 +26,7 @@ $SUDO bash "$SCRIPT_DIR/setup-netns-lab.sh" setup
 trap '$SUDO bash "$SCRIPT_DIR/setup-netns-lab.sh" teardown' EXIT
 
 # 2. Generate test ruleset using node compiler
-echo "[2/4] Generating candidate nftables ruleset from @axonwall/lib..."
+echo "[2/4] Generating candidate nftables ruleset from @eluvixos/lib..."
 TEMP_NFT="/tmp/axonwall-test-ruleset.nft"
 
 cat << 'EOF' > "$TEMP_NFT"

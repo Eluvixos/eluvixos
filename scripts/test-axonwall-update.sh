@@ -372,34 +372,34 @@ fi
 #    filename mismatch, self-overwrite under /bin/sh & dash)
 # ------------------------------------------------------------------------------
 SBOX="${TEST_TMP}/sandbox"
-mkdir -p "${SBOX}/etc/axonwall/release-signing.d" "${SBOX}/var/lib/axonwall" \
-  "${SBOX}/usr/local/bin" "${SBOX}/usr/sbin" "${SBOX}/run" "${SBOX}/opt/axonwall" \
-  "${SBOX}/pkg_src/usr/local/bin" "${SBOX}/pkg_src/etc/axonwall/release-signing.d" \
-  "${SBOX}/pkg_src/opt/axonwall" "${SBOX}/repo" "${SBOX}/mock_bin"
+mkdir -p "${SBOX}/etc/eluvixos/release-signing.d" "${SBOX}/var/lib/eluvixos" \
+  "${SBOX}/usr/local/bin" "${SBOX}/usr/sbin" "${SBOX}/run" "${SBOX}/opt/eluvixos" \
+  "${SBOX}/pkg_src/usr/local/bin" "${SBOX}/pkg_src/etc/eluvixos/release-signing.d" \
+  "${SBOX}/pkg_src/opt/eluvixos" "${SBOX}/repo" "${SBOX}/mock_bin"
 
 # Generate test RSA signing keypair
 openssl genrsa -out "${TEST_TMP}/signing.key" 2048 >/dev/null 2>&1
-openssl rsa -in "${TEST_TMP}/signing.key" -pubout -out "${SBOX}/etc/axonwall/release-signing.pub" >/dev/null 2>&1
-echo "axonwall" > "${SBOX}/etc/axonwall/edition"
-echo "0.16.3" > "${SBOX}/etc/axonwall/version"
-echo "rolling" > "${SBOX}/etc/axonwall/install-mode"
-echo "old" > "${SBOX}/etc/axonwall/release-signing.d/retired.pub"
-echo "readme" > "${SBOX}/etc/axonwall/release-signing.d/README.md"
+openssl rsa -in "${TEST_TMP}/signing.key" -pubout -out "${SBOX}/etc/eluvixos/release-signing.pub" >/dev/null 2>&1
+echo "axonwall" > "${SBOX}/etc/eluvixos/edition"
+echo "0.16.3" > "${SBOX}/etc/eluvixos/version"
+echo "rolling" > "${SBOX}/etc/eluvixos/install-mode"
+echo "old" > "${SBOX}/etc/eluvixos/release-signing.d/retired.pub"
+echo "readme" > "${SBOX}/etc/eluvixos/release-signing.d/README.md"
 echo "BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro quiet" > "${SBOX}/proc_cmdline"
 
 # Rewrite root-anchored system paths (not ${var}/... relative subpaths) in a
 # sandboxed copy of axonwall-update so main() runs isolated without root.
 SBOX_UPDATER="${SBOX}/usr/local/bin/axonwall-update"
 sed -E \
-  -e "s|([[:space:]\"'])/etc/axonwall|\1${SBOX}/etc/axonwall|g" \
-  -e "s|([[:space:]\"'])/var/lib/axonwall|\1${SBOX}/var/lib/axonwall|g" \
-  -e "s|([[:space:]\"'])/var/log/axonwall|\1${SBOX}/var/log/axonwall|g" \
+  -e "s|([[:space:]\"'])/etc/eluvixos|\1${SBOX}/etc/eluvixos|g" \
+  -e "s|([[:space:]\"'])/var/lib/eluvixos|\1${SBOX}/var/lib/eluvixos|g" \
+  -e "s|([[:space:]\"'])/var/log/eluvixos|\1${SBOX}/var/log/eluvixos|g" \
   -e "s|([[:space:]\"'])/usr/local/bin|\1${SBOX}/usr/local/bin|g" \
   -e "s|([[:space:]\"'])/usr/sbin|\1${SBOX}/usr/sbin|g" \
-  -e "s|([[:space:]\"'])/usr/share/axonwall|\1${SBOX}/usr/share/axonwall|g" \
-  -e "s|([[:space:]\"'])/opt/axonwall|\1${SBOX}/opt/axonwall|g" \
+  -e "s|([[:space:]\"'])/usr/share/eluvixos|\1${SBOX}/usr/share/eluvixos|g" \
+  -e "s|([[:space:]\"'])/opt/eluvixos|\1${SBOX}/opt/eluvixos|g" \
   -e "s|/proc/cmdline|${SBOX}/proc_cmdline|g" \
-  -e "s|/run/axonwall-update\.XXXXXX|${SBOX}/run/axonwall-update.XXXXXX|g" \
+  -e "s|/run/eluvixos-update\.XXXXXX|${SBOX}/run/eluvixos-update.XXXXXX|g" \
   -e 's|apply_staged_tree "\$\{PKG_STAGE\}" "/"|apply_staged_tree "${PKG_STAGE}" "'"${SBOX}"'"|g' \
   -e 's|ensure_cli_symlinks "/"|ensure_cli_symlinks "'"${SBOX}"'"|g' \
   "$UPDATER" > "$SBOX_UPDATER"
@@ -410,8 +410,8 @@ chmod 0755 "$SBOX_UPDATER"
 cp "$SBOX_UPDATER" "${SBOX}/pkg_src/usr/local/bin/axonwall-update"
 awk 'BEGIN { for (i=0; i<300; i++) printf "# padding line %04d & && ;;\n", i }' >> "${SBOX}/pkg_src/usr/local/bin/axonwall-update"
 chmod 0755 "${SBOX}/pkg_src/usr/local/bin/axonwall-update"
-echo "new-2027" > "${SBOX}/pkg_src/etc/axonwall/release-signing.d/active-2027.pub"
-echo "updated" > "${SBOX}/pkg_src/opt/axonwall/MARKER"
+echo "new-2027" > "${SBOX}/pkg_src/etc/eluvixos/release-signing.d/active-2027.pub"
+echo "updated" > "${SBOX}/pkg_src/opt/eluvixos/MARKER"
 
 # Build signed .deb packages for 0.16.4 (upgrade) and 0.16.2 (downgrade)
 build_signed_deb() {
@@ -471,9 +471,9 @@ for tool in sh dash bash awk grep sed tr wc cat rm mkdir chmod mktemp ar tar gzi
   [ -n "$tpath" ] && ln -sf "$tpath" "${SBOX}/mock_bin/${tool}"
 done
 
-# Hunt S4-4 added an exclusive updater lock at /run/axonwall-update.lock;
+# Hunt S4-4 added an exclusive updater lock at /run/eluvixos-update.lock;
 # keep it inside the sandbox (the sed rewrite above does not cover /run).
-export AXONWALL_UPDATE_LOCK_FILE="${SBOX}/run/axonwall-update.lock"
+export AXONWALL_UPDATE_LOCK_FILE="${SBOX}/run/eluvixos-update.lock"
 
 # 5a. Downgrade rejected without --allow-downgrade
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --version 0.16.2 >/dev/null 2>&1; then
@@ -512,13 +512,13 @@ cp "${TEST_TMP}/saved_0164.sha256.sig" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.s
 PRE_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.4 >"${TEST_TMP}/sbox_5c.log" 2>&1; then
   POST_INODE="$(stat -c '%i' "$SBOX_UPDATER")"
-  VER_NOW="$(cat "${SBOX}/etc/axonwall/version")"
+  VER_NOW="$(cat "${SBOX}/etc/eluvixos/version")"
   LEFTOVER_RUN="$(find "${SBOX}/run" -mindepth 1 -maxdepth 1 ! -name 'axonwall-update.lock' ! -name 'axonwall-update.lock.d' 2>/dev/null || true)"
   if [ "$PRE_INODE" != "$POST_INODE" ] && [ "$VER_NOW" = "0.16.4" ] && \
      [ -z "$LEFTOVER_RUN" ] && \
-     [ ! -e "${SBOX}/etc/axonwall/release-signing.d/retired.pub" ] && \
-     [ -f "${SBOX}/etc/axonwall/release-signing.d/active-2027.pub" ] && \
-     [ -f "${SBOX}/etc/axonwall/release-signing.d/README.md" ] && \
+     [ ! -e "${SBOX}/etc/eluvixos/release-signing.d/retired.pub" ] && \
+     [ -f "${SBOX}/etc/eluvixos/release-signing.d/active-2027.pub" ] && \
+     [ -f "${SBOX}/etc/eluvixos/release-signing.d/README.md" ] && \
      grep -q -- '--proto =https --proto-redir =https --tlsv1.2' "${TEST_TMP}/curl_calls.log"; then
     pass "sandboxed main() upgrade 0.16.3 -> 0.16.4 (atomic self-overwrite, key rotation, HTTPS curl, WORK_DIR cleanup)"
   else
@@ -531,10 +531,10 @@ fi
 
 # 5d. Downgrade 0.16.4 -> 0.16.2 succeeds with --allow-downgrade + typed YES (audit L-32)
 # The typed confirmation is piped in deliberately; the audit log goes to the sandbox.
-if printf 'YES\n' | AXONWALL_UPDATE_AUDIT_LOG="${SBOX}/var/log/axonwall/update-audit.log" PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d.log" 2>&1; then
-  VER_NOW="$(cat "${SBOX}/etc/axonwall/version")"
+if printf 'YES\n' | AXONWALL_UPDATE_AUDIT_LOG="${SBOX}/var/log/eluvixos/update-audit.log" PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d.log" 2>&1; then
+  VER_NOW="$(cat "${SBOX}/etc/eluvixos/version")"
   assert_eq "$VER_NOW" "0.16.2" "sandboxed main() downgrade succeeds with --allow-downgrade"
-  if grep -q "override-confirmed allow_unsigned=0 allow_downgrade=1 target=0.16.2 running=0.16.4" "${SBOX}/var/log/axonwall/update-audit.log" 2>/dev/null; then
+  if grep -q "override-confirmed allow_unsigned=0 allow_downgrade=1 target=0.16.2 running=0.16.4" "${SBOX}/var/log/eluvixos/update-audit.log" 2>/dev/null; then
     pass "audit L-32: --allow-downgrade wrote an audit-log entry"
   else
     fail "audit L-32: --allow-downgrade did not write an audit-log entry"
@@ -545,7 +545,7 @@ else
 fi
 
 # 5e. Fail-closed release channel checks
-if PATH="${SBOX}/mock_bin" AXONWALL_RELEASE_CHANNEL_FILE="${SBOX}/etc/axonwall/release-channel-missing" sh "$SBOX_UPDATER" --rolling --version 0.16.4 >/dev/null 2>&1; then
+if PATH="${SBOX}/mock_bin" AXONWALL_RELEASE_CHANNEL_FILE="${SBOX}/etc/eluvixos/release-channel-missing" sh "$SBOX_UPDATER" --rolling --version 0.16.4 >/dev/null 2>&1; then
   fail "sandboxed main() accepted missing release-channel file"
 else
   pass "sandboxed main() refuses update when release-channel file is missing"
@@ -557,7 +557,7 @@ else
 fi
 
 # 5d2. Downgrade with --allow-downgrade but WITHOUT the typed YES aborts (audit L-32)
-if printf '' | AXONWALL_UPDATE_AUDIT_LOG="${SBOX}/var/log/axonwall/update-audit.log" PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d2.log" 2>&1; then
+if printf '' | AXONWALL_UPDATE_AUDIT_LOG="${SBOX}/var/log/eluvixos/update-audit.log" PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --channel stable --version 0.16.2 --allow-downgrade >"${TEST_TMP}/sbox_5d2.log" 2>&1; then
   fail "sandboxed main() downgrade with --allow-downgrade but no YES confirmation should abort"
 else
   pass "audit L-32: --allow-downgrade without typed YES aborts"
@@ -593,12 +593,12 @@ if grep -q 'write_slot_versions_file.*|| true' "$UPDATER"; then
 else
   pass "no slot_versions write failure is swallowed with || true"
 fi
-if grep -qF 'write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/var/lib/axonwall/slot_versions.json"' "$UPDATER"; then
+if grep -qF 'write_slot_versions_file "$SV_JSON" "${ZBM_STAGE_MNT}/var/lib/eluvixos/slot_versions.json"' "$UPDATER"; then
   pass "ZBM staged BE receives var/lib slot_versions.json"
 else
   fail "ZBM staged BE missing var/lib slot_versions.json"
 fi
-if grep -qF 'write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/var/lib/axonwall/slot_versions.json"' "$UPDATER"; then
+if grep -qF 'write_slot_versions_file "$SV_JSON" "${STAGE_DIR}/var/lib/eluvixos/slot_versions.json"' "$UPDATER"; then
   pass "A/B staged slot receives var/lib slot_versions.json"
 else
   fail "A/B staged slot missing var/lib slot_versions.json"

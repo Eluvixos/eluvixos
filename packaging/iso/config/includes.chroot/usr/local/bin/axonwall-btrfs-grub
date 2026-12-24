@@ -345,7 +345,7 @@ cmd_rollback() {
   command -v btrfs >/dev/null 2>&1 || { echo "[!] btrfs CLI not found" >&2; exit 1; }
   _dev="$(resolve_btrfs_device)" || { echo "[!] Could not locate Btrfs root device (LABEL=${BTRFS_LABEL})" >&2; exit 1; }
 
-  _top="/run/axonwall-btrfs-top.$$"
+  _top="/run/eluvixos-btrfs-top.$$"
   cleanup_rollback() {
     if [ -d "$_top" ]; then
       umount "$_top" 2>/dev/null || true
@@ -401,7 +401,7 @@ cmd_rollback() {
     btrfs subvolume delete "$_new_subvol" >/dev/null 2>&1 || true
     exit 1
   }
-  mkdir -p "${_top}/@/.snapshots" "${_top}/@/var/log" "${_top}/@/var/lib/axonwall" "${_top}/@/boot/efi"
+  mkdir -p "${_top}/@/.snapshots" "${_top}/@/var/log" "${_top}/@/var/lib/eluvixos" "${_top}/@/boot/efi"
   cmd_sync --root "${_top}/@" --snapshots-dir "${_top}/@snapshots" >/dev/null 2>&1 || true
 
   umount "$_top"

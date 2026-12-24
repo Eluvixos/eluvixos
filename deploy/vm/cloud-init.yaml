@@ -41,7 +41,7 @@ runcmd:
 # applied — they are NOT usable passwords/tokens as shipped. The placeholders
 # `__GENERATE_RANDOM_PASSWORD__`, `__GENERATE_RANDOM_TOKEN__` and
 # `__GENERATE_RANDOM_PASSPHRASE__` are rejected fail-closed by the cloud-init
-# parser (`parseCloudInitYaml` in @axonwall/lib) and by axonwall-install,
+# parser (`parseCloudInitYaml` in @eluvixos/lib) and by axonwall-install,
 # which treats them as unset and generates a random value instead. Never
 # commit a real credential into this template, and never ship an appliance
 # with a placeholder still in place.

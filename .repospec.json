@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "projectName": "axonwall",
+  "projectName": "eluvixos",
   "strategy": "submodule",
   "specRepoPath": ".spec-repo",
-  "specRemoteUrl": "https://github.com/axonwall/spec.git",
+  "specRemoteUrl": "https://github.com/Eluvixos/spec.git",
   "codeRepoPath": ".",
   "speckit": {
     "enabled": true,

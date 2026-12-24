@@ -2,10 +2,10 @@
 FROM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS builder
 
 WORKDIR /src
-COPY apps/axonwalld/go.mod apps/axonwalld/go.sum* ./
+COPY apps/eluvixd/go.mod apps/eluvixd/go.sum* ./
 RUN go mod download
 
-COPY apps/axonwalld ./
+COPY apps/eluvixd ./
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /bin/axonwalld .
 
 FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
@@ -20,18 +20,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd --system --gid 1001 axonwall \
     && useradd --system --uid 1001 --gid 1001 --no-create-home axonwall \
     && mkdir -p \
-      /run/axonwalld \
-      /run/axonwall \
-      /etc/axonwall/managed \
+      /run/eluvixosd \
+      /run/eluvixos \
+      /etc/eluvixos/managed \
       /etc/nftables.d \
-      /var/lib/axonwall/bundles \
-      /var/lib/axonwall/telemetry-spool \
-      /var/log/axonwall \
-    && chown -R 1001:1001 /run/axonwalld /run/axonwall /etc/axonwall /etc/nftables.d /var/lib/axonwall /var/log/axonwall \
-    && chmod 0775 /run/axonwalld /run/axonwall /etc/axonwall /etc/axonwall/managed /etc/nftables.d /var/lib/axonwall /var/lib/axonwall/bundles /var/lib/axonwall/telemetry-spool /var/log/axonwall
+      /var/lib/eluvixos/bundles \
+      /var/lib/eluvixos/telemetry-spool \
+      /var/log/eluvixos \
+    && chown -R 1001:1001 /run/eluvixosd /run/eluvixos /etc/eluvixos /etc/nftables.d /var/lib/eluvixos /var/log/eluvixos \
+    && chmod 0775 /run/eluvixosd /run/eluvixos /etc/eluvixos /etc/eluvixos/managed /etc/nftables.d /var/lib/eluvixos /var/lib/eluvixos/bundles /var/lib/eluvixos/telemetry-spool /var/log/eluvixos
 
 COPY --from=builder /bin/axonwalld /usr/sbin/axonwalld
-COPY packaging/debian/lockdown.nft /usr/share/axonwall/lockdown.nft
+COPY packaging/debian/lockdown.nft /usr/share/eluvixos/lockdown.nft
 
 # Hunt S6-S1: cap_add alone does NOT grant effective capabilities to
 # a non-root process (it only sets the bounding set). File
@@ -53,4 +53,4 @@ RUN setcap cap_net_admin,cap_net_raw,cap_bpf,cap_perfmon+ep /usr/sbin/axonwalld 
 USER axonwall
 
 ENTRYPOINT ["/usr/sbin/axonwalld"]
-CMD ["--socket", "/run/axonwalld/agent.sock", "--boot-apply"]
+CMD ["--socket", "/run/eluvixosd/agent.sock", "--boot-apply"]

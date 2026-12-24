@@ -11,7 +11,7 @@ name: D-M9 updater sims
 # No network is touched by the sims or the update-script tests: both
 # scripts serve every download from a stub curl backed by local fixtures,
 # and the updater runs in an unprivileged mount namespace (unshare -rm)
-# with a fake /etc/axonwall. The update-script suite needs no namespace
+# with a fake /etc/eluvixos. The update-script suite needs no namespace
 # at all: it sandboxes main() by rewriting root-anchored paths into a
 # temp dir, so it runs as an ordinary user with no mounts and no sudo.
 on:
@@ -22,7 +22,7 @@ on:
       - 'scripts/test-axonwall-update.sh'
       - 'packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update'
       - 'packaging/debian/**'
-      - 'apps/axonwalld/**'
+      - 'apps/eluvixd/**'
       - 'apps/axonwall/**'
       - 'package.json'
       - '.github/workflows/dm9-sim.yml'
@@ -32,7 +32,7 @@ on:
       - 'scripts/test-axonwall-update.sh'
       - 'packaging/iso/config/includes.chroot/usr/local/bin/axonwall-update'
       - 'packaging/debian/**'
-      - 'apps/axonwalld/**'
+      - 'apps/eluvixd/**'
       - 'apps/axonwall/**'
       - 'package.json'
       - '.github/workflows/dm9-sim.yml'
@@ -135,7 +135,7 @@ jobs:
       # needs it built first -- same command as build-iso.yml.
       - name: Compile Axonwalld Core Daemon
         run: |
-          cd apps/axonwalld
+          cd apps/eluvixd
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .
 
       # The sims run axonwall-update inside an unprivileged user+mount
@@ -171,15 +171,15 @@ jobs:
             exit 1
           fi
 
-      # The sims bind-mount a fake root over /etc/axonwall inside an
+      # The sims bind-mount a fake root over /etc/eluvixos inside an
       # unprivileged mount namespace, and a bind mount needs its target to
-      # exist. A clean runner has no /etc/axonwall (the sandbox only has
+      # exist. A clean runner has no /etc/eluvixos (the sandbox only has
       # one as a leftover), so without this step every marker/edition-file
       # case fails with "mount point does not exist" — the first CI run on
       # PR #159 went 32/27 for exactly that reason. The directory stays
       # empty; the bind mounts cover it per case inside the namespace.
-      - name: Create /etc/axonwall mount point
-        run: sudo mkdir -p /etc/axonwall
+      - name: Create /etc/eluvixos mount point
+        run: sudo mkdir -p /etc/eluvixos
 
       # The exact-count grep is deliberate: the scripts exit non-zero on
       # any FAIL, but only the count proves no check silently stopped
@@ -227,9 +227,9 @@ jobs:
   # job's toolchain (no Node/pnpm/Go, no build) and none of its
   # namespace treatment -- it never calls unshare or mounts anything.
   # It sandboxes main() by sed-rewriting the updater's root-anchored
-  # paths (/etc/axonwall, /var/lib/axonwall, /usr/local/bin, /run, ...)
+  # paths (/etc/eluvixos, /var/lib/eluvixos, /usr/local/bin, /run, ...)
   # into a temp dir, so it runs as the ordinary runner user with no
-  # sudo and no /etc/axonwall mount point. Its only host needs are
+  # sudo and no /etc/eluvixos mount point. Its only host needs are
   # POSIX shell tools plus openssl and binutils (ar), all present on
   # ubuntu-24.04 runners. No network is touched (mock curl serves
   # locally built .debs from a temp repo).

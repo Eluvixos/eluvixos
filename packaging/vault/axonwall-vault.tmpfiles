@@ -1,8 +1,8 @@
 # Systemd tmpfiles configuration for Axonwall Vault Edition
 # Type Path Mode User Group Age Argument
-d /var/lib/axonwall/vault 0750 axonwall-vault axonwall-vault - -
-z /etc/axonwall 0750 root axonwall-vault - -
-z /etc/axonwall/certs 0750 root axonwall-vault - -
-z /etc/axonwall/seaweedfs-s3.json 0640 root axonwall-vault - -
-z /etc/axonwall/certs/hub.key 0640 root axonwall-vault - -
-z /etc/axonwall/certs/hub.crt 0644 root root - -
+d /var/lib/eluvixos/vault 0750 axonwall-vault axonwall-vault - -
+z /etc/eluvixos 0750 root axonwall-vault - -
+z /etc/eluvixos/certs 0750 root axonwall-vault - -
+z /etc/eluvixos/seaweedfs-s3.json 0640 root axonwall-vault - -
+z /etc/eluvixos/certs/hub.key 0640 root axonwall-vault - -
+z /etc/eluvixos/certs/hub.crt 0644 root root - -

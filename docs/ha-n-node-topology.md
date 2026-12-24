@@ -19,7 +19,7 @@ wasteful. The HA console page shows the assessment and the
 declared nodes.
 
 Generalized (sound without a live cluster): daemon topology
-parsing/validation/assessment (`apps/axonwalld/engine/ha_topology.go`),
+parsing/validation/assessment (`apps/eluvixd/engine/ha_topology.go`),
 keepalived VRRP unicast peer lists for >2 declared nodes in both
 the TS compiler and the daemon renderer, deterministic failover
 priorities (the daemon no longer caps every backup at priority
@@ -147,7 +147,7 @@ Semantics (locked decisions F1–F10):
 
   The typed phrase, actor, and reason are required; start,
   expiry, and early end are audit events
-  (`/var/lib/axonwall/ha-fencing-audit.jsonl`). There is no
+  (`/var/lib/eluvixos/ha-fencing-audit.jsonl`). There is no
   remote break-glass: the console shows break-glass state and
   expiry only. Writes made under break-glass on both sides of a
   partition still reconcile by F3 on heal.

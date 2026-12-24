@@ -1,7 +1,7 @@
 # Release signing key — documentation only (Audit D6, closed)
 #
 # This file is not a key. It must NEVER be copied to
-# /etc/axonwall/release-signing.pub or packaged as a trust anchor.
+# /etc/eluvixos/release-signing.pub or packaged as a trust anchor.
 # The active RSA-4096 public key ships at the chroot path below and
 # was verified on 2026-12-14 to match the key held on file by the
 # maintainers byte-for-byte.
@@ -12,8 +12,8 @@
 # (docs-bundle, appliance updates, etc.) using `plugins_docs.go`
 # (`collectReleaseSigningPubkeys` / `verifyDetachedReleaseSignature`)
 # against the public key(s) in:
-#   /etc/axonwall/release-signing.pub
-#   /etc/axonwall/release-signing.d/*.pub
+#   /etc/eluvixos/release-signing.pub
+#   /etc/eluvixos/release-signing.d/*.pub
 # Note: `openssl dgst -sha256` and `plugins_docs.go` support RSA and ECDSA
 # keys (Ed25519 does not support SHA-256 digest signing with `openssl dgst`
 # and is rejected). Because `apps/axonwall-satellite/engine/kexec.go` also
@@ -23,11 +23,11 @@
 # Status
 # ------
 # The repository now ships the active RSA-4096 release-signing public key at:
-#   packaging/iso/config/includes.chroot/etc/axonwall/release-signing.pub
+#   packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub
 # (and build-deb.sh / build-alpine-iso.sh / build-edge-uki.sh package it
-# into `/etc/axonwall/release-signing.pub`, or `/etc/axonwall/certs/release-signing.pub`
+# into `/etc/eluvixos/release-signing.pub`, or `/etc/eluvixos/certs/release-signing.pub`
 # in Edge UKI initramfs). Additional keys or rotation anchors go in:
-#   packaging/iso/config/includes.chroot/etc/axonwall/release-signing.d/*.pub
+#   packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.d/*.pub
 #
 # Rotation / Regeneration procedure
 # ---------------------------------
@@ -39,10 +39,10 @@
 # 2. Sign every checksum file (`*.sha256`) with `openssl dgst -sha256 -sign`
 #    and publish the detached binary `.sig` alongside it (`*.sha256.sig`).
 # 3. Place the PUBLIC key (PEM, "-----BEGIN PUBLIC KEY-----") at
-#    packaging/iso/config/includes.chroot/etc/axonwall/release-signing.pub
+#    packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub
 #    (and/or rotated keys in release-signing.d/*.pub); see
 #    release-signing.d/README.md for the overlap/grace rotation procedure.
 #
 # Key format: PEM-encoded SubjectPublicKeyInfo RSA (4096-bit) or ECDSA
 # (P-256 / P-384) public key. Verify a provisioned key with:
-#   openssl pkey -pubin -in /etc/axonwall/release-signing.pub -text -noout
+#   openssl pkey -pubin -in /etc/eluvixos/release-signing.pub -text -noout

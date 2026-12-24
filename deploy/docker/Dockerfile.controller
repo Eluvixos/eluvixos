@@ -17,7 +17,7 @@ WORKDIR /app
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json tsconfig.base.json biome.json ./
 
-COPY packages/axonwall_lib ./packages/axonwall_lib
+COPY packages/eluvixos_lib ./packages/eluvixos_lib
 
 COPY plugins ./plugins
 
@@ -27,12 +27,12 @@ COPY packages/vigilante_lib ./packages/vigilante_lib
 
 COPY apps/axonwall/package.json ./apps/axonwall/package.json
 
-COPY apps/axonwall-controller ./apps/axonwall-controller
+COPY apps/eluvixos-controller ./apps/eluvixos-controller
 
 
 RUN pnpm install --frozen-lockfile
 
-RUN pnpm --filter @axonwall/lib build && pnpm --filter axonwall-controller build
+RUN pnpm --filter @eluvixos/lib build && pnpm --filter axonwall-controller build
 
 # Audit D14: prune dev dependencies before the runner stage copies
 # node_modules, so esbuild / typescript / @types/* do not ship in the
@@ -53,36 +53,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1001 axonwall \
     && useradd --system --uid 1001 --gid 1001 --no-create-home axonwall \
-    && mkdir -p /etc/axonwall /var/lib/axonwall /var/log/axonwall \
-    && chown -R 1001:1001 /etc/axonwall /var/lib/axonwall /var/log/axonwall
+    && mkdir -p /etc/eluvixos /var/lib/eluvixos /var/log/eluvixos \
+    && chown -R 1001:1001 /etc/eluvixos /var/lib/eluvixos /var/log/eluvixos
 
 
 COPY --from=builder /app/package.json ./package.json
 
 COPY --from=builder /app/node_modules ./node_modules
 
-COPY --from=builder /app/packages/axonwall_lib/package.json ./packages/axonwall_lib/package.json
+COPY --from=builder /app/packages/eluvixos_lib/package.json ./packages/eluvixos_lib/package.json
 
-COPY --from=builder /app/packages/axonwall_lib/dist ./packages/axonwall_lib/dist
+COPY --from=builder /app/packages/eluvixos_lib/dist ./packages/eluvixos_lib/dist
 
-COPY --from=builder /app/apps/axonwall-controller/package.json ./apps/axonwall-controller/package.json
+COPY --from=builder /app/apps/eluvixos-controller/package.json ./apps/eluvixos-controller/package.json
 
 # Hunt S6-S4: pnpm workspace dependencies are symlinked from each
 # package's own node_modules into the root .pnpm store; copying only
 # the root node_modules left the controller's direct deps (ws, ink,
-# prom-client, @axonwall/lib, nastymap, ...) and the lib's deps
+# prom-client, @eluvixos/lib, nastymap, ...) and the lib's deps
 # (zod, jose, ldapts, ...) unresolvable at runtime. Copy the
 # per-package node_modules and the nastymap workspace package the
 # controller symlinks to.
-COPY --from=builder /app/apps/axonwall-controller/node_modules ./apps/axonwall-controller/node_modules
-COPY --from=builder /app/packages/axonwall_lib/node_modules ./packages/axonwall_lib/node_modules
+COPY --from=builder /app/apps/eluvixos-controller/node_modules ./apps/eluvixos-controller/node_modules
+COPY --from=builder /app/packages/eluvixos_lib/node_modules ./packages/eluvixos_lib/node_modules
 COPY --from=builder /app/packages/nastymap ./packages/nastymap
 
-COPY --from=builder --chown=1001:1001 /app/apps/axonwall-controller/dist ./apps/axonwall-controller/dist
+COPY --from=builder --chown=1001:1001 /app/apps/eluvixos-controller/dist ./apps/eluvixos-controller/dist
 
 USER axonwall
 
 EXPOSE 2966
 
 
-CMD ["node", "apps/axonwall-controller/dist/index.js"]
+CMD ["node", "apps/eluvixos-controller/dist/index.js"]

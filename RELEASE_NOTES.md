@@ -2,7 +2,7 @@
 
 All notable changes across **Axonwall** appliance editions (`axonwall` Converged NGFW, `minimal` Reduced Attack Surface, `vault` Immutable S3 Backup, and `k3s-storage` Barebones K3s + OpenZFS/OpenEBS), kernel pipelines, Ring-0 eBPF subsystems, and management consoles are documented in this file.
 
-Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signatures (`.sha256.sig`) are published on [GitHub Releases](https://github.com/axonwall/axonwall/releases) and the [Axonwall Releases Portal](https://axonwall.com/releases).
+Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signatures (`.sha256.sig`) are published on [GitHub Releases](https://github.com/Eluvixos/eluvixos/releases) and the [Axonwall Releases Portal](https://axonwall.com/releases).
 
 ---
 
@@ -13,7 +13,7 @@ Introduces the Bi-Directional Multi-DC NetBox Topology Manager, native Cloudflar
 ### Highlights
 
 - **Bi-Directional Multi-DC NetBox Topology Manager (`topology-studio`, `axonwalld`, `apps/axonwall`)**: Render multiple remote NetBox instances as collapsible `dcZone` datacenter containers on the Topology Studio canvas, automatically infer inter-DC WireGuard/VPN links (`INTER-DC` edges), and push sites, devices, cables, and prefixes back bidirectionally via `POST /api/v1/topology/multidc` and `POST /v1/topology/multidc/netbox`.
-- **Native Cloudflare & deSEC ACME DNS-01 Solvers (`axonwalld`, `packages/axonwall_lib`)**: Added RFC 8555 DNS-01 solvers for Cloudflare (`cf`/`cloudflare`) and deSEC (`desec`), plus OPNsense importer parity mapping `update.dedyn.io` to native `desec` DDNS and importing `dns_cf_token`/`dns_desec_token` credentials.
+- **Native Cloudflare & deSEC ACME DNS-01 Solvers (`axonwalld`, `packages/eluvixos_lib`)**: Added RFC 8555 DNS-01 solvers for Cloudflare (`cf`/`cloudflare`) and deSEC (`desec`), plus OPNsense importer parity mapping `update.dedyn.io` to native `desec` DDNS and importing `dns_cf_token`/`dns_desec_token` credentials.
 - **Automatic HAProxy + K3s Traefik `ClusterIP` Coexistence**: Whenever HAProxy binds `:80` or `:443`, `axonwalld` automatically emits `/var/lib/rancher/k3s/server/manifests/axonwall-traefik-config.yaml` (`HelmChartConfig`) switching K3s Traefik to `type: ClusterIP` to avoid Klipper `ServiceLB` `PREROUTING` hijacks, and aligns bundled monitoring/beaver manifests on `ingressClassName: traefik`.
 - **Hosted Edge UKI Cutover Hardening**: Added `axonwallctl edge init` canonical YAML generator, `axonwallctl edge preflight` with automatic `false -> true` apply gate, Hub TLS SAN rotation covering `hostedEdge.lan.hostAddress`, unknown YAML key warnings in `axonwallctl validate`, honest `[SubordinateSync]` satellite counts, explicit non-zero errors on `axonwallctl plugin enable`, `flush ruleset` netlink parity with cross-boundary TS→Go tests, and hardened rollback cleanup (stopping orphaned VM 100, removing `axonwall_wan`, unharden delegated WAN, bridge cleanup, and protecting LKG snapshots).
 - **Predictable MAC-Pinned Interfaces & Reliability Fixes**: Resolved physical NICs by hardware MAC identity across kernel renames, restarted Unbound instead of reloading on interface IP changes, preserved default LAN rules on partial domain YAML initialization, and fixed plugin binary unit checks, Rosenpass `peers=[]`, and missing Debian `rsyslog-omhttp` references.
@@ -22,13 +22,13 @@ Introduces the Bi-Directional Multi-DC NetBox Topology Manager, native Cloudflar
 
 ## `v0.22.12` (2026-12-15) — Patch Release: Hosted Edge UKI `SYNC_NFTABLES` & Diagnostics Fix
 
-Fixes `SYNC_NFTABLES` rejection on Zero-Shell Hosted Edge UKIs (`allow-icmpv4-diag` rule compatibility), surfaces `lastNftSyncError` in `/api/v1/fleet/subordinate/diagnose`, and documents Hosted Edge UKI port forwarding (`hostedEdge.portForwards` in `/etc/axonwall/virt.yaml`).
+Fixes `SYNC_NFTABLES` rejection on Zero-Shell Hosted Edge UKIs (`allow-icmpv4-diag` rule compatibility), surfaces `lastNftSyncError` in `/api/v1/fleet/subordinate/diagnose`, and documents Hosted Edge UKI port forwarding (`hostedEdge.portForwards` in `/etc/eluvixos/virt.yaml`).
 
 ### Changes
 
-- **Compiler (`packages/axonwall_lib`)**: Emit `meta l4proto icmp accept comment "allow-icmpv4-diag"` instead of `icmp type { ... }` in `compileSatelliteNftables` so netlink-based Zero-Shell Edge UKIs apply the ruleset without token errors.
-- **Controller (`apps/axonwall-controller`)**: Track `lastNftSyncError` on `SatelliteState` across `SYNC_NFTABLES` `COMMAND_ACK` responses and surface it (with `healthy: false`) in `GET /api/v1/fleet/subordinate/diagnose`.
-- **Documentation (`edge-uki-ngfw.mdx`, `AGENTS.md`)**: Documented the Hosted Edge UKI vs. Axonwall Host split and `hostedEdge.portForwards` configuration in `/etc/axonwall/virt.yaml`.
+- **Compiler (`packages/eluvixos_lib`)**: Emit `meta l4proto icmp accept comment "allow-icmpv4-diag"` instead of `icmp type { ... }` in `compileSatelliteNftables` so netlink-based Zero-Shell Edge UKIs apply the ruleset without token errors.
+- **Controller (`apps/eluvixos-controller`)**: Track `lastNftSyncError` on `SatelliteState` across `SYNC_NFTABLES` `COMMAND_ACK` responses and surface it (with `healthy: false`) in `GET /api/v1/fleet/subordinate/diagnose`.
+- **Documentation (`edge-uki-ngfw.mdx`, `AGENTS.md`)**: Documented the Hosted Edge UKI vs. Axonwall Host split and `hostedEdge.portForwards` configuration in `/etc/eluvixos/virt.yaml`.
 
 ---
 
@@ -49,7 +49,7 @@ Adds an interactive prompt to configure the initial administrator username (defa
 
 ### Changes
 
-- **Installer (`axonwall-install`)**: Prompts `Enter the first admin username [admin]: ` before password setup, validating POSIX username format (`^[a-z_][a-z0-9_-]{0,31}$`) and persisting `LOCAL_ADMIN_USER` into `/etc/axonwall/admin.env`.
+- **Installer (`axonwall-install`)**: Prompts `Enter the first admin username [admin]: ` before password setup, validating POSIX username format (`^[a-z_][a-z0-9_-]{0,31}$`) and persisting `LOCAL_ADMIN_USER` into `/etc/eluvixos/admin.env`.
 
 ---
 
@@ -117,7 +117,7 @@ Fixes the remaining `lb installer_debian-installer` `Valid-Until` failure in the
 ## `v0.22.2` (2026-12-14) — Patch Release: Updater, Compiler Parity & Console/TUI Fixes
 
 ### Highlights
-- **Release Channel Seeding, Updater Atomicity & `core-k3s` Manifests**: Seed `/etc/axonwall/release-channel` (`stable`) in Debian postinst and ISO builds; include `kubectl`/`crictl`/`ctr` symlink records in `core-k3s/bundled.json`; defer live `/usr/local/bin` overwrites in `axonwall-update` until `STAGING_OK=1`, GRUB arming, and Slot-A mirroring succeed; use `detectRunningSlotFromCmdline` + `getInstalledVersion()` in `WatchdogEngine.ApplyFirmwareUpdate`; validate `powerAvailable` and `kexec` staging before calling `ActivateSlot` on reboot; propagate OpenLDAP service account/group errors in `EnsurePluginLDAPIntegration`.
+- **Release Channel Seeding, Updater Atomicity & `core-k3s` Manifests**: Seed `/etc/eluvixos/release-channel` (`stable`) in Debian postinst and ISO builds; include `kubectl`/`crictl`/`ctr` symlink records in `core-k3s/bundled.json`; defer live `/usr/local/bin` overwrites in `axonwall-update` until `STAGING_OK=1`, GRUB arming, and Slot-A mirroring succeed; use `detectRunningSlotFromCmdline` + `getInstalledVersion()` in `WatchdogEngine.ApplyFirmwareUpdate`; validate `powerAvailable` and `kexec` staging before calling `ActivateSlot` on reboot; propagate OpenLDAP service account/group errors in `EnsurePluginLDAPIntegration`.
 - **Core Firewall, Fail2ban, K3s & Plugin Registry Compiler Fixes**: Emit `freeipa` and `enterprise-mail` plugin hook files and open FreeIPA HAProxy TCP fronting ports automatically; prevent dangling WireGuard `role: 'client'` outbound chains and compile per-instance outbound chains; harden `axonwall-slapd` regex, matching `recidive` `banaction`, and `Number.isFinite`/INI sanitization in Fail2ban; gate Cilium BGP on `frr-routing` (`frr.enabled && frr.bgp.enabled`) and Klipper `servicelb` disable on `cilium-ebpf`; align `barebones-storage` `k3s_config.json` `zfsLocalPvPool` (`tank/k8s`); map `gatus-ntfy`, `alert-stack`, `glitchtip`, and `enterprise-mail` across plugin lifecycle helpers and report invalid root YAML document types.
 - **Web Console & Ink TUI Reliability**: Add auth guards on `getReleaseChannel()`, preserve selected release channel across `/api/system/update` + **System → Updates**, add offline `zbm` slot fallback, return `403` for unauthorized admin actions, and surface HTTP/ZBM/DDNS/Fail2ban errors; add `freemyip` + `customUpdateUrl` in **Services → DHCP & DDNS**; clear stale Browser K9s inspector data, reset YAML dirty state on apply, fix Kubernetes kind pluralization on event clicks, and align Ink TUI DDNS (`entries`), DNS blocklist (`blacklist`), and PV `phase` fields.
 
@@ -198,7 +198,7 @@ services.
 ## `v0.16.5` (2026-11-30) — Ring-0 eBPF Verifier Engineering, LLVM Barriers, Vault Edition & Route53 DDNS
 
 ### Highlights
-- **Ring-0 eBPF Verifier Engineering & Multi-Architecture Hardening (`apps/axonwalld/ebpf`)**:
+- **Ring-0 eBPF Verifier Engineering & Multi-Architecture Hardening (`apps/eluvixd/ebpf`)**:
   - Integrated LLVM compiler barriers with shared `barrier_var()` (`asm volatile("" : "+r"(var))`) and `-mcpu=v3` across FlowTracker and ThreatHarvester eBPF programs.
   - Eliminated 32-bit register splitting and clamp BPF-LSM returns to `[-4095, 0]` returning 64-bit `long` to satisfy kernel verifier bounds.
   - Added double-masking before variable-length packet loads and enforced IPv4 pre-reassembly fragment gating (`(iph.frag_off & 0x1FFF) == 0`) to prevent port-spoofing and false dark-port hits.
@@ -209,10 +209,10 @@ services.
   - Delivered standalone SeaweedFS S3 Object-Lock immutable backup appliance support across Debian 13 and Alpine 3.21.9 minimal ISOs with OpenRC services.
   - Bound admin listeners strictly to loopback (`127.0.0.1`) and hardened external firewall to drop all input except SSH (22) and S3 (8333).
   - Added fail-closed checks on unhashable admin passwords, loopback-only bindings, separate `backup-writer` (put-only) credentials, and comprehensive operator documentation in `docs/vault-operator-guide.md`.
-- **NetFlow & Ingest Defense-in-Depth (`apps/axonwalld/engine`)**:
+- **NetFlow & Ingest Defense-in-Depth (`apps/eluvixd/engine`)**:
   - Bounded UDP ingest queues with per-exporter fairness to prevent template floods from starving legitimate telemetry flows (R5-C-S1).
   - Added exporter allowlisting, template cache caps, and overflow metrics.
-- **Route53 Dynamic DNS (`apps/axonwalld/engine`)**:
+- **Route53 Dynamic DNS (`apps/eluvixd/engine`)**:
   - Implemented a native AWS Route53 DDNS client with hand-rolled AWS Signature Version 4 (SigV4) request signing (zero heavy external AWS SDK dependencies), list-compare-UPSERT semantics, and fail-closed credential validation.
 - **Enterprise Reliability & CI Enhancements**:
   - Hardened atomic btrfs rollback, Headscale WAN invite revocation, minimal purge tests, and daemon-down handling in virtualization and desired-state persistence locks.
@@ -223,16 +223,16 @@ services.
 ## `v0.16.4` (2026-11-27) — Comprehensive Defensive Security Hardening, Ring-0 BPF Bounds Verification & Supply-Chain Hardening
 
 ### Highlights
-- **Ring-0 BPF-LSM, Threat Harvester & eBPF Engine Hardening (`apps/axonwalld`)**:
+- **Ring-0 BPF-LSM, Threat Harvester & eBPF Engine Hardening (`apps/eluvixd`)**:
   - Eliminated `BPF_NEG` (`0x84`/`0x87`) operations across `lsm_guard.c` and compiler toolchains to prevent verifier rejections and boundary errors on Linux 6.12+ kernels; added bytecode regression test suites.
   - Hardened Threat Harvester uprobes against namespace injection, enforced strict binary path allowlisting, and guaranteed truncated TLS PEM key scrubbing in memory.
   - Implemented `http_safe.go` providing SSRF-resistant HTTP client transports with link-local, private IP, and IPv6 mapped metadata range blocks across daemon webhook and telemetry egress.
-  - Restored `os.ModeSticky` (`1777`) on `/var/lib/axonwall` shared runtime directories, confined QEMU/LXC socket paths, and prevented downgrade attacks in SQLite sync.
-- **Console, Updater & Systemd Defense-in-Depth (`apps/axonwall-console`, `packaging/`)**:
+  - Restored `os.ModeSticky` (`1777`) on `/var/lib/eluvixos` shared runtime directories, confined QEMU/LXC socket paths, and prevented downgrade attacks in SQLite sync.
+- **Console, Updater & Systemd Defense-in-Depth (`apps/eluvixos-console`, `packaging/`)**:
   - Validated network interface assignments and sanitized `interfaces.yaml` generation with `yaml.v3` AST marshaling; preserved `@wan_interfaces` configuration sets across transient carrier drop events.
   - Re-architected `axonwall-update` inside a self-contained `main()` wrapper with atomic binary installation (`mv -f`), strict `.sha256` filename/edition/version bindings, anti-downgrade protections, and secured `0700` staging directories under `/run`.
   - Configured `LimitCORE=0` across all K3s, Axonwall, and SeaweedFS systemd units, complemented by `DefaultLimitCORE=0` and `kernel.core_pattern = |/bin/false` to prevent process memory dump leaks; separated service execution identities across Vault, Headscale, and API daemons.
-- **Satellite, Fleet Controller & Guardrailed MCP (`apps/axonwall-satellite`, `apps/axonwall-controller`)**:
+- **Satellite, Fleet Controller & Guardrailed MCP (`apps/axonwall-satellite`, `apps/eluvixos-controller`)**:
   - Hardened Satellite agent PID-1 initialization by gating IMDS probing on cloud/bare-metal detection, enforced fail-closed baseline `nftables` policies prior to network attachment, and passed Tailscale pre-auth keys strictly via secure file descriptors.
   - Enforced mutual TLS (mTLS) Subject Alternative Name (SAN) and Common Name (CN) binding on `/ws/satellite` controller WebSocket connections.
   - Implemented centralized MCP tool/resource role-based access control (RBAC), enforced ZFS, firewall, and migration guardrails, and sanitized outbound telemetry streams.
@@ -261,16 +261,16 @@ services.
 ## `v0.16.2` (2026-11-25) — Edge-to-Central-Analytics Observability, Hardened WAN Headscale Invites & Port Knocking, Scoped Service Tokens & K3s Analytics Stack
 
 ### Highlights
-- **Edge-to-Central Telemetry Offload (`packages/axonwall_lib`, `apps/axonwalld`)**:
+- **Edge-to-Central Telemetry Offload (`packages/eluvixos_lib`, `apps/eluvixd`)**:
   - Added unified `observability.offload` in `system.yaml` alongside decoupled `netflow.mode` (`collector` | `exporter` | `both`) and `netflow.nodeId` in `netflow.yaml`, keeping empty/default edge installs zero-overhead.
-  - Added `apps/axonwalld` non-blocking **Prometheus Remote-Write** (`snappy` + protobuf `WriteRequest` + optional `/metrics` scrape endpoint), **VictoriaLogs NDJSON/gzip** shipper (native `NETLINK_NETFILTER` NFLOG listener with token-bucket rate limit guard defaulting to `50/s`, `journald`, Suricata EVE, CrowdSec alerts, Kea DHCP lease logging, and strictly opt-in Unbound query logging), and **bounded RAM ring buffer + opt-in zstd disk spool**.
+  - Added `apps/eluvixd` non-blocking **Prometheus Remote-Write** (`snappy` + protobuf `WriteRequest` + optional `/metrics` scrape endpoint), **VictoriaLogs NDJSON/gzip** shipper (native `NETLINK_NETFILTER` NFLOG listener with token-bucket rate limit guard defaulting to `50/s`, `journald`, Suricata EVE, CrowdSec alerts, Kea DHCP lease logging, and strictly opt-in Unbound query logging), and **bounded RAM ring buffer + opt-in zstd disk spool**.
   - Fixed per-target eBPF/conntrack delta accounting (`selfPrevByTarget`), removed the 50-flow exporter cap (`GetAllFlowCounters(16384)`), added `ingress_ifindex` to `flow_tracker.c` eBPF maps, added IPFIX Enterprise PEN `62999` Options Templates `258`/`259` for remote node identity & interface names, added multi-node `node_id`/`node_name` ClickHouse schema & `node:` FQL filtering, and introduced unprivileged `--mode=collector` (`ModeCollector`) for containerized hub deployments.
   - Added SD-WAN ping RTT/jitter/loss extraction and opt-in `remoteEdgeMitigation` with anti-lockout `protectedCidrs` and bounded XDP block TTLs.
-- **Hardened WAN Headscale Invite Access, Auto-Closing `nftables` Window & Optional Port Knocking (`packages/axonwall_lib`, `apps/axonwalld`, `apps/axonwall`)**:
-  - Added `headscale.wanInvite` in `vpn.yaml` (`packages/axonwall_lib/src/schemas/index.ts`) and hardened HAProxy path allowlisting (`compileHaProxy`) injecting `fe_headscale_wan_invite` with strict TLS SNI + `Host` enforcement, path-traversal guards (`..`, `%2e`, `%2f`), proxy forwarding-header sanitization, optional Headscale control-plane co-hosting, and `http-request silent-drop` keeping `/login`, `/lobby`, `/vpn`, `/admin`, and `/metrics` unreachable from WAN.
-  - Added `HeadscaleWanGateManager` (`apps/axonwalld/engine/headscale_wan_gate.go`) to reconcile the dynamic `headscale_wan_window_ports` `nftables` set automatically against pending unexpired invites (`autoWindow: true`) and manual admin arm/close overrides via `/v1/vpn/headscale/wan-window/{status,sync,arm}` (including a 15s expiry ticker and post-`nft -f` apply/rollback reconciliation), ensuring zero open WAN ports at rest.
+- **Hardened WAN Headscale Invite Access, Auto-Closing `nftables` Window & Optional Port Knocking (`packages/eluvixos_lib`, `apps/eluvixd`, `apps/axonwall`)**:
+  - Added `headscale.wanInvite` in `vpn.yaml` (`packages/eluvixos_lib/src/schemas/index.ts`) and hardened HAProxy path allowlisting (`compileHaProxy`) injecting `fe_headscale_wan_invite` with strict TLS SNI + `Host` enforcement, path-traversal guards (`..`, `%2e`, `%2f`), proxy forwarding-header sanitization, optional Headscale control-plane co-hosting, and `http-request silent-drop` keeping `/login`, `/lobby`, `/vpn`, `/admin`, and `/metrics` unreachable from WAN.
+  - Added `HeadscaleWanGateManager` (`apps/eluvixd/engine/headscale_wan_gate.go`) to reconcile the dynamic `headscale_wan_window_ports` `nftables` set automatically against pending unexpired invites (`autoWindow: true`) and manual admin arm/close overrides via `/v1/vpn/headscale/wan-window/{status,sync,arm}` (including a 15s expiry ticker and post-`nft -f` apply/rollback reconciliation), ensuring zero open WAN ports at rest.
   - Added optional kernel-native UDP/TCP stateful `nftables` port knocking (`headscale_knock_s*` → `headscale_knock_allow_v4/v6`), optional `allowedCidrs`, optional scrypt-hashed 6-digit out-of-band verification PINs with 5-attempt auto-revocation, single-page post-redeem CLI/QR onboarding directly on `/invite/[token]`, and WAN Invite & Port Knocking controls on `/vpn/mesh`.
-- **Central Analytics Control Plane, Satellite Bridge & 29-Tool MCP (`apps/axonwall`, `apps/axonwall-controller`)**:
+- **Central Analytics Control Plane, Satellite Bridge & 29-Tool MCP (`apps/axonwall`, `apps/eluvixos-controller`)**:
   - Added HMAC-free scrypt-hashed **Scoped Service Tokens (`axw_svc_*`)** (`/api/v1/system/service-tokens*`) accepted over Bearer auth in `getSession()`.
   - Added VictoriaMetrics PromQL, VictoriaLogs LogsQL, ClickHouse `netflow_flows`, metadata-sync, node directory, status, and opt-in mitigation APIs plus bounded live observability context in AI Copilot.
   - Bridged satellite `TELEMETRY_REPORT` and `EDGE_FLOW_BATCH` streams to VictoriaMetrics, VictoriaLogs, and `axonwalld`, and expanded `axonwall-mcp` to **18 read-only resources** and **29 guardrailed tools** (`axonwall://observability/{offload-status,nodes}`, `mcp_query_metrics`, `mcp_query_logs`, `mcp_query_historical_flows`, `mcp_trigger_edge_mitigation`).
@@ -283,8 +283,8 @@ services.
 ## `v0.16.1` (2026-11-25) — Commit-Confirm, Live Kernel Network Rollback & Systemd IPC Hardening
 
 ### Highlights
-- **Commit-Confirm & Anti-Lockout Hardening**: Removed localhost `/v1/confirm` auto-confirm bypasses and pre-apply `/etc/axonwall/*` disk writes across Web Console interface assignments, DesiredState apply pipelines, and WireGuard peer registration; added live+static overlapping subnet guards and restricted default gateway emission to WAN.
-- **Live Kernel Network Rollback (`apps/axonwalld/net_rollback.go`)**: Added live IPv4/route/link snapshot and rollback with ECMP multipath nexthop restoration, virtual/overlay NIC exclusion (`tailscale*`, `wg*`, `veth*`, `tap*`, `cni*`, `flannel*`, `cilium*`, `br-*`), non-releasing `dhcpcd -x` / rebind, `promote_secondaries=1`, and resilient `executeRollback` even when `last-known-good.nft` is empty or `nft -f` fails.
+- **Commit-Confirm & Anti-Lockout Hardening**: Removed localhost `/v1/confirm` auto-confirm bypasses and pre-apply `/etc/eluvixos/*` disk writes across Web Console interface assignments, DesiredState apply pipelines, and WireGuard peer registration; added live+static overlapping subnet guards and restricted default gateway emission to WAN.
+- **Live Kernel Network Rollback (`apps/eluvixd/net_rollback.go`)**: Added live IPv4/route/link snapshot and rollback with ECMP multipath nexthop restoration, virtual/overlay NIC exclusion (`tailscale*`, `wg*`, `veth*`, `tap*`, `cni*`, `flannel*`, `cilium*`, `br-*`), non-releasing `dhcpcd -x` / rebind, `promote_secondaries=1`, and resilient `executeRollback` even when `last-known-good.nft` is empty or `nft -f` fails.
 - **Boot, SD-WAN, Topology & Systemd Reliability**: Fixed `--boot-apply` startup ordering for expired/live pending-confirm bundles, `prober.go` cancellation race before `evaluateFailover()`, `topology.go` premature peer auto-confirm, `getDesiredStateInternal()` read-clobber protection, `controlSystemService` critical-unit stop guards, and `RuntimeDirectoryPreserve=yes` on `axonwalld`/`headscale`/`axonwall-ui` systemd units.
 
 ---
@@ -292,7 +292,7 @@ services.
 ## `v0.16.0` (2026-11-24) — Lean Router/NGFW Core, 47-Plugin On-Demand Architecture, Curated Starter Packs & Air-Gapped Plugin Cache
 
 ### Highlights
-- **Lean Router/NGFW Core Default & Zero-Role `minimal` Edition (`packages/axonwall_lib`, `apps/axonwalld`, `apps/axonwall`, `apps/axonwall-controller`, `packaging/`)**:
+- **Lean Router/NGFW Core Default & Zero-Role `minimal` Edition (`packages/eluvixos_lib`, `apps/eluvixd`, `apps/axonwall`, `apps/eluvixos-controller`, `packaging/`)**:
   - Standard `axonwall` fresh installs now boot as a **Lean Router/NGFW Core** with **only `core-firewall` enabled by default** (`nftables`, Kea DHCPv4/v6, Unbound DNS + RPZ, WireGuard, ACME, QoS, GeoIP, Aliases, Static & Multi-WAN routing, local POSIX users, `/reporting/{health,flows,insight}`, `/diagnostics`, backups, updates, Services, Plugin Store, and Power).
   - **`axonwall-minimal`** boots as a zero-role hardened control-plane host (`core-firewall` disabled by default; local break-glass/POSIX authentication only without OpenLDAP/SSSD).
 - **47 Built-In Plugins (`5` Core Roles + `42` Opt-In Extension Plugins) & 4 Curated Starter Packs**:
@@ -301,13 +301,13 @@ services.
     - *Package-backed (10)*: `suricata-ids`, `crowdsec-bouncer`, `frr-routing`, `openvpn`, `ipsec-strongswan`, `directory-ldap`, `custom-kernel-studio`, `high-availability`, `etckeeper-audit`, `packet-diagnostics`.
     - *Control-plane / software-only (8)*: `captive-portal`, `tls-decryption`, `identity-aware-proxy`, `enterprise-sso`, `firewall-importer`, `mcp-ai-control`, `fleet-controller`, `web-terminal`.
   - **Flipped Opt-In Defaults (3) & Manifest Parity**: `cli-workstation`, `host-malware-rootkit`, and `coroot-ebpf-apm` (including `/reporting/ebpf`) now default to disabled on fresh installs, backed by automated TS↔Go manifest parity verification.
-  - **4 Curated Starter Packs (`PLUGIN_STARTER_PACKS`, `getStarterPackPluginIdsWithDeps`, `/system/plugins`, `axonwallctl plugin pack list|install`)**: `enterprise-ngfw`, `remote-access-vpn`, `operator-diagnostics`, and `ai-observability` across Web UI (with category filter pills & impact/dependency confirmation modal), Ink TUI (`[p]` with input locking & fresh state reload), CLI (`--offline-config-only` opt-out; fails closed without `axonwalld`), bare-metal installers (`[P]` / `/etc/axonwall/starter-packs.seed`), and Cloud-Init (`axonwall.starter_packs`).
-- **Air-Gapped Offline Plugin Cache (`scripts/build-plugins-bundle.sh`, `apps/axonwalld/engine/plugins.go`, `axonwallctl`)**:
+  - **4 Curated Starter Packs (`PLUGIN_STARTER_PACKS`, `getStarterPackPluginIdsWithDeps`, `/system/plugins`, `axonwallctl plugin pack list|install`)**: `enterprise-ngfw`, `remote-access-vpn`, `operator-diagnostics`, and `ai-observability` across Web UI (with category filter pills & impact/dependency confirmation modal), Ink TUI (`[p]` with input locking & fresh state reload), CLI (`--offline-config-only` opt-out; fails closed without `axonwalld`), bare-metal installers (`[P]` / `/etc/eluvixos/starter-packs.seed`), and Cloud-Init (`axonwall.starter_packs`).
+- **Air-Gapped Offline Plugin Cache (`scripts/build-plugins-bundle.sh`, `apps/eluvixd/engine/plugins.go`, `axonwallctl`)**:
   - Builds self-contained Debian `.deb` and Alpine `.apk` offline repositories using an isolated empty dpkg `status` file and rich `package`/`provides`/`depends` metadata in `manifest.json`, enforced fail-closed in `axonwalld` (SHA-256 + `os.Lstat` regular-file verification, empty-manifest rejection, selective dependency closure) and `axonwallctl plugin cache-status`.
 - **Fail-Closed Control Plane, Safe Uninstall & Local POSIX Identity Fallback**:
   - Added fail-closed plugin checks across `axonwalld` HTTP endpoints & diagnostics, `axonwall-controller` (`mcp-ai-control`, `fleet-controller`, and dormant `headscale` ZTP gating), `getOidcConfig`, and `apps/axonwall` (`<PluginDisabledGate>`, `PluginAwareLink` opt-in defaults, `checkPluginApiGuard`, and `assertPluginEnabled` across 32+ Server Actions), plus DesiredState cleanup on uninstall and a non-blocking batched async `systemctl show` supervisor (`/system/services`).
   - Added `protectedCoreOSPackages` + shared-plugin uninstall protection in `UninstallPlugin`, runtime `ResolveDirectoryBootstrapParams()` OpenLDAP bootstrap wiring, validated `/bin/bash` admin shell fallback, and local POSIX `UserManager` support (`/v1/system/users*`, `/v1/system/groups`) when `directory-ldap` is disabled.
-- **Packaging Diet & Automatic Upgrade Preservation (`packaging/`, `apps/axonwalld/engine/plugins_upgrade.go`)**:
+- **Packaging Diet & Automatic Upgrade Preservation (`packaging/`, `apps/eluvixd/engine/plugins_upgrade.go`)**:
   - Removed heavy optional plugin daemons, scanners, CLI tools, OpenLDAP/SSSD, and default `headscale` enablement from base `.deb`/ISO/QCOW2 images while isolating `k3s`/`k9s` pre-staging strictly to `k3s-storage`.
   - Added idempotent boot-time upgrade preservation (`RunUpgradePreservation` with `.plugin-migration-v016-done` marker, legacy `DesiredState` inference, and `state.json` sync) so pre-existing `v0.15.x` appliances automatically keep active features enabled on upgrade.
 
@@ -316,7 +316,7 @@ services.
 ## `v0.15.1` (2026-11-23) — Enterprise NetFlow / IPFIX / sFlow Collector & Analytics Studio (Phases 1–5)
 
 ### Highlights
-- **Multi-Protocol Flow Collector, Transport Hardening & Replication (`netflow-collector`, `/etc/axonwall/netflow.yaml`, `apps/axonwalld/engine/netflow_*.go`)**:
+- **Multi-Protocol Flow Collector, Transport Hardening & Replication (`netflow-collector`, `/etc/eluvixos/netflow.yaml`, `apps/eluvixd/engine/netflow_*.go`)**:
   - Added full decoding and session management for **NetFlow v5**, **NetFlow v9**, **IPFIX (RFC 7011)** over UDP, TCP, and **TLS 1.3 / optional mTLS**, plus **sFlow v5** sample extraction.
   - Enabled Linux `SO_REUSEPORT` multi-worker socket scaling for high-throughput UDP/IPFIX ingest and a UDP fan-out replicator with optional raw-socket source-IP spoofing (`CAP_NET_RAW`) for downstream SIEM/collectors.
 - **Dual-Stack eBPF Self-Exporter & Kernel NPM Telemetry (`netflow_decoders.go`, `netflow_sockdiag.go`)**:
@@ -338,7 +338,7 @@ services.
 ## `v0.15.0` (2026-11-23) — NetBox v4 DCIM/IPAM, LibreNMS Monitoring & Interactive Topology Studio
 
 ### Highlights
-- **Interactive Fabric Topology Studio (`topology-studio`, `/topology`, `/etc/axonwall/topology.yaml`)**:
+- **Interactive Fabric Topology Studio (`topology-studio`, `/topology`, `/etc/eluvixos/topology.yaml`)**:
   - Added a browser-native `@xyflow/react` multi-host, WAN, K3s, and cable fabric topology editor (`TopologyStudioWorkspace`) with inspector, path tracer, cable cut sheet, staged diff, scenario manager, and Triad sync drawers, strict Green/Yellow/Red health probes (`/api/v1/topology/probe`), WAN-excluded `lldpd`, and phased transactional apply (`/api/v1/topology/apply`).
 - **NetBox v4 DCIM/IPAM & LibreNMS Discovery Triad (`netbox`, `librenms`, `/services/netbox`, `/services/librenms`, `services.yaml`)**:
   - Added turnkey K3s-native deployment and idempotent inventory sync for **NetBox v4** and **LibreNMS** (SNMPv2c/v3, LLDP/CDP/FDB discovery, optical DOM, and alert webhooks) with zero-touch OpenLDAP SSO service accounts (`svc-netbox`, `svc-librenms`), Triad cross-sync (`/api/v1/services/{netbox,librenms}/*`), secret redaction suites, and `14` canonical YAML domains + `27` total plugins (`5` Core Roles + `22` Extensions).
@@ -353,7 +353,7 @@ services.
   - **Expanded K9s Pulse Charts (`K3sPulseCharts`)**: Added a rolling `Live Cluster Telemetry Trend` area chart, centered pod-health donut overlay, namespace `Pods | Objects` toggle, node `Lim` limit-overcommit bar toggle, `Top Pod Resource Consumers` (`CPU × Mem Scatter`, `Top CPU`, `Top Memory`), and a clickable `Event Reasons` histogram filtering live cluster events.
   - **Barycenter 5-Column Topology & Node Bin-Packing Heatmap (`K3sTopologyMap`, `K3sNodeBinPackingMap`)**: Barycenter-ordered `Ingress → Service → Workload → Pod → Node / PVC` SVG flow map with directional arrowheads, `Issues Only` / `Hide Isolated` / `Fit` controls, click-to-lock trace banner with upstream/downstream hop counts, and per-node chassis pod-heatmap tiles.
   - **Dedicated K3s Page Visualizers**: Added `K3sClusterArchitectureMap` (HA Control Plane & Etcd Quorum SVG, Allocatable/Requested/Usage/Limits chart, Kubelet Conditions & Taints matrix) in `/k3s/cluster`, `K3sStorageVisuals` (`StorageClass` GiB allocation chart, namespace donut, and interactive `PVC → Pod → Node` attachment map) in `/k3s/storage`, `K3sWorkloadsVisuals` (Controller readiness, Namespace footprint, Service/Ingress TLS posture, and `Ingress → Service → Pod` traffic chains) in `/k3s/workloads`, and `K3sVowVisuals` (Cluster RAM headroom bar, Category memory footprint, and resolved app dependency graph) in `/k3s/vow`.
-- **K9s Live Explorer Crash Fix & Resilience (`/k3s/explorer`, `apps/axonwalld/engine/k3s_explorer.go`)**:
+- **K9s Live Explorer Crash Fix & Resilience (`/k3s/explorer`, `apps/eluvixd/engine/k3s_explorer.go`)**:
   - Fixed a client-side `TypeError` crash when Kubernetes API resources without short names serialized `nil` Go slices as JSON `null` in `parseAPIResourcesTable` by initializing `verbs` and `shorts` as empty slices in Go and guarding `Array.isArray(api.shortNames)` in `K9sExplorerWorkbench`.
   - Added a dedicated React error boundary (`apps/axonwall/src/app/(console)/k3s/explorer/error.tsx`) and null-safe telemetry helpers (`apps/axonwall/src/lib/k3s-visuals.ts` with 9 Vitest unit tests in `k3s-visuals.test.ts`).
 
@@ -365,7 +365,7 @@ services.
 - **Turnkey Headscale Mesh Onboarding, Magic Invite Links & User Self-Service Portal (`/vpn/mesh`, `/portal/vpn`, `/invite/[token]`)**:
   - **Magic Invite Links & Turnkey Onboarding**: Administrators can invite users with configurable expiration, device registration quotas, pre-assigned tags, and auto-registration flags. Generates single-use invite tokens with instant QR codes and direct links.
   - **Self-Service VPN Portal (`/portal/vpn`)**: Dedicated end-user interface (`MeshSelfServicePortal`) for non-root users to view active mesh nodes, generate authentication keys (reusable, ephemeral, pre-authenticated), register devices via interactive auth-key commands or machine registration keys, inspect WireGuard configs, and manage their credentials.
-  - **Headscale Management Engine (`apps/axonwalld` & `apps/axonwall-controller`)**:
+  - **Headscale Management Engine (`apps/eluvixd` & `apps/eluvixos-controller`)**:
     - Native `headscale` configuration reconciliation engine (`headscale_config.go`), automated SQLite/Postgres DB initialization, and secure server key management.
     - Endpoints for user lifecycle management (`/v1/vpn/mesh/people`, `/v1/vpn/mesh/invites/preview`, `/v1/vpn/mesh/invites/redeem`, `/v1/vpn/mesh/self/*`), machine tagging, routing advertisements, and session expiration tracking.
     - Full RBAC integration across OpenLDAP directory users, local accounts, and session revocation tracking.
@@ -374,7 +374,7 @@ services.
   - **Kernel TCP State Machine Funnel & Traffic Heatmap Matrix (`EbpfSocketAndServiceVisualizer`)**: Funnel diagram detailing active TCP connections through kernel states (`LISTEN`, `SYN_SENT`, `ESTABLISHED`, `FIN_WAIT`, `TIME_WAIT`), paired with an interactive Source IP $\\times$ Destination Port traffic matrix supporting 1-click fast-drop defensive rules.
   - **eBPF Execution Profiler & SoftIRQ/NAPI Pressure Heatmap (`EbpfRuntimeProfilerVisualizer`)**: 1-click toggle for `/proc/sys/kernel/bpf_stats_enabled` runtime metric collection, 3-tier execution budget icicle flame-strip, rolling top-program CPU timeline, and per-CPU SoftIRQ/NAPI core pressure heatmap parsing `/proc/net/softnet_stat`.
   - **BPF Kernel Dependency Graph & Verifier Complexity Scatter Plot (`EbpfKernelGraphVisualizer`)**: Force-directed topology connecting BPF links, programs, and maps with type filters, coupled with a Verifier Complexity vs. JIT execution latency scatter plot for instant kernel performance auditing.
-  - **Raw Link Enumeration & Socket Telemetry (`apps/axonwalld`)**: Enumerates `bpf_link` objects via raw `BPF_LINK_GET_NEXT_ID` syscalls (`unix.SYS_BPF`), maps program-to-map associations, and collects `/proc/net/{tcp,udp,raw}*` socket exposure telemetry.
+  - **Raw Link Enumeration & Socket Telemetry (`apps/eluvixd`)**: Enumerates `bpf_link` objects via raw `BPF_LINK_GET_NEXT_ID` syscalls (`unix.SYS_BPF`), maps program-to-map associations, and collects `/proc/net/{tcp,udp,raw}*` socket exposure telemetry.
 - **Appliance ISO, Cloud Image & CI Packaging Hardening**:
   - **Merged-Usr `rsync -aK` Cloud Image Build Fix**: Replaced `cp -r` with `rsync -aK` (`--keep-dirlinks`) in `packaging/cloud-image/build-qcow2.sh` to safely preserve Debian 13 merged-usr `/lib -> usr/lib` symlinks without `cp: cannot overwrite non-directory` errors.
   - **Alpine BusyBox `mktemp` Compatibility**: Adjusted K9s download temporary file pattern in `packaging/alpine/build-alpine-iso.sh` to comply with BusyBox `mktemp` strict requirement that templates end with `XXXXXX`.
@@ -389,7 +389,7 @@ services.
 - **Turnkey Headscale Mesh Onboarding, Magic Invite Links & User Self-Service Portal (`/vpn/mesh`, `/portal/vpn`, `/invite/[token]`)**:
   - **Magic Invite Links & Turnkey Onboarding**: Administrators can invite users with configurable expiration, device registration quotas, pre-assigned tags, and auto-registration flags. Generates single-use invite tokens with instant QR codes and direct links.
   - **Self-Service VPN Portal (`/portal/vpn`)**: Dedicated end-user interface (`MeshSelfServicePortal`) for non-root users to view active mesh nodes, generate authentication keys (reusable, ephemeral, pre-authenticated), register devices via interactive auth-key commands or machine registration keys, inspect WireGuard configs, and manage their credentials.
-  - **Headscale Management Engine (`apps/axonwalld` & `apps/axonwall-controller`)**:
+  - **Headscale Management Engine (`apps/eluvixd` & `apps/eluvixos-controller`)**:
     - Native `headscale` configuration reconciliation engine (`headscale_config.go`), automated SQLite/Postgres DB initialization, and secure server key management.
     - Endpoints for user lifecycle management (`/v1/vpn/mesh/people`, `/v1/vpn/mesh/invites/preview`, `/v1/vpn/mesh/invites/redeem`, `/v1/vpn/mesh/self/*`), machine tagging, routing advertisements, and session expiration tracking.
     - Full RBAC integration across OpenLDAP directory users, local accounts, and session revocation tracking.
@@ -398,7 +398,7 @@ services.
   - **Kernel TCP State Machine Funnel & Traffic Heatmap Matrix (`EbpfSocketAndServiceVisualizer`)**: Funnel diagram detailing active TCP connections through kernel states (`LISTEN`, `SYN_SENT`, `ESTABLISHED`, `FIN_WAIT`, `TIME_WAIT`), paired with an interactive Source IP $\times$ Destination Port traffic matrix supporting 1-click fast-drop defensive rules.
   - **eBPF Execution Profiler & SoftIRQ/NAPI Pressure Heatmap (`EbpfRuntimeProfilerVisualizer`)**: 1-click toggle for `/proc/sys/kernel/bpf_stats_enabled` runtime metric collection, 3-tier execution budget icicle flame-strip, rolling top-program CPU timeline, and per-CPU SoftIRQ/NAPI core pressure heatmap parsing `/proc/net/softnet_stat`.
   - **BPF Kernel Dependency Graph & Verifier Complexity Scatter Plot (`EbpfKernelGraphVisualizer`)**: Force-directed topology connecting BPF links, programs, and maps with type filters, coupled with a Verifier Complexity vs. JIT execution latency scatter plot for instant kernel performance auditing.
-  - **Raw Link Enumeration & Socket Telemetry (`apps/axonwalld`)**: Enumerates `bpf_link` objects via raw `BPF_LINK_GET_NEXT_ID` syscalls (`unix.SYS_BPF`), maps program-to-map associations, and collects `/proc/net/{tcp,udp,raw}*` socket exposure telemetry.
+  - **Raw Link Enumeration & Socket Telemetry (`apps/eluvixd`)**: Enumerates `bpf_link` objects via raw `BPF_LINK_GET_NEXT_ID` syscalls (`unix.SYS_BPF`), maps program-to-map associations, and collects `/proc/net/{tcp,udp,raw}*` socket exposure telemetry.
 - **Appliance ISO Offline Packaging & Bootloader Cache Hardening**:
   - Fixed offline Debian installer chroot cache validation in `packaging/iso/build-iso.sh` by ensuring both `grub-pc` (BIOS) and `grub-efi-amd64` (UEFI) packages are reliably downloaded and cached into `config/includes.chroot/var/cache/apt/archives/`.
   - Resolved `shim-unsigned` and `shim-helpers-amd64-signed` package resolution issues on Ubuntu/Debian runner environments.
@@ -458,7 +458,7 @@ services.
 ## `v0.12.1` (2026-11-18) — Full-Stack Security & Correctness Audit
 
 ### Highlights
-- Completed comprehensive `v0.12.0` full-stack hardening across `@axonwall/lib`, `axonwalld`, `axonwall-satellite`, `axonwall-controller`, `axonwall-console`, Web Console, and packaging/CI pipelines.
+- Completed comprehensive `v0.12.0` full-stack hardening across `@eluvixos/lib`, `axonwalld`, `axonwall-satellite`, `axonwall-controller`, `axonwall-console`, Web Console, and packaging/CI pipelines.
 
 ---
 
@@ -469,14 +469,14 @@ services.
 - **Axonwall Blackbox: Extreme eBPF Threat-LLM Harvester (`ebpf-threat-harvester`)**:
   - **Multi-Plane CO-RE eBPF Capture**: `tc_harvester_ingress` and `tc_harvester_egress` (attached via Linux 6.6+ TCX) capture first-16 signed packet size/microsecond IAT flow sketches, TCP `JA4T` options, TLS SNI, DNS label Shannon entropy, and triggered Tier-1 L7 slices (`4096 B` default), joined in-kernel by `socket_cookie` / `cgroup_id` / `pid` with `tp_harvester_exec` (`sched_process_exec`), `tp_harvester_memfd` (`sys_enter_memfd_create`), and guarded `uprobe_harvester_ssl_write` (`uprobe/SSL_write`).
   - **Two-Tier Adaptive Flight Recorder & Firehose Modes**: Configurable `adaptive`, `firehose`, and `honeypot_only` modes with canary dark-ports (`23, 2323, 3389, 4444, 5900, 6379, 9200, 27017`), `memfd`/DNS-entropy escalation, stratified benign negative sampling, and a ring-buffer backpressure circuit breaker.
-  - **Strict Opt-In & Pre-Disk Privacy Guardrails**: Disabled by default (`defaultEnabled: false`), enforces mandatory pre-disk `ScrubThreatPayload` structural secret/token redaction before writing to `/var/lib/axonwall/threat-corpus`, applies prefix-preserving AES-128 Crypto-PAn IPv4/IPv6 + HMAC-SHA256 hostname anonymization on export/ship, and hardcodes control-plane TLS uprobe exclusions (`axonwalld`, `sshd`, `eluvix`, `slapd`, `vault`, `minio`, `k3s`, `containerd`, `systemd`, `postgres`, plus `*` wildcard rejection).
+  - **Strict Opt-In & Pre-Disk Privacy Guardrails**: Disabled by default (`defaultEnabled: false`), enforces mandatory pre-disk `ScrubThreatPayload` structural secret/token redaction before writing to `/var/lib/eluvixos/threat-corpus`, applies prefix-preserving AES-128 Crypto-PAn IPv4/IPv6 + HMAC-SHA256 hostname anonymization on export/ship, and hardcodes control-plane TLS uprobe exclusions (`axonwalld`, `sshd`, `eluvix`, `slapd`, `vault`, `minio`, `k3s`, `containerd`, `systemd`, `postgres`, plus `*` wildcard rejection).
   - **45s Multi-Oracle Correlator, Teacher-LLM Distiller & Dual-Track Dataset Lake**: Joins Gold oracles (dark-port hits, MCP `dnat_honeypot` leases, `lsm_guard` `-EPERM`) and Silver oracles (Suricata `eve.json`, XDP/Vigilante blocks, `memfd_create`, DNS entropy) with an OpenAI-compatible Teacher-LLM annotator, OpenZFS `zstd` + `refquota` spooling (preserving `Pinned` Gold episodes), `.tar.zst` exports (`manifest.json`, ChatML SFT/RLVR `train.jsonl` / `val.jsonl`, Apache Parquet 1.0 `features.parquet`), stdlib AWS SigV4 S3/Vault shipping, `/security/threat-harvester` 4-tab console UI, and `axonwallctl harvester <status|episodes|simulate|export|ship>`.
 - **Universal & Hardware-Stripped Hardened Linux 6.12 LTS Kernel Pipeline (`packaging/kernel/`)**:
   - Seven composable Kconfig fragments (`00-universal-hardware-base.config` through `06-strip-desktop-bloat.config`, now including `CONFIG_NET_CLS_ACT`, `CONFIG_NET_SCH_INGRESS`, `CONFIG_UPROBE_EVENTS`, and `CONFIG_FTRACE_SYSCALLS` for TCX/Uprobe harvesting) plus `95-axonwall-kernel-hardening.sysctl.conf` delivering Debian-13-equivalent server/cloud hardware compatibility layered with KSPP memory/slab/stack hardening, `integrity`-mode Lockdown LSM, `BPF_LSM`, `MODULE_SIG` (`sha512`), rootless Kubernetes `USER_NS` + cgroups v2, `# CONFIG_TRIM_UNUSED_KSYMS is not set` + `KALLSYMS=y` (preserving OpenZFS DKMS symbols), `nftables` flowtables + WireGuard, and eBPF CO-RE BTF + `BPF_UNPRIV_DEFAULT_OFF`.
   - Strips desktop bloat (`SOUND`, `DRM`, `WIRELESS`, `WLAN`, `BT`, `MEDIA_SUPPORT`, `INFINIBAND`) and legacy attack surfaces (`KEXEC`, `HIBERNATION`, `DCCP`, `RDS`, `TIPC`) without desktop `linux-hardened` regressions.
-  - Reproducible `./packaging/kernel/build-kernel.sh` supporting `--mode universal`, `--mode stripped` (`localmodconfig` + `--march` ISA tuning), and `--mode config-only`; stages offline kernel tooling into `/usr/share/axonwall/kernel-builder/` on unified ISO builds.
+  - Reproducible `./packaging/kernel/build-kernel.sh` supporting `--mode universal`, `--mode stripped` (`localmodconfig` + `--march` ISA tuning), and `--mode config-only`; stages offline kernel tooling into `/usr/share/eluvixos/kernel-builder/` on unified ISO builds.
 - **Interactive Hardware Detection, 25-Check Audit & Custom Kernel Studio**:
-  - **Shared Engine (`@axonwall/lib/kernel`)**: Synthesizes deterministic fragments & sysctl drops, infers optimal `-march` (`x86-64-v2`/`v3`/`v4`/`native`), and scores live `/boot/config-*` / `/proc/config.gz` + runtime LSM/sysctl posture against **25 hardened checks** (including `ebpf-tcx-uprobe-harvester`).
+  - **Shared Engine (`@eluvixos/lib/kernel`)**: Synthesizes deterministic fragments & sysctl drops, infers optimal `-march` (`x86-64-v2`/`v3`/`v4`/`native`), and scores live `/boot/config-*` / `/proc/config.gz` + runtime LSM/sysctl posture against **25 hardened checks** (including `ebpf-tcx-uprobe-harvester`).
   - **Daemon (`axonwalld`)**: `KernelStudioManager` (`/v1/system/kernel/studio`, `/v1/system/kernel/build`, `/v1/system/kernel/install`) inventories live CPU flags, IOMMU, UEFI Secure Boot, TPM 2.0, hardware watchdogs, PCIe/NIC/NVMe hardware, and `lsmod`, compiles `.deb` packages asynchronously, and stages installs safely via cloned **ZFSBootMenu Boot Environments** (`zbm` mode) or side-by-side `dpkg -i` + `update-grub` (`ab` / `rolling`).
   - **Web Console & CLI**: **System → Custom Kernel Studio** (`/system/kernel`), documentation guide (`/docs/custom-kernel`), and `axonwallctl kernel <detect|audit|config>` commands.
 
@@ -485,7 +485,7 @@ services.
 ## `v0.11.71` (2026-11-15) — Arch Linux Parity & Zero-Config Rootless Dev Sandbox
 
 ### Highlights
-- **Zero-Config Rootless Dev Sandbox (`.axonwall-dev/`)**: Workspace-local runtime state, daemon sockets, and tokens allow running and developing `axonwalld`, `axonwall`, and `axonwallctl` locally without root privileges or host `/etc/axonwall` contamination.
+- **Zero-Config Rootless Dev Sandbox (`.axonwall-dev/`)**: Workspace-local runtime state, daemon sockets, and tokens allow running and developing `axonwalld`, `axonwall`, and `axonwallctl` locally without root privileges or host `/etc/eluvixos` contamination.
 - **Arch & Omarchy Linux Parity**: Added Arch distro detection, service unit aliases, `pacman` package upgrade support, `/proc/config.gz` live kernel configuration fallback in Kernel Studio, Debian-specific network writer guards on non-Debian runtimes, Cloud-Init symlink traversal protections, and CSRF/dev auth cookie hardening.
 
 ---
@@ -528,14 +528,14 @@ services.
 ### Highlights
 - **Dedicated Barebones K3s + OpenZFS/OpenEBS Host Profile (`packaging/k3s-storage/`)**:
   - New `k3s-storage` edition enables `core-k3s` and `core-nas` in headless host mode (`core-firewall=false`), strips NGFW/Suricata/Samba/NFS overhead, pre-stages OpenEBS ZFS-LocalPV (`zfs-operator.yaml`), and reconciles `k3s`/`k3s-agent` roles cleanly via `axonwall-k3s-firstboot`, `axonwall-k3s-verify`, and `axonwall-k3s-status`.
-  - Integrated into the 5-step `axonwall-console --install` TUI wizard, Debian `preseed-k3s-storage*.cfg` manifests, Alpine OpenRC firstboot (`axonwall-firstboot-alpine`), Cloud-Init seed synthesis, and `@axonwall/lib` K3s/VOW compilers.
+  - Integrated into the 5-step `axonwall-console --install` TUI wizard, Debian `preseed-k3s-storage*.cfg` manifests, Alpine OpenRC firstboot (`axonwall-firstboot-alpine`), Cloud-Init seed synthesis, and `@eluvixos/lib` K3s/VOW compilers.
 
 ---
 
 ## `v0.11.64 – v0.11.65` (2026-11-10 – 2026-11-11) — `BPF_TOKEN_CREATE`, Dual-Stack XDP, 25-Tool MCP & 9-Vendor Migration
 
 ### Highlights
-- **Linux 6.9+ `BPF_TOKEN_CREATE` Unprivileged UserNS Delegation & 5-Hook CO-RE BPF-LSM Mediator**: Added `lsm/bpf_token_create` and `lsm/bpf_token_cmd` hooks plus `/run/axonwall/bpffs-tokens/<profile>` mounts so rootless K3s (`hostUsers: false`) and unprivileged LXC containers can load verified XDP/TC/Socket eBPF while blocking `kprobe`/`tracepoint`/`lsm` kernel memory reads.
+- **Linux 6.9+ `BPF_TOKEN_CREATE` Unprivileged UserNS Delegation & 5-Hook CO-RE BPF-LSM Mediator**: Added `lsm/bpf_token_create` and `lsm/bpf_token_cmd` hooks plus `/run/eluvixos/bpffs-tokens/<profile>` mounts so rootless K3s (`hostUsers: false`) and unprivileged LXC containers can load verified XDP/TC/Socket eBPF while blocking `kprobe`/`tracepoint`/`lsm` kernel memory reads.
 - **Dual-Stack IPv4/IPv6 + 802.1Q/802.1ad QinQ VLAN, LPM CIDR & TCP SYN-Flood XDP Engine**: Ring-0 `XDP_DROP` blocklists, per-source SYN-flood PPS rate limiting, and full `axonwallctl ebpf` CLI telemetry.
 - **25-Tool MCP Security Server & 9-Vendor Unified Migration Studio**: Expanded `axonwall-mcp` to 16 capability scopes, 16 read-only resources, and 25 guardrailed tools; added Proxmox VE 8.x and TrueNAS SCALE non-destructive migration importers alongside pfSense, OPNsense, Cisco IOS/ASA/FTD, VyOS, MikroTik, `iptables`, and `firewalld`.
 - **Coroot-Grade eBPF APM & Cross-Duty Telemetry (`coroot-ebpf-apm`)**: Zero-instrumentation L7 service maps, TLS uprobes, 99 Hz FlameGraphs, OpenZFS SPL kstat ARC/L2ARC/ZIL telemetry, KVM `vnet`/`tap` counters, and Etckeeper `/system/etckeeper` Git diff inspection.

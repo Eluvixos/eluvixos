@@ -9,12 +9,12 @@ RUN npm install -g --ignore-scripts pnpm@12.9.1
 FROM base AS builder
 WORKDIR /app
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json tsconfig.base.json biome.json ./
-COPY packages/axonwall_lib ./packages/axonwall_lib
+COPY packages/eluvixos_lib ./packages/eluvixos_lib
 COPY plugins ./plugins
 COPY packages/nastymap ./packages/nastymap
 COPY packages/vigilante_lib ./packages/vigilante_lib
 COPY apps/axonwall ./apps/axonwall
-COPY apps/axonwall-controller ./apps/axonwall-controller
+COPY apps/eluvixos-controller ./apps/eluvixos-controller
 
 RUN pnpm install --frozen-lockfile
 RUN pnpm build

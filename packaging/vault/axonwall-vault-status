@@ -5,10 +5,10 @@
 # endpoint only; prints no secrets.
 #
 # Environment: same variables as axonwall-vault-provision, plus
-#   VAULT_DATA_DIR   default /var/lib/axonwall/vault
+#   VAULT_DATA_DIR   default /var/lib/eluvixos/vault
 set -u
 
-CONF_DIR="${VAULT_CONF_DIR:-/etc/axonwall}"
+CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
 [ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
 BUCKET="${VAULT_BUCKET:-backups}"
 ENDPOINT="${VAULT_S3_ENDPOINT:-https://127.0.0.1:8333}"
@@ -22,7 +22,7 @@ if [ -z "$CACERT" ]; then
 fi
 S3_HDRS=""
 trap '[ -n "${S3_HDRS:-}" ] && rm -f "$S3_HDRS"' EXIT
-DATA_DIR="${VAULT_DATA_DIR:-/var/lib/axonwall/vault}"
+DATA_DIR="${VAULT_DATA_DIR:-/var/lib/eluvixos/vault}"
 ADMIN_ENV="$CONF_DIR/vault-admin.env"
 STAMP="$CONF_DIR/vault-provisioned-at"
 

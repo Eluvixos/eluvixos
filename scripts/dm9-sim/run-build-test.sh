@@ -46,7 +46,7 @@ hasnt() { ! grep -qF "$1" "$2"; }
 file_is() { [ "$(cat "$2" 2>/dev/null)" = "$1" ]; } # file_is <expected> <file>
 
 cleanup() {
-  rm -f "$SCRIPT" "${WT}/apps/axonwall-console/bin/axonwall-console" "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
+  rm -f "$SCRIPT" "${WT}/apps/eluvixos-console/bin/axonwall-console" "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
   rm -rf "${WT}/packaging/debian/build" "${WT}/packaging/debian/output" "${OUTDIR}/build-test-work"
 }
 trap cleanup EXIT
@@ -132,10 +132,10 @@ diff <(grep -v -e '_SHA256="' -e '^WORK_DIR=' -e '^OUTPUT_DIR=' "${WT}/packaging
 # Fake console + satellite binaries (Go build products, not in the repo;
 # removed on exit). The satellite is NGFW-only; the fake lets the NGFW
 # build reach the section-7 UI-bundle gate, which is the point of that run.
-mkdir -p "${WT}/apps/axonwall-console/bin" "${WT}/apps/axonwall-satellite/bin"
-printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/axonwall-console/bin/axonwall-console"
+mkdir -p "${WT}/apps/eluvixos-console/bin" "${WT}/apps/axonwall-satellite/bin"
+printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/eluvixos-console/bin/axonwall-console"
 printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
-chmod 755 "${WT}/apps/axonwall-console/bin/axonwall-console" "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
+chmod 755 "${WT}/apps/eluvixos-console/bin/axonwall-console" "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
 
 # --- builds ---------------------------------------------------------------
 VER="$(node -p "require('${WT}/package.json').version" 2>/dev/null || echo 0.11.67)"
@@ -210,11 +210,11 @@ if [ -f "$VAULT_DEB" ]; then
   check vault-deb "control Depends has no slapd (NGFW-only)" hasnt 'slapd' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends keeps zfsutils-linux" has 'zfsutils-linux' "${OUTDIR}/vault-control.txt"
   check vault-deb "contains weed binary" has './usr/sbin/weed' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "contains .vault-edition marker" has './etc/axonwall/.vault-edition' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "contains .vault-edition marker" has './etc/eluvixos/.vault-edition' "${OUTDIR}/vault-contents.txt"
   rm -rf "${OUTDIR}/vault-payload"
   dpkg-deb -x "$VAULT_DEB" "${OUTDIR}/vault-payload" 2>&1
-  check vault-deb "contains the canonical edition file" has './etc/axonwall/edition' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "edition file contains exactly 'vault'" file_is vault "${OUTDIR}/vault-payload/etc/axonwall/edition"
+  check vault-deb "contains the canonical edition file" has './etc/eluvixos/edition' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "edition file contains exactly 'vault'" file_is vault "${OUTDIR}/vault-payload/etc/eluvixos/edition"
   check vault-deb "contains seaweedfs.service" has './lib/systemd/system/seaweedfs.service' "${OUTDIR}/vault-contents.txt"
   check vault-deb "contains vault firstboot + provision units" has './lib/systemd/system/axonwall-vault-provision.service' "${OUTDIR}/vault-contents.txt"
   check vault-deb "contains vault tools" has './usr/local/bin/axonwall-vault-provision' "${OUTDIR}/vault-contents.txt"
@@ -227,8 +227,8 @@ if [ -f "$VAULT_DEB" ]; then
   check vault-deb "NO helm/kubectl/k3s" hasnt './usr/local/bin/helm' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO axonwallctl/tui/firstboot/import/ha-notify/cloud-init" hasnt './usr/local/bin/axonwallctl' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO headscale config" hasnt './etc/headscale/config.yaml' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "NO lockdown.nft" hasnt './usr/share/axonwall/lockdown.nft' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "NO /opt/axonwall tree" hasnt './opt/axonwall/' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "NO lockdown.nft" hasnt './usr/share/eluvixos/lockdown.nft' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "NO /opt/eluvixos tree" hasnt './opt/eluvixos/' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO NGFW units" hasnt './lib/systemd/system/axonwalld.service' "${OUTDIR}/vault-contents.txt"
   check vault-deb "postinst is the edition-aware one" has 'AXONWALL_EDITION' "${OUTDIR}/vault-control-dir/postinst"
   check vault-deb "prerm lists the flavor units" has 'seaweedfs.service' "${OUTDIR}/vault-control-dir/prerm"
@@ -241,19 +241,19 @@ if [ -f "$K3S_DEB" ]; then
   check k3s-deb "control Package: axonwall-k3s-storage" has 'Package: axonwall-k3s-storage' "${OUTDIR}/k3s-control.txt"
   check k3s-deb "control Conflicts lists axonwall + axonwall-minimal + axonwall-vault" has 'Conflicts: axonwall, axonwall-minimal, axonwall-vault' "${OUTDIR}/k3s-control.txt"
   check k3s-deb "control Depends keeps wireguard-tools + iptables" has 'wireguard-tools' "${OUTDIR}/k3s-control.txt"
-  check k3s-deb "contains k3s binary in the core-k3s plugin dir (W7 move)" has './var/lib/axonwall/core-k3s/bin/k3s' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "contains k9s binary in the core-k3s plugin dir (W7 move)" has './var/lib/axonwall/core-k3s/bin/k9s' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "contains the core-k3s bundled.json verification record" has './var/lib/axonwall/core-k3s/bundled.json' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "contains the kubectl -> k3s multicall symlink in the plugin dir" has './var/lib/axonwall/core-k3s/bin/kubectl' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "contains k3s binary in the core-k3s plugin dir (W7 move)" has './var/lib/eluvixos/core-k3s/bin/k3s' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "contains k9s binary in the core-k3s plugin dir (W7 move)" has './var/lib/eluvixos/core-k3s/bin/k9s' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "contains the core-k3s bundled.json verification record" has './var/lib/eluvixos/core-k3s/bundled.json' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "contains the kubectl -> k3s multicall symlink in the plugin dir" has './var/lib/eluvixos/core-k3s/bin/kubectl' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "NO k3s binary at the old /usr/local/bin path" hasnt './usr/local/bin/k3s' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "contains .k3s-edition marker" has './etc/axonwall/.k3s-edition' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "contains .k3s-edition marker" has './etc/eluvixos/.k3s-edition' "${OUTDIR}/k3s-contents.txt"
   rm -rf "${OUTDIR}/k3s-payload"
   dpkg-deb -x "$K3S_DEB" "${OUTDIR}/k3s-payload" 2>&1
-  check k3s-deb "contains the canonical edition file" has './etc/axonwall/edition' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "edition file contains exactly 'k3s-storage'" file_is k3s-storage "${OUTDIR}/k3s-payload/etc/axonwall/edition"
+  check k3s-deb "contains the canonical edition file" has './etc/eluvixos/edition' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "edition file contains exactly 'k3s-storage'" file_is k3s-storage "${OUTDIR}/k3s-payload/etc/eluvixos/edition"
   check k3s-deb "contains flavor k3s.service + k3s-agent.service" has './lib/systemd/system/k3s-agent.service' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "contains k3s firstboot + verify units" has './lib/systemd/system/axonwall-k3s-verify.service' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "contains zfs-operator.yaml" has './usr/share/axonwall/k3s/zfs-operator.yaml' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "contains zfs-operator.yaml" has './usr/share/eluvixos/k3s/zfs-operator.yaml' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "contains k3s sysctl + modules configs" has './etc/sysctl.d/90-k3s-storage.conf' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "contains k3s tools" has './usr/local/bin/axonwall-k3s-verify' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "NO weed" hasnt './usr/sbin/weed' "${OUTDIR}/k3s-contents.txt"
@@ -262,7 +262,7 @@ if [ -f "$K3S_DEB" ]; then
   check k3s-deb "NO helm/kubectl" hasnt './usr/local/bin/kubectl' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "NO axonwallctl/tui/firstboot" hasnt './usr/local/bin/axonwall-tui' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "NO headscale config / lockdown.nft" hasnt './etc/headscale/config.yaml' "${OUTDIR}/k3s-contents.txt"
-  check k3s-deb "NO /opt/axonwall tree" hasnt './opt/axonwall/' "${OUTDIR}/k3s-contents.txt"
+  check k3s-deb "NO /opt/eluvixos tree" hasnt './opt/eluvixos/' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "NO seaweedfs.service" hasnt './lib/systemd/system/seaweedfs.service' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "NO NGFW units" hasnt './lib/systemd/system/axonwall-ui.service' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "postinst is the edition-aware one" has 'AXONWALL_EDITION' "${OUTDIR}/k3s-control-dir/postinst"
@@ -277,9 +277,9 @@ if [ "$NGFW_OK" = "built" ]; then
   dpkg-deb -x "$NGFW_DEB" "${OUTDIR}/ngfw-payload" 2>&1
   check ngfw-deb "control Package: axonwall" has 'Package: axonwall' "${OUTDIR}/ngfw-control.txt"
   check ngfw-deb "contains axonwalld" has './usr/sbin/axonwalld' "${OUTDIR}/ngfw-contents.txt"
-  check ngfw-deb "contains /opt/axonwall tree" has './opt/axonwall/' "${OUTDIR}/ngfw-contents.txt"
-  check ngfw-deb "contains the canonical edition file" has './etc/axonwall/edition' "${OUTDIR}/ngfw-contents.txt"
-  check ngfw-deb "edition file contains exactly 'axonwall'" file_is axonwall "${OUTDIR}/ngfw-payload/etc/axonwall/edition"
+  check ngfw-deb "contains /opt/eluvixos tree" has './opt/eluvixos/' "${OUTDIR}/ngfw-contents.txt"
+  check ngfw-deb "contains the canonical edition file" has './etc/eluvixos/edition' "${OUTDIR}/ngfw-contents.txt"
+  check ngfw-deb "edition file contains exactly 'axonwall'" file_is axonwall "${OUTDIR}/ngfw-payload/etc/eluvixos/edition"
 fi
 
 echo "---"

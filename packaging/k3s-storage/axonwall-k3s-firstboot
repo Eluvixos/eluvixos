@@ -2,7 +2,7 @@
 # axonwall-k3s-firstboot -- first-boot provisioning for the Barebones K3s + OpenZFS
 # + OpenEBS Storage Host Edition (`k3s-storage`).
 #
-# Runs once, gated by `/etc/axonwall/.k3s-firstboot` and ordered BEFORE
+# Runs once, gated by `/etc/eluvixos/.k3s-firstboot` and ordered BEFORE
 # `k3s.service` and `k3s-agent.service`. `axonwall-k3s-verify.service` removes
 # the marker once K3s or K3s-agent passes readiness checks, so an interrupted
 # firstboot safely retries on the next boot.
@@ -12,18 +12,18 @@
 # transaction (matching `axonwall-vault-firstboot`).
 set -u
 
-CONF_DIR="/etc/axonwall"
+CONF_DIR="/etc/eluvixos"
 CERT_DIR="${CONF_DIR}/certs"
 ENV_FILE="${CONF_DIR}/k3s-storage.env"
-PERSIST_ENV="/var/lib/axonwall/etc-axonwall/k3s-storage.env"
-ZFS_JSON="/var/lib/axonwall/install-zfs.json"
+PERSIST_ENV="/var/lib/eluvixos/etc-axonwall/k3s-storage.env"
+ZFS_JSON="/var/lib/eluvixos/install-zfs.json"
 K3S_CONF_DIR="/etc/rancher/k3s"
 K3S_DATA_DIR="/var/lib/rancher/k3s"
 
 log() { echo "[axonwall-k3s-firstboot] $*"; }
 die() { echo "[axonwall-k3s-firstboot] ERROR: $*" >&2; exit 1; }
 
-mkdir -p "$CONF_DIR" /var/lib/axonwall/etc-axonwall
+mkdir -p "$CONF_DIR" /var/lib/eluvixos/etc-axonwall
 
 # D-M9 (marker): this IS the k3s-storage firstboot, so its edition is
 # known by construction. Stamp the canonical edition file (creating it
@@ -41,11 +41,11 @@ fi
 
 # --- 0. Appliance credentials verification ---
 if [ ! -s "${CONF_DIR}/admin.env" ] && [ ! -s "${CONF_DIR}/initial-admin-password" ]; then
-    if [ -s "/var/lib/axonwall/etc-axonwall/initial-admin-password" ]; then
-        cp -f /var/lib/axonwall/etc-axonwall/initial-admin-password "${CONF_DIR}/initial-admin-password"
+    if [ -s "/var/lib/eluvixos/etc-axonwall/initial-admin-password" ]; then
+        cp -f /var/lib/eluvixos/etc-axonwall/initial-admin-password "${CONF_DIR}/initial-admin-password"
         chmod 0600 "${CONF_DIR}/initial-admin-password"
-    elif [ -s "/var/lib/axonwall/etc-axonwall/admin.env" ]; then
-        cp -f /var/lib/axonwall/etc-axonwall/admin.env "${CONF_DIR}/admin.env"
+    elif [ -s "/var/lib/eluvixos/etc-axonwall/admin.env" ]; then
+        cp -f /var/lib/eluvixos/etc-axonwall/admin.env "${CONF_DIR}/admin.env"
         chmod 0600 "${CONF_DIR}/admin.env"
     else
         _init_pw="$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
@@ -56,9 +56,9 @@ if [ ! -s "${CONF_DIR}/admin.env" ] && [ ! -s "${CONF_DIR}/initial-admin-passwor
             printf '%s\n' "$_init_pw" > "${CONF_DIR}/initial-admin-password"
             chown root:root "${CONF_DIR}/initial-admin-password" 2>/dev/null || true
             chmod 0600 "${CONF_DIR}/initial-admin-password"
-            printf '%s\n' "$_init_pw" > /var/lib/axonwall/etc-axonwall/initial-admin-password 2>/dev/null || true
-            chown root:root /var/lib/axonwall/etc-axonwall/initial-admin-password 2>/dev/null || true
-            chmod 0600 /var/lib/axonwall/etc-axonwall/initial-admin-password 2>/dev/null || true
+            printf '%s\n' "$_init_pw" > /var/lib/eluvixos/etc-axonwall/initial-admin-password 2>/dev/null || true
+            chown root:root /var/lib/eluvixos/etc-axonwall/initial-admin-password 2>/dev/null || true
+            chmod 0600 /var/lib/eluvixos/etc-axonwall/initial-admin-password 2>/dev/null || true
         )
         if command -v chpasswd >/dev/null 2>&1; then
             printf 'root:%s\n' "$_init_pw" | chpasswd 2>/dev/null || true
@@ -454,7 +454,7 @@ if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet ssh 2>/
     systemctl restart --no-block ssh 2>/dev/null || true
 fi
 
-# --- 4. Appliance TLS PKI (/etc/axonwall/certs) ----------------------------
+# --- 4. Appliance TLS PKI (/etc/eluvixos/certs) ----------------------------
 mkdir -p "$CERT_DIR"
 if command -v axonwall-rotate-hub-cert >/dev/null 2>&1; then
     log "provisioning appliance TLS PKI via axonwall-rotate-hub-cert --ensure"
@@ -697,10 +697,10 @@ if command -v zpool >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; then
         K8S_ZFS_POOL="tank/k8s"
     elif zpool list -H zroot >/dev/null 2>&1; then
         log "configuring OpenZFS datasets on single-pool 'zroot' (zroot/k8s + zroot/k3s-runtime)"
-        mkdir -p /var/lib/axonwall/k8s-zfs "$K3S_DATA_DIR"
+        mkdir -p /var/lib/eluvixos/k8s-zfs "$K3S_DATA_DIR"
         if ! zfs list -H zroot/k8s >/dev/null 2>&1; then
             zfs create \
-                -o mountpoint=/var/lib/axonwall/k8s-zfs \
+                -o mountpoint=/var/lib/eluvixos/k8s-zfs \
                 -o canmount=on \
                 -o compression=lz4 \
                 -o atime=off \
@@ -753,8 +753,8 @@ else
 fi
 
 # --- 7. Stage airgapped K3s/CSI container image archives if bundled --------
-if [ -d /usr/share/axonwall/k3s/images ]; then
-    for _img in /usr/share/axonwall/k3s/images/*.tar*; do
+if [ -d /usr/share/eluvixos/k3s/images ]; then
+    for _img in /usr/share/eluvixos/k3s/images/*.tar*; do
         [ -f "$_img" ] || continue
         mkdir -p "${K3S_DATA_DIR}/agent/images"
         # D-L8: a failed copy used to be followed by an unconditional
@@ -904,11 +904,11 @@ CFG_STATIC2
     # Stage OpenEBS ZFS-LocalPV operator & default axonwall-zfs-local StorageClass
     MANIFEST_DIR="${K3S_DATA_DIR}/server/manifests"
     mkdir -p "$MANIFEST_DIR"
-    if [ -s /usr/share/axonwall/k3s/zfs-operator.yaml ]; then
-        cp -f /usr/share/axonwall/k3s/zfs-operator.yaml "${MANIFEST_DIR}/00-openebs-zfs-operator.yaml"
+    if [ -s /usr/share/eluvixos/k3s/zfs-operator.yaml ]; then
+        cp -f /usr/share/eluvixos/k3s/zfs-operator.yaml "${MANIFEST_DIR}/00-openebs-zfs-operator.yaml"
         chmod 0644 "${MANIFEST_DIR}/00-openebs-zfs-operator.yaml"
     else
-        log "WARNING: /usr/share/axonwall/k3s/zfs-operator.yaml not found; OpenEBS operator manifest not staged"
+        log "WARNING: /usr/share/eluvixos/k3s/zfs-operator.yaml not found; OpenEBS operator manifest not staged"
     fi
 
     cat << EOF > "${MANIFEST_DIR}/01-axonwall-openebs.yaml"
@@ -932,8 +932,8 @@ parameters:
 EOF
     chmod 0644 "${MANIFEST_DIR}/01-axonwall-openebs.yaml"
 
-    if { [ "$ANALYTICS_INGEST_ENABLED" = "1" ] || [ "$ANALYTICS_INGEST_ENABLED" = "true" ]; } && [ -s /etc/axonwall/analytics-values.yaml ]; then
-        log "staging K3s HelmChart manifest 02-axonwall-analytics.yaml from /etc/axonwall/analytics-values.yaml"
+    if { [ "$ANALYTICS_INGEST_ENABLED" = "1" ] || [ "$ANALYTICS_INGEST_ENABLED" = "true" ]; } && [ -s /etc/eluvixos/analytics-values.yaml ]; then
+        log "staging K3s HelmChart manifest 02-axonwall-analytics.yaml from /etc/eluvixos/analytics-values.yaml"
         (
             umask 077
             {
@@ -945,13 +945,13 @@ metadata:
   name: axonwall-analytics
   namespace: kube-system
 spec:
-  chart: oci://ghcr.io/axonwall/charts/axonwall-analytics
+  chart: oci://ghcr.io/eluvixos/charts/axonwall-analytics
   version: "0.27.0"
   targetNamespace: axonwall-analytics
   createNamespace: true
   valuesContent: |-
 ANALYTICS_HDR
-                sed 's/^/    /' /etc/axonwall/analytics-values.yaml
+                sed 's/^/    /' /etc/eluvixos/analytics-values.yaml
             } > "${MANIFEST_DIR}/02-axonwall-analytics.yaml"
             chown root:root "${MANIFEST_DIR}/02-axonwall-analytics.yaml" 2>/dev/null || true
             chmod 0600 "${MANIFEST_DIR}/02-axonwall-analytics.yaml"
@@ -973,7 +973,7 @@ fi
 _primary_ip="$(ip -4 -o addr show scope global 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}' || true)"
 cat << ISSUE_EOF > /etc/issue
 ======================================================================
-  Axonwall K3s + OpenZFS + OpenEBS Storage Host ($(cat /etc/axonwall/version 2>/dev/null || echo "0.11.41"))
+  Axonwall K3s + OpenZFS + OpenEBS Storage Host ($(cat /etc/eluvixos/version 2>/dev/null || echo "0.11.41"))
   Role: ${K3S_ROLE} | ZFS Dataset: ${K8S_ZFS_POOL} | IP: ${_primary_ip:-DHCP pending}
   Run 'axonwall-k3s-status' as root to inspect ZFS & K3s health.
 ======================================================================

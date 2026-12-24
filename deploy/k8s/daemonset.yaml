@@ -78,9 +78,9 @@ spec:
             - name: run
               mountPath: /run
             - name: run-socket
-              mountPath: /run/axonwalld
+              mountPath: /run/eluvixosd
             - name: var-lib
-              mountPath: /var/lib/axonwall
+              mountPath: /var/lib/eluvixos
             - name: modules
               mountPath: /lib/modules
               readOnly: true
@@ -91,11 +91,11 @@ spec:
           emptyDir: {}
         - name: run-socket
           hostPath:
-            path: /run/axonwalld
+            path: /run/eluvixosd
             type: DirectoryOrCreate
         - name: var-lib
           hostPath:
-            path: /var/lib/axonwall
+            path: /var/lib/eluvixos
             type: DirectoryOrCreate
         - name: modules
           hostPath:

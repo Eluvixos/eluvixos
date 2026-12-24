@@ -221,7 +221,7 @@ spec:
         - name: obs-proxy
           image: "{{ .Values.controller.image.repository }}:{{ .Values.controller.image.tag }}{{- if .Values.controller.image.digest }}@{{ .Values.controller.image.digest }}{{- end }}"
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
-          command: ["node", "/etc/axonwall/obs-proxy/proxy.js"]
+          command: ["node", "/etc/eluvixos/obs-proxy/proxy.js"]
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -254,7 +254,7 @@ spec:
             periodSeconds: 10
           volumeMounts:
             - name: proxy-config
-              mountPath: /etc/axonwall/obs-proxy
+              mountPath: /etc/eluvixos/obs-proxy
               readOnly: true
       volumes:
         - name: proxy-config

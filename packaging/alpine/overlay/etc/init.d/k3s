@@ -3,7 +3,7 @@
 name="k3s"
 description="Lightweight Kubernetes Server (Axonwall K3s + OpenZFS Storage Host)"
 supervisor="supervise-daemon"
-command="/var/lib/axonwall/core-k3s/bin/k3s"
+command="/var/lib/eluvixos/core-k3s/bin/k3s"
 command_args="server --config /etc/rancher/k3s/config.yaml"
 pidfile="/run/k3s.pid"
 output_log="/var/log/k3s.log"
@@ -33,7 +33,7 @@ start_pre() {
     fi
     if [ -x /usr/local/bin/axonwall-k3s-sync-staged ]; then
         if ! /usr/local/bin/axonwall-k3s-sync-staged; then
-            eerror "Failed to sync staged /usr/lib/axonwall/core-k3s payload"
+            eerror "Failed to sync staged /usr/lib/eluvixos/core-k3s payload"
             return 1
         fi
     fi

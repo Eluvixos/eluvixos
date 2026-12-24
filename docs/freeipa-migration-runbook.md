@@ -15,7 +15,7 @@ the import step itself is flagged, never faked.
 
 - FreeIPA chart deployed and healthy (`freeipa.enabled`, wizard
   applied; realm/domain permanent and chosen).
-- Backup of the OpenLDAP DIT and `/etc/axonwall` taken.
+- Backup of the OpenLDAP DIT and `/etc/eluvixos` taken.
 - Maintenance window: directory writes freeze for the duration.
 
 ## Steps
