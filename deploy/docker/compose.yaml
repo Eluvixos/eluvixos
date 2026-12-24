@@ -234,7 +234,7 @@ services:
       start_period: 10s
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.7-alpine@sha256:6bbe0bff74fb1456b8113c30371aea860c5a8c7a84116b5b5508999ff838c474
+    image: clickhouse/clickhouse-server:26.9-alpine@sha256:c1bc487ef2fbadd014ab3e35457538aafc2816522c1b8a501c2a8fc41e34d588
     container_name: axonwall-clickhouse
     restart: unless-stopped
     security_opt:
