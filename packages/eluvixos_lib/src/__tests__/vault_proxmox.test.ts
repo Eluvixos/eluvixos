@@ -12,5 +12,5 @@ describe('Vault Proxmox Backup integration (Spec 007)', () => {
       timeout: 60_000,
     });
     expect(out).toContain('PASS: all Vault Proxmox Backup checks passed!');
-  });
+  }, 60_000);
 });
