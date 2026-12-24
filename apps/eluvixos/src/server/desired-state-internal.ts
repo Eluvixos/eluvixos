@@ -1145,7 +1145,7 @@ export function persistDesiredStateToDisk(state: DesiredState): Record<string, s
           fs.mkdirSync(dir, { recursive: true, mode: 0o775 });
         }
         for (const [daemonPath, content] of Object.entries(yamlDaemonFiles)) {
-          const filename = daemonPath.replace(/^\/etc\/axonwall\//, '');
+          const filename = daemonPath.replace(/^\/etc\/(?:eluvixos|axonwall)\//, '');
           const targetPath = path.join(dir, filename);
           if (!writeConfigFileSafe(targetPath, content, 0o660)) {
             dirFailed = true;
