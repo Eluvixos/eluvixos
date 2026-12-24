@@ -88,13 +88,13 @@ if declare -f timed_prompt >/dev/null 2>&1 && [ -z "${_AXONWALL_TIMED_PROMPT_WRA
     done
     if [ "$_has_banner" -eq 1 ]; then
       _orig_timed_prompt \
-        -m "$( colorize lightgreen "   ___   _  ______  _  ___      _____   __   __ " )" \
-        -m "$( colorize lightgreen "  / _ | | |/_/ __ \/ |/ / | /| / / _ | / /  / / " )" \
-        -m "$( colorize cyan       " / __ |_>  </ /_/ /    /| |/ |/ / __ |/ /__/ /__" )" \
-        -m "$( colorize cyan       "/_/ |_/_/|_|\____/_/|_/ |__/|__/_/ |_/____/____/" )" \
+        -m "$( colorize lightgreen "   ______    __  ___    __   ______  _  ______  _____" )" \
+        -m "$( colorize lightgreen "  / ____/   / / / / |  / /  /  _/  |/ // __ \/ ___/" )" \
+        -m "$( colorize cyan       " / __/ / / / / / /| | / /   / / |   // / / /\__ \ " )" \
+        -m "$( colorize cyan       "/____/ /____/\____/ |___/  /___/_/|_| \____/____/ " )" \
         -m "" \
-        -m "$( colorize lightgray  "Next-Gen Firewall & Root-on-ZFS Boot Manager" )" \
-        -m "$( colorize darkgray   "================================================" )" \
+        -m "$( colorize lightgray  "Sovereign Linux Appliance & Root-on-ZFS Boot Manager" )" \
+        -m "$( colorize darkgray   "====================================================" )" \
         -m "" \
         "$@"
       return $?

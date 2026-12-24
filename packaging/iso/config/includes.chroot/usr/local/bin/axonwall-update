@@ -429,9 +429,9 @@ detect_edition() {
     _file_edition="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
     if [ -n "$_file_edition" ]; then
       case "$_file_edition" in
-        axonwall|minimal|vault|k3s-storage) ;;
+        axonwall|minimal|vault|beaver|k3s-storage) ;;
         *)
-          echo "[-] ERROR: /etc/eluvixos/edition contains '${_file_edition}' (expected axonwall, minimal, vault, or k3s-storage); fix the file and re-run the updater." >&2
+          echo "[-] ERROR: /etc/eluvixos/edition contains '${_file_edition}' (expected axonwall, minimal, vault, beaver, or k3s-storage); fix the file and re-run the updater." >&2
           exit 1
           ;;
       esac
@@ -487,12 +487,12 @@ detect_edition() {
       exit 1
     fi
     case "$_cmdline_editions" in
-      axonwall|minimal|vault|k3s-storage)
+      axonwall|minimal|vault|beaver|k3s-storage)
         echo "$_cmdline_editions"
         return 0
         ;;
       *)
-        echo "[-] ERROR: unknown edition '${_cmdline_editions}' in kernel cmdline (expected axonwall, minimal, vault, or k3s-storage); refusing to guess which package to fetch." >&2
+        echo "[-] ERROR: unknown edition '${_cmdline_editions}' in kernel cmdline (expected axonwall, minimal, vault, beaver, or k3s-storage); refusing to guess which package to fetch." >&2
         exit 1
         ;;
     esac
@@ -1373,7 +1373,7 @@ main() {
   trap 'exit 143' TERM
 
   echo "================================================================================"
-  echo "Axonwall Appliance Firmware Updater"
+  echo "EluvixOS Appliance Firmware Updater"
   if [ "$ZBM_MODE" = "1" ]; then
     echo "  Install Mode  : ZFSBootMenu Root-on-ZFS (Boot Environments & Snapshots)"
   elif [ "$BTRFS_MODE" = "1" ]; then
@@ -1492,10 +1492,11 @@ main() {
     # the E-M1 guard aborts the update instead of staging the wrong
     # edition's payload.
     case "$EDITION" in
-      vault) DEB_BASE="axonwall-vault" ;;
-      k3s-storage) DEB_BASE="axonwall-k3s-storage" ;;
-      minimal) DEB_BASE="axonwall-minimal" ;;
-      *) DEB_BASE="axonwall" ;;
+      vault) DEB_BASE="eluvixos-vault" ;;
+      k3s-storage) DEB_BASE="eluvixos-k3s-storage" ;;
+      minimal) DEB_BASE="eluvixos-minimal" ;;
+      beaver) DEB_BASE="eluvixos-beaver" ;;
+      *) DEB_BASE="eluvixos" ;;
     esac
     EXPECTED_DEB_NAME="${DEB_BASE}_${CLEAN_VER}_amd64.deb"
     DEB_URL="https://github.com/Eluvixos/eluvixos/releases/download/v${CLEAN_VER}/${EXPECTED_DEB_NAME}"

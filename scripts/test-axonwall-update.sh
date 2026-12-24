@@ -166,68 +166,68 @@ H64="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 SHA_DIR="${TEST_TMP}/sha"
 mkdir -p "$SHA_DIR"
 
-printf '%s  %s\n' "$H64" "axonwall_0.16.3_amd64.deb" > "${SHA_DIR}/valid.sha256"
-GOT_H="$(run_helper "verify_sha256_manifest '${SHA_DIR}/valid.sha256' 'axonwall_0.16.3_amd64.deb'")"
+printf '%s  %s\n' "$H64" "eluvixos_0.16.3_amd64.deb" > "${SHA_DIR}/valid.sha256"
+GOT_H="$(run_helper "verify_sha256_manifest '${SHA_DIR}/valid.sha256' 'eluvixos_0.16.3_amd64.deb'")"
 assert_eq "$GOT_H" "$H64" "verify_sha256_manifest accepts exact 1-line match"
 
-printf '%s  %s\n' "$H64" "axonwall-minimal_0.16.3_amd64.deb" > "${SHA_DIR}/wrong-ed.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/wrong-ed.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\n' "$H64" "eluvixos-minimal_0.16.3_amd64.deb" > "${SHA_DIR}/wrong-ed.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/wrong-ed.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted wrong edition filename"
 else
   pass "verify_sha256_manifest rejects wrong edition filename"
 fi
 
-printf '%s  %s\n' "$H64" "axonwall_0.16.2_amd64.deb" > "${SHA_DIR}/wrong-ver.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/wrong-ver.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\n' "$H64" "eluvixos_0.16.2_amd64.deb" > "${SHA_DIR}/wrong-ver.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/wrong-ver.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted wrong version filename"
 else
   pass "verify_sha256_manifest rejects wrong version filename"
 fi
 
-printf '%s  %s\n' "$H64" "axonwall-docs-0.16.3.tar.gz" > "${SHA_DIR}/docs.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/docs.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\n' "$H64" "eluvixos-docs-0.16.3.tar.gz" > "${SHA_DIR}/docs.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/docs.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted docs tarball filename"
 else
   pass "verify_sha256_manifest rejects docs tarball filename"
 fi
 
-printf '%s  %s\n' "$H64" "./axonwall_0.16.3_amd64.deb" > "${SHA_DIR}/slash.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/slash.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\n' "$H64" "./eluvixos_0.16.3_amd64.deb" > "${SHA_DIR}/slash.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/slash.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted filename with slash"
 else
   pass "verify_sha256_manifest rejects filename with slash"
 fi
 
-printf '%s  %s\n%s  %s\n' "$H64" "axonwall_0.16.3_amd64.deb" "$H64" "other.deb" > "${SHA_DIR}/multiline.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/multiline.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\n%s  %s\n' "$H64" "eluvixos_0.16.3_amd64.deb" "$H64" "other.deb" > "${SHA_DIR}/multiline.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/multiline.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted multiline .sha256"
 else
   pass "verify_sha256_manifest rejects extra lines"
 fi
 
-printf '%s  %s\r\n' "$H64" "axonwall_0.16.3_amd64.deb" > "${SHA_DIR}/crlf.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/crlf.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\r\n' "$H64" "eluvixos_0.16.3_amd64.deb" > "${SHA_DIR}/crlf.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/crlf.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted CRLF"
 else
   pass "verify_sha256_manifest rejects CRLF"
 fi
 
-printf '%s *%s\n' "$H64" "axonwall_0.16.3_amd64.deb" > "${SHA_DIR}/star.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/star.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s *%s\n' "$H64" "eluvixos_0.16.3_amd64.deb" > "${SHA_DIR}/star.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/star.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted single-space star mode"
 else
   pass "verify_sha256_manifest rejects binary * marker"
 fi
 
 : > "${SHA_DIR}/empty.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/empty.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+if run_helper "verify_sha256_manifest '${SHA_DIR}/empty.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted empty file"
 else
   pass "verify_sha256_manifest rejects empty file"
 fi
 
-printf '%s  %s\0\n' "$H64" "axonwall_0.16.3_amd64.deb" > "${SHA_DIR}/nul.sha256"
-if run_helper "verify_sha256_manifest '${SHA_DIR}/nul.sha256' 'axonwall_0.16.3_amd64.deb'" >/dev/null 2>&1; then
+printf '%s  %s\0\n' "$H64" "eluvixos_0.16.3_amd64.deb" > "${SHA_DIR}/nul.sha256"
+if run_helper "verify_sha256_manifest '${SHA_DIR}/nul.sha256' 'eluvixos_0.16.3_amd64.deb'" >/dev/null 2>&1; then
   fail "verify_sha256_manifest accepted NUL byte"
 else
   pass "verify_sha256_manifest rejects NUL byte"
@@ -416,7 +416,7 @@ echo "updated" > "${SBOX}/pkg_src/opt/eluvixos/MARKER"
 # Build signed .deb packages for 0.16.4 (upgrade) and 0.16.2 (downgrade)
 build_signed_deb() {
   _ver="$1"
-  _name="axonwall_${_ver}_amd64.deb"
+  _name="eluvixos_${_ver}_amd64.deb"
   tar -cf "${TEST_TMP}/data.tar.gz" -z -C "${SBOX}/pkg_src" .
   printf '2.0\n' > "${TEST_TMP}/debian-binary"
   rm -f "${SBOX}/repo/${_name}"
@@ -483,29 +483,29 @@ else
 fi
 
 # 5b. Wrong-edition signed .sha256 rejected
-cp "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256" "${TEST_TMP}/saved_0164.sha256"
-cp "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256.sig" "${TEST_TMP}/saved_0164.sha256.sig"
+cp "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256" "${TEST_TMP}/saved_0164.sha256"
+cp "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256.sig" "${TEST_TMP}/saved_0164.sha256.sig"
 _h0164="$(awk '{print $1}' "${TEST_TMP}/saved_0164.sha256")"
-printf '%s  %s\n' "$_h0164" "axonwall-minimal_0.16.4_amd64.deb" > "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256"
-openssl dgst -sha256 -sign "${TEST_TMP}/signing.key" -out "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256.sig" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256"
+printf '%s  %s\n' "$_h0164" "eluvixos-minimal_0.16.4_amd64.deb" > "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256"
+openssl dgst -sha256 -sign "${TEST_TMP}/signing.key" -out "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256.sig" "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256"
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --version 0.16.4 >/dev/null 2>&1; then
   fail "sandboxed main() accepted validly signed .sha256 with wrong edition filename"
 else
   pass "sandboxed main() rejects validly signed .sha256 with wrong edition filename"
 fi
-cp "${TEST_TMP}/saved_0164.sha256" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256"
-cp "${TEST_TMP}/saved_0164.sha256.sig" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256.sig"
+cp "${TEST_TMP}/saved_0164.sha256" "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256"
+cp "${TEST_TMP}/saved_0164.sha256.sig" "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256.sig"
 
 # 5b2. Wrong-version signed .sha256 rejected
-printf '%s  %s\n' "$_h0164" "axonwall_0.16.3_amd64.deb" > "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256"
-openssl dgst -sha256 -sign "${TEST_TMP}/signing.key" -out "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256.sig" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256"
+printf '%s  %s\n' "$_h0164" "eluvixos_0.16.3_amd64.deb" > "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256"
+openssl dgst -sha256 -sign "${TEST_TMP}/signing.key" -out "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256.sig" "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256"
 if PATH="${SBOX}/mock_bin" sh "$SBOX_UPDATER" --rolling --version 0.16.4 >/dev/null 2>&1; then
   fail "sandboxed main() accepted validly signed .sha256 with wrong version filename"
 else
   pass "sandboxed main() rejects validly signed .sha256 with wrong version filename"
 fi
-cp "${TEST_TMP}/saved_0164.sha256" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256"
-cp "${TEST_TMP}/saved_0164.sha256.sig" "${SBOX}/repo/axonwall_0.16.4_amd64.deb.sha256.sig"
+cp "${TEST_TMP}/saved_0164.sha256" "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256"
+cp "${TEST_TMP}/saved_0164.sha256.sig" "${SBOX}/repo/eluvixos_0.16.4_amd64.deb.sha256.sig"
 
 # 5c. Upgrade 0.16.3 -> 0.16.4 with self-overwrite & rotation cleanup
 : > "${TEST_TMP}/curl_calls.log"

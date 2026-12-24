@@ -1,6 +1,6 @@
 [Plymouth Theme]
-Name=Axonwall Fortress Boot Splash
-Description=Axonwall Cyber-Shield on Fortified Brick Wall with Crossed Axes
+Name=EluvixOS Boot Splash
+Description=EluvixOS Appliance Boot Splash
 ModuleName=script
 
 [script]

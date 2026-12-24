@@ -20,7 +20,10 @@ import sys
 import zlib
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
 
 
 def encode_rgba_png(rgba: np.ndarray) -> bytes:
@@ -114,13 +117,21 @@ def generate_glow(dest: Path, size: int = 480) -> None:
 
 
 def generate_wordmark(dest: Path) -> None:
-    """Render crisp centered anti-aliased AXONWALL wordmark + subtitle RGBA PNG."""
+    """Render crisp centered anti-aliased ELUVIXOS wordmark + subtitle RGBA PNG."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    sans_font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    mono_font = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+    sans_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    ]
+    mono_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+    ]
+    sans_font = next((p for p in sans_candidates if os.path.isfile(p)), "")
+    mono_font = next((p for p in mono_candidates if os.path.isfile(p)), "")
 
-    if shutil.which("convert") and os.path.isfile(sans_font) and os.path.isfile(mono_font):
-        def render_label_rgba(text: str, font_path: str, pointsize: int, color: str) -> np.ndarray:
+    if shutil.which("convert") and sans_font and mono_font:
+        def render_label_rgba(text: str, font_path: str, pointsize: int, color: str) -> tuple[int, int, bytearray]:
             out = subprocess.check_output(
                 [
                     "convert",
@@ -141,40 +152,55 @@ def generate_wordmark(dest: Path) -> None:
             dims = subprocess.check_output(["identify", "-format", "%w %h", "png:-"], input=out).decode("utf-8").split()
             w, h = int(dims[0]), int(dims[1])
             raw = subprocess.check_output(["convert", "png:-", "rgba:-"], input=out)
-            return np.frombuffer(raw, dtype=np.uint8).reshape((h, w, 4)).copy()
+            return w, h, bytearray(raw)
 
-        axon_arr = render_label_rgba("AXON", sans_font, 40, "#f8fafc")
-        wall_arr = render_label_rgba("WALL", sans_font, 40, "#ffffff")
-        # Colorize WALL smoothly from #34d399 (left) to #06b6d4 (right) while keeping exact alpha
-        ww = wall_arr.shape[1]
-        tx = np.broadcast_to(np.linspace(0.0, 1.0, ww, dtype=np.float32), (wall_arr.shape[0], ww))
-        wall_arr[:, :, 0] = (52.0 * (1.0 - tx) + 6.0 * tx).astype(np.uint8)
-        wall_arr[:, :, 1] = (211.0 * (1.0 - tx) + 182.0 * tx).astype(np.uint8)
-        wall_arr[:, :, 2] = (153.0 * (1.0 - tx) + 212.0 * tx).astype(np.uint8)
+        ew, eh, eluvix_buf = render_label_rgba("ELUVIX", sans_font, 40, "#f8fafc")
+        ow, oh, os_buf = render_label_rgba("OS", sans_font, 40, "#ffffff")
+        # Colorize OS smoothly from #34d399 (left) to #06b6d4 (right) while keeping exact alpha
+        for y in range(oh):
+            row_off = y * ow * 4
+            for x in range(ow):
+                t = x / max(1, ow - 1)
+                idx = row_off + x * 4
+                os_buf[idx] = int(52.0 * (1.0 - t) + 6.0 * t)
+                os_buf[idx + 1] = int(211.0 * (1.0 - t) + 182.0 * t)
+                os_buf[idx + 2] = int(153.0 * (1.0 - t) + 212.0 * t)
 
-        sub_arr = render_label_rgba("SOVEREIGN LINUX NGFW & SECURITY OS", mono_font, 13, "#34d399")
+        sw, sh, sub_buf = render_label_rgba("SOVEREIGN LINUX APPLIANCE & SECURITY OS", mono_font, 13, "#34d399")
 
         canvas_w, canvas_h = 520, 82
-        canvas = np.zeros((canvas_h, canvas_w, 4), dtype=np.uint8)
+        canvas = bytearray(canvas_w * canvas_h * 4)
+
+        def blit(src: bytearray, sw_: int, sh_: int, dx: int, dy: int) -> None:
+            for yy in range(sh_):
+                src_off = yy * sw_ * 4
+                dst_off = ((dy + yy) * canvas_w + dx) * 4
+                canvas[dst_off : dst_off + sw_ * 4] = src[src_off : src_off + sw_ * 4]
 
         gap = 3
-        word_h = max(axon_arr.shape[0], wall_arr.shape[0])
-        word_w = axon_arr.shape[1] + gap + wall_arr.shape[1]
+        word_h = max(eh, oh)
+        word_w = ew + gap + ow
         wx0 = (canvas_w - word_w) // 2
         wy_base = 8 + word_h
 
-        ay0 = wy_base - axon_arr.shape[0]
-        canvas[ay0:ay0 + axon_arr.shape[0], wx0:wx0 + axon_arr.shape[1]] = axon_arr
+        blit(eluvix_buf, ew, eh, wx0, wy_base - eh)
+        blit(os_buf, ow, oh, wx0 + ew + gap, wy_base - oh)
+        blit(sub_buf, sw, sh, (canvas_w - sw) // 2, canvas_h - sh - 8)
 
-        wall_x0 = wx0 + axon_arr.shape[1] + gap
-        wall_y0 = wy_base - wall_arr.shape[0]
-        canvas[wall_y0:wall_y0 + wall_arr.shape[0], wall_x0:wall_x0 + wall_arr.shape[1]] = wall_arr
+        stride = canvas_w * 4
+        raw_rows = bytearray(canvas_h * (1 + stride))
+        for y in range(canvas_h):
+            row_off = y * (1 + stride)
+            raw_rows[row_off] = 0
+            raw_rows[row_off + 1 : row_off + 1 + stride] = canvas[y * stride : (y + 1) * stride]
 
-        sx0 = (canvas_w - sub_arr.shape[1]) // 2
-        sy0 = canvas_h - sub_arr.shape[0] - 8
-        canvas[sy0:sy0 + sub_arr.shape[0], sx0:sx0 + sub_arr.shape[1]] = sub_arr
+        def chunk(chunk_type: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
 
-        write_rgba_png(dest, canvas)
+        ihdr = struct.pack(">IIBBBBB", canvas_w, canvas_h, 8, 6, 0, 0, 0)
+        compressed = zlib.compress(bytes(raw_rows), level=9)
+        dest.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", compressed) + chunk(b"IEND", b""))
         return
 
     raise RuntimeError("DejaVu fonts and ImageMagick 'convert' are required to render wordmark")
@@ -247,8 +273,8 @@ def generate_password_assets(field_path: Path, dot_path: Path) -> None:
 
 PLYMOUTH_DESCRIPTOR = """\
 [Plymouth Theme]
-Name=Axonwall Fortress Boot Splash
-Description=Axonwall Cyber-Shield on Fortified Brick Wall with Crossed Axes
+Name=EluvixOS Boot Splash
+Description=EluvixOS Appliance Boot Splash
 ModuleName=script
 
 [script]
@@ -358,11 +384,11 @@ tick_counter = 0;
 current_progress = 0.0;
 
 boot_mode = Plymouth.GetMode();
-default_status = "Booting Axonwall Security OS...";
+default_status = "Booting EluvixOS...";
 if (boot_mode == "shutdown") {
-    default_status = "Shutting Down Axonwall Appliance...";
+    default_status = "Shutting Down EluvixOS Appliance...";
 } else if (boot_mode == "reboot") {
-    default_status = "Rebooting Axonwall Appliance...";
+    default_status = "Rebooting EluvixOS Appliance...";
 } else if (boot_mode == "updates" || boot_mode == "system-upgrade" || boot_mode == "firmware-upgrade") {
     default_status = "Applying Firmware Update...";
 }

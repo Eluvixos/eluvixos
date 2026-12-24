@@ -100,11 +100,11 @@ tick_counter = 0;
 current_progress = 0.0;
 
 boot_mode = Plymouth.GetMode();
-default_status = "Booting Axonwall Security OS...";
+default_status = "Booting EluvixOS...";
 if (boot_mode == "shutdown") {
-    default_status = "Shutting Down Axonwall Appliance...";
+    default_status = "Shutting Down EluvixOS Appliance...";
 } else if (boot_mode == "reboot") {
-    default_status = "Rebooting Axonwall Appliance...";
+    default_status = "Rebooting EluvixOS Appliance...";
 } else if (boot_mode == "updates" || boot_mode == "system-upgrade" || boot_mode == "firmware-upgrade") {
     default_status = "Applying Firmware Update...";
 }

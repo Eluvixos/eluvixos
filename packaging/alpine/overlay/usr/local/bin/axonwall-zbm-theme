@@ -25,7 +25,7 @@ ESP_UKI="${ESP_ZBM_DIR}/VMLINUZ.EFI"
 ESP_SYSLINUX="${ESP_ZBM_DIR}/syslinux.cfg"
 
 show_banner() {
-  printf "${COLOR_EMERALD}${COLOR_BOLD}Axonwall ZFSBootMenu Theme & UKI Manager${COLOR_RESET}\n"
+  printf "${COLOR_EMERALD}${COLOR_BOLD}EluvixOS ZFSBootMenu Theme & UKI Manager${COLOR_RESET}\n"
   printf "${COLOR_SLATE}Root-on-ZFS Bootloader Visual Styling, Fonts, Palettes & UKI Sync${COLOR_RESET}\n\n"
 }
 

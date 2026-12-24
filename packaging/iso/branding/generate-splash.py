@@ -504,10 +504,10 @@ def render_splash_buffer(subtitle: str, badge_text: str, primary: tuple[int, int
 
     draw_shield_emblem(buf, cx=92.0, cy=77.0, scale=1.65, accent_primary=primary, accent_secondary=secondary)
 
-    # 5. "AXONWALL" Wordmark (AXON in Crisp White, WALL in Emerald->Cyan Gradient)
+    # 5. "ELUVIXOS" Wordmark (ELUVIX in Crisp White, OS in Emerald->Cyan Gradient)
     end_axon = draw_text(
         buf,
-        "AXON",
+        "ELUVIX",
         x=142,
         y=44,
         scale=5,
@@ -516,11 +516,11 @@ def render_splash_buffer(subtitle: str, badge_text: str, primary: tuple[int, int
     )
     end_wall = draw_text(
         buf,
-        "WALL",
+        "OS",
         x=end_axon + 4,
         y=44,
         scale=5,
-        color_fn=lambda px, py: lerp_color(primary, secondary, (px - end_axon) / 120.0),
+        color_fn=lambda px, py: lerp_color(primary, secondary, (px - end_axon) / 70.0),
         spacing=1,
     )
 
@@ -590,10 +590,10 @@ def main() -> int:
         out_dir = sys.argv[1]
     os.makedirs(out_dir, exist_ok=True)
 
-    # 1. Axonwall Enterprise Firewall (Emerald -> Cyan theme)
+    # 1. EluvixOS Appliance (Emerald -> Cyan theme)
     fw_buf = render_splash_buffer(
-        subtitle="ENTERPRISE LINUX NEXT-GENERATION FIREWALL",
-        badge_text="NGFW APPLIANCE",
+        subtitle="SOVEREIGN LINUX ROUTER, STORAGE & APPLIANCE OS",
+        badge_text="APPLIANCE OS",
         primary=(52, 211, 153),    # Emerald #34d399
         secondary=(6, 182, 212),   # Cyan #06b6d4
     )
@@ -607,9 +607,9 @@ def main() -> int:
     with open(fw_bmp_path, "wb") as f:
         f.write(fw_bmp)
 
-    # 2. Axonwall Vault Storage Edition (Sky Cyan -> Emerald theme)
+    # 2. EluvixOS Vault Storage Edition (Sky Cyan -> Emerald theme)
     vault_buf = render_splash_buffer(
-        subtitle="IMMUTABLE S3 BACKUP & STORAGE VAULT APPLIANCE",
+        subtitle="IMMUTABLE S3 & PROXMOX BACKUP VAULT APPLIANCE",
         badge_text="VAULT EDITION",
         primary=(56, 189, 248),    # Sky Cyan #38bdf8
         secondary=(52, 211, 153),  # Emerald #34d399

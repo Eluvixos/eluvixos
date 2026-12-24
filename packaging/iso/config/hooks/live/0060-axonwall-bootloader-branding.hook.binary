@@ -16,21 +16,21 @@ if [ -d binary/boot ] || [ -d binary/live ] || [ -d binary/isolinux ]; then
 fi
 
 FLAVOR_ID="axonwall"
-FLAVOR_TITLE="Axonwall OS"
+FLAVOR_TITLE="EluvixOS"
 LIVE_HOST="axonwall"
 SPLASH_SRC=""
 
 if [ -f "${CHROOT_DIR}/etc/eluvixos/.vault-edition" ] || grep -qi "Vault" "${BIN_DIR}/.disk/info" 2>/dev/null; then
   FLAVOR_ID="vault"
-  FLAVOR_TITLE="Axonwall Vault OS"
+  FLAVOR_TITLE="EluvixOS Vault"
   LIVE_HOST="axonwall-vault"
 elif [ -f "${CHROOT_DIR}/etc/eluvixos/.k3s-edition" ] || grep -qi "K3s" "${BIN_DIR}/.disk/info" 2>/dev/null; then
   FLAVOR_ID="k3s-storage"
-  FLAVOR_TITLE="Axonwall K3s Storage Host"
+  FLAVOR_TITLE="EluvixOS K3s Storage Host"
   LIVE_HOST="axonwall-storage"
 elif [ -f "${CHROOT_DIR}/etc/eluvixos/.minimal-edition" ] || grep -qi "Minimal" "${BIN_DIR}/.disk/info" 2>/dev/null; then
   FLAVOR_ID="minimal"
-  FLAVOR_TITLE="Axonwall Minimal"
+  FLAVOR_TITLE="EluvixOS Minimal"
   LIVE_HOST="axonwall-minimal"
 fi
 
@@ -193,15 +193,15 @@ menuentry "Install ${FLAVOR_TITLE} (Next-Gen TUI Installer)" --hotkey=i {
 INSTALL_START_EOF
   if [ "$FLAVOR_ID" = "axonwall" ]; then
     cat >> "${BIN_DIR}/boot/grub/install_start.cfg" << INSTALL_START_EDITIONS_EOF
-menuentry "Install Axonwall Minimal Edition (Reduced Attack Surface)" --hotkey=n {
+menuentry "Install EluvixOS Minimal Edition (Reduced Attack Surface)" --hotkey=n {
 	linux	${LIVE_KERN} ${COMMON_LIVE_ARGS} axonwall_install=1 axonwall_edition=minimal findiso=\${iso_path}
 	initrd	${LIVE_INITRD}
 }
-menuentry "Install Axonwall Vault Edition (Immutable S3 Storage)" --hotkey=m {
+menuentry "Install EluvixOS Vault Edition (Immutable S3 Storage)" --hotkey=m {
 	linux	${LIVE_KERN} ${COMMON_LIVE_ARGS} axonwall_install=1 axonwall_edition=vault findiso=\${iso_path}
 	initrd	${LIVE_INITRD}
 }
-menuentry "Install Axonwall K3s + ZFS Storage Host (Minimal)" --hotkey=k {
+menuentry "Install EluvixOS K3s + ZFS Storage Host (Minimal)" --hotkey=k {
 	linux	${LIVE_KERN} ${COMMON_LIVE_ARGS} axonwall_install=1 axonwall_edition=k3s-storage findiso=\${iso_path}
 	initrd	${LIVE_INITRD}
 }
@@ -303,19 +303,19 @@ ISOLINUX_LIVE_EOF
     cat >> "${BIN_DIR}/isolinux/live.cfg" << ISOLINUX_EDITIONS_EOF
 
 label install-minimal
-	menu label Install Axonwall ^Minimal Edition (Reduced Attack Surface)
+	menu label Install EluvixOS ^Minimal Edition (Reduced Attack Surface)
 	linux ${LIVE_KERN}
 	initrd ${LIVE_INITRD}
 	append ${COMMON_LIVE_ARGS} axonwall_install=1 axonwall_edition=minimal
 
 label install-vault
-	menu label Install Axonwall ^Vault Edition (Immutable S3 Storage)
+	menu label Install EluvixOS ^Vault Edition (Immutable S3 Storage)
 	linux ${LIVE_KERN}
 	initrd ${LIVE_INITRD}
 	append ${COMMON_LIVE_ARGS} axonwall_install=1 axonwall_edition=vault
 
 label install-k3s-storage
-	menu label Install Axonwall ^K3s + ZFS Storage Host (Minimal)
+	menu label Install EluvixOS ^K3s + ZFS Storage Host (Minimal)
 	linux ${LIVE_KERN}
 	initrd ${LIVE_INITRD}
 	append ${COMMON_LIVE_ARGS} axonwall_install=1 axonwall_edition=k3s-storage

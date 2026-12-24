@@ -301,7 +301,7 @@ jobs:
           ./packaging/debian/build-deb.sh --edition beaver
           ./packaging/debian/build-deb.sh --edition k3s-storage
 
-      - name: Build Offline Documentation Bundle (axonwall-docs)
+      - name: Build Offline Documentation Bundle (eluvixos-docs)
         run: |
           ./scripts/build-docs-bundle.sh
 
@@ -718,9 +718,9 @@ jobs:
 
           # Audit #199: verify the signing secret matches the release-signing
           # public key shipped inside the packaged .deb.
-          main_deb="$(find release-assets -maxdepth 1 -name 'axonwall_*.deb' | head -n 1)"
+          main_deb="$(find release-assets -maxdepth 1 -name 'eluvixos_*.deb' | head -n 1)"
           if [ -z "$main_deb" ]; then
-            echo "::error::Could not locate axonwall_*.deb in release-assets/ to verify shipped release-signing.pub."
+            echo "::error::Could not locate eluvixos_*.deb in release-assets/ to verify shipped release-signing.pub."
             exit 1
           fi
           # Hunt S6-S2: do not extract build-supplied tar members in
@@ -1001,9 +1001,9 @@ jobs:
           openssl pkey -in "$key_file" -pubout -out "$pub_file"
           secret_fp="$(openssl pkey -pubin -in "$pub_file" -outform DER | sha256sum | awk '{print $1}')"
 
-          main_deb="$(find release-assets -maxdepth 1 -name 'axonwall_*.deb' | head -n 1)"
+          main_deb="$(find release-assets -maxdepth 1 -name 'eluvixos_*.deb' | head -n 1)"
           if [ -z "$main_deb" ]; then
-            echo "::error::Could not locate axonwall_*.deb in release-assets/ to verify shipped release-signing.pub."
+            echo "::error::Could not locate eluvixos_*.deb in release-assets/ to verify shipped release-signing.pub."
             exit 1
           fi
           # Hunt S6-S2: do not extract build-supplied tar members in
@@ -1078,10 +1078,11 @@ jobs:
               - `eluvixos-debian13-amd64-cloud.qcow2`
               - `axonwall-edge-sku-vm-virtio.efi` (Single-File EFI UKI with embedded Go PID 1)
               - `axonwall-edge-sku-vm-virtio-initramfs.cpio.gz`
-              - `axonwall_*.deb` (NGFW edition)
-              - `axonwall-minimal_*.deb` (Minimal reduced-attack-surface edition)
-              - `axonwall-vault_*.deb` (Vault S3 Storage edition)
-              - `axonwall-k3s-storage_*.deb` (K3s-Storage edition)
+              - `eluvixos_*.deb` (NGFW edition)
+              - `eluvixos-minimal_*.deb` (Minimal reduced-attack-surface edition)
+              - `eluvixos-vault_*.deb` (Vault S3 Storage edition)
+              - `eluvixos-beaver_*.deb` (Beaver log-server edition)
+              - `eluvixos-k3s-storage_*.deb` (K3s-Storage edition)
               - `eluvixos-docs-*.tar.gz` (Optional on-demand offline Documentation Portal plugin bundle)
           prerelease: true
           files: |

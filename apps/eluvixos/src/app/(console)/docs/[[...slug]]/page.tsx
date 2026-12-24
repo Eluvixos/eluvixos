@@ -330,8 +330,8 @@ export default function DocsPortalPage() {
           <div className="font-semibold text-slate-200">Air-Gapped Drop-In Option</div>
           <p>
             Stage{' '}
-            <code className="font-mono text-emerald-400">axonwall-docs-latest.tar.gz</code> +{' '}
-            <code className="font-mono text-emerald-400">axonwall-docs-latest.tar.gz.sha256</code>{' '}
+            <code className="font-mono text-emerald-400">eluvixos-docs-latest.tar.gz</code> +{' '}
+            <code className="font-mono text-emerald-400">eluvixos-docs-latest.tar.gz.sha256</code>{' '}
             under <code className="font-mono text-slate-200">/var/lib/eluvixos/downloads/</code>{' '}
             (or set <code className="font-mono text-slate-200">AXONWALL_DOCS_BUNDLE_PATH</code>),
             then click <strong>Install Offline Docs Plugin</strong>.

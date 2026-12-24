@@ -203,17 +203,17 @@ chmod 0700 "${WORK_DIR}"
 trap 'rm -rf "${WORK_DIR}"' EXIT INT TERM
 OUTPUT_DIR="${REPO_ROOT}/packaging/alpine/output"
 if [[ "${EDITION}" == "vault" ]]; then
-  ISO_NAME="axonwall-vault-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-vault-alpine-${PROFILE}-amd64.iso"
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
-  ISO_NAME="axonwall-k3s-storage-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-k3s-storage-alpine-${PROFILE}-amd64.iso"
 elif [[ "${EDITION}" == "edge" ]]; then
   ISO_NAME="axonwall-edge-alpine-${PROFILE}-amd64.iso"
 elif [[ "${EDITION}" == "minimal" ]]; then
-  ISO_NAME="axonwall-minimal-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-minimal-alpine-${PROFILE}-amd64.iso"
 elif [[ "$MINIMAL" -eq 1 ]]; then
-  ISO_NAME="axonwall-alpine-${PROFILE}-minimal-amd64.iso"
+  ISO_NAME="eluvixos-alpine-${PROFILE}-minimal-amd64.iso"
 else
-  ISO_NAME="axonwall-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-alpine-${PROFILE}-amd64.iso"
 fi
 
 echo "=== Axonwall Alpine Linux ISO Builder (Edition: ${EDITION}, Profile: ${PROFILE}, Minimal: ${MINIMAL}) ==="
