@@ -914,6 +914,21 @@ if [[ -f config/includes.chroot/usr/local/bin/axonwall-tui ]]; then
 fi
 fi
 
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
+MYELIN_VERSION="0.1.0"
+MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+mkdir -p config/includes.chroot/usr/sbin config/includes.chroot/etc/eluvixos/myelin
+if [[ ! -f config/includes.chroot/usr/sbin/myelin ]]; then
+  echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o config/includes.chroot/usr/sbin/myelin "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
+  echo "${MYELIN_SHA256}  config/includes.chroot/usr/sbin/myelin" | sha256sum -c -
+  chmod 755 config/includes.chroot/usr/sbin/myelin
+fi
+if [[ -d "${SCRIPT_DIR}/../myelin" ]]; then
+  cp "${SCRIPT_DIR}/../myelin/"*.manifest.yaml config/includes.chroot/etc/eluvixos/myelin/ 2>/dev/null || true
+  chmod 0644 config/includes.chroot/etc/eluvixos/myelin/*.manifest.yaml 2>/dev/null || true
+fi
+
 # NOTE: TLS certificates are intentionally NOT generated here. A key baked into the
 # ISO would be identical on every appliance. axonwall-firstboot generates a unique one.
 rm -rf config/includes.chroot/etc/eluvixos/certs

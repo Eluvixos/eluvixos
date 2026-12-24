@@ -59,6 +59,7 @@ mkdir -p "$FIX" "$STUBBIN"
 printf '#!/bin/sh\necho fake-headscale\n' > "$FIX/fake-headscale"; chmod 755 "$FIX/fake-headscale"
 printf '#!/bin/sh\necho fake-kubectl\n' > "$FIX/fake-kubectl"; chmod 755 "$FIX/fake-kubectl"
 printf '#!/bin/sh\necho fake-k3s\n' > "$FIX/fake-k3s"; chmod 755 "$FIX/fake-k3s"
+printf '#!/bin/sh\necho fake-myelin\n' > "$FIX/fake-myelin"; chmod 755 "$FIX/fake-myelin"
 rm -rf "$FIX/lite-tmp" "$FIX/helm-tmp" "$FIX/weed-tmp"
 mkdir -p "$FIX/lite-tmp" "$FIX/helm-tmp/linux-amd64" "$FIX/weed-tmp"
 printf '#!/bin/sh\necho fake-litestream\n' > "$FIX/lite-tmp/litestream"; chmod 755 "$FIX/lite-tmp/litestream"
@@ -77,6 +78,7 @@ K_SHA="$(sha256sum "$FIX/fake-kubectl" | awk '{print $1}')"
 K3_SHA="$(sha256sum "$FIX/fake-k3s" | awk '{print $1}')"
 W_SHA="$(sha256sum "$FIX/fake-weed.tar.gz" | awk '{print $1}')"
 K9_SHA="$(sha256sum "$FIX/fake-k9s.tar.gz" | awk '{print $1}')"
+M_SHA="$(sha256sum "$FIX/fake-myelin" | awk '{print $1}')"
 
 cat > "$STUBBIN/curl" <<'STUB_EOF'
 #!/bin/sh
@@ -99,6 +101,7 @@ case "$url" in
   *k3s-io/k3s/releases/download*) cp "$fix/fake-k3s" "$out" ;;
   *seaweedfs*linux_amd64.tar.gz) cp "$fix/fake-weed.tar.gz" "$out" ;;
   *k9s_Linux_amd64.tar.gz) cp "$fix/fake-k9s.tar.gz" "$out" ;;
+  *axonwall/myelin/releases/download*) cp "$fix/fake-myelin" "$out" ;;
   *) echo "stub curl: unexpected URL $url" >&2; exit 22 ;;
 esac
 exit 0
@@ -114,6 +117,7 @@ sed -i -E "s/^(KUBECTL_SHA256=\")[^\"]*(\")/\1${K_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K3S_SHA256=\")[^\"]*(\")/\1${K3_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(WEED_SHA256=\")[^\"]*(\")/\1${W_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K9S_SHA256=\")[^\"]*(\")/\1${K9_SHA}\2/" "$SCRIPT"
+sed -i -E "s/^(MYELIN_SHA256=\")[^\"]*(\")/\1${M_SHA}\2/" "$SCRIPT"
 # Sandbox quirk: the workspace mount forbids chown (same family as the
 # pnpm EPERM note in TOOLS.md), so the ownership-preserving copies
 # (cp -a of the 0:65534 repo tree, tar -xzf) fail there. Point the

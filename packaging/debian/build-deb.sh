@@ -215,6 +215,16 @@ fi
 cp "${SCRIPT_DIR}/axonwall-rotate-hub-cert" "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 chmod 755 "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
+MYELIN_VERSION="0.1.0"
+MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+if [[ ! -f "${WORK_DIR}/usr/sbin/myelin" ]]; then
+  echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/usr/sbin/myelin" "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
+  echo "${MYELIN_SHA256}  ${WORK_DIR}/usr/sbin/myelin" | sha256sum -c -
+  chmod 755 "${WORK_DIR}/usr/sbin/myelin"
+fi
+
 # D-M9: the satellites bin dir and the edge UKI are NGFW payload
 # (build-iso.sh ships them for the axonwall flavor only; the Alpine
 # builder removes the satellites dir for k3s-storage).
@@ -524,6 +534,11 @@ if [[ "${EDITION}" != "minimal" ]] && [[ -d "${CHROOT_SRC}/etc/eluvixos/yara" ]]
   mkdir -p "${WORK_DIR}/etc/eluvixos/yara"
   cp -a "${CHROOT_SRC}/etc/eluvixos/yara/." "${WORK_DIR}/etc/eluvixos/yara/"
   chmod -R a+rX "${WORK_DIR}/etc/eluvixos/yara"
+fi
+if [[ -d "${ROOT_DIR}/packaging/myelin" ]]; then
+  mkdir -p "${WORK_DIR}/etc/eluvixos/myelin"
+  cp "${ROOT_DIR}/packaging/myelin/"*.manifest.yaml "${WORK_DIR}/etc/eluvixos/myelin/" 2>/dev/null || true
+  chmod 0644 "${WORK_DIR}/etc/eluvixos/myelin/"*.manifest.yaml 2>/dev/null || true
 fi
 if [[ -d "${CHROOT_SRC}/etc/eluvixos/branding" ]]; then
   mkdir -p "${WORK_DIR}/etc/eluvixos/branding"

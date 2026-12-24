@@ -1067,6 +1067,21 @@ else
 fi
 fi # EDITION != edge: edge ships no satellite binary
 
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
+MYELIN_VERSION="0.1.0"
+MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+mkdir -p "${OVL}/usr/sbin" "${OVL}/etc/eluvixos/myelin"
+if [[ ! -f "${OVL}/usr/sbin/myelin" ]]; then
+  echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${OVL}/usr/sbin/myelin" "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
+  echo "${MYELIN_SHA256}  ${OVL}/usr/sbin/myelin" | sha256sum -c -
+  chmod 755 "${OVL}/usr/sbin/myelin"
+fi
+if [[ -d "${REPO_ROOT}/packaging/myelin" ]]; then
+  cp "${REPO_ROOT}/packaging/myelin/"*.manifest.yaml "${OVL}/etc/eluvixos/myelin/" 2>/dev/null || true
+  chmod 0644 "${OVL}/etc/eluvixos/myelin/"*.manifest.yaml 2>/dev/null || true
+fi
+
 # write_core_k3s_bundled_json writes the bundled.json verification
 # record next to the pre-staged plugin binaries, in exactly the
 # format axonwalld's installBundledBinaries writes (relative path +
