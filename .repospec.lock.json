@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-24T17:40:41.766Z",
+  "generatedAt": "2026-12-24T18:23:27.526Z",
   "mode": "code",
-  "specCommitSha": "5b9c5e47bf354c5b25e8edb793404362ee1ac0a6",
+  "specCommitSha": "a87a5d2831075e6a68431979e2cd3fd5d5d11400",
   "files": {
     "CODEOWNERS": {
       "sha256": "114794aa3ec45d2be151f338fa43805e0ba01eff6ae21a03cf2335ca7d53a6be",
@@ -47,6 +47,10 @@
     "specs/006-axonwall-uki-api-and-studio/spec.md": {
       "sha256": "91e886dc0c74740a3888f03a17a4fdfb183f64158ff23b732f2346dbc2bef1e1",
       "bytes": 8224
+    },
+    "specs/007-vault-proxmox-backup/spec.md": {
+      "sha256": "76b52dfaf615e14091ab3477efa73f5a1f951dfd94ac33435718d1f99ab83c35",
+      "bytes": 7947
     }
   },
   "symlinks": {

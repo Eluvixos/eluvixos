@@ -451,9 +451,15 @@ if [ -s "$CA_CRT" ] && [ -s "$CA_KEY" ]; then
     issue_leaf "${DAYS:-825}" || exit 2
     ensure_ui_client_leaf "${DAYS:-825}" || true
     restart_controller
+    if [ -d /etc/proxmox-backup ] && [ -f /etc/proxmox-backup/proxy.pem ] && [ -x /usr/local/bin/axonwall-vault-pbs ]; then
+        /usr/local/bin/axonwall-vault-pbs --sync-tls || true
+    fi
     echo "Done. The leaf chains to the same appliance CA, so satellites provisioned with ca.crt and the controller's client-certificate checks are unaffected."
 else
     issue_selfsigned "${DAYS:-3650}" || exit 2
     restart_controller
+    if [ -d /etc/proxmox-backup ] && [ -f /etc/proxmox-backup/proxy.pem ] && [ -x /usr/local/bin/axonwall-vault-pbs ]; then
+        /usr/local/bin/axonwall-vault-pbs --sync-tls || true
+    fi
     echo "Done. No CA is installed on this appliance; consumers of the self-signed cert itself (browsers, system-root verifiers) must re-trust the new one. Run with --ensure to migrate to an appliance CA."
 fi

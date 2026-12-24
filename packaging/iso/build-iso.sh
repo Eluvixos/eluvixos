@@ -424,8 +424,12 @@ else
   cp "${SCRIPT_DIR}/../vault/seaweedfs.service" config/includes.chroot/etc/systemd/system/
   cp "${SCRIPT_DIR}/../vault/axonwall-vault-firstboot.service" config/includes.chroot/etc/systemd/system/
   cp "${SCRIPT_DIR}/../vault/axonwall-vault-provision.service" config/includes.chroot/etc/systemd/system/
+  cp "${SCRIPT_DIR}/../vault/axonwall-vault-zfs-hold.service" config/includes.chroot/etc/systemd/system/
+  cp "${SCRIPT_DIR}/../vault/axonwall-vault-zfs-hold.timer" config/includes.chroot/etc/systemd/system/
   ln -sf /etc/systemd/system/axonwall-vault-firstboot.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-vault-firstboot.service
   ln -sf /etc/systemd/system/axonwall-vault-provision.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-vault-provision.service
+  mkdir -p config/includes.chroot/etc/systemd/system/timers.target.wants/
+  ln -sf /etc/systemd/system/axonwall-vault-zfs-hold.timer config/includes.chroot/etc/systemd/system/timers.target.wants/axonwall-vault-zfs-hold.timer
   # seaweedfs is enabled but inert until firstboot writes its identity
   # config: the unit carries ConditionPathExists on that config and is
   # ordered after the firstboot unit.
@@ -438,9 +442,13 @@ else
   cp "${SCRIPT_DIR}/../vault/axonwall-vault-provision" config/includes.chroot/usr/local/bin/
   cp "${SCRIPT_DIR}/../vault/axonwall-vault-status" config/includes.chroot/usr/local/bin/
   cp "${SCRIPT_DIR}/../vault/axonwall-vault-firstboot" config/includes.chroot/usr/local/bin/
+  cp "${SCRIPT_DIR}/../vault/axonwall-vault-pbs" config/includes.chroot/usr/local/bin/
+  cp "${SCRIPT_DIR}/../vault/axonwall-vault-zfs-hold" config/includes.chroot/usr/local/bin/
   chmod +x config/includes.chroot/usr/local/bin/axonwall-vault-provision \
            config/includes.chroot/usr/local/bin/axonwall-vault-status \
-           config/includes.chroot/usr/local/bin/axonwall-vault-firstboot
+           config/includes.chroot/usr/local/bin/axonwall-vault-firstboot \
+           config/includes.chroot/usr/local/bin/axonwall-vault-pbs \
+           config/includes.chroot/usr/local/bin/axonwall-vault-zfs-hold
 fi
 
 # Hub certificate renewal (B-14) ships in BOTH flavors: the vault's S3

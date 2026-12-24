@@ -148,3 +148,35 @@ else
 fi
 echo "note: locked versions and delete markers are not shown in the object count;"
 echo "      immutability posture is proven by axonwall-vault-provision --verify."
+
+if [ -n "${VAULT_PBS_S3_BUCKET:-}" ]; then
+    _pbs_list_tmp="$(mktemp)"
+    s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$VAULT_PBS_S3_BUCKET" "list-type=2&max-keys=1000" "" > "$_pbs_list_tmp"
+    _pbs_list_status="$S3_STATUS"
+    _pbs_list="$(cat "$_pbs_list_tmp")"; rm -f "$_pbs_list_tmp"
+    echo "pbs s3 bucket: $VAULT_PBS_S3_BUCKET (unversioned PBS 4.2+ datastore target)"
+    if [ "$_pbs_list_status" = "200" ]; then
+        _pcount="$(printf '%s' "$_pbs_list" | grep -o '<KeyCount>[0-9]*</KeyCount>' | sed -e 's/<[^>]*>//g')"
+        _pbytes="$(printf '%s' "$_pbs_list" | grep -o '<Size>[0-9]*</Size>' | sed -e 's/<[^>]*>//g' | awk '{s += $1} END {print s + 0}')"
+        echo "  objects:    ${_pcount:-0} visible (first page) totalling ${_pbytes:-0} bytes"
+    else
+        echo "  objects:    (listing failed, HTTP $_pbs_list_status)"
+    fi
+fi
+
+if [ "${VAULT_PBS_ENABLED:-0}" = "1" ]; then
+    _pbs_store="${VAULT_PBS_DATASTORE:-vault}"
+    _pbs_auth="(not minted yet)"
+    _pbs_fpr="(unavailable)"
+    if [ -f "$CONF_DIR/vault-pbs-client.env" ]; then
+        _pbs_auth="$(grep '^VAULT_PBS_AUTH_ID=' "$CONF_DIR/vault-pbs-client.env" 2>/dev/null | cut -d= -f2-)"
+        _pbs_fpr="$(grep '^VAULT_PBS_FINGERPRINT=' "$CONF_DIR/vault-pbs-client.env" 2>/dev/null | cut -d= -f2-)"
+    fi
+    echo "pbs (:8007):  enabled (datastore: $_pbs_store)"
+    echo "  auth id:    ${_pbs_auth:-unknown}"
+    echo "  sha256 fpr: ${_pbs_fpr:-unavailable}"
+fi
+
+if [ -x /usr/local/bin/axonwall-vault-zfs-hold ]; then
+    echo "zfs worm:     $(/usr/local/bin/axonwall-vault-zfs-hold --status 2>/dev/null || echo unavailable)"
+fi

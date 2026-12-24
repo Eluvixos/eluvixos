@@ -1,0 +1,297 @@
+#!/bin/sh
+# axonwall-vault-pbs -- manage the embedded Proxmox Backup Server (:8007)
+# protocol engine on an EluvixOS Vault Edition appliance.
+#
+# Installs proxmox-backup-server on demand from the signed Debian 13 (Trixie)
+# Proxmox no-subscription repository, configures a dedicated vaultdata/pbs
+# ZFS dataset (recordsize=1M, xattr=sa), syncs the appliance TLS certificate,
+# creates an append-only pve-writer@pbs!ingest API token (DatastoreBackup
+# ONLY -- no Datastore.Prune or Datastore.Modify), schedules Vault-local
+# prune/GC/verify jobs, and dynamically opens TCP 8007 via nftables.
+#
+# Usage:
+#   axonwall-vault-pbs --install-packages
+#   axonwall-vault-pbs --enable
+#   axonwall-vault-pbs --ensure
+#   axonwall-vault-pbs --sync-tls
+#   axonwall-vault-pbs --verify
+#   axonwall-vault-pbs --disable
+set -u
+
+CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
+[ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
+
+PBS_DATASTORE="${VAULT_PBS_DATASTORE:-vault}"
+PBS_DATA_DIR="${VAULT_PBS_DATA_DIR:-/var/lib/eluvixos/vault-pbs}"
+PBS_PROXY_DIR="${VAULT_PBS_PROXY_DIR:-/etc/proxmox-backup}"
+RETENTION_DAYS="${VAULT_RETENTION_DAYS:-30}"
+ZFS_POOL="${VAULT_ZFS_POOL:-vaultdata}"
+NO_SYSTEMCTL="${VAULT_NO_SYSTEMCTL:-0}"
+SKIP_NFT_VERIFY="${VAULT_SKIP_NFT_VERIFY:-0}"
+CLIENT_ENV="$CONF_DIR/vault-pbs-client.env"
+PBS_USER="pve-writer@pbs"
+PBS_TOKEN_ID="ingest"
+PBS_AUTH_ID="${PBS_USER}!${PBS_TOKEN_ID}"
+
+MODE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --install-packages) MODE="install"; shift ;;
+        --enable) MODE="enable"; shift ;;
+        --ensure) MODE="ensure"; shift ;;
+        --sync-tls) MODE="sync-tls"; shift ;;
+        --verify) MODE="verify"; shift ;;
+        --disable) MODE="disable"; shift ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+[ -n "$MODE" ] || { echo "usage: $0 --install-packages|--enable|--ensure|--sync-tls|--verify|--disable" >&2; exit 2; }
+
+if ! printf '%s\n' "$PBS_DATASTORE" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$'; then
+    echo "invalid VAULT_PBS_DATASTORE '$PBS_DATASTORE': must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$" >&2
+    exit 2
+fi
+
+atomic_write_mode() {
+    _dest="$1"
+    _mode="$2"
+    _tmp="$(mktemp "$_dest.tmp.XXXXXX")" || return 1
+    if ! cat > "$_tmp"; then rm -f "$_tmp"; return 1; fi
+    chmod "$_mode" "$_tmp"
+    mv -f "$_tmp" "$_dest"
+}
+
+persist_vault_env_key() {
+    _key="$1"
+    _val="$2"
+    _ef="$CONF_DIR/vault.env"
+    mkdir -p "$CONF_DIR"
+    _tmp="$(mktemp "$CONF_DIR/vault.env.tmp.XXXXXX")" || return 1
+    if [ -f "$_ef" ]; then
+        grep -v "^${_key}=" "$_ef" > "$_tmp" 2>/dev/null || true
+    fi
+    printf '%s=%s\n' "$_key" "$_val" >> "$_tmp"
+    chown root:axonwall-vault "$_tmp" 2>/dev/null || true
+    chmod 0640 "$_tmp"
+    mv -f "$_tmp" "$_ef"
+}
+
+env_defines() {
+    ( set +u; . "$1" 2>/dev/null; eval "test -n \"\${$2:-}\" -a -n \"\${$3:-}\"" )
+}
+
+write_client_env() {
+    _secret="$1"
+    _fpr="$2"
+    {
+        printf 'VAULT_PBS_AUTH_ID=%s\n' "$PBS_AUTH_ID"
+        printf 'VAULT_PBS_TOKEN_SECRET=%s\n' "$_secret"
+        printf 'VAULT_PBS_DATASTORE=%s\n' "$PBS_DATASTORE"
+        printf 'VAULT_PBS_FINGERPRINT=%s\n' "$_fpr"
+    } | atomic_write_mode "$CLIENT_ENV" 0600
+}
+
+sync_pbs_tls() {
+    _src_crt="$CONF_DIR/certs/hub.crt"
+    _src_key="$CONF_DIR/certs/hub.key"
+    if [ ! -s "$_src_crt" ] || [ ! -s "$_src_key" ]; then
+        echo "note: hub TLS cert/key not present in $CONF_DIR/certs; skipping PBS TLS sync"
+        return 0
+    fi
+    mkdir -p "$PBS_PROXY_DIR"
+    atomic_write_mode "$PBS_PROXY_DIR/proxy.pem" 0640 < "$_src_crt" || return 1
+    atomic_write_mode "$PBS_PROXY_DIR/proxy.key" 0640 < "$_src_key" || return 1
+    chown root:backup "$PBS_PROXY_DIR/proxy.pem" "$PBS_PROXY_DIR/proxy.key" 2>/dev/null || true
+    if [ "$NO_SYSTEMCTL" != "1" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl reload-or-restart proxmox-backup-proxy.service 2>/dev/null || true
+    fi
+    echo "synced TLS cert/key to $PBS_PROXY_DIR/proxy.{pem,key}"
+}
+
+compute_pbs_fingerprint() {
+    if [ -s "$PBS_PROXY_DIR/proxy.pem" ] && command -v openssl >/dev/null 2>&1; then
+        openssl x509 -in "$PBS_PROXY_DIR/proxy.pem" -noout -fingerprint -sha256 2>/dev/null | sed -e 's/^.*=//'
+    else
+        printf ''
+    fi
+}
+
+ensure_pbs_storage() {
+    if command -v zpool >/dev/null 2>&1 && zpool list "$ZFS_POOL" >/dev/null 2>&1; then
+        if ! zfs list "$ZFS_POOL/pbs" >/dev/null 2>&1; then
+            zfs create \
+                -o mountpoint="$PBS_DATA_DIR" \
+                -o compression=lz4 \
+                -o atime=off \
+                -o xattr=sa \
+                -o acltype=posixacl \
+                -o recordsize=1M \
+                "$ZFS_POOL/pbs" || return 1
+            echo "created ZFS dataset $ZFS_POOL/pbs mounted at $PBS_DATA_DIR"
+        fi
+    fi
+    mkdir -p "$PBS_DATA_DIR"
+    chown backup:backup "$PBS_DATA_DIR" 2>/dev/null || true
+    chmod 0750 "$PBS_DATA_DIR"
+    if ! proxmox-backup-manager datastore show "$PBS_DATASTORE" >/dev/null 2>&1; then
+        proxmox-backup-manager datastore create "$PBS_DATASTORE" "$PBS_DATA_DIR" || return 1
+        echo "created PBS datastore '$PBS_DATASTORE' at $PBS_DATA_DIR"
+    fi
+}
+
+ensure_pbs_identity() {
+    if ! proxmox-backup-manager user list --output-format json 2>/dev/null | grep -q "\"$PBS_USER\""; then
+        proxmox-backup-manager user create "$PBS_USER" --enable 1 \
+            --comment "EluvixOS Vault append-only Proxmox backup writer" >/dev/null || return 1
+        echo "created PBS user $PBS_USER"
+    fi
+
+    _fpr="$(compute_pbs_fingerprint)"
+    if [ -f "$CLIENT_ENV" ] && ! env_defines "$CLIENT_ENV" VAULT_PBS_AUTH_ID VAULT_PBS_TOKEN_SECRET; then
+        echo "discarding incomplete PBS client credential file: $CLIENT_ENV"
+        rm -f "$CLIENT_ENV"
+    fi
+
+    if [ ! -f "$CLIENT_ENV" ]; then
+        proxmox-backup-manager user delete-token "$PBS_USER" "$PBS_TOKEN_ID" >/dev/null 2>&1 || true
+        _tok_json="$(proxmox-backup-manager user generate-token "$PBS_USER" "$PBS_TOKEN_ID" --enable 1 --output-format json)" || return 1
+        _secret="$(printf '%s' "$_tok_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("value",""), end="")' 2>/dev/null || true)"
+        [ -n "$_secret" ] || { echo "failed to parse generated PBS API token value" >&2; return 1; }
+        write_client_env "$_secret" "$_fpr" || return 1
+        unset _secret _tok_json
+        echo "minted append-only PBS client token: $CLIENT_ENV"
+    else
+        # Preserve existing token secret while refreshing fingerprint and datastore name
+        # shellcheck disable=SC1090
+        . "$CLIENT_ENV"
+        write_client_env "$VAULT_PBS_TOKEN_SECRET" "$_fpr" || return 1
+        echo "refreshed PBS client metadata (secret preserved): $CLIENT_ENV"
+    fi
+
+    proxmox-backup-manager acl update "/datastore/$PBS_DATASTORE" DatastoreBackup --auth-id "$PBS_USER" || return 1
+    proxmox-backup-manager acl update "/datastore/$PBS_DATASTORE" DatastoreBackup --auth-id "$PBS_AUTH_ID" || return 1
+}
+
+ensure_pbs_jobs() {
+    proxmox-backup-manager prune-job create vault-default-prune \
+        --store "$PBS_DATASTORE" --schedule daily --keep-daily "$RETENTION_DAYS" >/dev/null 2>&1 \
+        || proxmox-backup-manager prune-job update vault-default-prune --keep-daily "$RETENTION_DAYS" >/dev/null 2>&1 \
+        || true
+    proxmox-backup-manager datastore update "$PBS_DATASTORE" --gc-schedule daily >/dev/null 2>&1 || true
+    proxmox-backup-manager verify-job create vault-default-verify \
+        --store "$PBS_DATASTORE" --schedule daily >/dev/null 2>&1 || true
+}
+
+open_pbs_firewall() {
+    if command -v nft >/dev/null 2>&1; then
+        nft add element inet vault_filter pbs_ports '{ 8007 }' >/dev/null 2>&1 || true
+    fi
+}
+
+verify_pbs() {
+    if ! command -v proxmox-backup-manager >/dev/null 2>&1; then
+        echo "proxmox-backup-manager not found; run 'axonwall-vault-pbs --install-packages' first" >&2
+        return 1
+    fi
+    _fail=0
+    if proxmox-backup-manager datastore show "$PBS_DATASTORE" >/dev/null 2>&1; then
+        echo "pbs verify ok: datastore '$PBS_DATASTORE' present"
+    else
+        echo "pbs verify FAILED: datastore '$PBS_DATASTORE' missing" >&2
+        _fail=1
+    fi
+    if [ -f "$CLIENT_ENV" ] && env_defines "$CLIENT_ENV" VAULT_PBS_AUTH_ID VAULT_PBS_TOKEN_SECRET; then
+        echo "pbs verify ok: client token file $CLIENT_ENV present"
+    else
+        echo "pbs verify FAILED: client token file $CLIENT_ENV missing or incomplete" >&2
+        _fail=1
+    fi
+    _perms="$(proxmox-backup-manager user permissions "$PBS_AUTH_ID" --path "/datastore/$PBS_DATASTORE" 2>/dev/null || true)"
+    if printf '%s' "$_perms" | grep -q 'Datastore.Backup'; then
+        if printf '%s' "$_perms" | grep -Eq 'Datastore\.Prune|Datastore\.Modify|Sys\.'; then
+            echo "pbs token $PBS_AUTH_ID is over-privileged (contains forbidden Datastore.Prune/Modify or Sys.*)" >&2
+            _fail=1
+        else
+            echo "pbs verify ok: token $PBS_AUTH_ID is append-only (Datastore.Backup)"
+        fi
+    else
+        echo "pbs verify FAILED: token $PBS_AUTH_ID lacks Datastore.Backup on /datastore/$PBS_DATASTORE" >&2
+        _fail=1
+    fi
+    if [ "$SKIP_NFT_VERIFY" != "1" ] && command -v nft >/dev/null 2>&1; then
+        if nft list set inet vault_filter pbs_ports 2>/dev/null | grep -q '8007'; then
+            echo "pbs verify ok: firewall port 8007 open in inet vault_filter pbs_ports"
+        else
+            echo "pbs verify FAILED: TCP 8007 missing from inet vault_filter pbs_ports" >&2
+            _fail=1
+        fi
+    fi
+    return "$_fail"
+}
+
+install_pbs_packages() {
+    mkdir -p /etc/apt/keyrings
+    _key_tmp="$(mktemp /tmp/pbs-keyring.XXXXXX)" || return 1
+    if ! curl -fsSL https://enterprise.proxmox.com/debian/proxmox-release-trixie.gpg -o "$_key_tmp"; then
+        rm -f "$_key_tmp"
+        echo "failed to download Proxmox Trixie repository keyring" >&2
+        return 1
+    fi
+    if ! gpg --batch --show-keys --with-colons "$_key_tmp" >/dev/null 2>&1; then
+        rm -f "$_key_tmp"
+        echo "downloaded Proxmox keyring failed OpenPGP validation" >&2
+        return 1
+    fi
+    chmod 0644 "$_key_tmp"
+    mv -f "$_key_tmp" /etc/apt/keyrings/proxmox-release-trixie.gpg
+
+    {
+        echo 'Types: deb'
+        echo 'URIs: http://download.proxmox.com/debian/pbs'
+        echo 'Suites: trixie'
+        echo 'Components: pbs-no-subscription'
+        echo 'Signed-By: /etc/apt/keyrings/proxmox-release-trixie.gpg'
+    } | atomic_write_mode /etc/apt/sources.list.d/pbs-no-subscription.sources 0644
+
+    rm -f /etc/apt/sources.list.d/pbs-enterprise.sources /etc/apt/sources.list.d/pbs-enterprise.list
+    DEBIAN_FRONTEND=noninteractive apt-get update || return 1
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends proxmox-backup-server || return 1
+    persist_vault_env_key VAULT_PBS_ENABLED 1 || return 1
+    ensure_pbs
+}
+
+ensure_pbs() {
+    if ! command -v proxmox-backup-manager >/dev/null 2>&1; then
+        echo "proxmox-backup-manager not found; run 'axonwall-vault-pbs --install-packages' first" >&2
+        return 1
+    fi
+    ensure_pbs_storage || return 1
+    sync_pbs_tls || return 1
+    ensure_pbs_identity || return 1
+    ensure_pbs_jobs || return 1
+    open_pbs_firewall
+    verify_pbs
+}
+
+disable_pbs() {
+    persist_vault_env_key VAULT_PBS_ENABLED 0 || return 1
+    if command -v nft >/dev/null 2>&1; then
+        nft flush set inet vault_filter pbs_ports >/dev/null 2>&1 || true
+    fi
+    if [ "$NO_SYSTEMCTL" != "1" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl stop proxmox-backup-proxy.service proxmox-backup.service 2>/dev/null || true
+    fi
+    echo "disabled embedded PBS (:8007) and closed pbs_ports firewall set"
+}
+
+case "$MODE" in
+    install) install_pbs_packages ;;
+    enable)
+        persist_vault_env_key VAULT_PBS_ENABLED 1 || exit 1
+        ensure_pbs
+        ;;
+    ensure) ensure_pbs ;;
+    sync-tls) sync_pbs_tls ;;
+    verify) verify_pbs ;;
+    disable) disable_pbs ;;
+esac

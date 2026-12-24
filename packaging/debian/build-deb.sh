@@ -486,10 +486,11 @@ done
 # package without its firstboot/provision/verify tools installs
 # "successfully" and is only discovered broken at service start.
 if [[ "${EDITION}" == "vault" ]]; then
-  for vault_bin in axonwall-vault-firstboot axonwall-vault-provision axonwall-vault-status; do
+  for vault_bin in axonwall-vault-firstboot axonwall-vault-provision axonwall-vault-status axonwall-vault-pbs axonwall-vault-zfs-hold; do
     if [[ -f "${ROOT_DIR}/packaging/vault/${vault_bin}" ]]; then
       cp "${ROOT_DIR}/packaging/vault/${vault_bin}" "${WORK_DIR}/usr/local/bin/"
       chmod 755 "${WORK_DIR}/usr/local/bin/${vault_bin}"
+      ln -sf "${vault_bin}" "${WORK_DIR}/usr/local/bin/${vault_bin/axonwall-/eluvixos-}"
     else
       echo "[!] ERROR: packaging/vault/${vault_bin} is missing; cannot build vault deb without it." >&2
       exit 1
@@ -712,7 +713,7 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/headscale.service" "${WORK_DIR}/lib/systemd/system/"
   cp "${SCRIPT_DIR}/k3s.service" "${WORK_DIR}/lib/systemd/system/"
 elif [[ "${EDITION}" == "vault" ]]; then
-  for _unit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service; do
+  for _unit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer; do
     if [[ -f "${ROOT_DIR}/packaging/vault/${_unit}" ]]; then
       cp "${ROOT_DIR}/packaging/vault/${_unit}" "${WORK_DIR}/lib/systemd/system/"
     else

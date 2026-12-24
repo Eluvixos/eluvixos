@@ -3088,17 +3088,22 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
       cp -f "${VSTAGE}/weed" /mnt/slot_a/usr/sbin/weed
       chmod 0755 /mnt/slot_a/usr/sbin/weed
     fi
-    for vunit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service; do
+    for vunit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service; do
       if [ -f "${VSTAGE}/${vunit}" ]; then
         cp -f "${VSTAGE}/${vunit}" "/mnt/slot_a/etc/systemd/system/${vunit}"
-        ln -sf "/etc/systemd/system/${vunit}" "/mnt/slot_a/etc/systemd/system/multi-user.target.wants/${vunit}"
+        [ "$vunit" != "axonwall-vault-zfs-hold.service" ] && ln -sf "/etc/systemd/system/${vunit}" "/mnt/slot_a/etc/systemd/system/multi-user.target.wants/${vunit}"
       fi
     done
+    if [ -f "${VSTAGE}/axonwall-vault-zfs-hold.timer" ]; then
+      cp -f "${VSTAGE}/axonwall-vault-zfs-hold.timer" "/mnt/slot_a/etc/systemd/system/axonwall-vault-zfs-hold.timer"
+      mkdir -p /mnt/slot_a/etc/systemd/system/timers.target.wants
+      ln -sf /etc/systemd/system/axonwall-vault-zfs-hold.timer /mnt/slot_a/etc/systemd/system/timers.target.wants/axonwall-vault-zfs-hold.timer
+    fi
     ln -sf /lib/systemd/system/nftables.service /mnt/slot_a/etc/systemd/system/multi-user.target.wants/nftables.service
     mkdir -p /mnt/slot_a/usr/lib/sysusers.d /mnt/slot_a/usr/lib/tmpfiles.d /mnt/slot_a/usr/local/bin
     [ -f "${VSTAGE}/axonwall-vault.sysusers" ] && cp -f "${VSTAGE}/axonwall-vault.sysusers" /mnt/slot_a/usr/lib/sysusers.d/axonwall-vault.conf
     [ -f "${VSTAGE}/axonwall-vault.tmpfiles" ] && cp -f "${VSTAGE}/axonwall-vault.tmpfiles" /mnt/slot_a/usr/lib/tmpfiles.d/axonwall-vault.conf
-    for vbin in axonwall-vault-provision axonwall-vault-status axonwall-vault-firstboot; do
+    for vbin in axonwall-vault-provision axonwall-vault-status axonwall-vault-firstboot axonwall-vault-pbs axonwall-vault-zfs-hold; do
       if [ -f "${VSTAGE}/${vbin}" ]; then
         cp -f "${VSTAGE}/${vbin}" "/mnt/slot_a/usr/local/bin/${vbin}"
         chmod 0755 "/mnt/slot_a/usr/local/bin/${vbin}"

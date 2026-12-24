@@ -1,0 +1,73 @@
+#!/bin/sh
+# axonwall-vault-zfs-hold -- daily kernel-enforced ZFS WORM snapshot holds
+# for EluvixOS Vault Edition (protects both SeaweedFS :8333 and PBS :8007).
+#
+# Usage:
+#   axonwall-vault-zfs-hold --run
+#   axonwall-vault-zfs-hold --status
+set -u
+
+CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
+[ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
+
+ZFS_POOL="${VAULT_ZFS_POOL:-vaultdata}"
+RETENTION_DAYS="${VAULT_RETENTION_DAYS:-30}"
+HOLD_TAG="${VAULT_HOLD_TAG:-eluvixos_worm}"
+NOW_EPOCH="${VAULT_NOW_EPOCH:-$(date -u +%s)}"
+
+MODE="${1:---run}"
+case "$MODE" in
+    --run|--status) ;;
+    *) echo "usage: $0 --run|--status" >&2; exit 2 ;;
+esac
+
+if ! command -v zpool >/dev/null 2>&1 || ! zpool list "$ZFS_POOL" >/dev/null 2>&1; then
+    echo "zfs pool $ZFS_POOL not present; skipping snapshot hold"
+    exit 0
+fi
+
+enforce_zfs_holds() {
+    _snap_date="$(date -u -d "@$NOW_EPOCH" +%Y%m%d 2>/dev/null || date -u +%Y%m%d)"
+    _today_snap="${ZFS_POOL}@vault-worm-${_snap_date}"
+
+    if ! zfs list -H -t snapshot "$_today_snap" >/dev/null 2>&1; then
+        zfs snapshot -r "$_today_snap" || return 1
+        echo "created recursive snapshot $_today_snap"
+    fi
+    zfs hold -r "$HOLD_TAG" "$_today_snap" 2>/dev/null || true
+    echo "applied ZFS hold '$HOLD_TAG' on $_today_snap"
+
+    _max_age=$((RETENTION_DAYS * 86400))
+    zfs list -H -p -t snapshot -o name,creation -d 1 "$ZFS_POOL" 2>/dev/null | \
+    while IFS="$(printf '\t')" read -r _sname _creation; do
+        case "$_sname" in
+            "${ZFS_POOL}@vault-worm-"*)
+                if [ -n "$_creation" ] && [ "$NOW_EPOCH" -gt "$_creation" ]; then
+                    _age=$((NOW_EPOCH - _creation))
+                    if [ "$_age" -gt "$_max_age" ]; then
+                        zfs release -r "$HOLD_TAG" "$_sname" 2>/dev/null || true
+                        zfs destroy -r "$_sname" || true
+                        echo "released and destroyed expired snapshot $_sname (age ${_age}s > ${_max_age}s)"
+                    fi
+                fi
+                ;;
+        esac
+    done
+}
+
+status_zfs_holds() {
+    _snaps="$(zfs list -H -t snapshot -o name -d 1 "$ZFS_POOL" 2>/dev/null | grep "^${ZFS_POOL}@vault-worm-" || true)"
+    if [ -z "$_snaps" ]; then
+        echo "0 held snapshots on $ZFS_POOL (tag: $HOLD_TAG)"
+        return 0
+    fi
+    _count="$(printf '%s\n' "$_snaps" | wc -l | tr -d ' ')"
+    _oldest="$(printf '%s\n' "$_snaps" | sort | head -1)"
+    _newest="$(printf '%s\n' "$_snaps" | sort | tail -1)"
+    echo "$_count held snapshot(s) on $ZFS_POOL (tag: $HOLD_TAG, oldest: $_oldest, newest: $_newest)"
+}
+
+case "$MODE" in
+    --run) enforce_zfs_holds ;;
+    --status) status_zfs_holds ;;
+esac

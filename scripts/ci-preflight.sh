@@ -51,6 +51,8 @@ SH_SCRIPTS=(
   packaging/vault/axonwall-vault-firstboot
   packaging/vault/axonwall-vault-provision
   packaging/vault/axonwall-vault-status
+  packaging/vault/axonwall-vault-pbs
+  packaging/vault/axonwall-vault-zfs-hold
   packaging/debian/postinst
   packaging/alpine/overlay/usr/local/bin/axonwall-firstboot-alpine
 )

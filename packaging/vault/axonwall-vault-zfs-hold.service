@@ -1,0 +1,8 @@
+[Unit]
+Description=EluvixOS Vault Daily ZFS WORM Snapshot Hold
+After=local-fs.target zfs-import.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/axonwall-vault-zfs-hold --run
+LimitCORE=0

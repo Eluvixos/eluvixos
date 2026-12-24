@@ -43,6 +43,8 @@ set -u
 CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
 [ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
 BUCKET="${VAULT_BUCKET:-backups}"
+PBS_BUCKET="${VAULT_PBS_S3_BUCKET:-}"
+PBS_BUCKET_FROM_CLI=0
 RETENTION_DAYS="${VAULT_RETENTION_DAYS:-30}"
 ENDPOINT="${VAULT_S3_ENDPOINT:-https://127.0.0.1:8333}"
 CACERT="${VAULT_S3_CACERT:-}"
@@ -63,10 +65,13 @@ fi
 
 ADMIN_ENV="$CONF_DIR/vault-admin.env"
 WRITER_ENV="$CONF_DIR/vault-writer.env"
+PBS_S3_ENV="$CONF_DIR/vault-pbs-s3.env"
 S3_CONFIG="$CONF_DIR/seaweedfs-s3.json"
 STAMP="$CONF_DIR/vault-provisioned-at"
 POLICY_NAME="vault-writer"
+PBS_POLICY_NAME="vault-pbs-s3"
 PROBE_KEY=".vault-provision-probe"
+PBS_PROBE_KEY=".vault-pbs-probe"
 
 MODE=""
 while [ $# -gt 0 ]; do
@@ -74,10 +79,36 @@ while [ $# -gt 0 ]; do
         --write-config) MODE="write-config"; shift ;;
         --ensure) MODE="ensure"; shift ;;
         --verify) MODE="verify"; shift ;;
+        --pbs-bucket=*)
+            PBS_BUCKET="${1#--pbs-bucket=}"
+            PBS_BUCKET_FROM_CLI=1
+            shift
+            ;;
+        --pbs-bucket)
+            if [ $# -ge 2 ] && [ "${2#--}" = "$2" ]; then
+                PBS_BUCKET="$2"
+                shift 2
+            else
+                PBS_BUCKET="${PBS_BUCKET:-pbs-chunks}"
+                shift
+            fi
+            PBS_BUCKET_FROM_CLI=1
+            ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$MODE" ] || { echo "usage: $0 --write-config|--ensure|--verify" >&2; exit 2; }
+[ -n "$MODE" ] || { echo "usage: $0 --write-config|--ensure|--verify [--pbs-bucket [name]]" >&2; exit 2; }
+
+if [ -n "$PBS_BUCKET" ]; then
+    if ! printf '%s\n' "$PBS_BUCKET" | grep -Eq '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'; then
+        echo "invalid VAULT_PBS_S3_BUCKET '$PBS_BUCKET': must be a valid S3 bucket name (3-63 lowercase alphanumerics, dots, or hyphens)" >&2
+        exit 2
+    fi
+    if [ "$PBS_BUCKET" = "$BUCKET" ]; then
+        echo "VAULT_PBS_S3_BUCKET ('$PBS_BUCKET') must differ from WORM VAULT_BUCKET ('$BUCKET')" >&2
+        exit 2
+    fi
+fi
 
 HOSTPORT="$(printf '%s' "$ENDPOINT" | sed -e 's|^https\?://||' -e 's|/.*$||')"
 
@@ -168,10 +199,30 @@ load_creds() {
     : "${VAULT_ADMIN_SECRET_KEY:?admin secret missing in $ADMIN_ENV}"
     : "${VAULT_WRITER_ACCESS_KEY:?writer credentials missing in $WRITER_ENV}"
     : "${VAULT_WRITER_SECRET_KEY:?writer secret missing in $WRITER_ENV}"
+    if [ -n "$PBS_BUCKET" ]; then
+        # shellcheck disable=SC1090
+        [ -f "$PBS_S3_ENV" ] && . "$PBS_S3_ENV"
+    fi
 }
 
 gen_access_key() { printf 'AXVW%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')"; }
+gen_pbs_access_key() { printf 'AXVP%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')"; }
 gen_secret_key() { openssl rand -base64 30 | tr -d '\n'; }
+
+persist_vault_env_key() {
+    _key="$1"
+    _val="$2"
+    _ef="$CONF_DIR/vault.env"
+    mkdir -p "$CONF_DIR"
+    _tmp="$(mktemp "$CONF_DIR/vault.env.tmp.XXXXXX")" || return 1
+    if [ -f "$_ef" ]; then
+        grep -v "^${_key}=" "$_ef" > "$_tmp" 2>/dev/null || true
+    fi
+    printf '%s=%s\n' "$_key" "$_val" >> "$_tmp"
+    chown root:axonwall-vault "$_tmp" 2>/dev/null || true
+    chmod 0640 "$_tmp"
+    mv -f "$_tmp" "$_ef"
+}
 
 # atomic_write DEST: write stdin to DEST via a temp file in the same
 # directory + rename, so a crash/power cut mid-write never leaves a torn
@@ -209,6 +260,10 @@ write_config() {
         echo "discarding incomplete credential file (torn write?): $WRITER_ENV"
         rm -f "$WRITER_ENV"
     fi
+    if [ -n "$PBS_BUCKET" ] && [ -f "$PBS_S3_ENV" ] && ! env_defines "$PBS_S3_ENV" VAULT_PBS_S3_ACCESS_KEY VAULT_PBS_S3_SECRET_KEY; then
+        echo "discarding incomplete credential file (torn write?): $PBS_S3_ENV"
+        rm -f "$PBS_S3_ENV"
+    fi
     if [ ! -f "$ADMIN_ENV" ]; then
         {
             echo "VAULT_ADMIN_ACCESS_KEY=$(gen_access_key)"
@@ -223,25 +278,36 @@ write_config() {
         } | atomic_write "$WRITER_ENV" || return 1
         echo "generated vault writer credentials: $WRITER_ENV"
     fi
+    if [ -n "$PBS_BUCKET" ] && [ ! -f "$PBS_S3_ENV" ]; then
+        {
+            echo "VAULT_PBS_S3_ACCESS_KEY=$(gen_pbs_access_key)"
+            echo "VAULT_PBS_S3_SECRET_KEY=$(gen_secret_key)"
+        } | atomic_write "$PBS_S3_ENV" || return 1
+        echo "generated vault PBS S3 credentials: $PBS_S3_ENV"
+    fi
+    if [ "$PBS_BUCKET_FROM_CLI" = "1" ]; then
+        persist_vault_env_key VAULT_PBS_S3_BUCKET "$PBS_BUCKET" || return 1
+    fi
     chmod 0600 "$ADMIN_ENV" "$WRITER_ENV"
+    [ -n "$PBS_BUCKET" ] && [ -f "$PBS_S3_ENV" ] && chmod 0600 "$PBS_S3_ENV"
     load_creds
-    # An empty identity config is a torn write, not a config: treat it
-    # as absent and regenerate (same rule as empty credential files).
     if [ -s "$S3_CONFIG" ]; then
         if grep -q "\"$VAULT_WRITER_ACCESS_KEY\"" "$S3_CONFIG" \
            && grep -q "\"$VAULT_ADMIN_ACCESS_KEY\"" "$S3_CONFIG" \
            && grep -q "\"name\": \"$POLICY_NAME\"" "$S3_CONFIG"; then
-            # The policy's Resource ARNs embed the bucket from write
-            # time, so the bucket is part of the match: a rename in
-            # vault.env must regenerate the policy, or the writer PUT
-            # probe fails 403 against the stale grant on every boot.
-            # (-F with the trailing slash makes the match exact:
-            # "backups" must not match "backups2" and vice versa.)
             if grep -Fq "arn:aws:s3:::$BUCKET/*" "$S3_CONFIG"; then
-                echo "S3 identity config already matches credentials: $S3_CONFIG"
-                return 0
+                if [ -z "$PBS_BUCKET" ] || (
+                    grep -q "\"$VAULT_PBS_S3_ACCESS_KEY\"" "$S3_CONFIG" \
+                    && grep -q "\"name\": \"$PBS_POLICY_NAME\"" "$S3_CONFIG" \
+                    && grep -Fq "arn:aws:s3:::$PBS_BUCKET/*" "$S3_CONFIG"
+                ); then
+                    echo "S3 identity config already matches credentials: $S3_CONFIG"
+                    return 0
+                fi
+                echo "PBS S3 bucket configuration changed; regenerating S3 identity config"
+            else
+                echo "bucket changed; regenerating S3 identity config for bucket $BUCKET"
             fi
-            echo "bucket changed; regenerating S3 identity config for bucket $BUCKET"
         else
             echo "existing $S3_CONFIG does not match the stored credentials; refusing to overwrite (delete $S3_CONFIG to regenerate it)" >&2
             return 1
@@ -249,6 +315,11 @@ write_config() {
     fi
     _policy='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:GetObjectVersion","s3:ListBucket","s3:ListBucketVersions","s3:PutObjectRetention","s3:GetObjectRetention","s3:PutObjectLegalHold","s3:GetObjectLegalHold","s3:CreateMultipartUpload","s3:UploadPart","s3:CompleteMultipartUpload","s3:AbortMultipartUpload","s3:ListMultipartUploads","s3:ListBucketMultipartUploads","s3:DeleteObject"],"Resource":["arn:aws:s3:::'"$BUCKET"'","arn:aws:s3:::'"$BUCKET"'/*"]}]}'
     _policy_esc="$(printf '%s' "$_policy" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+    _pbs_policy_esc=""
+    if [ -n "$PBS_BUCKET" ]; then
+        _pbs_policy='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:DeleteObject","s3:ListBucket","s3:GetBucketLocation","s3:CreateMultipartUpload","s3:UploadPart","s3:CompleteMultipartUpload","s3:AbortMultipartUpload","s3:ListMultipartUploads","s3:ListBucketMultipartUploads"],"Resource":["arn:aws:s3:::'"$PBS_BUCKET"'","arn:aws:s3:::'"$PBS_BUCKET"'/*"]}]}'
+        _pbs_policy_esc="$(printf '%s' "$_pbs_policy" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+    fi
     umask 077
     {
         echo '{'
@@ -261,17 +332,32 @@ write_config() {
         echo '    {'
         echo '      "name": "backup-writer",'
         echo "      \"credentials\": [{\"accessKey\": \"$VAULT_WRITER_ACCESS_KEY\", \"secretKey\": \"$VAULT_WRITER_SECRET_KEY\"}],"
-        echo "      \"policyNames\": [\"$POLICY_NAME\"]"
-        echo '    }'
+        if [ -n "$PBS_BUCKET" ]; then
+            echo "      \"policyNames\": [\"$POLICY_NAME\"]"
+            echo '    },'
+            echo '    {'
+            echo '      "name": "pbs-s3-writer",'
+            echo "      \"credentials\": [{\"accessKey\": \"$VAULT_PBS_S3_ACCESS_KEY\", \"secretKey\": \"$VAULT_PBS_S3_SECRET_KEY\"}],"
+            echo "      \"policyNames\": [\"$PBS_POLICY_NAME\"]"
+            echo '    }'
+        else
+            echo "      \"policyNames\": [\"$POLICY_NAME\"]"
+            echo '    }'
+        fi
         echo '  ],'
         echo '  "policies": ['
-        echo "    {\"name\": \"$POLICY_NAME\", \"content\": \"$_policy_esc\"}"
+        if [ -n "$PBS_BUCKET" ]; then
+            echo "    {\"name\": \"$POLICY_NAME\", \"content\": \"$_policy_esc\"},"
+            echo "    {\"name\": \"$PBS_POLICY_NAME\", \"content\": \"$_pbs_policy_esc\"}"
+        else
+            echo "    {\"name\": \"$POLICY_NAME\", \"content\": \"$_policy_esc\"}"
+        fi
         echo '  ]'
         echo '}'
     } | atomic_write "$S3_CONFIG" || return 1
     chown root:axonwall-vault "$S3_CONFIG" 2>/dev/null || true
     chmod 0640 "$S3_CONFIG"
-    echo "wrote S3 identity config: $S3_CONFIG (bucket: $BUCKET)"
+    echo "wrote S3 identity config: $S3_CONFIG (bucket: $BUCKET${PBS_BUCKET:+, pbs-bucket: $PBS_BUCKET})"
 }
 
 wait_for_s3() {
@@ -362,14 +448,77 @@ verify_posture() {
     return 0
 }
 
+ensure_pbs_bucket() {
+    [ -n "$PBS_BUCKET" ] || return 0
+    load_creds
+    wait_for_s3 || return 1
+    s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" HEAD "/$PBS_BUCKET" "" "" >/dev/null
+    _pbs_head="$S3_STATUS"
+    if [ "$_pbs_head" = "404" ]; then
+        s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" PUT "/$PBS_BUCKET" "" "" >/dev/null
+        [ "$S3_STATUS" = "200" ] || { echo "CreateBucket($PBS_BUCKET) failed: HTTP $S3_STATUS" >&2; return 1; }
+        echo "created unversioned PBS S3 bucket $PBS_BUCKET (no Object Lock)"
+    elif [ "$_pbs_head" != "200" ]; then
+        echo "HeadBucket($PBS_BUCKET) failed: HTTP $_pbs_head" >&2; return 1
+    fi
+    _pbs_ol="$(s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$PBS_BUCKET" "object-lock" "")"
+    if printf '%s' "$_pbs_ol" | grep -q '<ObjectLockEnabled>Enabled</ObjectLockEnabled>'; then
+        echo "PBS S3 bucket $PBS_BUCKET has Object Lock enabled; refusing to use an Object-Locked bucket for PBS 4.2+ GC" >&2
+        return 1
+    fi
+    echo "PBS S3 bucket $PBS_BUCKET verified unversioned (Object Lock disabled)"
+}
+
+verify_pbs_bucket_posture() {
+    [ -n "$PBS_BUCKET" ] || return 0
+    load_creds
+    : "${VAULT_PBS_S3_ACCESS_KEY:?PBS S3 credentials missing in $PBS_S3_ENV}"
+    : "${VAULT_PBS_S3_SECRET_KEY:?PBS S3 secret missing in $PBS_S3_ENV}"
+    _pfail=0
+    _pbody="$(mktemp)"; printf 'eluvixos vault pbs probe\n' > "$_pbody"
+    s3_req "$VAULT_PBS_S3_ACCESS_KEY" "$VAULT_PBS_S3_SECRET_KEY" PUT "/$PBS_BUCKET/$PBS_PROBE_KEY" "" "$_pbody" >/dev/null
+    if [ "$S3_STATUS" = "200" ]; then echo "pbs probe P1 ok: pbs-s3-writer PUT accepted"
+    else echo "pbs probe P1 FAILED: PUT -> HTTP $S3_STATUS" >&2; _pfail=1; fi
+    s3_req "$VAULT_PBS_S3_ACCESS_KEY" "$VAULT_PBS_S3_SECRET_KEY" GET "/$PBS_BUCKET/$PBS_PROBE_KEY" "" "" >/dev/null
+    if [ "$S3_STATUS" = "200" ]; then echo "pbs probe P2 ok: pbs-s3-writer GET accepted"
+    else echo "pbs probe P2 FAILED: GET -> HTTP $S3_STATUS" >&2; _pfail=1; fi
+    s3_req "$VAULT_PBS_S3_ACCESS_KEY" "$VAULT_PBS_S3_SECRET_KEY" DELETE "/$PBS_BUCKET/$PBS_PROBE_KEY" "" "" >/dev/null
+    if [ "$S3_STATUS" = "204" ] || [ "$S3_STATUS" = "200" ]; then echo "pbs probe P3 ok: pbs-s3-writer DELETE accepted (GC compatible)"
+    else echo "pbs probe P3 FAILED: DELETE -> HTTP $S3_STATUS" >&2; _pfail=1; fi
+    s3_req "$VAULT_PBS_S3_ACCESS_KEY" "$VAULT_PBS_S3_SECRET_KEY" PUT "/$BUCKET/.vault-pbs-cross-probe" "" "$_pbody" >/dev/null
+    _cross_put="$S3_STATUS"
+    s3_req "$VAULT_PBS_S3_ACCESS_KEY" "$VAULT_PBS_S3_SECRET_KEY" GET "/$BUCKET" "list-type=2&max-keys=1" "" >/dev/null
+    _cross_get="$S3_STATUS"
+    if [ "$_cross_put" = "403" ] && [ "$_cross_get" = "403" ]; then
+        echo "pbs probe P4 ok: cross-bucket access to WORM bucket $BUCKET refused (403/403)"
+    else
+        echo "pbs probe P4 FAILED: cross-bucket access to $BUCKET returned PUT=$_cross_put GET=$_cross_get (expected 403/403)" >&2
+        _pfail=1
+    fi
+    rm -f "$_pbody"
+    [ "$_pfail" -eq 0 ] || return 1
+    echo "PBS S3 posture verified: bucket $PBS_BUCKET (GC-ready), isolated from WORM bucket $BUCKET"
+}
+
 case "$MODE" in
     write-config) write_config ;;
     ensure)
         write_config || exit 1
         ensure_bucket || exit 1
+        ensure_pbs_bucket || exit 1
         verify_posture || exit 1
+        verify_pbs_bucket_posture || exit 1
+        if [ "${VAULT_PBS_ENABLED:-0}" = "1" ] && [ -x /usr/local/bin/axonwall-vault-pbs ] && command -v proxmox-backup-manager >/dev/null 2>&1; then
+            /usr/local/bin/axonwall-vault-pbs --ensure || exit 1
+        fi
         date -u +%Y-%m-%dT%H:%M:%SZ > "$STAMP"; chmod 0600 "$STAMP"
         echo "vault provisioned: $STAMP"
         ;;
-    verify) verify_posture ;;
+    verify)
+        verify_posture || exit 1
+        verify_pbs_bucket_posture || exit 1
+        if [ "${VAULT_PBS_ENABLED:-0}" = "1" ] && [ -x /usr/local/bin/axonwall-vault-pbs ] && command -v proxmox-backup-manager >/dev/null 2>&1; then
+            /usr/local/bin/axonwall-vault-pbs --verify || exit 1
+        fi
+        ;;
 esac
