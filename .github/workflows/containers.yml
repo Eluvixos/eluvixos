@@ -108,7 +108,9 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/${{ matrix.component }}@${IMAGE_DIGEST}"
+          REPO_OWNER: ${{ github.repository_owner }}
+          COMPONENT: ${{ matrix.component }}
+        run: cosign sign --yes "ghcr.io/${REPO_OWNER,,}/${COMPONENT}@${IMAGE_DIGEST}"
 
   helm-charts:
     name: Package & Push Helm Charts (OCI)

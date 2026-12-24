@@ -65,7 +65,7 @@ cleanup() {
   set +e
   echo "[*] Cleaning up mounts and loop devices..."
   if [[ -d "${TARGET}" ]]; then
-    for submount in run dev/pts dev sys proc boot/efi var/lib/axonwall; do
+    for submount in run dev/pts dev sys proc boot/efi var/lib/eluvixos; do
       if mountpoint -q "${TARGET}/${submount}" 2>/dev/null; then
         umount "${TARGET}/${submount}" 2>/dev/null || umount -l "${TARGET}/${submount}" 2>/dev/null || true
       fi
@@ -84,7 +84,7 @@ trap cleanup EXIT INT TERM
 
 # Unmount any leftover mounts and detach stale loops from an interrupted prior run
 if [[ -d "${TARGET}" ]]; then
-  for submount in run dev/pts dev sys proc boot/efi var/lib/axonwall; do
+  for submount in run dev/pts dev sys proc boot/efi var/lib/eluvixos; do
     if mountpoint -q "${TARGET}/${submount}" 2>/dev/null; then
       umount "${TARGET}/${submount}" || umount -l "${TARGET}/${submount}"
     fi
@@ -330,7 +330,7 @@ rm -rf "${TARGET}/tmp/"* "${TARGET}/var/tmp/"*
 sync
 udevadm settle 2>/dev/null || true
 
-for sub in run dev/pts dev sys proc boot/efi var/lib/axonwall; do
+for sub in run dev/pts dev sys proc boot/efi var/lib/eluvixos; do
   if mountpoint -q "${TARGET}/${sub}" 2>/dev/null; then
     umount "${TARGET}/${sub}"
   fi

@@ -32,7 +32,7 @@ COPY apps/eluvixos-controller ./apps/eluvixos-controller
 
 RUN pnpm install --frozen-lockfile
 
-RUN pnpm --filter @eluvixos/lib build && pnpm --filter axonwall-controller build
+RUN pnpm --filter @eluvixos/lib build && pnpm --filter eluvixos-controller build
 
 # Audit D14: prune dev dependencies before the runner stage copies
 # node_modules, so esbuild / typescript / @types/* do not ship in the
