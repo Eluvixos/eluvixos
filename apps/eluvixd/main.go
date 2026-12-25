@@ -308,19 +308,146 @@ func resolveAxonwallApiGid() int {
 	return resolveSocketGroupGID()
 }
 
-func ensureSharedConfigPerm(path string, mode os.FileMode) {
-	fi, err := os.Lstat(path)
-	if err != nil || (fi.Mode()&os.ModeSymlink) != 0 {
+func openDirNoFollow(absPath string) (int, error) {
+	clean := filepath.Clean(absPath)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return -1, fmt.Errorf("refusing non-subdirectory path: %q", absPath)
+	}
+	fd, err := syscall.Open("/", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(clean, "/"), "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		nextFD, err := syscall.Openat(fd, part, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+		_ = syscall.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = nextFD
+	}
+	return fd, nil
+}
+
+func openRegularNoFollowAt(dirFD int, name string) (int, syscall.Stat_t, error) {
+	var st syscall.Stat_t
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
+		return -1, st, fmt.Errorf("invalid filename %q", name)
+	}
+	fileFD, err := syscall.Openat(dirFD, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, st, err
+	}
+	if err := syscall.Fstat(fileFD, &st); err != nil || (st.Mode&syscall.S_IFMT) != syscall.S_IFREG {
+		_ = syscall.Close(fileFD)
+		return -1, st, fmt.Errorf("not a regular file: %q", name)
+	}
+	return fileFD, st, nil
+}
+
+func ensureSharedConfigPermAt(dirFD int, name string, mode os.FileMode, gid int) {
+	fileFD, st, err := openRegularNoFollowAt(dirFD, name)
+	if err != nil {
 		return
 	}
-	_ = os.Chmod(path, mode)
+	defer syscall.Close(fileFD)
+	uid := int(st.Uid)
+	if uid == 0 && name == "state.json" {
+		if cu, err := user.Lookup("axonwall-controller"); err == nil {
+			if cuid, convErr := strconv.Atoi(cu.Uid); convErr == nil {
+				uid = cuid
+			}
+		}
+	}
+	if gid >= 0 || uid >= 0 {
+		_ = syscall.Fchown(fileFD, uid, gid)
+	}
+	_ = syscall.Fchmod(fileFD, uint32(mode.Perm()))
+}
+
+func ensureOwnerOnlyModeAt(dirFD int, name string, mode os.FileMode) {
+	fileFD, _, err := openRegularNoFollowAt(dirFD, name)
+	if err != nil {
+		return
+	}
+	defer syscall.Close(fileFD)
+	_ = syscall.Fchmod(fileFD, uint32(mode.Perm()))
+}
+
+func ensureControllerEnvPermAt(dirFD int, name string) {
+	fileFD, _, err := openRegularNoFollowAt(dirFD, name)
+	if err != nil {
+		return
+	}
+	defer syscall.Close(fileFD)
+	_ = syscall.Fchmod(fileFD, 0o640)
+	if grp, err := user.LookupGroup("axonwall-controller"); err == nil {
+		if gid, convErr := strconv.Atoi(grp.Gid); convErr == nil {
+			_ = syscall.Fchown(fileFD, 0, gid)
+		}
+	}
+}
+
+func ensureUiOwnedOwnerOnlyAt(dirFD int, name string, mode os.FileMode, apiGid int) {
+	fileFD, st, err := openRegularNoFollowAt(dirFD, name)
+	if err != nil {
+		return
+	}
+	defer syscall.Close(fileFD)
+	_ = syscall.Fchmod(fileFD, uint32(mode.Perm()))
+	uid := int(st.Uid)
+	curGid := int(st.Gid)
+	targetGid := -1
+	if u, err := user.Lookup("axonwall"); err == nil {
+		if auid, convErr := strconv.Atoi(u.Uid); convErr == nil && uid == 0 {
+			uid = auid
+		}
+		if agid, convErr := strconv.Atoi(u.Gid); convErr == nil && (curGid == 0 || (apiGid >= 0 && curGid == apiGid)) {
+			targetGid = agid
+		}
+	}
+	if targetGid >= 0 || uid != int(st.Uid) {
+		_ = syscall.Fchown(fileFD, uid, targetGid)
+	}
+}
+
+func ensureUiOwnedGroupReadAt(dirFD int, name string, mode os.FileMode, apiGid int) {
+	fileFD, st, err := openRegularNoFollowAt(dirFD, name)
+	if err != nil {
+		return
+	}
+	defer syscall.Close(fileFD)
+	_ = syscall.Fchmod(fileFD, uint32(mode.Perm()))
+	uid := int(st.Uid)
+	if uid == 0 {
+		if u, err := user.Lookup("axonwall"); err == nil {
+			if auid, convErr := strconv.Atoi(u.Uid); convErr == nil {
+				uid = auid
+			}
+		}
+	}
+	if apiGid >= 0 || uid != int(st.Uid) {
+		_ = syscall.Fchown(fileFD, uid, apiGid)
+	}
+}
+
+func ensureSharedConfigPerm(path string, mode os.FileMode) {
+	f, err := openFileNoSymlinkParents(path, os.O_RDONLY|syscall.O_NONBLOCK, 0, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return
+	}
 	gid := resolveAxonwallApiGid()
 	uid := -1
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		uid = int(st.Uid)
 	}
-	// axonwall-controller rejects state.json unless owned by the controller UID;
-	// avoid leaving root-owned state.json after CLI/daemon bundle mirroring.
 	if uid == 0 && filepath.Base(path) == "state.json" {
 		if cu, err := user.Lookup("axonwall-controller"); err == nil {
 			if cuid, convErr := strconv.Atoi(cu.Uid); convErr == nil {
@@ -329,86 +456,103 @@ func ensureSharedConfigPerm(path string, mode os.FileMode) {
 		}
 	}
 	if gid >= 0 || uid >= 0 {
-		_ = os.Lchown(path, uid, gid)
+		_ = f.Chown(uid, gid)
+	}
+	_ = f.Chmod(mode.Perm())
+}
+
+func applyPerFilePolicyAt(dirFD int, name string, gid int) {
+	switch {
+	case strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") || name == "state.json" || name == "mcp-keys.json":
+		ensureSharedConfigPermAt(dirFD, name, 0o660, gid)
+	case name == "admin.env" || name == "mfa.env":
+		ensureUiOwnedOwnerOnlyAt(dirFD, name, 0o600, gid)
+	case name == "mcp-settings.json" || name == "user-session-epochs.json" || name == "session-epoch" || name == "revoked-jtis":
+		ensureUiOwnedGroupReadAt(dirFD, name, 0o640, gid)
+	case name == "fleet-admin.token":
+		ensureOwnerOnlyModeAt(dirFD, name, 0o600)
+	case name == "ztp.token":
+		ensureSharedConfigPermAt(dirFD, name, 0o640, gid)
+	case name == "controller.env":
+		ensureControllerEnvPermAt(dirFD, name)
+	case name == "interfaces.conf" || name == "slot_versions.json":
+		ensureSharedConfigPermAt(dirFD, name, 0o664, gid)
 	}
 }
 
 func normalizeConfigTreePermissions() {
 	gid := resolveAxonwallApiGid()
-	dirs := []string{
-		"/etc/eluvixos",
-		"/etc/eluvixos/conf.d",
-		"/etc/eluvixos/managed",
-		"/var/lib/eluvixos",
-		"/var/lib/eluvixos/etc-axonwall",
-		"/var/lib/eluvixos/etc-axonwall/conf.d",
-		"/var/lib/eluvixos/etc-axonwall/managed",
-		"/var/lib/eluvixos/captures",
-		"/var/lib/eluvixos/backups",
-		"/var/lib/eluvixos/gitops",
+	dirs := []struct {
+		path string
+		mode uint32
+	}{
+		{"/etc/eluvixos", 0o1770},
+		{"/etc/eluvixos/conf.d", 0o1770},
+		{"/etc/eluvixos/managed", 0o1770},
+		{"/var/lib/eluvixos", 0o3775},
+		{"/var/lib/eluvixos/etc-axonwall", 0o3770},
+		{"/var/lib/eluvixos/etc-axonwall/conf.d", 0o3770},
+		{"/var/lib/eluvixos/etc-axonwall/managed", 0o3770},
+		{"/var/lib/eluvixos/captures", 0o3770},
+		{"/var/lib/eluvixos/backups", 0o3770},
+		{"/var/lib/eluvixos/gitops", 0o3770},
 	}
-	for _, d := range dirs {
-		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
-			if gid >= 0 {
-				_ = os.Chown(d, -1, gid)
-			}
-			_ = os.Chmod(d, 0775|os.ModeSetgid)
-		}
-	}
-
-	for _, dir := range []string{"/etc/eluvixos", "/var/lib/eluvixos/etc-axonwall"} {
-		entries, err := os.ReadDir(dir)
+	for _, entry := range dirs {
+		fd, err := openDirNoFollow(entry.path)
 		if err != nil {
 			continue
 		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			name := e.Name()
-			fullPath := filepath.Join(dir, name)
-			if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") ||
-				name == "state.json" || name == "admin.env" || name == "mfa.env" ||
-				name == "mcp-keys.json" || name == "mcp-settings.json" {
-				ensureSharedConfigPerm(fullPath, 0660)
-			} else if name == "controller.env" || name == "ztp.token" {
-				ensureSharedConfigPerm(fullPath, 0640)
-			} else if name == "fleet-admin.token" {
-				// Audit 2026-12-14 (L-02): the fleet-admin token is
-				// a bearer credential like the 0600 audit HMAC key,
-				// not a shared config file — owner-only, split out
-				// of the shared 0640 group. (Group membership for
-				// the old 0640 file on deployed appliances is
-				// unknown; re-running normalize tightens it.)
-				ensureSharedConfigPerm(fullPath, 0600)
-			} else if name == "interfaces.conf" || name == "slot_versions.json" {
-				ensureSharedConfigPerm(fullPath, 0664)
-			}
+		if gid >= 0 {
+			_ = syscall.Fchown(fd, -1, gid)
 		}
+		_ = syscall.Fchmod(fd, entry.mode)
+		_ = syscall.Close(fd)
 	}
-	syncZtpTokenFileFromControllerEnv("/etc/eluvixos", "/var/lib/eluvixos/etc-axonwall", gid)
 
-	for _, sharedVarFile := range []string{
-		"/var/lib/eluvixos/state.json",
-		"/var/lib/eluvixos/mcp-keys.json",
-		"/var/lib/eluvixos/mcp-settings.json",
-		"/var/lib/eluvixos/mcp-audit.jsonl",
-		"/var/lib/eluvixos/session-epoch",
-		"/var/lib/eluvixos/revoked-jtis",
-		"/var/lib/eluvixos/users.json",
-		"/var/lib/eluvixos/backups.json",
-	} {
-		if _, err := os.Stat(sharedVarFile); err == nil {
-			ensureSharedConfigPerm(sharedVarFile, 0660)
+	etcOK, persistOK := false, false
+	for _, dir := range []string{"/etc/eluvixos", "/var/lib/eluvixos/etc-axonwall"} {
+		dirFD, err := openDirNoFollow(dir)
+		if err != nil {
+			continue
 		}
+		if dir == "/etc/eluvixos" {
+			etcOK = true
+		} else {
+			persistOK = true
+		}
+		dirFile := os.NewFile(uintptr(dirFD), dir)
+		entries, err := dirFile.ReadDir(-1)
+		if err != nil {
+			_ = dirFile.Close()
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				applyPerFilePolicyAt(dirFD, e.Name(), gid)
+			}
+		}
+		_ = dirFile.Close()
 	}
-	for _, readableVarFile := range []string{
-		"/var/lib/eluvixos/slot_versions.json",
-		"/var/lib/eluvixos/.password_changed",
-	} {
-		if _, err := os.Stat(readableVarFile); err == nil {
-			ensureSharedConfigPerm(readableVarFile, 0664)
-		}
+	if etcOK && persistOK {
+		syncZtpTokenFileFromControllerEnv("/etc/eluvixos", "/var/lib/eluvixos/etc-axonwall", gid)
+	}
+
+	varFD, err := openDirNoFollow("/var/lib/eluvixos")
+	if err != nil {
+		return
+	}
+	defer syscall.Close(varFD)
+	for _, name := range []string{"state.json", "mcp-keys.json"} {
+		ensureSharedConfigPermAt(varFD, name, 0o660, gid)
+	}
+	for _, name := range []string{"mcp-settings.json", "session-epoch", "user-session-epochs.json", "revoked-jtis"} {
+		ensureUiOwnedGroupReadAt(varFD, name, 0o640, gid)
+	}
+	for _, name := range []string{"mcp-audit.jsonl", "users.json", "backups.json"} {
+		ensureOwnerOnlyModeAt(varFD, name, 0o600)
+	}
+	for _, name := range []string{"slot_versions.json", ".password_changed"} {
+		ensureSharedConfigPermAt(varFD, name, 0o664, gid)
 	}
 }
 
@@ -458,23 +602,13 @@ func restoreLkgConfig(bundleDir string) bool {
 
 		for _, dir := range lkgConfigDstDirs {
 			dst := filepath.Join(dir, rel)
-			_ = os.MkdirAll(filepath.Dir(dst), 0775)
-			if fi, lerr := os.Lstat(dst); lerr == nil && (fi.Mode()&os.ModeSymlink) != 0 {
-				continue
-			}
-			if err := os.WriteFile(dst, data, mode); err == nil {
-				ensureSharedConfigPerm(dst, mode)
-				restored = true
-			}
+			writeSyncedFile(dst, data, mode)
+			restored = true
 		}
 		if rel == "state.json" {
 			statePath := filepath.Join(axonwallStateDir(), "state.json")
-			if fi, lerr := os.Lstat(statePath); lerr != nil || (fi.Mode()&os.ModeSymlink) == 0 {
-				if err := os.WriteFile(statePath, data, 0660); err == nil {
-					ensureSharedConfigPerm(statePath, 0660)
-					restored = true
-				}
-			}
+			writeSyncedFile(statePath, data, 0660)
+			restored = true
 		}
 		return nil
 	})
@@ -843,7 +977,12 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 		// manifests (or overwrite k3s's own) into the dir.
 		if !allowed && filepath.Dir(cleanPath) == "/var/lib/rancher/k3s/server/manifests" {
 			base := filepath.Base(cleanPath)
-			allowed = strings.HasPrefix(base, "axonwall-") && strings.HasSuffix(base, ".yaml")
+			if strings.HasPrefix(base, "axonwall-") && strings.HasSuffix(base, ".yaml") {
+				if err := engine.ValidateK3sManifestFile(base, f.Content); err != nil {
+					return nil, status.Errorf(codes.PermissionDenied, "rejected k3s manifest %s: %v", cleanPath, err)
+				}
+				allowed = true
+			}
 		}
 		if !allowed {
 			for _, prefix := range allowedPrefixes {
@@ -866,6 +1005,9 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 			cleanPath == "/etc/eluvixos/slapd.seed" ||
 			cleanPath == "/etc/eluvixos/password-history.json" ||
 			cleanPath == "/etc/eluvixos/login-failures.json" ||
+			cleanPath == "/etc/eluvixos/release-signing.pub" ||
+			cleanPath == "/etc/eluvixos/release-signing.d" ||
+			strings.HasPrefix(cleanPath, "/etc/eluvixos/release-signing.d/") ||
 			cleanPath == "/etc/eluvixos/pki" ||
 			strings.HasPrefix(cleanPath, "/etc/eluvixos/pki/") {
 			return nil, status.Errorf(codes.PermissionDenied, "protected credential or PKI file cannot be overwritten via bundle: %s", cleanPath)
@@ -4208,38 +4350,72 @@ func reconcileBootAntiLockoutNft(hasLkgBundle bool) {
 }
 
 func writeSyncedFile(targetPath string, data []byte, perm os.FileMode) {
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+	dir := filepath.Dir(targetPath)
+	base := filepath.Base(targetPath)
+	if err := os.MkdirAll(dir, 0770); err != nil {
 		return
 	}
-	if err := os.WriteFile(targetPath, data, perm); err != nil {
+	dirFD, err := openDirNoFollow(dir)
+	if err != nil {
 		return
 	}
-	if (perm & 0o070) != 0 {
-		ensureSharedConfigPerm(targetPath, perm)
-	} else {
-		_ = os.Chmod(targetPath, perm)
+	defer syscall.Close(dirFD)
+
+	var randBuf [8]byte
+	_, _ = rand.Read(randBuf[:])
+	tmpName := fmt.Sprintf(".%s.sync.%x", base, randBuf)
+	tmpFD, err := syscall.Openat(dirFD, tmpName, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, uint32(perm.Perm()))
+	if err != nil {
+		return
 	}
+	tmpFile := os.NewFile(uintptr(tmpFD), filepath.Join(dir, tmpName))
+	if _, werr := tmpFile.Write(data); werr != nil {
+		_ = tmpFile.Close()
+		_ = syscall.Unlinkat(dirFD, tmpName)
+		return
+	}
+	_ = tmpFile.Chmod(perm.Perm())
+	if cerr := tmpFile.Close(); cerr != nil {
+		_ = syscall.Unlinkat(dirFD, tmpName)
+		return
+	}
+	if rerr := syscall.Renameat(dirFD, tmpName, dirFD, base); rerr != nil {
+		_ = syscall.Unlinkat(dirFD, tmpName)
+		return
+	}
+	applyPerFilePolicyAt(dirFD, base, resolveAxonwallApiGid())
 }
 
 func syncFile(srcPath, dstPath string, perm os.FileMode) {
-	srcInfo, err1 := os.Lstat(srcPath)
-	if err1 == nil && ((srcInfo.Mode()&os.ModeSymlink) != 0 || srcInfo.IsDir()) {
-		return
+	srcF, err1 := openFileNoSymlinkParents(srcPath, os.O_RDONLY|syscall.O_NONBLOCK, 0, 0)
+	var srcInfo os.FileInfo
+	if err1 == nil {
+		srcInfo, err1 = srcF.Stat()
+		if err1 != nil || !srcInfo.Mode().IsRegular() {
+			_ = srcF.Close()
+			return
+		}
+		defer srcF.Close()
 	}
-	dstInfo, err2 := os.Lstat(dstPath)
-	if err2 == nil && ((dstInfo.Mode()&os.ModeSymlink) != 0 || dstInfo.IsDir()) {
-		return
+	dstF, err2 := openFileNoSymlinkParents(dstPath, os.O_RDONLY|syscall.O_NONBLOCK, 0, 0)
+	var dstInfo os.FileInfo
+	if err2 == nil {
+		dstInfo, err2 = dstF.Stat()
+		if err2 != nil || !dstInfo.Mode().IsRegular() {
+			_ = dstF.Close()
+			return
+		}
+		defer dstF.Close()
 	}
 	if err1 != nil && err2 != nil {
 		return
 	}
 	if err2 != nil || (err1 == nil && srcInfo.ModTime().After(dstInfo.ModTime())) {
-		if data, err := os.ReadFile(srcPath); err == nil {
+		if data, err := io.ReadAll(io.LimitReader(srcF, 16<<20)); err == nil {
 			writeSyncedFile(dstPath, data, perm)
 		}
 	} else if err1 != nil || dstInfo.ModTime().After(srcInfo.ModTime()) {
-		// Also sync newer or /etc-only edits back to persistent state storage.
-		if data, err := os.ReadFile(dstPath); err == nil {
+		if data, err := io.ReadAll(io.LimitReader(dstF, 16<<20)); err == nil {
 			writeSyncedFile(srcPath, data, perm)
 		}
 	}
@@ -4297,14 +4473,14 @@ func syncPersistentYamlConfigs() {
 	if resolveSocketGroupGID() >= 0 {
 		agentTokenPerm = 0640
 	}
-	syncFile(filepath.Join(srcDir, "admin.env"), filepath.Join(dstDir, "admin.env"), 0660)
+	syncFile(filepath.Join(srcDir, "admin.env"), filepath.Join(dstDir, "admin.env"), 0600)
 	syncFile(filepath.Join(srcDir, "axonwall.env"), filepath.Join(dstDir, "axonwall.env"), 0600)
-	syncFile(filepath.Join(srcDir, "mfa.env"), filepath.Join(dstDir, "mfa.env"), 0660)
+	syncFile(filepath.Join(srcDir, "mfa.env"), filepath.Join(dstDir, "mfa.env"), 0600)
 	syncFile(filepath.Join(srcDir, "controller.env"), filepath.Join(dstDir, "controller.env"), 0640)
 	syncFile(filepath.Join(srcDir, "agent.token"), filepath.Join(dstDir, "agent.token"), agentTokenPerm)
 	syncFile(filepath.Join(srcDir, "slapd.seed"), filepath.Join(dstDir, "slapd.seed"), 0600)
 	syncFile(filepath.Join(srcDir, "mcp-keys.json"), filepath.Join(dstDir, "mcp-keys.json"), 0660)
-	syncFile(filepath.Join(srcDir, "mcp-settings.json"), filepath.Join(dstDir, "mcp-settings.json"), 0660)
+	syncFile(filepath.Join(srcDir, "mcp-settings.json"), filepath.Join(dstDir, "mcp-settings.json"), 0640)
 	syncFile(filepath.Join(srcDir, "interfaces.conf"), filepath.Join(dstDir, "interfaces.conf"), 0664)
 
 	// Heal /etc-only files (including managed/*.json and conf.d/) back into the persistent mirror.
@@ -4346,7 +4522,9 @@ func syncPersistentYamlConfigs() {
 			}
 			if _, err := os.Lstat(filepath.Join(srcDir, entry.Name())); os.IsNotExist(err) {
 				perm := os.FileMode(0660)
-				if strings.HasSuffix(entry.Name(), ".json") && entry.Name() != "state.json" && entry.Name() != "mcp-keys.json" && entry.Name() != "mcp-settings.json" {
+				if entry.Name() == "mcp-settings.json" || entry.Name() == "user-session-epochs.json" {
+					perm = 0640
+				} else if strings.HasSuffix(entry.Name(), ".json") && entry.Name() != "state.json" && entry.Name() != "mcp-keys.json" {
 					perm = 0600
 				} else if entry.Name() == "interfaces.conf" {
 					perm = 0664

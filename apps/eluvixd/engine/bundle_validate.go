@@ -787,6 +787,60 @@ func validateK3sManifest(content string) error {
 	return nil
 }
 
+// ValidateK3sManifestFile validates direct-child axonwall-*.yaml files written into
+// /var/lib/rancher/k3s/server/manifests, narrowly allowing the two legitimate
+// compiler-emitted exceptions (axonwall-traefik-config.yaml and read-only
+// axonwall-k8s-event-watcher RBAC inside axonwall-alert-stack.yaml).
+func ValidateK3sManifestFile(base, content string) error {
+	docs, err := parseStrictYAMLDocuments(content, 0, "k3s manifest")
+	if err != nil {
+		return err
+	}
+	for _, doc := range docs {
+		if isAllowedCompilerK3sException(base, doc) {
+			continue
+		}
+		if err := walkManifest(doc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isAllowedCompilerK3sException(base string, doc map[string]any) bool {
+	kind, _ := doc["kind"].(string)
+	meta, _ := doc["metadata"].(map[string]any)
+	name, _ := meta["name"].(string)
+	ns, _ := meta["namespace"].(string)
+	if base == "axonwall-traefik-config.yaml" && kind == "HelmChartConfig" && name == "traefik" && ns == "kube-system" {
+		spec, _ := doc["spec"].(map[string]any)
+		vals, _ := spec["valuesContent"].(string)
+		return strings.Contains(vals, "ClusterIP") && !strings.Contains(vals, "hostPort") && !strings.Contains(vals, "hostNetwork")
+	}
+	if base == "axonwall-alert-stack.yaml" && name == "axonwall-k8s-event-watcher" {
+		if kind == "ClusterRole" {
+			rules, _ := doc["rules"].([]any)
+			for _, r := range rules {
+				rm, _ := r.(map[string]any)
+				verbs, _ := rm["verbs"].([]any)
+				for _, v := range verbs {
+					vs, _ := v.(string)
+					if vs != "get" && vs != "list" && vs != "watch" {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		if kind == "ClusterRoleBinding" {
+			rr, _ := doc["roleRef"].(map[string]any)
+			rn, _ := rr["name"].(string)
+			return rn == "axonwall-k8s-event-watcher"
+		}
+	}
+	return false
+}
+
 var k3sDeniedManifestKinds = map[string]bool{
 	"helmchart":          true,
 	"helmchartconfig":    true,

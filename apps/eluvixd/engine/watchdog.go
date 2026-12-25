@@ -2151,7 +2151,7 @@ func (we *WatchdogEngine) SetReleaseChannel(channel string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 		return fmt.Errorf("failed to create release-channel directory: %w", err)
 	}
-	return os.WriteFile(p, []byte(ch+"\n"), 0644)
+	return writeFileAtomic(atomicFileWrite{path: p, content: ch + "\n", perm: 0644})
 }
 
 // ApplyFirmwareUpdate executes the privileged firmware updater for a target slot and version,
@@ -2232,7 +2232,7 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		}
 		we.saveSlotVersionsLocked()
 		if err := os.MkdirAll("/etc/eluvixos", 0770); err == nil {
-			_ = os.WriteFile("/etc/eluvixos/version", []byte(targetVersion+"\n"), 0644)
+			_ = writeFileAtomic(atomicFileWrite{path: "/etc/eluvixos/version", content: targetVersion + "\n", perm: 0644})
 		}
 		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Btrfs + Snapper)", targetVersion)
 		return fmt.Sprintf("Axonwall v%s updated in-place on Btrfs @ subvolume with pre/post Snapper snapshots.", targetVersion), nil
@@ -2244,7 +2244,7 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		we.status.SlotBVersion = "Rolling (Single-Root)"
 		we.saveSlotVersionsLocked()
 		if err := os.MkdirAll("/etc/eluvixos", 0770); err == nil {
-			_ = os.WriteFile("/etc/eluvixos/version", []byte(targetVersion+"\n"), 0644)
+			_ = writeFileAtomic(atomicFileWrite{path: "/etc/eluvixos/version", content: targetVersion + "\n", perm: 0644})
 		}
 		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Rolling)", targetVersion)
 		return fmt.Sprintf("Axonwall v%s successfully updated in-place on Rolling Root (/). Services are reloading.", targetVersion), nil
@@ -2295,7 +2295,7 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 	// If updating the actually running slot directly, update /etc/eluvixos/version immediately
 	if targetSlot == runningSlot {
 		if err := os.MkdirAll("/etc/eluvixos", 0770); err == nil {
-			_ = os.WriteFile("/etc/eluvixos/version", []byte(targetVersion+"\n"), 0644)
+			_ = writeFileAtomic(atomicFileWrite{path: "/etc/eluvixos/version", content: targetVersion + "\n", perm: 0644})
 		}
 		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s", targetVersion)
 	}
@@ -2469,7 +2469,7 @@ func writeGrubEnvKeyAtPath(envPath string, currentEnv map[string]string, key, va
 
 	// Ensure parent dir exists
 	_ = os.MkdirAll(filepath.Dir(envPath), 0755)
-	return os.WriteFile(envPath, buf.Bytes(), 0644)
+	return writeFileAtomic(atomicFileWrite{path: envPath, content: buf.String(), perm: 0644})
 }
 
 type snapperInfoXML struct {
