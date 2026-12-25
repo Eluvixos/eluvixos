@@ -1274,6 +1274,20 @@ func (m *SqliteSyncManager) handlePkiEnroll(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	hasVerifiedPeer := r.TLS != nil && len(r.TLS.VerifiedChains) > 0
+	if !hasVerifiedPeer {
+		m.mu.Lock()
+		window := tokenHTTPWindowFromSeconds(m.cfg.TokenHTTPEnrollmentWindowSeconds)
+		m.mu.Unlock()
+		if ok, reason := m.tokenHTTPAllowedWithWindow(window); !ok {
+			http.Error(w, "Enrollment is locked ("+reason+"); verified client certificate required", http.StatusForbidden)
+			return
+		}
+	}
 	peerIP, _, _ := net.SplitHostPort(r.RemoteAddr)
 	localIP := ""
 	if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && la != nil {
@@ -1285,7 +1299,21 @@ func (m *SqliteSyncManager) handlePkiEnroll(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "Invalid CSR enrollment request", http.StatusBadRequest)
 			return
 		}
-		extraIPs := append([]string{}, csrReq.ExtraIPs...)
+		// Only allow operator-declared HA peer IPs and connection endpoints; ignore untrusted caller ExtraIPs.
+		var extraIPs []string
+		m.mu.Lock()
+		if m.cfg.PeerAddress != "" {
+			extraIPs = append(extraIPs, m.cfg.PeerAddress)
+		}
+		if m.cfg.LocalAddress != "" {
+			extraIPs = append(extraIPs, m.cfg.LocalAddress)
+		}
+		for _, peer := range m.cfg.Peers {
+			if peer.Address != "" {
+				extraIPs = append(extraIPs, peer.Address)
+			}
+		}
+		m.mu.Unlock()
 		if peerIP != "" {
 			extraIPs = append(extraIPs, peerIP)
 		}

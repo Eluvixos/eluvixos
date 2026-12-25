@@ -65,7 +65,7 @@ func OpenMMDBBytes(raw []byte) (*MMDBReader, error) {
 	}
 	metaOff := searchStart + idx + len(mmdbMetadataMarker)
 	r := &MMDBReader{data: raw}
-	metaVal, _, err := r.decodeValue(metaOff, metaOff, 0)
+	metaVal, _, err := r.decodeValueBudget(metaOff, metaOff, 0, newMMDBDecodeBudget(256, 8))
 	if err != nil {
 		return nil, fmt.Errorf("decoding mmdb metadata: %w", err)
 	}
@@ -178,7 +178,7 @@ func (r *MMDBReader) Lookup(addr netip.Addr) (map[string]any, bool) {
 	if offset < r.dataStart || offset >= len(r.data) {
 		return nil, false
 	}
-	val, _, err := r.decodeValue(offset, r.dataStart, 0)
+	val, _, err := r.decodeValueBudget(offset, r.dataStart, 0, newMMDBDecodeBudget(4096, 32))
 	if err != nil {
 		return nil, false
 	}
@@ -235,10 +235,29 @@ func (r *MMDBReader) LookupASN(addr netip.Addr) (asn uint32, org string, ok bool
 	return asn, org, asn > 0 || org != ""
 }
 
-func (r *MMDBReader) decodeValue(off, baseDataStart, depth int) (any, int, error) {
-	if depth > 32 || off < 0 || off >= len(r.data) {
-		return nil, off, errors.New("mmdb decode out of bounds or max depth")
+type mmdbDecodeBudget struct {
+	remVisits  int
+	maxDepth   int
+	inProgress map[int]struct{}
+}
+
+func newMMDBDecodeBudget(maxVisits, maxDepth int) *mmdbDecodeBudget {
+	return &mmdbDecodeBudget{
+		remVisits:  maxVisits,
+		maxDepth:   maxDepth,
+		inProgress: make(map[int]struct{}),
 	}
+}
+
+func (r *MMDBReader) decodeValue(off, baseDataStart, depth int) (any, int, error) {
+	return r.decodeValueBudget(off, baseDataStart, depth, newMMDBDecodeBudget(4096, 32))
+}
+
+func (r *MMDBReader) decodeValueBudget(off, baseDataStart, depth int, b *mmdbDecodeBudget) (any, int, error) {
+	if b == nil || depth > b.maxDepth || b.remVisits <= 0 || off < 0 || off >= len(r.data) {
+		return nil, off, errors.New("mmdb decode out of bounds or max limit exceeded")
+	}
+	b.remVisits--
 	ctrl := r.data[off]
 	off++
 	t := int(ctrl >> 5)
@@ -271,7 +290,15 @@ func (r *MMDBReader) decodeValue(off, baseDataStart, depth int) (any, int, error
 			off += 4
 		}
 		target := baseDataStart + int(ptr)
-		val, _, err := r.decodeValue(target, baseDataStart, depth+1)
+		if target < baseDataStart || target >= len(r.data) {
+			return nil, off, errors.New("mmdb pointer out of bounds")
+		}
+		if _, seen := b.inProgress[target]; seen {
+			return nil, off, errors.New("mmdb pointer cycle detected")
+		}
+		b.inProgress[target] = struct{}{}
+		val, _, err := r.decodeValueBudget(target, baseDataStart, depth+1, b)
+		delete(b.inProgress, target)
 		return val, off, err
 	}
 
@@ -346,11 +373,11 @@ func (r *MMDBReader) decodeValue(off, baseDataStart, depth int) (any, int, error
 		m := make(map[string]any, capHint)
 		cur := off
 		for i := 0; i < payload; i++ {
-			kAny, nextOff, err := r.decodeValue(cur, baseDataStart, depth+1)
+			kAny, nextOff, err := r.decodeValueBudget(cur, baseDataStart, depth+1, b)
 			if err != nil {
 				return nil, nextOff, err
 			}
-			vAny, nextOff2, err := r.decodeValue(nextOff, baseDataStart, depth+1)
+			vAny, nextOff2, err := r.decodeValueBudget(nextOff, baseDataStart, depth+1, b)
 			if err != nil {
 				return nil, nextOff2, err
 			}
@@ -372,7 +399,7 @@ func (r *MMDBReader) decodeValue(off, baseDataStart, depth int) (any, int, error
 		arr := make([]any, 0, capHint)
 		cur := off
 		for i := 0; i < payload; i++ {
-			item, nextOff, err := r.decodeValue(cur, baseDataStart, depth+1)
+			item, nextOff, err := r.decodeValueBudget(cur, baseDataStart, depth+1, b)
 			if err != nil {
 				return nil, nextOff, err
 			}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 type ProxmoxDiskPlan struct {
@@ -322,25 +324,38 @@ func (m *VirtManager) ImportProxmoxVM(req ProxmoxImportRequest, user string) (*P
 	}
 
 	if validatedDiskPath != "" && len(disks) > 0 {
-		if _, statErr := os.Lstat(validatedDiskPath); statErr != nil {
-			return nil, fmt.Errorf("source disk %q not accessible: %w", validatedDiskPath, statErr)
+		if err := verifyRegularNoFollowFile(validatedDiskPath); err != nil {
+			return nil, fmt.Errorf("source disk %q rejected: %w", validatedDiskPath, err)
 		}
 		targetZvol := disks[0].Zvol
 		zvolDev := "/dev/zvol/" + targetZvol
 		sizeArg := fmt.Sprintf("%dG", disks[0].SizeGb)
+		lower := strings.ToLower(validatedDiskPath)
+		var expectedFmt string
+		switch {
+		case strings.HasSuffix(lower, ".raw") || strings.HasSuffix(lower, ".img"):
+			expectedFmt = "raw"
+		case strings.HasSuffix(lower, ".qcow2"):
+			expectedFmt = "qcow2"
+		case strings.HasSuffix(lower, ".vmdk"):
+			expectedFmt = "vmdk"
+		}
+		if expectedFmt == "qcow2" || expectedFmt == "vmdk" {
+			if err := validateQemuImageMetadata(validatedDiskPath, expectedFmt); err != nil {
+				return nil, err
+			}
+		}
 		if out, err := exec.Command("zfs", "create", "-s", "-V", sizeArg, targetZvol).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("zfs create %s failed: %v (%s)", targetZvol, err, strings.TrimSpace(string(out)))
 		}
-		lower := strings.ToLower(validatedDiskPath)
 		switch {
-		case strings.HasSuffix(lower, ".qcow2") || strings.HasSuffix(lower, ".raw") || strings.HasSuffix(lower, ".img") || strings.HasSuffix(lower, ".vmdk"):
-			if out, err := exec.Command("qemu-img", "convert", "-O", "raw", validatedDiskPath, zvolDev).CombinedOutput(); err != nil {
+		case expectedFmt != "":
+			if out, err := exec.Command("qemu-img", "convert", "-f", expectedFmt, "-O", "raw", validatedDiskPath, zvolDev).CombinedOutput(); err != nil {
 				return nil, fmt.Errorf("qemu-img convert failed: %v (%s)", err, strings.TrimSpace(string(out)))
 			}
 		case strings.HasSuffix(lower, ".vma.zst") || strings.HasSuffix(lower, ".vma"):
-			extractDir := filepath.Join("/var/lib/eluvixos/backups", fmt.Sprintf("pve-extract-%d", req.VMID))
-			_ = os.RemoveAll(extractDir)
-			if err := os.MkdirAll(extractDir, 0700); err != nil {
+			extractDir, err := os.MkdirTemp("", fmt.Sprintf("pve-extract-%d-*", req.VMID))
+			if err != nil {
 				return nil, err
 			}
 			defer os.RemoveAll(extractDir)
@@ -361,7 +376,10 @@ func (m *VirtManager) ImportProxmoxVM(req ProxmoxImportRequest, user string) (*P
 			if len(extractedRaw) == 0 {
 				return nil, fmt.Errorf("vma extract produced no .raw disk image in %s", extractDir)
 			}
-			if out, err := exec.Command("qemu-img", "convert", "-O", "raw", extractedRaw[0], zvolDev).CombinedOutput(); err != nil {
+			if err := verifyRegularNoFollowFile(extractedRaw[0]); err != nil {
+				return nil, fmt.Errorf("extracted vma disk %q rejected: %w", extractedRaw[0], err)
+			}
+			if out, err := exec.Command("qemu-img", "convert", "-f", "raw", "-O", "raw", extractedRaw[0], zvolDev).CombinedOutput(); err != nil {
 				return nil, fmt.Errorf("qemu-img convert extracted vma disk failed: %v (%s)", err, strings.TrimSpace(string(out)))
 			}
 		}
@@ -377,4 +395,67 @@ func (m *VirtManager) ImportProxmoxVM(req ProxmoxImportRequest, user string) (*P
 		Spec:    spec,
 		Message: fmt.Sprintf("Imported Proxmox VM %d (%s) into pool %s", spec.VMID, spec.Name, pool),
 	}, nil
+}
+
+type qemuImgInfo struct {
+	Format              string `json:"format"`
+	BackingFilename     string `json:"backing-filename"`
+	FullBackingFilename string `json:"full-backing-filename"`
+	FormatSpecific      struct {
+		Data struct {
+			DataFile string `json:"data-file"`
+			Extents  []any  `json:"extents"`
+		} `json:"data"`
+	} `json:"format-specific"`
+	Children []struct {
+		Info struct {
+			Filename string `json:"filename"`
+		} `json:"info"`
+	} `json:"children"`
+}
+
+func verifyRegularNoFollowFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("expected regular file")
+	}
+	return nil
+}
+
+func validateQemuImageMetadata(srcPath, expectedFormat string) error {
+	out, err := exec.Command("qemu-img", "info", "--output=json", srcPath).Output()
+	if err != nil {
+		return fmt.Errorf("qemu-img info failed for %q: %w", srcPath, err)
+	}
+	var info qemuImgInfo
+	if err := json.Unmarshal(out, &info); err != nil {
+		return fmt.Errorf("parse qemu-img info JSON: %w", err)
+	}
+	if info.Format != expectedFormat {
+		return fmt.Errorf("disk image format mismatch: got %q, expected %q", info.Format, expectedFormat)
+	}
+	if info.BackingFilename != "" || info.FullBackingFilename != "" {
+		return fmt.Errorf("refusing disk image with backing file %q", info.BackingFilename)
+	}
+	if info.FormatSpecific.Data.DataFile != "" {
+		return fmt.Errorf("refusing disk image with external data-file %q", info.FormatSpecific.Data.DataFile)
+	}
+	if len(info.FormatSpecific.Data.Extents) > 0 {
+		return fmt.Errorf("refusing vmdk descriptor with external extents")
+	}
+	cleanSrc := filepath.Clean(srcPath)
+	for _, child := range info.Children {
+		if child.Info.Filename != "" && filepath.Clean(child.Info.Filename) != cleanSrc {
+			return fmt.Errorf("refusing disk image referencing external path %q", child.Info.Filename)
+		}
+	}
+	return nil
 }

@@ -1033,7 +1033,13 @@ func (m *NetFlowManager) serveTCP(rt *listenerRuntime) {
 		}
 		if !m.registerInboundConn(conn) {
 			_ = conn.Close()
-			return
+			m.inboundMu.Lock()
+			closed := m.inboundClosed
+			m.inboundMu.Unlock()
+			if closed {
+				return
+			}
+			continue
 		}
 		m.wg.Add(1)
 		go func(c net.Conn, exp string) {

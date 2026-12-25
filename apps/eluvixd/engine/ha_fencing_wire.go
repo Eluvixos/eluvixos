@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -220,11 +221,21 @@ func AppendHaFencingAuditEvent(path string, ev HaFencingAuditEvent) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	fi, serr := f.Stat()
+	if serr != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("ha fencing audit path %q is not a regular file", path)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+		return fmt.Errorf("ha fencing audit path %q has unexpected link count %d", path, st.Nlink)
+	}
+	if err := f.Chmod(0600); err != nil {
+		return err
+	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		return err
 	}
