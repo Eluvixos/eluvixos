@@ -3727,33 +3727,39 @@ func updateAdminEnvPassword(path, adminUser, hashedPass string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		envContent := fmt.Sprintf("LOCAL_ADMIN_USER=%s\nLOCAL_ADMIN_PASSWORD=%s\n", adminUser, hashedPass)
-		writeSharedConfigFile(path, []byte(envContent), 0640)
+		writeOwnedConfigFile(path, []byte(envContent), 0600, "axonwall", "axonwall")
 		return
 	}
 	lines := strings.Split(string(data), "\n")
 	foundUser := false
 	foundPass := false
-	for i, l := range lines {
+	outLines := make([]string, 0, len(lines)+2)
+	for _, l := range lines {
 		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "ADMIN_PASSWORD_HASH=") {
+			continue
+		}
 		if strings.HasPrefix(trimmed, "LOCAL_ADMIN_PASSWORD=") {
-			lines[i] = "LOCAL_ADMIN_PASSWORD=" + hashedPass
+			outLines = append(outLines, "LOCAL_ADMIN_PASSWORD="+hashedPass)
 			foundPass = true
 		} else if strings.HasPrefix(trimmed, "LOCAL_ADMIN_USER=") {
-			lines[i] = "LOCAL_ADMIN_USER=" + adminUser
+			outLines = append(outLines, "LOCAL_ADMIN_USER="+adminUser)
 			foundUser = true
+		} else {
+			outLines = append(outLines, l)
 		}
 	}
 	if !foundUser {
-		lines = append([]string{"LOCAL_ADMIN_USER=" + adminUser}, lines...)
+		outLines = append([]string{"LOCAL_ADMIN_USER=" + adminUser}, outLines...)
 	}
 	if !foundPass {
-		lines = append(lines, "LOCAL_ADMIN_PASSWORD="+hashedPass)
+		outLines = append(outLines, "LOCAL_ADMIN_PASSWORD="+hashedPass)
 	}
-	out := strings.Join(lines, "\n")
+	out := strings.Join(outLines, "\n")
 	if !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
-	writeSharedConfigFile(path, []byte(out), 0640)
+	writeOwnedConfigFile(path, []byte(out), 0600, "axonwall", "axonwall")
 }
 
 func updateAxonwallEnvPassword(path, hashedPass string) {
@@ -3999,8 +4005,8 @@ func actionResetAdminPassword(reader *bufio.Reader) {
 	writeSharedConfigFile("/var/lib/eluvixos/.password_changed", nowTimestamp, 0664)
 
 	epoch := []byte(strconv.FormatInt(time.Now().UnixMilli(), 10))
-	writeSharedConfigFile("/var/lib/eluvixos/session-epoch", epoch, 0660)
-	writeSharedConfigFile("/etc/eluvixos/session-epoch", epoch, 0660)
+	writeOwnedConfigFile("/var/lib/eluvixos/session-epoch", epoch, 0640, "axonwall", "axonwall-api")
+	writeOwnedConfigFile("/etc/eluvixos/session-epoch", epoch, 0640, "axonwall", "axonwall-api")
 
 	fmt.Printf("%s[✓] Web UI & break-glass credentials updated (scrypt).%s\n", colorGreen, colorReset)
 
@@ -4069,10 +4075,10 @@ func actionResetMFA(reader *bufio.Reader) {
 	fmt.Print("\nAre you sure you want to disable MFA? (y/N): ")
 	ans, _ := reader.ReadString('\n')
 	if strings.ToLower(strings.TrimSpace(ans)) == "y" {
-		_ = os.Remove("/etc/eluvixos/mfa.env")
-		_ = os.Remove("/var/lib/eluvixos/etc-axonwall/mfa.env")
+		disableLocalAdminMfaFile("/etc/eluvixos/mfa.env")
+		disableLocalAdminMfaFile("/var/lib/eluvixos/etc-axonwall/mfa.env")
 
-		stripMfaFromEnv := func(path string, shared bool) {
+		stripMfaFromEnv := func(path string, isAdminEnv bool) {
 			if fi, lerr := os.Lstat(path); lerr != nil || (fi.Mode()&os.ModeSymlink) != 0 {
 				return
 			}
@@ -4087,20 +4093,16 @@ func actionResetMFA(reader *bufio.Reader) {
 				}
 			}
 			outBytes := []byte(strings.Join(lines, "\n"))
-			if shared {
-				writeSharedConfigFile(path, outBytes, 0660)
+			if isAdminEnv {
+				writeOwnedConfigFile(path, outBytes, 0600, "axonwall", "axonwall")
 			} else {
-				if f, ferr := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0600); ferr == nil {
-					_, _ = f.Write(outBytes)
-					_ = f.Chmod(0600)
-					_ = f.Close()
-					_ = os.Lchown(path, 0, 0)
-				}
+				writeOwnedConfigFilePreserve(path, outBytes, 0600)
 			}
 		}
 		stripMfaFromEnv("/etc/eluvixos/admin.env", true)
 		stripMfaFromEnv("/var/lib/eluvixos/etc-axonwall/admin.env", true)
 		stripMfaFromEnv("/etc/eluvixos/axonwall.env", false)
+		stripMfaFromEnv("/var/lib/eluvixos/etc-axonwall/axonwall.env", false)
 
 		fmt.Printf("\n%s[✓] MFA enforcement removed. Admin login will now only require username/password.%s\n", colorGreen, colorReset)
 		_ = exec.Command("systemctl", "--no-ask-password", "restart", "axonwall-ui").Run()
@@ -4109,6 +4111,123 @@ func actionResetMFA(reader *bufio.Reader) {
 	}
 
 	pause(reader)
+}
+
+func disableLocalAdminMfaFile(path string) {
+	if fi, lerr := os.Lstat(path); lerr == nil && (fi.Mode()&os.ModeSymlink) != 0 {
+		return
+	}
+	var out []string
+	if data, err := os.ReadFile(path); err == nil {
+		for _, l := range strings.Split(string(data), "\n") {
+			t := strings.TrimSpace(l)
+			if t == "" || strings.HasPrefix(t, "LOCAL_ADMIN_MFA_SECRET=") ||
+				strings.HasPrefix(t, "LOCAL_ADMIN_MFA_LAST_STEP=") ||
+				strings.HasPrefix(t, "LOCAL_ADMIN_MFA_DISABLED=") {
+				continue
+			}
+			out = append(out, l)
+		}
+	}
+	out = append(out, "LOCAL_ADMIN_MFA_DISABLED=1")
+	writeOwnedConfigFile(path, []byte(strings.Join(out, "\n")+"\n"), 0600, "axonwall", "axonwall")
+}
+
+func writeOwnedConfigFile(path string, data []byte, fileMode os.FileMode, userName, groupName string) {
+	dir := filepath.Dir(path)
+	if dfi, err := os.Lstat(dir); err != nil || !dfi.IsDir() || (dfi.Mode()&os.ModeSymlink) != 0 {
+		return
+	}
+	if fi, err := os.Lstat(path); err == nil && (fi.Mode()&os.ModeSymlink) != 0 {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	_ = tmp.Sync()
+	_ = tmp.Chmod(fileMode)
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	uid, gid := -1, -1
+	if userName != "" {
+		if u, err := user.Lookup(userName); err == nil {
+			if parsed, convErr := strconv.Atoi(u.Uid); convErr == nil {
+				uid = parsed
+			}
+		}
+	}
+	if groupName != "" {
+		if g, err := user.LookupGroup(groupName); err == nil {
+			if parsed, convErr := strconv.Atoi(g.Gid); convErr == nil {
+				gid = parsed
+			}
+		}
+	}
+	if uid >= 0 || gid >= 0 {
+		_ = os.Lchown(tmpPath, uid, gid)
+	}
+	if fi, err := os.Lstat(path); err == nil && (fi.Mode()&os.ModeSymlink) != 0 {
+		return
+	}
+	if err := os.Rename(tmpPath, path); err == nil {
+		renamed = true
+	}
+}
+
+func writeOwnedConfigFilePreserve(path string, data []byte, defaultMode os.FileMode) {
+	fi, err := os.Lstat(path)
+	if err != nil || (fi.Mode()&os.ModeSymlink) != 0 || !fi.Mode().IsRegular() {
+		return
+	}
+	mode := fi.Mode().Perm()
+	if mode == 0 {
+		mode = defaultMode
+	}
+	uid, gid := -1, -1
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		uid = int(st.Uid)
+		gid = int(st.Gid)
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	_ = tmp.Sync()
+	_ = tmp.Chmod(mode)
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	if uid >= 0 || gid >= 0 {
+		_ = os.Lchown(tmpPath, uid, gid)
+	}
+	if err := os.Rename(tmpPath, path); err == nil {
+		renamed = true
+	}
 }
 
 // saveAntiLockoutSelectionWithPaths persists the operator's anti-lockout interface selection

@@ -147,6 +147,7 @@ func TestUkiAPIMutualTLS(t *testing.T) {
 		NodeID:            "mtls-uki",
 		Version:           "0.27.0",
 		RequireClientCert: true,
+		AllowedClientCNs:  []string{"client"},
 	})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

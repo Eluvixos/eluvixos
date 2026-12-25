@@ -205,14 +205,17 @@ func DetectHardwareESPDevice() string {
 // NormalizeUKISlot validates a slot identifier ("A" or "B"), choosing the inactive
 // slot opposite /proc/cmdline's axonwall.slot when targetSlot is empty.
 func NormalizeUKISlot(targetSlot, runningCmdline string) (string, error) {
+	active := strings.ToUpper(strings.TrimSpace(ParseKernelCmdline(runningCmdline).UkiSlot))
 	t := strings.ToUpper(strings.TrimSpace(targetSlot))
 	if t == "A" || t == "B" {
+		if active != "" && t == active {
+			return "", fmt.Errorf("refusing to overwrite active booted UKI slot %s", active)
+		}
 		return t, nil
 	}
 	if t != "" {
 		return "", fmt.Errorf("invalid UKI targetSlot %q (must be A or B)", targetSlot)
 	}
-	active := strings.ToUpper(strings.TrimSpace(ParseKernelCmdline(runningCmdline).UkiSlot))
 	if active == "A" {
 		return "B", nil
 	}

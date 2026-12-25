@@ -219,6 +219,11 @@ func BuildEdgeKexecCmdline(runningCmdline, overrideCmdline string) (string, erro
 					return "", fmt.Errorf("refusing dangerous kernel parameter %q via kexec override", tok)
 				}
 			}
+			for _, ctrlPfx := range []string{"axonwall.hub=", "axonwall.api=", "axonwall.token=", "axonwall.id=", "axonwall.sku=", "axonwall.companions=", "axonwall.wan=", "axonwall.lan=", "axonwall.mgmt="} {
+				if strings.HasPrefix(lowerTok, ctrlPfx) && !strings.Contains(runningLower, " "+lowerTok+" ") {
+					return "", fmt.Errorf("refusing unsigned override of control parameter %q via kexec override", tok)
+				}
+			}
 			if (lowerTok == "single" || lowerTok == "emergency" || lowerTok == "rescue" || lowerTok == "s") && !strings.Contains(runningLower, " "+lowerTok+" ") {
 				return "", fmt.Errorf("refusing emergency/single-user runlevel parameter %q via kexec override", tok)
 			}

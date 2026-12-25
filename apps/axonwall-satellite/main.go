@@ -137,17 +137,26 @@ func checkSyncRevision(env EnvelopeMessage) error {
 		}
 		return nil
 	}
+	if last := lastSyncRevision.Load(); env.Revision < last {
+		return fmt.Errorf("stale sync revision %d < last applied revision %d", env.Revision, last)
+	}
+	return nil
+}
+
+func commitSyncRevision(revision uint64) {
+	if revision == 0 {
+		return
+	}
 	for {
 		last := lastSyncRevision.Load()
-		if env.Revision < last {
-			return fmt.Errorf("stale sync revision %d < last applied revision %d", env.Revision, last)
+		if revision <= last {
+			return
 		}
-		if env.Revision == last || lastSyncRevision.CompareAndSwap(last, env.Revision) {
+		if lastSyncRevision.CompareAndSwap(last, revision) {
 			break
 		}
 	}
-	persistLastSyncRevision(env.Revision)
-	return nil
+	persistLastSyncRevision(revision)
 }
 
 // CommandAckPayload is the per-command acknowledgement the satellite
@@ -389,6 +398,11 @@ func main() {
 	}
 	if bootCfg.WatchdogSec > 0 && *watchdogTimeout == 60 {
 		*watchdogTimeout = bootCfg.WatchdogSec
+	}
+	if *watchdogTimeout < 10 {
+		*watchdogTimeout = 10
+	} else if *watchdogTimeout > 3600 {
+		*watchdogTimeout = 3600
 	}
 	if !*insecureBootstrap && bootCfg.InsecureBootstrap {
 		*insecureBootstrap = true
@@ -793,6 +807,7 @@ func main() {
 								// blocks (and re-arm their timers)
 								// after the new ruleset lands.
 								nftEngine.RestoreFleetBlocks()
+								commitSyncRevision(env.Revision)
 								slog.Info("nftables ruleset applied successfully")
 								sendAck(env.Type, env.CommandID, nil)
 							}
@@ -810,6 +825,7 @@ func main() {
 							slog.Error("Failed to configure WireGuard mesh", "error", err)
 							sendAck(env.Type, env.CommandID, err)
 						} else {
+							commitSyncRevision(env.Revision)
 							sendAck(env.Type, env.CommandID, nil)
 						}
 					}
@@ -830,7 +846,11 @@ func main() {
 								slog.Info("Wi-Fi configured successfully", "radio", c.Radio, "ssid", c.SSID)
 							}
 						}
-						sendAck(env.Type, env.CommandID, errors.Join(errs...))
+						joined := errors.Join(errs...)
+						if joined == nil {
+							commitSyncRevision(env.Revision)
+						}
+						sendAck(env.Type, env.CommandID, joined)
 					}
 
 				case "SYNC_INTERFACES":
@@ -847,7 +867,11 @@ func main() {
 								errs = append(errs, err)
 							}
 						}
-						sendAck(env.Type, env.CommandID, errors.Join(errs...))
+						joined := errors.Join(errs...)
+						if joined == nil {
+							commitSyncRevision(env.Revision)
+						}
+						sendAck(env.Type, env.CommandID, joined)
 					}
 
 				case "SYNC_ROUTES":
@@ -871,7 +895,11 @@ func main() {
 								errs = append(errs, err)
 							}
 						}
-						sendAck(env.Type, env.CommandID, errors.Join(errs...))
+						joined := errors.Join(errs...)
+						if joined == nil {
+							commitSyncRevision(env.Revision)
+						}
+						sendAck(env.Type, env.CommandID, joined)
 					}
 
 				case "CONFIRM_CONFIG", "CONFIRM_NFTABLES":
@@ -934,6 +962,7 @@ func main() {
 							slog.Error("Failed to apply micro-segmentation block", "error", err)
 							sendAck(env.Type, env.CommandID, err)
 						} else {
+							commitSyncRevision(env.Revision)
 							sendAck(env.Type, env.CommandID, nil)
 						}
 					}
@@ -957,6 +986,7 @@ func main() {
 							slog.Error("Failed to remove micro-segmentation block", "error", err)
 							sendAck(env.Type, env.CommandID, err)
 						} else {
+							commitSyncRevision(env.Revision)
 							sendAck(env.Type, env.CommandID, nil)
 						}
 					}
@@ -1101,8 +1131,16 @@ func main() {
 					if err := json.Unmarshal(env.Payload, &req); err != nil {
 						sendAck(env.Type, env.CommandID, err)
 					} else {
-						resp := ukiAPI.DispatchTunnelRequest(req)
-						sendAckWithData(env.Type, env.CommandID, nil, resp)
+						func() {
+							defer func() {
+								if r := recover(); r != nil {
+									slog.Error("Recovered panic in UKI_API_REQUEST handler", "panic", r)
+									sendAck(env.Type, env.CommandID, fmt.Errorf("internal UKI API panic: %v", r))
+								}
+							}()
+							resp := ukiAPI.DispatchTunnelRequest(req)
+							sendAckWithData(env.Type, env.CommandID, nil, resp)
+						}()
 					}
 
 				case "PING":
