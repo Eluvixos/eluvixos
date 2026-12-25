@@ -223,9 +223,15 @@ case "$1" in
         # non-owners replacing them) so a compromised UI/controller
         # cannot plant release-signing.d/*.pub where it was absent,
         # and keep the root-executed core-k3s tree root-owned.
-        mkdir -p /etc/eluvixos/release-signing.d /var/lib/eluvixos/etc-axonwall/release-signing.d
-        chown root:root /etc/eluvixos/release-signing.d /var/lib/eluvixos/etc-axonwall/release-signing.d 2>/dev/null || true
-        chmod 0755 /etc/eluvixos/release-signing.d /var/lib/eluvixos/etc-axonwall/release-signing.d 2>/dev/null || true
+        for _rsd in /etc/eluvixos/release-signing.d /var/lib/eluvixos/etc-axonwall/release-signing.d; do
+            if [ -L "$_rsd" ]; then
+                echo "WARN: refusing to modify symlinked keyring dir $_rsd" >&2
+                continue
+            fi
+            mkdir -p "$_rsd"
+            chown -h root:root "$_rsd" 2>/dev/null || true
+            chmod 0755 "$_rsd" 2>/dev/null || true
+        done
         if [ -d /var/lib/eluvixos/core-k3s ]; then
             chown -R root:root /var/lib/eluvixos/core-k3s 2>/dev/null || true
             chmod -R go-w /var/lib/eluvixos/core-k3s 2>/dev/null || true
@@ -655,13 +661,10 @@ ENV_EOF
             if [ -f /etc/passwd ]; then
                 awk -F: '($3 >= 1000 && $3 < 60000 && ($7 == "/bin/bash" || $7 == "/bin/sh" || $7 == "/usr/bin/zsh")) {print $1 ":" $3 ":" $4 ":" $6}' /etc/passwd | while IFS=: read -r uname uid gid homedir; do
                     usermod -s /usr/bin/zsh "$uname" 2>/dev/null || true
-                    if [ -n "$homedir" ] && [ -d "$homedir" ]; then
-                        if [ ! -f "${homedir}/.zshrc" ]; then
-                            cp /etc/skel/.zshrc "${homedir}/.zshrc" 2>/dev/null || true
-                            chown "${uid}:${gid}" "${homedir}/.zshrc" 2>/dev/null || true
-                        fi
-                        if [ -d /usr/share/oh-my-zsh ] && [ ! -e "${homedir}/.oh-my-zsh" ]; then
-                            ln -s /usr/share/oh-my-zsh "${homedir}/.oh-my-zsh" 2>/dev/null || true
+                    if [ -n "$homedir" ] && [ -d "$homedir" ] && [ ! -L "$homedir" ]; then
+                        runuser -u "$uname" -- sh -c 'if [ ! -e "$1" ] && [ ! -L "$1" ] && [ -r /etc/skel/.zshrc ]; then cp /etc/skel/.zshrc "$1"; fi' _ "${homedir}/.zshrc" 2>/dev/null || true
+                        if [ -d /usr/share/oh-my-zsh ]; then
+                            runuser -u "$uname" -- sh -c 'if [ ! -e "$1" ] && [ ! -L "$1" ]; then ln -s /usr/share/oh-my-zsh "$1"; fi' _ "${homedir}/.oh-my-zsh" 2>/dev/null || true
                         fi
                     fi
                 done

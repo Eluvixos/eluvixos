@@ -35,7 +35,12 @@ load_env_file() {
         _key=${_line%%=*}
         _val=${_line#*=}
         case "$_key" in
-            *[!A-Za-z0-9_]*|'') continue ;;
+            [0-9]*|*[!A-Za-z0-9_]*|'') continue ;;
+        esac
+        case "$_key" in
+            JWT_SECRET|LOCAL_ADMIN_USER|LOCAL_ADMIN_PASSWORD|LOCAL_ADMIN_MFA_SECRET|AGENT_SOCKET_PATH|AGENT_API_SOCKET|LDAP_*|OIDC_*) ;;
+            AXONWALL_PUBLIC_URL|AXONWALL_TRUST_PROXY|AXONWALL_TRUSTED_HOSTS|AXONWALL_OBSERVABILITY_TOKEN|AXONWALL_FLEET_ADMIN_TOKEN|AXONWALL_FLEET_TOKEN|AXONWALL_FLEET_CA_CERT|AXONWALL_FLEET_CLIENT_CERT|AXONWALL_FLEET_CLIENT_KEY|AXONWALL_FLEET_CONTROLLER_PIN) ;;
+            *) continue ;;
         esac
         case "$_val" in
             \"*\") _val=${_val#?}; _val=${_val%?} ;;

@@ -85,6 +85,11 @@ san_profile() {
             }
         ' "$_virt_yaml" 2>/dev/null || true)"
         if [ -n "$_edge_host_ip" ]; then
+            case "$_edge_host_ip" in
+                *[!0-9A-Fa-f:.]*) _edge_host_ip="" ;;
+            esac
+        fi
+        if [ -n "$_edge_host_ip" ]; then
             case " ${_ips} " in
                 *" ${_edge_host_ip} "*) ;;
                 *) _ips="${_ips:+${_ips} }${_edge_host_ip}" ;;
@@ -92,7 +97,12 @@ san_profile() {
         fi
     fi
     if [ -n "$_ips" ]; then
-        for _ip in $_ips; do _san="${_san},IP:${_ip}"; done
+        for _ip in $_ips; do
+            case "$_ip" in
+                *[!0-9A-Fa-f:.]*|'') continue ;;
+            esac
+            _san="${_san},IP:${_ip}"
+        done
     else
         _san="${_san},IP:192.168.1.1"
     fi

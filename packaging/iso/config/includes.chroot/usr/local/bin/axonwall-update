@@ -290,7 +290,12 @@ atomic_install_bin() {
 write_slot_versions_file() {
   _wsv_content="$1"
   _wsv_path="$2"
+  _wsv_mode="${3:-0644}"
   _wsv_dir="$(dirname "$_wsv_path")"
+  if [ -L "$_wsv_path" ] || [ -L "$_wsv_dir" ]; then
+    echo "[-] WARNING: refusing to write symlinked path ${_wsv_path}" >&2
+    return 1
+  fi
   mkdir -p "$_wsv_dir" 2>/dev/null || return 1
   _wsv_tmp="$(mktemp "${_wsv_dir}/.slot_versions.tmp.$$.XXXXXX" 2>/dev/null || true)"
   if [ -z "$_wsv_tmp" ] || [ ! -f "$_wsv_tmp" ]; then
@@ -300,11 +305,11 @@ write_slot_versions_file() {
     rm -f "$_wsv_tmp" 2>/dev/null || true
     return 1
   fi
-  chmod 0664 "$_wsv_tmp" 2>/dev/null || true
+  chmod "$_wsv_mode" "$_wsv_tmp" 2>/dev/null || true
   if mv -f "$_wsv_tmp" "$_wsv_path" 2>/dev/null; then
     return 0
   fi
-  if command -v chattr >/dev/null 2>&1; then
+  if [ ! -L "$_wsv_path" ] && command -v chattr >/dev/null 2>&1; then
     chattr -i -a "$_wsv_path" 2>/dev/null || true
   fi
   if mv -f "$_wsv_tmp" "$_wsv_path" 2>/dev/null; then
@@ -582,7 +587,7 @@ extract_deb() {
         return 1
       fi
       find "$dest_dir" -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + 2>/dev/null || true
-      find "$dest_dir" \( -type f -o -type d \) -perm -0022 -exec chmod go-w {} + 2>/dev/null || true
+      find "$dest_dir" \( -type f -o -type d \) \( -perm -0020 -o -perm -0002 \) -exec chmod go-w {} + 2>/dev/null || true
       return 0
     fi
   fi
@@ -733,6 +738,7 @@ extract_deb() {
       }
     fi
     find "$dest_dir" -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + 2>/dev/null || true
+    find "$dest_dir" \( -type f -o -type d \) \( -perm -0020 -o -perm -0002 \) -exec chmod go-w {} + 2>/dev/null || true
     rm -rf "$deb_tmp_dir"
     return 0
   fi
@@ -760,9 +766,17 @@ sync_static_etc_axonwall() {
   dst_etc="$2"
   _sync_mode="${3:-full}"
   [ -d "$src_etc" ] || return 0
+  if [ -L "$dst_etc" ]; then
+    echo "[-] WARNING: refusing to sync static assets into symlinked dir ${dst_etc}" >&2
+    return 1
+  fi
   mkdir -p "$dst_etc" 2>/dev/null || true
   for item in nvim yara branding starship.toml; do
-    if [ -e "${src_etc}/${item}" ]; then
+    if [ -e "${src_etc}/${item}" ] && [ ! -L "${src_etc}/${item}" ]; then
+      if [ -L "${dst_etc}/${item}" ]; then
+        echo "[-] WARNING: refusing to overwrite symlinked asset ${dst_etc}/${item}" >&2
+        continue
+      fi
       # Bughunt 2026-12-21 DI-15: union mode is add-only pre-commit
       # for every item, not just the signing anchors — the old code
       # overwrote the LIVE yara rules / nvim / branding during
@@ -774,14 +788,26 @@ sync_static_etc_axonwall() {
       cp -af "${src_etc}/${item}" "${dst_etc}/" 2>/dev/null || true
     fi
   done
-  if [ -e "${src_etc}/release-signing.pub" ]; then
-    if [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/release-signing.pub" ]; then
+  if [ -e "${src_etc}/release-signing.pub" ] && [ ! -L "${src_etc}/release-signing.pub" ]; then
+    if [ -L "${dst_etc}/release-signing.pub" ]; then
+      echo "[-] WARNING: refusing to overwrite symlinked anchor ${dst_etc}/release-signing.pub" >&2
+    elif [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/release-signing.pub" ]; then
       : # never overwrite a live anchor pre-commit (S4-2)
     else
-      cp -af "${src_etc}/release-signing.pub" "${dst_etc}/" 2>/dev/null || true
+      _pub_tmp="$(mktemp "${dst_etc}/.release-signing.pub.tmp.XXXXXX" 2>/dev/null || true)"
+      if [ -n "$_pub_tmp" ] && cp -f "${src_etc}/release-signing.pub" "$_pub_tmp" 2>/dev/null; then
+        chmod 0644 "$_pub_tmp" 2>/dev/null || true
+        mv -f "$_pub_tmp" "${dst_etc}/release-signing.pub" 2>/dev/null || rm -f "$_pub_tmp" 2>/dev/null || true
+      else
+        rm -f "$_pub_tmp" 2>/dev/null || true
+      fi
     fi
   fi
-  if [ -d "${src_etc}/release-signing.d" ]; then
+  if [ -d "${src_etc}/release-signing.d" ] && [ ! -L "${src_etc}/release-signing.d" ]; then
+    if [ -L "${dst_etc}/release-signing.d" ]; then
+      echo "[-] WARNING: refusing to sync into symlinked dir ${dst_etc}/release-signing.d" >&2
+      return 1
+    fi
     mkdir -p "${dst_etc}/release-signing.d" 2>/dev/null || true
     if [ "$_sync_mode" != "union" ]; then
       for _dst_pub in "${dst_etc}/release-signing.d/"*.pub; do
@@ -793,11 +819,21 @@ sync_static_etc_axonwall() {
       done
     fi
     for _src_kentry in "${src_etc}/release-signing.d/"*; do
-      [ -e "$_src_kentry" ] || [ -L "$_src_kentry" ] || continue
-      if [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/release-signing.d/$(basename "$_src_kentry")" ]; then
+      [ -f "$_src_kentry" ] && [ ! -L "$_src_kentry" ] || continue
+      _kname="$(basename "$_src_kentry")"
+      if [ -L "${dst_etc}/release-signing.d/${_kname}" ]; then
         continue
       fi
-      cp -af "$_src_kentry" "${dst_etc}/release-signing.d/" 2>/dev/null || true
+      if [ "$_sync_mode" = "union" ] && [ -e "${dst_etc}/release-signing.d/${_kname}" ]; then
+        continue
+      fi
+      _k_tmp="$(mktemp "${dst_etc}/release-signing.d/.${_kname}.tmp.XXXXXX" 2>/dev/null || true)"
+      if [ -n "$_k_tmp" ] && cp -f "$_src_kentry" "$_k_tmp" 2>/dev/null; then
+        chmod 0644 "$_k_tmp" 2>/dev/null || true
+        mv -f "$_k_tmp" "${dst_etc}/release-signing.d/${_kname}" 2>/dev/null || rm -f "$_k_tmp" 2>/dev/null || true
+      else
+        rm -f "$_k_tmp" 2>/dev/null || true
+      fi
     done
   fi
 }
@@ -893,7 +929,7 @@ apply_staged_tree() {
     done
   fi
 
-  for sub in usr/lib/axonwall usr/lib/sysusers.d usr/lib/tmpfiles.d usr/share/oh-my-zsh usr/share/axonwall usr/share/plymouth/themes/axonwall lib/systemd/system/plymouth-quit.service.d lib/systemd/system/plymouth-quit-wait.service.d etc/zsh etc/zfsbootmenu etc/modprobe.d etc/modules-load.d etc/sysctl.d etc/vim; do
+  for sub in usr/lib/eluvixos usr/lib/sysusers.d usr/lib/tmpfiles.d usr/share/oh-my-zsh usr/share/eluvixos usr/share/plymouth/themes/axonwall lib/systemd/system/plymouth-quit.service.d lib/systemd/system/plymouth-quit-wait.service.d etc/zsh etc/zfsbootmenu etc/modprobe.d etc/modules-load.d etc/sysctl.d etc/vim; do
     if [ -d "${pkg_stage}/${sub}" ]; then
       mkdir -p "${dest_root}/${sub}" 2>/dev/null || true
       cp -af "${pkg_stage}/${sub}/." "${dest_root}/${sub}/" 2>/dev/null || _apply_failed=1

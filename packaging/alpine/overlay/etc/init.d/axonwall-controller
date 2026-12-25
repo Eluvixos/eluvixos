@@ -35,7 +35,11 @@ load_env_file() {
         _key=${_line%%=*}
         _val=${_line#*=}
         case "$_key" in
-            *[!A-Za-z0-9_]*|'') continue ;;
+            [0-9]*|*[!A-Za-z0-9_]*|'') continue ;;
+        esac
+        case "$_key" in
+            AXONWALL_ZTP_TOKEN|AXONWALL_FLEET_ADMIN_TOKEN|AXONWALL_FLEET_ENABLED|AXONWALL_HUB_URL|AXONWALL_MCP_ENABLED|AXONWALL_MCP_TOKEN|AXONWALL_OBSERVABILITY_TOKEN|AXONWALL_COLLECTOR_INGEST_URL|AXONWALL_COLLECTOR_TOKEN|CONTROLLER_PORT|UI_PORT|HEADSCALE_EXTERNAL_URL) ;;
+            *) continue ;;
         esac
         case "$_val" in
             \"*\") _val=${_val#?}; _val=${_val%?} ;;

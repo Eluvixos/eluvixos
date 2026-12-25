@@ -720,6 +720,33 @@ if [[ -s /var/lib/eluvixos/install-zfs.json ]] && command -v zpool &>/dev/null; 
   _l2arc_vdevs="$(jq -r '(.l2arcVdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
   _spare_vdevs="$(jq -r '(.spareVdevs // []) | join(" ")' /var/lib/eluvixos/install-zfs.json 2>/dev/null || true)"
 
+  _valid_zfs_pool() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_.:-]*$ ]]; }
+  _valid_zfs_topo() { [[ "$1" =~ ^(single|mirror|raidz|raidz1|raidz2|raidz3|stripe|auto|draid)$ ]]; }
+  _valid_zfs_vdevs() {
+    local _v
+    for _v in $1; do
+      [[ "$_v" =~ ^/dev/[A-Za-z0-9._/-]+$ && "$_v" != *".."* && -b "$_v" ]] || return 1
+    done
+    return 0
+  }
+  if [[ -n "$_zfs_pool" ]] && ! _valid_zfs_pool "$_zfs_pool"; then
+    echo "[Axonwall Firstboot] Refusing invalid poolName '${_zfs_pool}' from install-zfs.json" >&2
+    _zfs_pool=""
+  fi
+  if ! _valid_zfs_topo "$_zfs_topo"; then
+    echo "[Axonwall Firstboot] Refusing invalid topology '${_zfs_topo}' from install-zfs.json" >&2
+    _zfs_vdevs=""
+  fi
+  if ! _valid_zfs_topo "$_zroot_topo"; then
+    echo "[Axonwall Firstboot] Refusing invalid zrootTopology '${_zroot_topo}' from install-zfs.json" >&2
+    _zroot_vdevs=""
+  fi
+  _valid_zfs_vdevs "$_zfs_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid vdevs in install-zfs.json" >&2; _zfs_vdevs=""; }
+  _valid_zfs_vdevs "$_zroot_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid zrootVdevs in install-zfs.json" >&2; _zroot_vdevs=""; }
+  _valid_zfs_vdevs "$_slog_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid slogVdevs in install-zfs.json" >&2; _slog_vdevs=""; }
+  _valid_zfs_vdevs "$_l2arc_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid l2arcVdevs in install-zfs.json" >&2; _l2arc_vdevs=""; }
+  _valid_zfs_vdevs "$_spare_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid spareVdevs in install-zfs.json" >&2; _spare_vdevs=""; }
+
   _accel_args=""
   if [[ -n "$_slog_vdevs" ]]; then
     _slog_cnt=$(echo "$_slog_vdevs" | wc -w | tr -d ' ')
@@ -1134,9 +1161,8 @@ if [[ "$TARGET_EDITION" != "minimal" && -x /usr/bin/zsh ]]; then
     while IFS=: read -r uname uid gid homedir; do
       [[ -z "$uname" ]] && continue
       usermod -s /usr/bin/zsh "$uname" 2>/dev/null || true
-      if [[ -n "$homedir" && -d "$homedir" && ! -f "${homedir}/.zshrc" ]]; then
-        cp /etc/skel/.zshrc "${homedir}/.zshrc" 2>/dev/null || true
-        chown "${uid}:${gid}" "${homedir}/.zshrc" 2>/dev/null || true
+      if [[ -n "$homedir" && -d "$homedir" && ! -L "$homedir" ]]; then
+        runuser -u "$uname" -- sh -c 'if [ ! -e "$1" ] && [ ! -L "$1" ] && [ -r /etc/skel/.zshrc ]; then cp /etc/skel/.zshrc "$1"; fi' _ "${homedir}/.zshrc" 2>/dev/null || true
       fi
     done < <(awk -F: '($3 >= 1000 && $3 < 60000 && ($7 == "/bin/bash" || $7 == "/bin/sh")) {print $1 ":" $3 ":" $4 ":" $6}' /etc/passwd)
   fi

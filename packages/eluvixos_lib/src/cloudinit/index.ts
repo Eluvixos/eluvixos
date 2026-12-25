@@ -209,7 +209,10 @@ export const CloudInitK3sStorageBootstrapSchema = z.object({
   pair_tls_sha256: k3sPairTlsSha256Field,
   datastore: z.enum(['sqlite', 'etcd']).default('sqlite'),
   zfs_arc_max_mb: z.number().int().min(0).default(0),
-});
+}).refine(
+  (v) => !v.pair_code || Boolean(v.pair_tls_sha256 && v.pair_tls_sha256.trim()),
+  { message: 'pair_tls_sha256 is required whenever pair_code is set', path: ['pair_tls_sha256'] },
+);
 export type CloudInitK3sStorageBootstrap = z.infer<typeof CloudInitK3sStorageBootstrapSchema>;
 
 export const CloudInitK3sPairConfigSchema = z.object({
@@ -224,7 +227,10 @@ export const CloudInitK3sPairConfigSchema = z.object({
   pair_tls_sha256: k3sPairTlsSha256Field,
   datastore: z.enum(['sqlite', 'etcd']).optional(),
   zfs_arc_max_mb: z.number().int().min(0).optional(),
-});
+}).refine(
+  (v) => !v.pair_code || Boolean(v.pair_tls_sha256 && v.pair_tls_sha256.trim()),
+  { message: 'pair_tls_sha256 is required whenever pair_code is set', path: ['pair_tls_sha256'] },
+);
 export type CloudInitK3sPairConfig = z.infer<typeof CloudInitK3sPairConfigSchema>;
 
 export const AxonwallCloudConfigSchema = z.object({

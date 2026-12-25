@@ -30,6 +30,7 @@ VERIFY_ONLY=0
 REDEEM_ONLY=0
 STAGE_ONLY=0
 ASSUME_YES=0
+INSECURE_TOFU=0
 
 log() { echo "[axonwall-k3s-pair] $*"; }
 die() { echo "[axonwall-k3s-pair] ERROR: $*" >&2; exit 1; }
@@ -48,6 +49,7 @@ Usage: axonwall-k3s-pair [OPTIONS]
   --redeem-only            Verify TLS and redeem code into --bundle-out without staging
   --stage-only             Stage files only without running firstboot/services on /
   --yes, -y                Non-interactive confirmation
+  --insecure-tofu          Explicit break-glass: allow non-interactive pairing without --tls-sha256
   --help, -h               Show this help message
 USAGE_EOF
 }
@@ -91,6 +93,10 @@ while [ $# -gt 0 ]; do
             ;;
         --verify-only)
             VERIFY_ONLY=1
+            shift
+            ;;
+        --insecure-tofu)
+            INSECURE_TOFU=1
             shift
             ;;
         --redeem-only)
@@ -592,25 +598,31 @@ else
     fi
 
     connect_and_pin_tls "$SERVER_ARG" "$TLS_SHA256_ARG"
-    log "TLS endpoint verified: ${RESOLVED_BASE_URL} | SAS: ${OBSERVED_SAS} | SHA-256: ${OBSERVED_SHA256}"
 
     if [ "$VERIFY_ONLY" -eq 1 ]; then
+        log "TLS endpoint inspected: ${RESOLVED_BASE_URL} | SAS: ${OBSERVED_SAS} | SHA-256: ${OBSERVED_SHA256}"
         printf 'SERVER=%s\nTLS_SHA256=%s\nTLS_SAS=%s\n' "$RESOLVED_BASE_URL" "$OBSERVED_SHA256" "$OBSERVED_SAS"
         exit 0
     fi
 
-    if [ -z "$TLS_SHA256_ARG" ] && [ "$ASSUME_YES" -eq 0 ]; then
-        [ -t 0 ] || die "non-interactive pairing without --tls-sha256 requires --yes"
-        printf "\n  Control Plane : %s\n" "$RESOLVED_BASE_URL"
-        printf "  TLS SAS       : %s\n" "$OBSERVED_SAS"
-        printf "  TLS SHA-256   : %s\n\n" "$OBSERVED_SHA256"
-        printf "Confirm TLS SAS (%s) matches Axonwall Web UI [y/N]: " "$OBSERVED_SAS"
-        read -r _confirm || _confirm=""
-        case "$_confirm" in
-            y|Y|yes|YES) ;;
-            *) die "TLS SAS confirmation declined by operator" ;;
-        esac
+    if [ -z "$TLS_SHA256_ARG" ]; then
+        if [ "$INSECURE_TOFU" -eq 1 ]; then
+            log "WARNING: --insecure-tofu explicitly enabled; accepting unpinned TLS cert SHA-256=${OBSERVED_SHA256}"
+        elif [ "$ASSUME_YES" -eq 1 ] || [ ! -t 0 ]; then
+            die "non-interactive pairing requires --tls-sha256 (or explicit --insecure-tofu)"
+        else
+            printf "\n  Control Plane : %s\n" "$RESOLVED_BASE_URL"
+            printf "  TLS SAS       : %s\n" "$OBSERVED_SAS"
+            printf "  TLS SHA-256   : %s\n\n" "$OBSERVED_SHA256"
+            printf "Confirm TLS SAS (%s) matches Axonwall Web UI [y/N]: " "$OBSERVED_SAS"
+            read -r _confirm || _confirm=""
+            case "$_confirm" in
+                y|Y|yes|YES) ;;
+                *) die "TLS SAS confirmation declined by operator" ;;
+            esac
+        fi
     fi
+    log "TLS endpoint verified: ${RESOLVED_BASE_URL} | SAS: ${OBSERVED_SAS} | SHA-256: ${OBSERVED_SHA256}"
 
     _raw_code=""
     if [ -n "$CODE_FILE" ]; then

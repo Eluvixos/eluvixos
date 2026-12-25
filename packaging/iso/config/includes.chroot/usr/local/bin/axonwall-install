@@ -709,6 +709,8 @@ K3S_SERVER_URL=""
 K3S_JOIN_TOKEN=""
 K3S_PAIR_SERVER="${K3S_PAIR_SERVER:-}"
 K3S_PAIR_TLS_SHA256="${K3S_PAIR_TLS_SHA256:-}"
+K3S_PAIR_INSECURE_TOFU="${K3S_PAIR_INSECURE_TOFU:-0}"
+ALLOW_UNSIGNED_UKI="${ALLOW_UNSIGNED_UKI:-0}"
 K3S_PAIR_CODE_FILE="${K3S_PAIR_CODE_FILE:-}"
 K3S_PAIR_CODE="${K3S_PAIR_CODE:-}"
 K3S_PAIR_BUNDLE_PATH="${K3S_PAIR_BUNDLE_PATH:-}"
@@ -1837,22 +1839,37 @@ install_edge_uki_appliance() {
         ;;
     esac
     ui_echo "[+] Downloading UKI image from ${_dl_url}..."
-    if command -v curl >/dev/null 2>&1; then
-      curl -fL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 -o "$UKI_STAGED_TEMP" "$_dl_url" || {
-        ui_echo "[!] ERROR: Failed downloading UKI image from ${_dl_url}"
-        exit 1
-      }
-      if [ -z "$_expected_sha" ]; then
-        _sha_tmp="$(mktemp /run/eluvixos/uki-sha.XXXXXX)"
-        if curl -fsL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 -o "$_sha_tmp" "${_dl_url}.sha256" 2>/dev/null; then
-          _expected_sha="$(awk '{print $1; exit}' "$_sha_tmp" | tr '[:upper:]' '[:lower:]')"
+    if ! command -v curl >/dev/null 2>&1; then
+      ui_echo "[!] ERROR: curl is required for verified HTTPS UKI downloads."
+      exit 1
+    fi
+    curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 268435456 --connect-timeout 15 --max-time 300 -o "$UKI_STAGED_TEMP" "$_dl_url" || {
+      ui_echo "[!] ERROR: Failed downloading UKI image from ${_dl_url}"
+      exit 1
+    }
+    _sha_tmp="$(mktemp /run/eluvixos/uki-sha.XXXXXX)"
+    _sig_tmp="$(mktemp /run/eluvixos/uki-sig.XXXXXX)"
+    _uki_dl_sha_ok=0
+    if curl -fsL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 65536 --connect-timeout 10 --max-time 30 -o "$_sha_tmp" "${_dl_url}.sha256" 2>/dev/null; then
+      _parsed_sha="$(awk 'NF>=1 {print tolower($1)}' "$_sha_tmp")"
+      if [ "$(printf '%s\n' "$_parsed_sha" | wc -l | tr -d ' ')" = "1" ] && printf '%s' "$_parsed_sha" | grep -qE '^[0-9a-f]{64}$'; then
+        [ -z "$_expected_sha" ] && _expected_sha="$_parsed_sha"
+        if curl -fsL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 65536 --connect-timeout 10 --max-time 30 -o "$_sig_tmp" "${_dl_url}.sha256.sig" 2>/dev/null; then
+          _sig_verified=0
+          for _pub in /etc/eluvixos/release-signing.pub /etc/eluvixos/release-signing.d/*.pub /usr/share/eluvixos/release-signing.pub /usr/share/eluvixos/release-signing.d/*.pub; do
+            [ -f "$_pub" ] || continue
+            if command -v openssl >/dev/null 2>&1 && openssl dgst -sha256 -verify "$_pub" -signature "$_sig_tmp" "$_sha_tmp" >/dev/null 2>&1; then
+              _sig_verified=1
+              break
+            fi
+          done
+          [ "$_sig_verified" = "1" ] && _uki_dl_sha_ok=1
         fi
-        rm -f "$_sha_tmp"
       fi
-    elif command -v wget >/dev/null 2>&1; then
-      wget -O "$UKI_STAGED_TEMP" "$_dl_url" || { ui_echo "[!] ERROR: wget failed downloading ${_dl_url}"; exit 1; }
-    else
-      ui_echo "[!] ERROR: Neither curl nor wget available to download UKI image."
+    fi
+    rm -f "$_sha_tmp" "$_sig_tmp"
+    if [ "$_uki_dl_sha_ok" != "1" ] && [ "${ALLOW_UNSIGNED_UKI:-0}" != "1" ]; then
+      ui_echo "[!] ERROR: UKI release signature verification failed or .sha256/.sha256.sig missing (pass ALLOW_UNSIGNED_UKI=1 to override)."
       exit 1
     fi
   fi
@@ -1869,6 +1886,10 @@ install_edge_uki_appliance() {
     exit 1
   fi
   _actual_sha="$(sha256sum "$UKI_STAGED_TEMP" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
+  if [ -z "$_expected_sha" ] && [ "${ALLOW_UNSIGNED_UKI:-0}" != "1" ]; then
+    ui_echo "[!] ERROR: Missing expected UKI SHA-256 checksum; refusing unverified UKI (pass ALLOW_UNSIGNED_UKI=1 to override)."
+    exit 1
+  fi
   if [ -n "$_expected_sha" ] && [ "$_actual_sha" != "$_expected_sha" ]; then
     ui_echo "[!] ERROR: UKI SHA-256 verification failed! expected=${_expected_sha}, got=${_actual_sha}."
     exit 1
@@ -3177,7 +3198,11 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       K3S_PAIR_CODE=""
     fi
     ui_echo "[+] Pairing /mnt/slot_a with Axonwall cluster (${K3S_PAIR_SERVER})..."
-    "$_pair_bin" --server "$K3S_PAIR_SERVER" --code-file "$K3S_PAIR_CODE_FILE" ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root /mnt/slot_a --stage-only --yes
+    if [ -z "${K3S_PAIR_TLS_SHA256:-}" ] && [ "${K3S_PAIR_INSECURE_TOFU:-0}" != "1" ]; then
+      echo "[!] ERROR: K3S_PAIR_SERVER + pairing code requires K3S_PAIR_TLS_SHA256 (or explicit K3S_PAIR_INSECURE_TOFU=1)." >&2
+      exit 1
+    fi
+    "$_pair_bin" --server "$K3S_PAIR_SERVER" --code-file "$K3S_PAIR_CODE_FILE" ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} $([ "${K3S_PAIR_INSECURE_TOFU:-0}" = "1" ] && echo "--insecure-tofu") --target-root /mnt/slot_a --stage-only --yes
   fi
 
   # R5-C-M5: fail closed when no k3s binary is available from either

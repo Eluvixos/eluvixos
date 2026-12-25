@@ -231,23 +231,44 @@ verify_pbs() {
 
 install_pbs_packages() {
     mkdir -p /etc/apt/keyrings
-    _key_tmp="$(mktemp /tmp/pbs-keyring.XXXXXX)" || return 1
-    if ! curl -fsSL https://enterprise.proxmox.com/debian/proxmox-release-trixie.gpg -o "$_key_tmp"; then
-        rm -f "$_key_tmp"
-        echo "failed to download Proxmox Trixie repository keyring" >&2
-        return 1
+    if [ -r /usr/share/eluvixos/keyrings/proxmox-release-trixie.gpg ]; then
+        cp -f /usr/share/eluvixos/keyrings/proxmox-release-trixie.gpg /etc/apt/keyrings/proxmox-release-trixie.gpg
+        chmod 0644 /etc/apt/keyrings/proxmox-release-trixie.gpg
+    else
+        _key_tmp="$(mktemp /tmp/pbs-keyring.XXXXXX)" || return 1
+        _gnupg_tmp="$(mktemp -d /tmp/pbs-gnupg.XXXXXX)" || { rm -f "$_key_tmp"; return 1; }
+        chmod 0700 "$_gnupg_tmp"
+        if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 https://enterprise.proxmox.com/debian/proxmox-release-trixie.gpg -o "$_key_tmp"; then
+            rm -rf "$_key_tmp" "$_gnupg_tmp"
+            echo "failed to download Proxmox Trixie repository keyring" >&2
+            return 1
+        fi
+        if [ -n "${VAULT_PBS_KEYRING_SHA256:-}" ]; then
+            _actual_sha="$(sha256sum "$_key_tmp" | awk '{print tolower($1)}')"
+            _expected_sha="$(printf '%s' "$VAULT_PBS_KEYRING_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+            if [ "$_actual_sha" != "$_expected_sha" ]; then
+                rm -rf "$_key_tmp" "$_gnupg_tmp"
+                echo "Proxmox keyring SHA-256 mismatch (expected=${_expected_sha} got=${_actual_sha})" >&2
+                return 1
+            fi
+        elif [ "${VAULT_PBS_ALLOW_UNPINNED_KEYRING:-0}" != "1" ]; then
+            rm -rf "$_key_tmp" "$_gnupg_tmp"
+            echo "Refusing unpinned Proxmox keyring download (set VAULT_PBS_KEYRING_SHA256 or VAULT_PBS_ALLOW_UNPINNED_KEYRING=1)" >&2
+            return 1
+        fi
+        if ! GNUPGHOME="$_gnupg_tmp" gpg --batch --show-keys --with-colons "$_key_tmp" 2>/dev/null | grep -qi 'Proxmox'; then
+            rm -rf "$_key_tmp" "$_gnupg_tmp"
+            echo "downloaded Proxmox keyring failed OpenPGP UID validation" >&2
+            return 1
+        fi
+        rm -rf "$_gnupg_tmp"
+        chmod 0644 "$_key_tmp"
+        mv -f "$_key_tmp" /etc/apt/keyrings/proxmox-release-trixie.gpg
     fi
-    if ! gpg --batch --show-keys --with-colons "$_key_tmp" >/dev/null 2>&1; then
-        rm -f "$_key_tmp"
-        echo "downloaded Proxmox keyring failed OpenPGP validation" >&2
-        return 1
-    fi
-    chmod 0644 "$_key_tmp"
-    mv -f "$_key_tmp" /etc/apt/keyrings/proxmox-release-trixie.gpg
 
     {
         echo 'Types: deb'
-        echo 'URIs: http://download.proxmox.com/debian/pbs'
+        echo 'URIs: https://download.proxmox.com/debian/pbs'
         echo 'Suites: trixie'
         echo 'Components: pbs-no-subscription'
         echo 'Signed-By: /etc/apt/keyrings/proxmox-release-trixie.gpg'

@@ -708,10 +708,14 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       in-target /usr/local/bin/axonwall-k3s-pair --bundle /run/eluvixos-k3s-pair.bundle.json ${K3S_PAIR_SERVER:+--server "$K3S_PAIR_SERVER"} ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root / --stage-only --yes
       shred -u /target/run/eluvixos-k3s-pair.bundle.json 2>/dev/null || rm -f /target/run/eluvixos-k3s-pair.bundle.json
     elif [ -n "${K3S_PAIR_SERVER:-}" ] && [ -n "${K3S_PAIR_CODE:-}" ]; then
+      if [ -z "${K3S_PAIR_TLS_SHA256:-}" ] && [ "${K3S_PAIR_INSECURE_TOFU:-0}" != "1" ]; then
+        echo "[!] ERROR: K3S_PAIR_SERVER + pairing code requires K3S_PAIR_TLS_SHA256 (or explicit K3S_PAIR_INSECURE_TOFU=1)." >&2
+        exit 1
+      fi
       echo "[+] Pairing /target with Axonwall cluster (${K3S_PAIR_SERVER})..."
       mkdir -p /target/run
       ( umask 077 && printf '%s\n' "$K3S_PAIR_CODE" > /target/run/eluvixos-k3s-pair.code && chmod 0600 /target/run/eluvixos-k3s-pair.code )
-      in-target /usr/local/bin/axonwall-k3s-pair --server "$K3S_PAIR_SERVER" --code-file /run/eluvixos-k3s-pair.code ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root / --stage-only --yes
+      in-target /usr/local/bin/axonwall-k3s-pair --server "$K3S_PAIR_SERVER" --code-file /run/eluvixos-k3s-pair.code ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} $([ "${K3S_PAIR_INSECURE_TOFU:-0}" = "1" ] && echo "--insecure-tofu") --target-root / --stage-only --yes
       shred -u /target/run/eluvixos-k3s-pair.code 2>/dev/null || rm -f /target/run/eluvixos-k3s-pair.code
     fi
   fi
