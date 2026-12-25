@@ -1862,27 +1862,27 @@ func TestDebianPoolURL(t *testing.T) {
 	}{
 		{
 			PluginBundledBinary{Name: "emacs-nox", Package: "emacs-nox", Source: "emacs", Version: "1:30.1+1-6+deb13u1", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/e/emacs/emacs-nox_30.1+1-6+deb13u1_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/e/emacs/emacs-nox_30.1+1-6+deb13u1_amd64.deb",
 		},
 		{
 			PluginBundledBinary{Name: "libgccjit0", Package: "libgccjit0", Source: "gcc-14", Version: "14.2.0-19", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/g/gcc-14/libgccjit0_14.2.0-19_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/g/gcc-14/libgccjit0_14.2.0-19_amd64.deb",
 		},
 		{
 			PluginBundledBinary{Name: "libisl23", Package: "libisl23", Source: "isl", Version: "0.27-1", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/i/isl/libisl23_0.27-1_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/i/isl/libisl23_0.27-1_amd64.deb",
 		},
 		{
 			// lib* sources use the "libX" pool directory.
 			PluginBundledBinary{Name: "libasound2t64", Package: "libasound2t64", Source: "alsa-lib", Version: "1.2.14-1+deb13u1", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/a/alsa-lib/libasound2t64_1.2.14-1+deb13u1_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/a/alsa-lib/libasound2t64_1.2.14-1+deb13u1_amd64.deb",
 		},
 		{
 			// No Source: the binary package name is the source, so
 			// the pool directory is emacs-common (the real
 			// cli-emacs entry sets Source "emacs" to get /e/emacs/).
 			PluginBundledBinary{Name: "emacs-common", Package: "emacs-common", Version: "1:30.1+1-6+deb13u1", Arch: "all"},
-			"http://deb.debian.org/debian/pool/main/e/emacs-common/emacs-common_30.1+1-6+deb13u1_all.deb",
+			"https://deb.debian.org/debian/pool/main/e/emacs-common/emacs-common_30.1+1-6+deb13u1_all.deb",
 		},
 	}
 	for _, tc := range cases {
