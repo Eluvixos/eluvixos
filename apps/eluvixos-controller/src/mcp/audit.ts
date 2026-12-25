@@ -862,9 +862,11 @@ function readCheckpointMetaSafe(auditPath: string): { present: boolean; meta: Au
   const cpPath = checkpointFilePath(auditPath);
   if (!fs.existsSync(cpPath)) return { present: false, meta: null };
   try {
-    assertNotSymlink(cpPath);
+    assertAuditFileIsRegularOwned(cpPath);
     const stat = fs.lstatSync(cpPath);
-    if (!stat.isFile() || stat.size > 65536) return { present: true, meta: null };
+    if (!stat.isFile() || stat.size > 65536 || (stat.mode & 0o777) !== 0o600) {
+      return { present: true, meta: null };
+    }
     const parsed = JSON.parse(fs.readFileSync(cpPath, 'utf8')) as Partial<AuditCheckpointMeta>;
     if (
       parsed &&
@@ -874,15 +876,14 @@ function readCheckpointMetaSafe(auditPath: string): { present: boolean; meta: Au
       typeof parsed.checkpointEntryHash === 'string' &&
       /^[a-f0-9]{64}$/.test(parsed.checkpointEntryHash)
     ) {
-      // Hunt2 S2-8: a signed meta must verify; an unsigned one is
-      // a pre-fix legacy meta (accepted, re-signed on rotation).
-      if (typeof parsed.metaHmac === 'string') {
-        const expected = computeCheckpointMetaHmac(parsed as AuditCheckpointMeta);
-        const a = Buffer.from(parsed.metaHmac);
-        const b = Buffer.from(expected);
-        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          return { present: true, meta: null };
-        }
+      if (typeof parsed.metaHmac !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.metaHmac)) {
+        return { present: true, meta: null };
+      }
+      const expected = computeCheckpointMetaHmac(parsed as AuditCheckpointMeta);
+      const a = Buffer.from(parsed.metaHmac, 'hex');
+      const b = Buffer.from(expected, 'hex');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return { present: true, meta: null };
       }
       return { present: true, meta: parsed as AuditCheckpointMeta };
     }

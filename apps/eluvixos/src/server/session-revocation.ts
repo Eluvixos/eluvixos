@@ -65,7 +65,7 @@ let memoryEpoch = 0;
 const memoryUserEpochs = new Map<string, number>();
 const memoryRevokedJtis = new Map<string, number>();
 
-function writeRevocationFileAtomic(filePath: string, content: string, mode = 0o660): void {
+function writeRevocationFileAtomic(filePath: string, content: string, mode = 0o640): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
   const base = path.basename(filePath);
@@ -163,7 +163,7 @@ export function bumpUserSessionEpoch(username: string, source?: string): number 
   const serialized = JSON.stringify(Object.fromEntries(combined)) + '\n';
   for (const p of getUserEpochPaths()) {
     try {
-      writeRevocationFileAtomic(p, serialized, 0o660);
+      writeRevocationFileAtomic(p, serialized, 0o640);
     } catch {}
   }
   return nextVal;
@@ -196,7 +196,7 @@ export function bumpSessionEpoch(): void {
   const next = String(nextVal);
   for (const p of getEpochPaths()) {
     try {
-      writeRevocationFileAtomic(p, next, 0o660);
+      writeRevocationFileAtomic(p, next, 0o640);
     } catch {}
   }
 }
@@ -257,7 +257,7 @@ export function revokeTokenJti(jti: string, expSec?: number): void {
   const content = entries.map(([id, exp]) => `${id}:${exp}`).join('\n') + '\n';
   for (const p of getRevokedPaths()) {
     try {
-      writeRevocationFileAtomic(p, content, 0o660);
+      writeRevocationFileAtomic(p, content, 0o640);
     } catch {}
   }
 }

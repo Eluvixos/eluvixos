@@ -34,7 +34,7 @@ describe('Scoped Service Tokens', () => {
     }
   });
 
-  it('creates axw_svc_* tokens, hides secret hash on list, and verifies valid secret', () => {
+  it('creates axw_svc_* tokens, hides secret hash on list, and verifies valid secret', async () => {
     const { record, plaintextToken } = createServiceToken({
       name: 'checkpoint1-edge',
       role: 'operator',
@@ -48,28 +48,28 @@ describe('Scoped Service Tokens', () => {
     expect(listed).toHaveLength(1);
     expect((listed[0] as unknown as Record<string, unknown>).secretHash).toBeUndefined();
 
-    const verified = verifyServiceToken(plaintextToken);
+    const verified = await verifyServiceToken(plaintextToken);
     expect(verified).not.toBeNull();
     expect(verified?.id).toBe(record.id);
     expect(verified?.lastUsedAt).toBeTruthy();
 
     // Tampered secret fails verification
     const tampered = `${plaintextToken.slice(0, -4)}0000`;
-    expect(verifyServiceToken(tampered === plaintextToken ? `${plaintextToken.slice(0, -4)}ffff` : tampered)).toBeNull();
-    expect(verifyServiceToken('not-a-service-token')).toBeNull();
+    expect(await verifyServiceToken(tampered === plaintextToken ? `${plaintextToken.slice(0, -4)}ffff` : tampered)).toBeNull();
+    expect(await verifyServiceToken('not-a-service-token')).toBeNull();
   });
 
-  it('rejects revoked and expired tokens', () => {
+  it('rejects revoked and expired tokens', async () => {
     const { record, plaintextToken } = createServiceToken({
       name: 'ephemeral-edge',
       role: 'readonly',
       scopes: ['observability:ingest'],
     });
-    expect(verifyServiceToken(plaintextToken)).not.toBeNull();
+    expect(await verifyServiceToken(plaintextToken)).not.toBeNull();
 
     expect(revokeServiceToken(record.id)).toBe(true);
     expect(revokeServiceToken('nonexistent-id')).toBe(false);
-    expect(verifyServiceToken(plaintextToken)).toBeNull();
+    expect(await verifyServiceToken(plaintextToken)).toBeNull();
 
     // Simulate expired token on disk
     const { record: rec2, plaintextToken: tok2 } = createServiceToken({
@@ -84,7 +84,7 @@ describe('Scoped Service Tokens', () => {
     );
     fs.writeFileSync(p, JSON.stringify(updated, null, 2));
     fs.writeFileSync(path.join(etcDir, 'service-tokens.json'), JSON.stringify(updated, null, 2));
-    expect(verifyServiceToken(tok2)).toBeNull();
+    expect(await verifyServiceToken(tok2)).toBeNull();
   });
 
   it('enforces scopes only on service_token sessions and honors wildcard', () => {

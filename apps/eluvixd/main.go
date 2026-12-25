@@ -8394,6 +8394,12 @@ func main() {
 					writeDirError(w, fmt.Sprintf("invalid json payload: %v", err), http.StatusBadRequest)
 					return
 				}
+				if req.Password != "" && directoryManager != nil {
+					if err := engine.ValidatePasswordWithPolicy(req.Password, directoryManager.GetPolicy()); err != nil {
+						writeDirError(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+				}
 				var err error
 				if ldapEnabled {
 					err = directoryManager.CreateUser(req)

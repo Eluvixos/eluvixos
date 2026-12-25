@@ -5340,14 +5340,16 @@ async function cmdUki(args: string[]): Promise<void> {
   }
   if (directUrl) {
     const dirs = resolveControllerDirs();
+    const caPath = dirs.caPath;
+    if (!fs.existsSync(caPath)) {
+      throw new Error(`Fleet CA certificate missing at ${caPath}; refusing direct UKI mTLS request`);
+    }
     const res = await requestDirectUkiApi({
       targetUrl: directUrl,
       method: route.method,
       path: route.path,
       body,
-      caCertPath: fs.existsSync(path.join(dirs.etcDir, 'certs', 'fleet-ca.crt'))
-        ? path.join(dirs.etcDir, 'certs', 'fleet-ca.crt')
-        : undefined,
+      caCertPath: caPath,
       clientCertPath: path.join(dirs.etcDir, 'certs', 'hub.crt'),
       clientKeyPath: path.join(dirs.etcDir, 'certs', 'hub.key'),
       bearerToken: token,
@@ -5362,6 +5364,7 @@ async function cmdUki(args: string[]): Promise<void> {
       targetUrl: process.env.AXONWALL_HUB_URL || 'https://127.0.0.1:2966',
       method: 'POST',
       path: '/api/v1/fleet/uki-api',
+      caCertPath: resolveControllerDirs().caPath,
       bearerToken: adminToken,
       body: { satelliteId, method: route.method, path: route.path, ...(body !== undefined ? { body } : {}) },
     });

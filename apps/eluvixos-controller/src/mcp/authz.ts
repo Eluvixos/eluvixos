@@ -269,15 +269,15 @@ function loadMcpKeysState(): McpKeysLoad {
   // latter is corrupt. (A mirror adoption that was refused by B12
   // also lands here as 'missing' when no canonical file exists.)
   try {
-    if (fs.existsSync(canonicalPath)) {
-      console.error(
-        `[MCP Keys] mcp-keys.json at ${canonicalPath} exists but is corrupt/unreadable; refusing to treat it as an empty key list.`
-      );
+    fs.lstatSync(canonicalPath);
+    console.error(
+      `[MCP Keys] mcp-keys.json at ${canonicalPath} exists (or is a symlink) and is corrupt/unreadable; refusing to treat it as an empty key list.`
+    );
+    return { status: 'corrupt', keys: [] };
+  } catch (err: any) {
+    if (err?.code !== 'ENOENT') {
       return { status: 'corrupt', keys: [] };
     }
-  } catch {
-    // existsSync failing is itself unreadable: fail closed.
-    return { status: 'corrupt', keys: [] };
   }
   return { status: 'missing', keys: [] };
 }

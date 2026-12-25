@@ -3391,8 +3391,14 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           return;
         }
         if (ukiReq.targetUrl) {
+          if (!auditFleetAdminAction(req, res, 'fleet:uki-api', { method: ukiReq.method, path: ukiReq.path, satelliteId: ukiReq.satelliteId ?? null, targetUrl: ukiReq.targetUrl ?? null })) return;
           const dirs = resolveControllerDirs();
-          const caPath = path.join(dirs.etcDir, 'certs', 'fleet-ca.crt');
+          const caPath = dirs.caPath;
+          if (!fs.existsSync(caPath)) {
+            res.writeHead(503, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Fleet CA certificate (ca.crt) missing; refusing direct UKI mTLS request' }));
+            return;
+          }
           const hubCert = path.join(dirs.etcDir, 'certs', 'hub.crt');
           const hubKey = path.join(dirs.etcDir, 'certs', 'hub.key');
           void requestDirectUkiApi({
@@ -3400,7 +3406,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
             method: ukiReq.method,
             path: ukiReq.path,
             body: ukiReq.body,
-            caCertPath: fs.existsSync(caPath) ? caPath : undefined,
+            caCertPath: caPath,
             clientCertPath: fs.existsSync(hubCert) ? hubCert : undefined,
             clientKeyPath: fs.existsSync(hubKey) ? hubKey : undefined,
             bearerToken: ukiReq.bearerToken,
@@ -4216,12 +4222,11 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
 
   const isLocalPasswordChangeRequired = (dirs: ReturnType<typeof resolveControllerDirs>): boolean => {
     const markerCandidates = Array.from(
-      new Set([path.join(dirs.varDir, '.password_changed'), path.join(dirs.etcDir, '.password_changed'), './.password_changed'])
+      new Set([path.join(dirs.varDir, '.password_changed'), path.join(dirs.etcDir, '.password_changed')])
     );
-    if (markerCandidates.some((p) => { try { return fs.existsSync(p); } catch { return false; } })) {
-      return false;
-    }
-    return process.env.NODE_ENV === 'production' || process.env.FORCE_PASSWORD_CHANGE === 'true';
+    return !markerCandidates.some((p) => {
+      try { return fs.existsSync(p); } catch { return false; }
+    });
   };
 
   const handleVirtConsoleWsUpgrade = (request: http.IncomingMessage, socket: net.Socket, head: Buffer) => {

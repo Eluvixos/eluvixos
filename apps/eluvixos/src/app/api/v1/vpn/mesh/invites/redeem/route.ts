@@ -39,6 +39,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Audit 2026-12-14 L-08: fail closed BEFORE rate-limiting or consuming invite over plain HTTP in production.
+  const cookieSecurity = resolveSessionCookieSecurity(req.headers);
+  if (cookieSecurity.refuse) {
+    return NextResponse.json(
+      { status: 'error', error: 'Invite redemption is only available over HTTPS in production' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   const clientIp = resolveClientIp(req);
   if (!checkInviteRateLimit(clientIp)) {
     return NextResponse.json(
@@ -100,6 +109,10 @@ export async function POST(req: NextRequest) {
         { status: 'error', error: `Password must be at least ${minLen} characters long` },
         { status: 400 }
       );
+    }
+    const policyErr = validateStrongPassword(password);
+    if (policyErr) {
+      return NextResponse.json({ status: 'error', error: policyErr }, { status: 400 });
     }
 
     const network = await resolveHeadscaleNetworkInfo(req);
@@ -206,6 +219,10 @@ export async function POST(req: NextRequest) {
 
     await syncHeadscaleWanWindow();
 
+    if (createdDirectoryAccount) {
+      await recordPasswordHistoryPassword(createdDirectoryAccount, 'local', password);
+    }
+
     const roleDef = DEFAULT_ROLES.vpn_user;
     const session: UserSession = {
       userId: `local:${invite.username}`,
@@ -219,15 +236,6 @@ export async function POST(req: NextRequest) {
     stampSessionEpoch(session);
     const jwt = await mintSupabaseToken(session, getJwtSecret());
 
-    // Audit 2026-12-14 L-08: Secure whenever the request is HTTPS;
-    // fail closed (no session cookie) over plain HTTP in production.
-    const cookieSecurity = resolveSessionCookieSecurity(req.headers);
-    if (cookieSecurity.refuse) {
-      return NextResponse.json(
-        { status: 'error', error: 'Invite redemption is only available over HTTPS in production' },
-        { status: 403 }
-      );
-    }
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE, jwt, {
       httpOnly: true,

@@ -608,9 +608,9 @@ func (d *DirectoryManager) readInitialAdminPasswordWithState() (string, bool) {
 	}
 	randBytes := make([]byte, 16)
 	if _, err := rand.Read(randBytes); err == nil {
-		return hex.EncodeToString(randBytes), sawScrypt
+		return "Axw-" + hex.EncodeToString(randBytes), sawScrypt
 	}
-	return fmt.Sprintf("axonwall-%d", time.Now().UnixNano()), sawScrypt
+	return fmt.Sprintf("Axonwall-%d", time.Now().UnixNano()), sawScrypt
 }
 
 func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
@@ -1273,12 +1273,13 @@ func (d *DirectoryManager) CreateUser(req CreateUserRequest) error {
 	}
 
 	d.mu.RLock()
-	minLen := d.policy.MinLength
 	baseDN := d.baseDN
 	d.mu.RUnlock()
 
-	if req.Password != "" && len(req.Password) < minLen {
-		return fmt.Errorf("password must be at least %d characters long (per appliance password policy)", minLen)
+	if req.Password != "" {
+		if err := ValidatePasswordWithPolicy(req.Password, d.GetPolicy()); err != nil {
+			return err
+		}
 	}
 
 	role := req.ApplianceRole

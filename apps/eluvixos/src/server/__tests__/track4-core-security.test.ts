@@ -101,7 +101,7 @@ describe('Track 4 Core Security & Reliability Fixes', () => {
   });
 
   describe('service-tokens & auth-guard', () => {
-    it('rejects unknown roles, defaults omitted role to readonly, and reconciles revocations across mirrors', () => {
+    it('rejects unknown roles, defaults omitted role to readonly, and reconciles revocations across mirrors', async () => {
       expect(() =>
         createServiceToken({
           name: 'bad-role',
@@ -122,7 +122,7 @@ describe('Track 4 Core Security & Reliability Fixes', () => {
         scopes: ['observability:ingest'],
       });
       expect(created.record.role).toBe('readonly');
-      expect(verifyServiceToken(created.plaintextToken)?.role).toBe('readonly');
+      expect((await verifyServiceToken(created.plaintextToken))?.role).toBe('readonly');
 
       // Mirror reconciliation: revoke ONLY in the etc mirror and confirm verifyServiceToken treats it as revoked.
       const created2 = createServiceToken({
@@ -137,9 +137,9 @@ describe('Track 4 Core Security & Reliability Fixes', () => {
       etcRecords[recIdx]!.revokedAt = new Date().toISOString();
       fs.writeFileSync(etcPath, JSON.stringify(etcRecords, null, 2), 'utf8');
 
-      expect(verifyServiceToken(created2.plaintextToken)).toBeNull();
+      expect(await verifyServiceToken(created2.plaintextToken)).toBeNull();
       expect(revokeServiceToken(created.record.id)).toBe(true);
-      expect(verifyServiceToken(created.plaintextToken)).toBeNull();
+      expect(await verifyServiceToken(created.plaintextToken)).toBeNull();
     });
 
     it('fails closed when primary service token store cannot be written', () => {
