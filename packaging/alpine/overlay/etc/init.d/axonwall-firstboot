@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="axonwall-firstboot"
-description="Axonwall Appliance Firstboot Provisioner"
+description="EluvixOS Appliance Firstboot Provisioner"
 
 depend() {
     need localmount

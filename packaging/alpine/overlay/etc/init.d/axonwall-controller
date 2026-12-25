@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="axonwall-controller"
-description="Axonwall Changeset & Policy Compiler Controller"
+description="EluvixOS Changeset & Policy Compiler Controller"
 supervisor="supervise-daemon"
 command="/usr/bin/node"
 command_args="/opt/eluvixos/apps/eluvixos-controller/dist/index.js"

@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Appliance Terminal Console
+Description=EluvixOS Appliance Terminal Console
 After=systemd-user-sessions.service plymouth-quit.service plymouth-quit-wait.service axonwall-firstboot.service axonwall-vault-firstboot.service axonwall-k3s-firstboot.service
 Before=getty@tty1.service
 Conflicts=getty@tty1.service

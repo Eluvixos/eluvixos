@@ -151,7 +151,7 @@ export function PluginDisabledGate({
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              On-demand Axonwall extension plugin (disabled in Lean Router/NGFW Core)
+              On-demand EluvixOS extension plugin (disabled in Lean Router/NGFW Core)
             </p>
           </div>
         </div>

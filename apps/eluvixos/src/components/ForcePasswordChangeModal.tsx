@@ -92,7 +92,7 @@ export function ForcePasswordChangeModal() {
               <div className="mb-5 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-start space-x-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
                 <p className="text-xs text-amber-200 leading-relaxed">
-                  Your password must be changed before accessing the Axonwall portal
+                  Your password must be changed before accessing the EluvixOS portal
                   (default credential or administrator-forced reset policy).
                 </p>
               </div>

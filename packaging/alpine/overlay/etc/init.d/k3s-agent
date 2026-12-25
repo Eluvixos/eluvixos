@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="k3s-agent"
-description="Lightweight Kubernetes Agent (Axonwall K3s + OpenZFS Storage Host)"
+description="Lightweight Kubernetes Agent (EluvixOS K3s + OpenZFS Storage Host)"
 supervisor="supervise-daemon"
 command="/var/lib/eluvixos/core-k3s/bin/k3s"
 command_args="agent --config /etc/rancher/k3s/config.yaml"

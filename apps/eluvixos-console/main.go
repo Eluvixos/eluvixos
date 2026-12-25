@@ -2699,16 +2699,16 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 	primaryIP := getPrimaryManagementIP()
 	edition := detectInstalledEdition()
 
-	loginTitle := "                       Axonwall Appliance Console Login                         "
+	loginTitle := "                       EluvixOS Appliance Console Login                         "
 	switch edition {
 	case "minimal":
-		loginTitle = "                   Axonwall Minimal Appliance Console Login                     "
+		loginTitle = "                   EluvixOS Minimal Appliance Console Login                     "
 	case "k3s-storage":
-		loginTitle = "               Axonwall K3s + ZFS Storage Host Console Login                    "
+		loginTitle = "               EluvixOS K3s + ZFS Storage Host Console Login                    "
 	case "vault":
-		loginTitle = "                  Axonwall Vault S3 Appliance Console Login                     "
+		loginTitle = "                  EluvixOS Vault S3 Appliance Console Login                     "
 	case "beaver":
-		loginTitle = "                  Axonwall Beaver Log Server Console Login                     "
+		loginTitle = "                  EluvixOS Beaver Log Server Console Login                     "
 	}
 
 	fmt.Printf("%s%s", colorCyan, colorBold)
@@ -2928,7 +2928,7 @@ func printHeader() {
 	fmt.Printf("%s", colorReset)
 	switch edition {
 	case "minimal":
-		fmt.Printf("         %sHardened Minimal Axonwall Appliance (Reduced Attack Surface)%s\n\n", colorBold, colorReset)
+		fmt.Printf("         %sHardened Minimal EluvixOS Appliance (Reduced Attack Surface)%s\n\n", colorBold, colorReset)
 	case "k3s-storage":
 		fmt.Printf("       %sBarebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Storage Host%s\n\n", colorBold, colorReset)
 	case "vault":
@@ -2979,7 +2979,7 @@ func printHeader() {
 	if isLiveMode() {
 		fmt.Printf(" %s⚡ LIVE INSTALLATION MEDIA — PRE-INSTALL PREPARATION & CLI CHOOSER%s\n", colorYellow+colorBold, colorReset)
 		fmt.Printf(" %s• Use [2] Assign Interfaces, [3] Configure IP/DHCP, or [9] Root Shell (Partition Disks)%s\n", colorDim, colorReset)
-		fmt.Printf(" %s• When ready to install Axonwall OS to permanent storage, select [12] or press [I]%s\n", colorCyan+colorBold, colorReset)
+		fmt.Printf(" %s• When ready to install EluvixOS to permanent storage, select [12] or press [I]%s\n", colorCyan+colorBold, colorReset)
 		fmt.Println("--------------------------------------------------------------------------------")
 	}
 
@@ -3042,7 +3042,7 @@ func printHeader() {
 	case "beaver":
 		fmt.Println("  8) Restart Beaver Log Ingest & Loki Services")
 	default:
-		fmt.Println("  8) Restart Axonwall Core Services")
+		fmt.Println("  8) Restart EluvixOS Core Services")
 	}
 	if isLiveMode() {
 		fmt.Println("  9) Drop to Root Shell (Partition Disks & Preparatory Tasks)")
@@ -3052,7 +3052,7 @@ func printHeader() {
 	fmt.Println(" 10) Reboot Appliance")
 	fmt.Println(" 11) Power Off System")
 	if isLiveMode() {
-		fmt.Printf(" %s12) Install Axonwall OS to Storage Disk (A/B + RAID + OpenZFS) [Press I]%s\n", colorGreen+colorBold, colorReset)
+		fmt.Printf(" %s12) Install EluvixOS to Storage Disk (A/B + RAID + OpenZFS) [Press I]%s\n", colorGreen+colorBold, colorReset)
 	} else {
 		fmt.Println(" 12) Advanced & Recovery Menu")
 	}
@@ -3106,7 +3106,7 @@ func actionAdvancedMenu(reader *bufio.Reader) {
 		fmt.Printf("  Host: %s | Edition: %s | Mode: %s\n", hostname, edition, mode)
 		fmt.Println("================================================================================")
 		if hasInstaller {
-			fmt.Printf("  %s1) Run Axonwall Disk Installer Utility (WARNING: Active Installed System)%s\n", colorYellow+colorBold, colorReset)
+			fmt.Printf("  %s1) Run EluvixOS Disk Installer Utility (WARNING: Active Installed System)%s\n", colorYellow+colorBold, colorReset)
 		}
 		fmt.Println("  2) View Last Installation Log (/var/log/eluvixos-install.log)")
 		fmt.Println("  0) Return to Main Console Menu")
@@ -4507,7 +4507,7 @@ func actionRestartServices(reader *bufio.Reader) {
 		}
 		services = []string{k3sUnit}
 	case "vault":
-		fmt.Println("Restarting Axonwall Vault S3 Storage services...")
+		fmt.Println("Restarting EluvixOS Vault S3 Storage services...")
 		services = []string{"seaweedfs"}
 	case "beaver":
 		fmt.Println("Restarting Beaver log ingest (rsyslog) and k3s (Loki)...")
@@ -4559,7 +4559,7 @@ func actionApplianceEditionStatus(reader *bufio.Reader) {
 			}
 		}
 	case "vault":
-		fmt.Printf("%s=== Axonwall Vault S3 Storage Status ===%s\n\n", colorCyan+colorBold, colorReset)
+		fmt.Printf("%s=== EluvixOS Vault S3 Storage Status ===%s\n\n", colorCyan+colorBold, colorReset)
 		statusBin := "/usr/local/bin/axonwall-vault-status"
 		cmd := exec.Command(statusBin)
 		cmd.Stdin = os.Stdin
@@ -4688,7 +4688,7 @@ func ensureStandardPath() {
 
 func launchRootShell() {
 	clearScreen()
-	fmt.Printf("%sDropping to root shell (ZSH/Bash). Type 'exit' to return to Axonwall Console.%s\n\n", colorYellow, colorReset)
+	fmt.Printf("%sDropping to root shell (ZSH/Bash). Type 'exit' to return to EluvixOS Console.%s\n\n", colorYellow, colorReset)
 	shellPath := "/usr/bin/zsh"
 	if _, err := os.Stat(shellPath); err != nil {
 		shellPath = "/bin/zsh"
@@ -4849,7 +4849,7 @@ func main() {
 				if isLiveMode() {
 					actionInstallToDisk(reader)
 				} else {
-					fmt.Printf("\n%s[!] This system is currently booted into an installed Axonwall instance.%s\n", colorYellow+colorBold, colorReset)
+					fmt.Printf("\n%s[!] This system is currently booted into an installed EluvixOS instance.%s\n", colorYellow+colorBold, colorReset)
 					fmt.Printf("    To access the Disk Installer Utility, open %s[12] Advanced & Recovery Menu%s.\n", colorBold, colorReset)
 					pause(reader)
 				}

@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="axonwalld"
-description="Axonwall Privileged Firewall & Networking Daemon"
+description="EluvixOS Privileged Firewall & Networking Daemon"
 supervisor="supervise-daemon"
 command="/usr/sbin/axonwalld"
 # Run with the shared axonwall-api group (root user) so the sockets

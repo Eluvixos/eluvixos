@@ -30,32 +30,32 @@ FLAVOR="${AXONWALL_FLAVOR:-axonwall}"
 case "${FLAVOR}" in
   axonwall)
     ISO_NAME="eluvixos-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Firewall & Router Appliance"
-    ISO_VOLUME="AXONWALL_D13"
+    ISO_APPLICATION="EluvixOS Firewall & Router Appliance"
+    ISO_VOLUME="ELUVIXOS_D13"
     LIVE_HOSTNAME="axonwall"
     ;;
   minimal)
     ISO_NAME="eluvixos-minimal-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Minimal Appliance"
-    ISO_VOLUME="AXONWALL_MIN"
+    ISO_APPLICATION="EluvixOS Minimal Appliance"
+    ISO_VOLUME="ELUVIXOS_MIN"
     LIVE_HOSTNAME="axonwall-minimal"
     ;;
   vault)
     ISO_NAME="eluvixos-vault-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Vault Appliance"
-    ISO_VOLUME="AXONWALL_VAULT"
+    ISO_APPLICATION="EluvixOS Vault Appliance"
+    ISO_VOLUME="ELUVIXOS_VAULT"
     LIVE_HOSTNAME="axonwall-vault"
     ;;
   beaver)
     ISO_NAME="eluvixos-beaver-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Beaver Log Server"
-    ISO_VOLUME="AXONWALL_BEAVER"
+    ISO_APPLICATION="EluvixOS Beaver Log Server"
+    ISO_VOLUME="ELUVIXOS_BEAVER"
     LIVE_HOSTNAME="axonwall-beaver"
     ;;
   k3s-storage)
     ISO_NAME="eluvixos-k3s-storage-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall K3s + ZFS Storage Host"
-    ISO_VOLUME="AXONWALL_K3S"
+    ISO_APPLICATION="EluvixOS K3s + ZFS Storage Host"
+    ISO_VOLUME="ELUVIXOS_K3S"
     LIVE_HOSTNAME="axonwall-storage"
     ;;
   *)
@@ -64,7 +64,7 @@ case "${FLAVOR}" in
     ;;
 esac
 
-echo "=== Axonwall Appliance ISO Builder ==="
+echo "=== EluvixOS Appliance ISO Builder ==="
 
 if [[ $EUID -ne 0 ]]; then
    echo "[!] This script must be run as root (or via sudo / in a root container) to build chroot/ISO."

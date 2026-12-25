@@ -595,7 +595,7 @@ PUBKEY_NAME="$(basename "${SIGN_KEY_PUB}")"
 apk index \
   --output "${WORK_DIR}/iso/apks/x86_64/APKINDEX.tar.gz" \
   --rewrite-arch x86_64 \
-  --description "Axonwall Appliance Offline Repository" \
+  --description "EluvixOS Appliance Offline Repository" \
   "${WORK_DIR}/iso/apks/x86_64/"*.apk
 
 abuild-sign -k "${SIGN_KEY_PRIV}" -p "${PUBKEY_NAME}" "${WORK_DIR}/iso/apks/x86_64/APKINDEX.tar.gz"
@@ -1453,14 +1453,14 @@ fi
 STORAGE_MODULES="loop,squashfs,sd-mod,usb-storage,sr_mod,cdrom,isofs,virtio_blk,virtio_scsi,virtio_pci,nvme,ata_piix,ahci"
 
 if [[ "${EDITION}" == "k3s-storage" ]]; then
-  BOOT_MENU_TITLE="Axonwall K3s + OpenZFS Storage Host Boot Menu (Alpine Linux)"
-  BOOT_INSTALL_LABEL="^Install Axonwall K3s + ZFS Storage Host — TUI Installer (Recommended)"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall K3s + ZFS Storage Host — TUI Installer (Recommended)"
+  BOOT_MENU_TITLE="EluvixOS K3s + OpenZFS Storage Host Boot Menu (Alpine Linux)"
+  BOOT_INSTALL_LABEL="^Install EluvixOS K3s + ZFS Storage Host — TUI Installer (Recommended)"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS K3s + ZFS Storage Host — TUI Installer (Recommended)"
   BOOT_LIVE_LABEL="^Live Storage Host Mode (Evaluate K3s + OpenZFS)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall K3s Storage Host Live Mode"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS K3s Storage Host Live Mode"
   EDITION_KARG="axonwall.edition=k3s-storage "
-  ISO_VOL_ID="AXONWALL_K3S_ALP"
-  ISO_APP_ID="Axonwall Alpine K3s + ZFS Storage Host"
+  ISO_VOL_ID="ELUVIXOS_K3S_ALP"
+  ISO_APP_ID="EluvixOS Alpine K3s + ZFS Storage Host"
 elif [[ "${EDITION}" == "edge" ]]; then
   # Edge has no console TUI: the install entry is the unattended /
   # cloud-init path, not a TUI installer — the label says so.
@@ -1473,23 +1473,23 @@ elif [[ "${EDITION}" == "edge" ]]; then
   ISO_VOL_ID="AXONWALL_EDGE"
   ISO_APP_ID="Axonwall Alpine Edge Appliance"
 elif [[ "${EDITION}" == "minimal" ]]; then
-  BOOT_MENU_TITLE="Axonwall Minimal Edition Boot Menu (Alpine Linux)"
-  BOOT_INSTALL_LABEL="^Install Axonwall Minimal Edition (Reduced Attack Surface)"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall Minimal Edition (Reduced Attack Surface)"
+  BOOT_MENU_TITLE="EluvixOS Minimal Edition Boot Menu (Alpine Linux)"
+  BOOT_INSTALL_LABEL="^Install EluvixOS Minimal Edition (Reduced Attack Surface)"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS Minimal Edition (Reduced Attack Surface)"
   BOOT_LIVE_LABEL="^Live Minimal Mode (Web UI on 192.168.1.1:2966)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall Minimal Live Mode (Reduced Attack Surface)"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS Minimal Live Mode (Reduced Attack Surface)"
   EDITION_KARG="axonwall.edition=minimal "
-  ISO_VOL_ID="AXONWALL_MIN_ALP"
-  ISO_APP_ID="Axonwall Alpine Minimal Appliance (Reduced Attack Surface)"
+  ISO_VOL_ID="ELUVIXOS_MIN_ALP"
+  ISO_APP_ID="EluvixOS Alpine Minimal Appliance (Reduced Attack Surface)"
 else
-  BOOT_MENU_TITLE="Axonwall Next-Gen Appliance Boot Menu (Alpine Linux)"
-  BOOT_INSTALL_LABEL="^Install Axonwall OS — Next-Gen Branded TUI Installer (Recommended)"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall OS — Next-Gen Branded TUI Installer (Recommended)"
+  BOOT_MENU_TITLE="EluvixOS Next-Gen Appliance Boot Menu (Alpine Linux)"
+  BOOT_INSTALL_LABEL="^Install EluvixOS — Next-Gen Branded TUI Installer (Recommended)"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS — Next-Gen Branded TUI Installer (Recommended)"
   BOOT_LIVE_LABEL="^Live Appliance Mode (Evaluate & Web UI on 192.168.1.1:2966)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall Live Appliance Mode (Evaluate & Web UI)"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS Live Appliance Mode (Evaluate & Web UI)"
   EDITION_KARG=""
-  ISO_VOL_ID="AXONWALL_ALPINE"
-  ISO_APP_ID="Axonwall Alpine Firewall & Router Appliance"
+  ISO_VOL_ID="ELUVIXOS_ALPINE"
+  ISO_APP_ID="EluvixOS Alpine Firewall & Router Appliance"
 fi
 
 mkdir -p "${WORK_DIR}/iso/boot/syslinux" "${WORK_DIR}/iso/boot/grub/themes/axonwall"

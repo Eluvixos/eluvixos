@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="axonwall-network-setup"
-description="Generate Axonwall network configuration before networking starts"
+description="Generate EluvixOS network configuration before networking starts"
 
 depend() {
     need localmount

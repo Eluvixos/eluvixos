@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Changeset & Policy Compiler Controller
+Description=EluvixOS Changeset & Policy Compiler Controller
 Documentation=https://github.com/Eluvixos/eluvixos
 After=network.target axonwalld.service axonwall-firstboot.service
 Wants=axonwalld.service

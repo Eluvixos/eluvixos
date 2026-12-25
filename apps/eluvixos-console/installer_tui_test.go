@@ -550,7 +550,7 @@ func TestClassifyDiskContent(t *testing.T) {
 				},
 			},
 			wantKind:        DiskContentAxonwall,
-			wantSummarySubs: []string{"Axonwall Installation", "Dual-Root A/B"},
+			wantSummarySubs: []string{"EluvixOS Installation", "Dual-Root A/B"},
 		},
 		{
 			name: "Axonwall Dual-Root A/B RAID-1 + LUKS2",
@@ -565,7 +565,7 @@ func TestClassifyDiskContent(t *testing.T) {
 				},
 			},
 			wantKind:        DiskContentAxonwall,
-			wantSummarySubs: []string{"Axonwall Installation", "Dual-Root A/B", "RAID-1", "LUKS2"},
+			wantSummarySubs: []string{"EluvixOS Installation", "Dual-Root A/B", "RAID-1", "LUKS2"},
 		},
 		{
 			name: "Axonwall ZFSBootMenu",
@@ -578,7 +578,7 @@ func TestClassifyDiskContent(t *testing.T) {
 				},
 			},
 			wantKind:        DiskContentAxonwall,
-			wantSummarySubs: []string{"Axonwall Installation", "ZFSBootMenu Root-on-ZFS"},
+			wantSummarySubs: []string{"EluvixOS Installation", "ZFSBootMenu Root-on-ZFS"},
 		},
 		{
 			name: "Axonwall Rolling",
@@ -591,7 +591,7 @@ func TestClassifyDiskContent(t *testing.T) {
 				},
 			},
 			wantKind:        DiskContentAxonwall,
-			wantSummarySubs: []string{"Axonwall Installation", "Rolling Single-Root"},
+			wantSummarySubs: []string{"EluvixOS Installation", "Rolling Single-Root"},
 		},
 		{
 			name: "Windows OS NTFS + MSR",

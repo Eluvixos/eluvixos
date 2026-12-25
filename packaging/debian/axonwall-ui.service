@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Web Console & API Server
+Description=EluvixOS Web Console & API Server
 Documentation=https://github.com/Eluvixos/eluvixos
 After=network.target axonwalld.service axonwall-firstboot.service
 Wants=axonwalld.service
