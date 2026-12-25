@@ -287,13 +287,7 @@ export function compilePasswordPolicyBundle(
   const decknexusCfg = (state as Record<string, unknown>).decknexus as DesiredState['decknexus'] | undefined;
   const dnDomain = decknexusCfg?.domain || 'portal.axonwall.local';
   const knockCfg = decknexusCfg?.portKnock;
-  const knockSeq = knockCfg?.sequence?.length
-    ? knockCfg.sequence
-    : [
-        { port: 17411, proto: 'tcp' as const },
-        { port: 28933, proto: 'udp' as const },
-        { port: 41209, proto: 'tcp' as const },
-      ];
+  const knockSeq = Array.isArray(knockCfg?.sequence) ? knockCfg.sequence : [];
 
   const keycloakEnabled = Boolean(vowApps.has('keycloak') || (state.sso?.enabled && state.sso?.provider === 'oidc'));
   const autheliaEnabled = Boolean(pluginsRaw['authelia']?.enabled || state.sso?.enabled);

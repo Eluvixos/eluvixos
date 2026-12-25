@@ -950,14 +950,27 @@ const ensureGroupSet = (rawCn) => {
   if (!groupMap.has(canonical)) groupMap.set(canonical, new Set());
   return { canonical, set: groupMap.get(canonical) };
 };
+const normDn = (raw) => String(raw || '').trim().replace(/\s*,\s*/g, ',').toLowerCase();
+const isUnderBase = (dn, base) => {
+  const n = normDn(dn);
+  const b = normDn(base);
+  return Boolean(n && b && n.includes('=') && (n === b || n.endsWith(',' + b)));
+};
+const firstRdnCn = (dn) => {
+  const s = String(dn || '').trim();
+  const m = /^cn=((?:\\.|[^,])+)/i.exec(s);
+  return m ? m[1].replace(/\\(.)/g, '$1').trim() : '';
+};
 for (const ge of groups) {
-  const cn = ge.attrs.cn?.[0]?.trim();
+  if (ge.dn && !isUnderBase(ge.dn, GROUP_BASE)) continue;
+  const cn = ge.dn ? firstRdnCn(ge.dn) : ge.attrs.cn?.[0]?.trim();
   if (!cn) continue;
   const { set } = ensureGroupSet(cn);
   for (const m of ge.attrs.memberuid || []) if (m.trim()) set.add(m.trim());
   for (const d of [...(ge.attrs.member || []), ...(ge.attrs.uniquemember || [])]) {
-    const m = /^(?:uid|cn)=([^,]+)/i.exec(d.trim());
-    if (m) set.add(m[1].trim());
+    if (!isUnderBase(d, USER_BASE)) continue;
+    const m = /^(?:uid|cn)=((?:\\.|[^,])+)/i.exec(d.trim());
+    if (m) set.add(m[1].replace(/\\(.)/g, '$1').trim());
   }
 }
 
@@ -966,12 +979,13 @@ const desired = new Map();
 const desiredByUid = new Map();
 const vigilGroupLower = VIGIL_GROUP.toLowerCase();
 for (const ue of users) {
+  if (ue.dn && !isUnderBase(ue.dn, USER_BASE)) continue;
   const uid = ue.attrs.uid?.[0]?.trim();
   if (!uid || (ue.attrs.pwdaccountlockedtime || []).length > 0) continue;
   const userGroups = new Set();
   for (const mo of ue.attrs.memberof || []) {
-    const m = /^cn=([^,]+)/i.exec(mo.trim());
-    const cn = m ? m[1].trim() : mo.trim();
+    if (!isUnderBase(mo, GROUP_BASE)) continue;
+    const cn = firstRdnCn(mo);
     if (cn) {
       const { canonical, set } = ensureGroupSet(cn);
       userGroups.add(canonical);

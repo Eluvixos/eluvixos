@@ -1640,6 +1640,22 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
     // NetFlow / IPFIX / sFlow collector listeners & Prometheus scrape in Host Mode
     lines.push(...nftRulesFor('netflow-collector').map((r) => `    ${r}`));
     lines.push(...nftRulesFor('observability').map((r) => `    ${r}`));
+    const hostTrustedIfs = state.interfaces
+      .filter((i) => i.enabled && isValidDevice(i.device) && i.name !== 'wan')
+      .map((i) => i.device);
+    const hostLanExpr =
+      hostTrustedIfs.length === 0
+        ? undefined
+        : hostTrustedIfs.length === 1
+          ? hostTrustedIfs[0]!
+          : `{ ${hostTrustedIfs.join(', ')} }`;
+    if (hostLanExpr || (state.beaver?.ingest?.allowedSources?.length ?? 0) > 0) {
+      lines.push(
+        ...nftRulesFor('beaver-log-ingest', { lanExpr: hostLanExpr })
+          .filter((r) => !r.includes('__no_lan__'))
+          .map((r) => `    ${r}`),
+      );
+    }
 
     lines.push('  }');
     lines.push('');

@@ -38,8 +38,8 @@ CapabilityBoundingSet=
 RestrictSUIDSGID=true
 LockPersonality=true
 ReadWritePaths=/var/lib/eluvixos /var/cache/axonwall-ui /etc/eluvixos -/run/headscale -/run/eluvixos
-ReadOnlyPaths=-/etc/eluvixos/release-signing.pub -/etc/eluvixos/release-signing.d -/etc/eluvixos/version -/etc/eluvixos/edition -/etc/eluvixos/release-channel -/etc/eluvixos/install-mode
-InaccessiblePaths=-/var/lib/eluvixos/core-k3s -/var/lib/eluvixos/secrets -/var/lib/eluvixos/ldap -/var/lib/eluvixos/headscale -/var/lib/eluvixos/vault -/var/lib/eluvixos/home
+ReadOnlyPaths=-/etc/eluvixos/release-signing.pub -/etc/eluvixos/release-signing.d -/var/lib/eluvixos/etc-axonwall/release-signing.d -/etc/eluvixos/version -/etc/eluvixos/edition -/etc/eluvixos/release-channel -/etc/eluvixos/install-mode
+InaccessiblePaths=-/var/lib/eluvixos/core-k3s -/var/lib/eluvixos/secrets -/var/lib/eluvixos/ldap -/var/lib/eluvixos/headscale -/var/lib/eluvixos/vault -/var/lib/eluvixos/home -/etc/rancher/k3s
 
 [Install]
 WantedBy=multi-user.target

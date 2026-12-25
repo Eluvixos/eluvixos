@@ -978,6 +978,13 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 		if !allowed && filepath.Dir(cleanPath) == "/var/lib/rancher/k3s/server/manifests" {
 			base := filepath.Base(cleanPath)
 			if strings.HasPrefix(base, "axonwall-") && strings.HasSuffix(base, ".yaml") {
+				if base == "axonwall-glitchtip.yaml" {
+					rendered, rerr := engine.RenderGlitchTipManifest(string(f.Content), engine.DefaultGlitchTipSecretsPath)
+					if rerr != nil {
+						return nil, status.Errorf(codes.PermissionDenied, "rejected k3s manifest %s: %v", cleanPath, rerr)
+					}
+					f.Content = rendered
+				}
 				if err := engine.ValidateK3sManifestFile(base, f.Content); err != nil {
 					return nil, status.Errorf(codes.PermissionDenied, "rejected k3s manifest %s: %v", cleanPath, err)
 				}
@@ -1044,6 +1051,8 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 				mode = 0660
 			}
 			mode &^= 0o113
+		} else if cleanPath == "/var/lib/rancher/k3s/server/manifests/axonwall-glitchtip.yaml" {
+			mode = 0600
 		} else {
 			if mode == 0 {
 				if (strings.HasPrefix(cleanPath, "/etc/eluvixos/") && strings.HasSuffix(cleanPath, ".json")) || cleanPath == "/etc/default/minio" {

@@ -531,6 +531,17 @@ func (m *NetBoxManager) ApplyConfig(rawJSON []byte) error {
 		return err
 	}
 	ldapBindPass := m.readLDAPBindPassword()
+	ldapCaPEM := ""
+	for _, caCandidate := range []string{
+		"/var/lib/eluvixos/ldap/tls/ca.crt",
+		"/var/lib/eluvixos/secrets/ha-pki/ca.crt",
+		"/etc/eluvixos/freeipa/ca.crt",
+	} {
+		if data, rerr := os.ReadFile(caCandidate); rerr == nil && len(data) > 0 {
+			ldapCaPEM = string(data)
+			break
+		}
+	}
 
 	replacer := strings.NewReplacer(
 		`"__AXONWALL_NETBOX_DB_PASSWORD__"`, strconv.Quote(secrets.DBPassword),
@@ -539,6 +550,7 @@ func (m *NetBoxManager) ApplyConfig(rawJSON []byte) error {
 		`"__AXONWALL_NETBOX_SUPERUSER_PASSWORD__"`, strconv.Quote(secrets.SuperuserPassword),
 		`"__AXONWALL_NETBOX_API_TOKEN__"`, strconv.Quote(secrets.APIToken),
 		`"__AXONWALL_NETBOX_LDAP_BIND_PASSWORD__"`, strconv.Quote(ldapBindPass),
+		`"__AXONWALL_NETBOX_LDAP_CA_PEM__"`, strconv.Quote(ldapCaPEM),
 	)
 	renderedManifest := replacer.Replace(bundle.K3sManifestsYaml)
 

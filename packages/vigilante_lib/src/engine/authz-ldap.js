@@ -1525,6 +1525,8 @@ export async function listLdapGroupMembers(groupName = DEFAULT_VIGIL_GROUP, conf
 
     const members = new Set();
     for (const entry of groupRes.entries || []) {
+      const entryDn = entry.objectName ? String(entry.objectName).trim() : '';
+      if (entryDn && (!isLdapDn(entryDn) || !isDnUnderBase(entryDn, cfg.groupSearchBase))) continue;
       for (const member of extractMemberUsernamesFromGroupEntry(entry)) {
         members.add(member);
       }

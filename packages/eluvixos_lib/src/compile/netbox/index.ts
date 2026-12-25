@@ -776,16 +776,22 @@ export function compileNetBoxBundle(state: Partial<DesiredState>): CompiledNetBo
         `AUTH_LDAP_BIND_DN = ${JSON.stringify(bindDn)}`,
         "AUTH_LDAP_BIND_PASSWORD = os.environ.get('AUTH_LDAP_BIND_PASSWORD', '')",
         ...(podLdapUrl.toLowerCase().startsWith('ldaps://')
-          ? [
-              'ldap.set_option(ldap.OPT_X_TLS_REQUIRE_CERT, ldap.OPT_X_TLS_DEMAND)',
-              'AUTH_LDAP_GLOBAL_OPTIONS = {ldap.OPT_X_TLS_REQUIRE_CERT: ldap.OPT_X_TLS_DEMAND}',
-              "_ldap_ca = os.environ.get('AUTH_LDAP_CA_CERT_FILE') or ('/etc/netbox/config/ldap/ca.crt' if os.path.isfile('/etc/netbox/config/ldap/ca.crt') else '')",
-              'if _ldap_ca:',
-              '    ldap.set_option(ldap.OPT_X_TLS_CACERTFILE, _ldap_ca)',
-              '    AUTH_LDAP_GLOBAL_OPTIONS[ldap.OPT_X_TLS_CACERTFILE] = _ldap_ca',
-              'ldap.set_option(ldap.OPT_X_TLS_NEWCTX, 0)',
-              'AUTH_LDAP_GLOBAL_OPTIONS[ldap.OPT_X_TLS_NEWCTX] = 0',
-            ]
+          ? (ldap as { insecureSkipTlsVerify?: boolean }).insecureSkipTlsVerify === true
+            ? [
+                '# WARNING: insecureSkipTlsVerify=true explicitly opted in (break-glass)',
+                'ldap.set_option(ldap.OPT_X_TLS_REQUIRE_CERT, ldap.OPT_X_TLS_NEVER)',
+                'AUTH_LDAP_GLOBAL_OPTIONS = {ldap.OPT_X_TLS_REQUIRE_CERT: ldap.OPT_X_TLS_NEVER}',
+              ]
+            : [
+                'ldap.set_option(ldap.OPT_X_TLS_REQUIRE_CERT, ldap.OPT_X_TLS_DEMAND)',
+                'AUTH_LDAP_GLOBAL_OPTIONS = {ldap.OPT_X_TLS_REQUIRE_CERT: ldap.OPT_X_TLS_DEMAND}',
+                "_ldap_ca = os.environ.get('AUTH_LDAP_CA_CERT_FILE') or ('/etc/netbox/config/ldap/ca.crt' if os.path.isfile('/etc/netbox/config/ldap/ca.crt') else '')",
+                'if _ldap_ca:',
+                '    ldap.set_option(ldap.OPT_X_TLS_CACERTFILE, _ldap_ca)',
+                '    AUTH_LDAP_GLOBAL_OPTIONS[ldap.OPT_X_TLS_CACERTFILE] = _ldap_ca',
+                'ldap.set_option(ldap.OPT_X_TLS_NEWCTX, 0)',
+                'AUTH_LDAP_GLOBAL_OPTIONS[ldap.OPT_X_TLS_NEWCTX] = 0',
+              ]
           : []),
         'AUTH_LDAP_CONNECTION_OPTIONS = {',
         '    ldap.OPT_REFERRALS: 0,',

@@ -3866,6 +3866,7 @@ export const NetBoxLdapAuthSchema = z.object({
   adminGroups: z.array(z.string()).default(['axonwall-admin', 'netbox-admin']),
   operatorGroups: z.array(z.string()).default(['axonwall-operator', 'netbox-operator']),
   readonlyGroups: z.array(z.string()).default(['axonwall-readonly', 'netbox-readonly']),
+  insecureSkipTlsVerify: z.boolean().default(false),
 });
 export type NetBoxLdapAuth = z.infer<typeof NetBoxLdapAuthSchema>;
 
@@ -4576,7 +4577,10 @@ export const HostedEdgeConfigSchema = z.object({
     hostDevices: z.array(z.string()).optional(),
     edgeAddress: z.string().default('10.0.0.1/24'),
     edgeMgmtAddress: z.string().optional(),
-    hostAddress: z.string().default('10.0.0.2/24'),
+    hostAddress: z
+      .string()
+      .regex(/^[0-9a-fA-F:.]+(?:\/[0-9]{1,3})?$/, 'hostAddress must be a valid IPv4/IPv6 address or CIDR')
+      .default('10.0.0.2/24'),
     ipv6Mode: z.enum(['disabled', 'delegated', 'ula-only', 'static']).default('delegated'),
     ulaPrefix: z.string().optional(),
   }).prefault({}),
@@ -5067,13 +5071,8 @@ export const DeckNexusPortKnockSchema = z.object({
   enabled: z.boolean().default(false),
   sequence: z
     .array(DeckNexusPortKnockStepSchema)
-    .min(2)
     .max(5)
-    .default([
-      { port: 17411, proto: 'tcp' },
-      { port: 28933, proto: 'udp' },
-      { port: 41209, proto: 'tcp' },
-    ]),
+    .default([]),
   stageTimeoutSeconds: z.number().int().min(3).max(60).default(15),
   openDurationSeconds: z.number().int().min(60).max(86400).default(3600),
   allowCidrsBypass: z.array(z.string().regex(/^[0-9a-fA-F:./]+$/)).default([]),
@@ -5990,7 +5989,7 @@ export const GatusNtfyConfigSchema = z.object({
   gatusHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('status.axonwall.local'),
   ntfyHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('ntfy.axonwall.local'),
   ntfyTopic: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/).default('axonwall-alerts'),
-  ingressEnabled: z.boolean().default(true),
+  ingressEnabled: z.boolean().default(false),
   tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
   probeInterval: z.string().regex(/^[0-9]+[smh]$/).default('60s'),
   certExpiryWarnHours: z.number().int().min(24).max(2160).default(168),
