@@ -56,10 +56,14 @@ function assertSafeRegexPattern(pattern) {
     throw new Error(`YARA regex pattern exceeds maximum length (${pattern.length} > 512)`);
   }
   let inClass = false;
-  const groupHasQuantifier = [];
+  const groupStack = [];
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
     if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next && /^[1-9]$/.test(next)) {
+        throw new Error('Unsafe YARA regex pattern: backreferences are disallowed to prevent ReDoS');
+      }
       i++;
       continue;
     }
@@ -73,18 +77,28 @@ function assertSafeRegexPattern(pattern) {
     }
     if (inClass) continue;
     if (ch === '(') {
-      groupHasQuantifier.push(false);
+      groupStack.push({ hasQuantifier: false, hasAlternation: false });
+    } else if (ch === '|') {
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1].hasAlternation = true;
+      }
     } else if (ch === ')') {
-      const innerQuantified = groupHasQuantifier.pop() || false;
+      const frame = groupStack.pop() || { hasQuantifier: false, hasAlternation: false };
       const next = pattern[i + 1];
       const nextIsQuant = next === '+' || next === '*' || next === '?' || next === '{';
-      if (innerQuantified && nextIsQuant) {
+      if (frame.hasQuantifier && nextIsQuant) {
         throw new Error('Unsafe YARA regex pattern: nested quantifiers are disallowed to prevent ReDoS');
       }
-      if (groupHasQuantifier.length > 0 && (innerQuantified || nextIsQuant)) {
-        groupHasQuantifier[groupHasQuantifier.length - 1] = true;
+      if (frame.hasAlternation && nextIsQuant) {
+        throw new Error('Unsafe YARA regex pattern: quantified alternation groups are disallowed to prevent ReDoS');
       }
-    } else if (ch === '+' || ch === '*' || ch === '{') {
+      if (groupStack.length > 0 && (frame.hasQuantifier || nextIsQuant)) {
+        groupStack[groupStack.length - 1].hasQuantifier = true;
+      }
+      if (groupStack.length > 0 && frame.hasAlternation) {
+        groupStack[groupStack.length - 1].hasAlternation = true;
+      }
+    } else if (ch === '+' || ch === '*' || ch === '?' || ch === '{') {
       if (ch === '{') {
         const closeBrace = pattern.indexOf('}', i + 1);
         if (closeBrace !== -1) {
@@ -96,8 +110,8 @@ function assertSafeRegexPattern(pattern) {
           i = closeBrace;
         }
       }
-      if (groupHasQuantifier.length > 0) {
-        groupHasQuantifier[groupHasQuantifier.length - 1] = true;
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1].hasQuantifier = true;
       }
     }
   }

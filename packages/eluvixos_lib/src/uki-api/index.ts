@@ -93,10 +93,22 @@ export const UkiApiPathSchema = z
   .string()
   .min(1)
   .max(256)
-  .refine(
-    (p) => (p === '/openapi.json' || p.startsWith('/api/v1/')) && !p.includes('..') && !p.includes('\\') && !p.includes('://'),
-    'UKI API path must equal /openapi.json or start with /api/v1/ without traversal or scheme',
-  );
+  .refine((p) => {
+    if (!(p === '/openapi.json' || p.startsWith('/api/v1/'))) return false;
+    if (/[\x00-\x1f\x7f\s#\\]/.test(p)) return false;
+    if (p.includes('..') || p.includes('://')) return false;
+    if (/%(?:2e|2f|5c|23|20|0[0-9a-f]|1[0-9a-f]|7f)/i.test(p)) return false;
+    try {
+      const u = new URL(p, 'https://uki.invalid');
+      return (
+        u.origin === 'https://uki.invalid' &&
+        u.hash === '' &&
+        (u.pathname === '/openapi.json' || u.pathname.startsWith('/api/v1/'))
+      );
+    } catch {
+      return false;
+    }
+  }, 'UKI API path must equal /openapi.json or start with /api/v1/ without traversal, encoded separators, control chars, or scheme');
 
 export const UkiTunnelRequestSchema = z.object({
   satelliteId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).optional(),

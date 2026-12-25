@@ -36,22 +36,33 @@ function lokiPushUrl(cfg: BeaverConfig): string {
   return `${scheme}://${cfg.loki.hostname}/loki/api/v1/push`;
 }
 
+function assertSafeConfigPath(value: string, label: string): string {
+  if (!/^\/[A-Za-z0-9._\/-]+$/.test(value) || value.split('/').includes('..')) {
+    throw new Error(`Invalid Beaver ${label}: ${value}`);
+  }
+  return value;
+}
+
 function compileRsyslogConf(cfg: BeaverConfig): string {
   const ing = cfg.ingest;
+  const spoolDir = assertSafeConfigPath(ing.spoolDir, 'spoolDir');
   const lines: string[] = [
     '# Managed by Axonwall Beaver log server -- do not edit.',
     '# Centralized syslog ingest: TLS-first, disk-assisted queue to',
     '# Loki, per-host local archive as the final destination.',
-    `global(maxMessageSize="${ing.maxMessageSize}" workDirectory="${ing.spoolDir}")`,
+    `global(maxMessageSize="${ing.maxMessageSize}" workDirectory="${spoolDir}")`,
     'module(load="imtcp")',
   ];
   if (ing.udpEnabled) lines.push('module(load="imudp")');
   if (ing.tlsEnabled) {
+    const caFile = assertSafeConfigPath(ing.caFile, 'caFile');
+    const certFile = assertSafeConfigPath(ing.certFile, 'certFile');
+    const keyFile = assertSafeConfigPath(ing.keyFile, 'keyFile');
     lines.push(
       'global(DefaultNetstreamDriver="gtls"',
-      `       DefaultNetstreamDriverCAFile="${ing.caFile}"`,
-      `       DefaultNetstreamDriverCertFile="${ing.certFile}"`,
-      `       DefaultNetstreamDriverKeyFile="${ing.keyFile}")`,
+      `       DefaultNetstreamDriverCAFile="${caFile}"`,
+      `       DefaultNetstreamDriverCertFile="${certFile}"`,
+      `       DefaultNetstreamDriverKeyFile="${keyFile}")`,
       'module(load="imtcp" StreamDriver.Name="gtls" StreamDriver.Mode="1"',
       `       StreamDriver.AuthMode="${ing.requireClientCert ? 'x509/name' : 'anon'}")`,
       `input(type="imtcp" port="${ing.tlsPort}" name="beaver-tls")`,
@@ -110,10 +121,13 @@ function compileSyslogNgConf(cfg: BeaverConfig): string {
     'source s_beaver {',
   ];
   if (ing.tlsEnabled) {
+    const keyFile = assertSafeConfigPath(ing.keyFile, 'keyFile');
+    const certFile = assertSafeConfigPath(ing.certFile, 'certFile');
+    const caFile = assertSafeConfigPath(ing.caFile, 'caFile');
     lines.push(
       `  syslog(ip(0.0.0.0) port(${ing.tlsPort}) transport("tls")`,
-      `    tls(key-file("${ing.keyFile}") cert-file("${ing.certFile}")`,
-      `        ca-file("${ing.caFile}") peer-verify(${ing.requireClientCert ? 'required-trusted' : 'optional-untrusted'})));`,
+      `    tls(key-file("${keyFile}") cert-file("${certFile}")`,
+      `        ca-file("${caFile}") peer-verify(${ing.requireClientCert ? 'required-trusted' : 'optional-untrusted'})));`,
     );
   }
   if (ing.tcpEnabled) {

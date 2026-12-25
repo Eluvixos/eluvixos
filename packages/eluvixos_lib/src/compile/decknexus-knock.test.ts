@@ -39,22 +39,22 @@ describe('DeckNexus Stateful Port-Knocking & Stealth WAN Rules', () => {
     });
 
     expect(out.sets).toContain(
-      'set decknexus_knock_s1 { type ipv4_addr; flags dynamic,timeout; timeout 12s; }',
+      'set decknexus_knock_s1 { type ipv4_addr; flags dynamic,timeout; size 1024; timeout 12s; }',
     );
     expect(out.sets).toContain(
-      'set decknexus_knock_s2 { type ipv4_addr; flags dynamic,timeout; timeout 12s; }',
+      'set decknexus_knock_s2 { type ipv4_addr; flags dynamic,timeout; size 1024; timeout 12s; }',
     );
     expect(out.sets).toContain(
-      'set decknexus_knock_allowed { type ipv4_addr; flags dynamic,timeout; timeout 1800s; }',
+      'set decknexus_knock_allowed { type ipv4_addr; flags dynamic,timeout; size 1024; timeout 1800s; }',
     );
     expect(out.rules).toContain(
-      'tcp dport 17411 add @decknexus_knock_s1 { ip saddr } drop comment "decknexus-knock-stage-1"',
+      'tcp flags & (fin|syn|rst|ack) == syn tcp dport 17411 limit rate 30/minute burst 10 packets add @decknexus_knock_s1 { ip saddr } drop comment "decknexus-knock-stage-1"',
     );
     expect(out.rules).toContain(
-      'udp dport 28933 ip saddr @decknexus_knock_s1 add @decknexus_knock_s2 { ip saddr } drop comment "decknexus-knock-stage-2"',
+      'udp dport 28933 ip saddr @decknexus_knock_s1 limit rate 30/minute burst 10 packets add @decknexus_knock_s2 { ip saddr } drop comment "decknexus-knock-stage-2"',
     );
     expect(out.rules).toContain(
-      'tcp dport 41209 ip saddr @decknexus_knock_s2 add @decknexus_knock_allowed { ip saddr } drop comment "decknexus-knock-unlock"',
+      'tcp flags & (fin|syn|rst|ack) == syn tcp dport 41209 ip saddr @decknexus_knock_s2 limit rate 30/minute burst 10 packets add @decknexus_knock_allowed { ip saddr } drop comment "decknexus-knock-unlock"',
     );
     expect(out.rules).toContain(
       'ip saddr { 198.51.100.10/32 } tcp dport 443 accept comment "decknexus-portal-https-bypass"',

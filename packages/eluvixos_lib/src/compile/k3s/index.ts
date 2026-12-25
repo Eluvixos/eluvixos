@@ -192,8 +192,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
 
   const configLines: string[] = [
     '# Axonwall Auto-Generated K3s Control Plane Configuration',
-    `write-kubeconfig-mode: "0640"`,
-    `write-kubeconfig-group: "axonwall-api"`,
+    `write-kubeconfig-mode: "0600"`,
     `cluster-cidr: ${yamlStr(k3s.clusterCidr)}`,
     `service-cidr: ${yamlStr(k3s.serviceCidr)}`,
     `flannel-backend: ${yamlStr(effectiveFlannel)}`,

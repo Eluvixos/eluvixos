@@ -1582,7 +1582,9 @@ export async function listLdapUsersForVigilSync(configOverrides = {}) {
     };
 
     for (const entry of groupRes.entries || []) {
-      const cn = entry.attributes?.cn?.[0] ? String(entry.attributes.cn[0]).trim() : '';
+      const entryDn = entry.objectName ? String(entry.objectName).trim() : '';
+      if (!entryDn || !isLdapDn(entryDn) || !isDnUnderBase(entryDn, cfg.groupSearchBase)) continue;
+      const cn = extractCnFromFirstRdn(entryDn);
       if (!cn) continue;
       const { set } = getOrCreateGroupSet(cn);
       for (const m of extractMemberUsernamesFromGroupEntry(entry)) {
@@ -1606,13 +1608,17 @@ export async function listLdapUsersForVigilSync(configOverrides = {}) {
 
     const users = [];
     for (const entry of userRes.entries || []) {
+      const userDn = entry.objectName ? String(entry.objectName).trim() : '';
+      if (userDn && (!isLdapDn(userDn) || !isDnUnderBase(userDn, cfg.userSearchBase))) continue;
       const attrs = entry.attributes || {};
       const uid = attrs.uid?.[0] ? String(attrs.uid[0]).trim() : '';
       if (!uid) continue;
 
       const userGroups = new Set();
       for (const mo of attrs.memberof || []) {
-        const cn = extractCnName(mo);
+        const moStr = String(mo || '').trim();
+        if (!isLdapDn(moStr) || !isDnUnderBase(moStr, cfg.groupSearchBase)) continue;
+        const cn = extractCnFromFirstRdn(moStr);
         if (cn) {
           const { canonical, set } = getOrCreateGroupSet(cn);
           userGroups.add(canonical);

@@ -5829,7 +5829,7 @@ logtail:
 		if err := os.WriteFile("/etc/headscale/config.yaml", []byte(defaultCfg), 0640); err != nil {
 			return err
 		}
-		_ = exec.Command("chown", "root:axonwall-api", "/etc/headscale/config.yaml").Run()
+		_ = exec.Command("chown", "root:axonwall-headscale", "/etc/headscale/config.yaml").Run()
 	}
 
 	if systemctlAvailable() && !systemdUnitInstalledAny("headscale.service") {
@@ -5846,7 +5846,7 @@ ConditionKernelCommandLine=!axonwall.unattended=1
 [Service]
 Type=simple
 User=axonwall-headscale
-Group=axonwall-api
+Group=axonwall-headscale
 Environment="HEADSCALE_CONFIG=/etc/headscale/config.yaml"
 ExecStart=/usr/sbin/headscale serve
 Restart=always

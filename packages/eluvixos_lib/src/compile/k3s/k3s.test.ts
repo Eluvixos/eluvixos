@@ -23,7 +23,8 @@ describe('compileK3s (standard & barebones-storage profiles, server & agent role
     expect(state.k3s?.disableMetricsServer).toBe(false);
 
     const compiled = compileK3s(state);
-    expect(compiled.k3sConfigYaml).toContain('write-kubeconfig-mode: "0640"');
+    expect(compiled.k3sConfigYaml).toContain('write-kubeconfig-mode: "0600"');
+    expect(compiled.k3sConfigYaml).not.toContain('write-kubeconfig-group:');
     expect(compiled.k3sConfigYaml).toContain('cluster-cidr: "10.42.0.0/16"');
     expect(compiled.k3sConfigYaml).toContain('service-cidr: "10.43.0.0/16"');
     expect(compiled.k3sConfigYaml).toContain('flannel-backend: "wireguard-native"');

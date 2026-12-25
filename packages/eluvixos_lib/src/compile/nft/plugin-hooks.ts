@@ -1748,13 +1748,13 @@ const beaverHook: NftPluginHook = {
     const rules: string[] = [];
     for (const l of listeners) {
       if (ing.allowedSources.length === 0) {
-        // No source allowlist declared: trusted interfaces only when
-        // the compiler knows them, else plain accept (home default).
-        rules.push(
-          ctx?.lanExpr
-            ? `iifname ${ctx.lanExpr} ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`
-            : `${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`,
-        );
+        // No source allowlist declared: fail closed unless trusted
+        // interfaces are explicitly provided by the compiler.
+        if (ctx?.lanExpr && ctx.lanExpr !== '__no_lan__') {
+          rules.push(
+            `iifname ${ctx.lanExpr} ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`,
+          );
+        }
       } else {
         if (v4.length) rules.push(`ip saddr { ${v4.join(', ')} } ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`);
         if (v6.length) rules.push(`ip6 saddr { ${v6.join(', ')} } ${l.proto} dport ${l.port} accept comment "beaver-ingest-${l.name}"`);

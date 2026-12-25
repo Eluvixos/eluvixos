@@ -269,7 +269,7 @@ export function compileGatusNtfyBundle(
       `      containers:`,
       `        - name: ntfy`,
       `          image: binwiederhier/ntfy:v2.11.0`,
-      `          args: ["serve", "--cache-file", "/var/cache/ntfy/cache.db"]`,
+      `          args: ["serve", "--cache-file", "/var/cache/ntfy/cache.db", "--auth-default-access", "deny-all"]`,
       `          ports:\n            - containerPort: 80`,
       `          volumeMounts:\n            - name: cache\n              mountPath: /var/cache/ntfy`,
       `      volumes:\n        - name: cache\n          emptyDir: {}`,

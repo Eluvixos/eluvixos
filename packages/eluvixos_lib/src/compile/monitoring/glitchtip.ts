@@ -40,9 +40,9 @@ export function compileGlitchTipBundle(
       `metadata:\n  name: glitchtip-secrets\n  namespace: ${ns}`,
       `type: Opaque`,
       `stringData:`,
-      `  POSTGRES_PASSWORD: "glitchtip-change-me-on-bootstrap"`,
-      `  SECRET_KEY: "axonwall-glitchtip-change-me-on-bootstrap"`,
-      `  DATABASE_URL: "postgres://glitchtip:glitchtip-change-me-on-bootstrap@glitchtip-postgres.${ns}.svc.cluster.local:5432/glitchtip"`,
+      `  POSTGRES_PASSWORD: "__AXONWALL_GLITCHTIP_POSTGRES_PASSWORD__"`,
+      `  SECRET_KEY: "__AXONWALL_GLITCHTIP_SECRET_KEY__"`,
+      `  DATABASE_URL: "postgres://glitchtip:__AXONWALL_GLITCHTIP_POSTGRES_PASSWORD__@glitchtip-postgres.${ns}.svc.cluster.local:5432/glitchtip"`,
     ].join('\n'),
     [
       `apiVersion: apps/v1`,

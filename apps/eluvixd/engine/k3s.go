@@ -477,8 +477,11 @@ func (m *K3sManager) ApplyConfig(rawJSON []byte) error {
 	// Ensure IP forwarding and loose reverse-path filtering (rp_filter=2) are active for K3s CNI overlay pod traffic
 	_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1", "net.ipv4.conf.all.rp_filter=2", "net.ipv4.conf.default.rp_filter=2").Run()
 
-	if err := os.MkdirAll(k3sEtcDir, 0755); err != nil {
+	if err := os.MkdirAll(k3sEtcDir, 0700); err != nil {
 		return fmt.Errorf("failed to create k3s config dir %q: %w", k3sEtcDir, err)
+	}
+	if err := os.Chmod(k3sEtcDir, 0700); err != nil {
+		return fmt.Errorf("failed to restrict k3s config dir %q: %w", k3sEtcDir, err)
 	}
 	if err := os.MkdirAll(k3sServerManifestDir, 0755); err != nil {
 		return fmt.Errorf("failed to create k3s manifest dir %q: %w", k3sServerManifestDir, err)
@@ -769,8 +772,8 @@ func maybeHealSingleNodeEtcdPeerIpDrift(k3sUnit string) error {
 func ensureKubeconfigPermissions() {
 	kubeconfigPath := filepath.Join(k3sEtcDir, "k3s.yaml")
 	if _, err := os.Stat(kubeconfigPath); err == nil {
-		_ = exec.Command("chown", ":axonwall-api", kubeconfigPath).Run()
-		_ = os.Chmod(kubeconfigPath, 0640)
+		_ = exec.Command("chown", "0:0", kubeconfigPath).Run()
+		_ = os.Chmod(kubeconfigPath, 0600)
 	}
 }
 

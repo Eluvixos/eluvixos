@@ -750,13 +750,21 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
 
       const hasNegation = negatedSrc || negatedDst;
       const hasUnresolved = unresolvedTokens.length > 0;
-      const ifaceList = String(r.interface || 'any')
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean);
+      const MAX_IFACES_PER_RULE = 16;
+      const MAX_IMPORTED_RULES = 2000;
+      const ifaceList = Array.from(
+        new Set(
+          String(r.interface || 'any')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+            .filter((s) => /^[a-z0-9_.-]{1,32}$/.test(s)),
+        ),
+      ).slice(0, MAX_IFACES_PER_RULE);
       const effectiveIfaces = ifaceList.length > 0 ? ifaceList : ['any'];
 
       for (const singleIface of effectiveIfaces) {
+        if (rules.length >= MAX_IMPORTED_RULES) break;
         const ruleIndex = rules.length;
         const reviewPrefixes: string[] = [];
         if (hasUnknownType) reviewPrefixes.push(`Unknown rule type "${rawType || 'missing'}"`);

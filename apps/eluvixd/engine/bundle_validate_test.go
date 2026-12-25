@@ -47,7 +47,7 @@ const validExports = `# Axonwall Auto-Generated NFSv4 Exports
 `
 
 const validK3sConfig = `# Axonwall Auto-Generated K3s Control Plane Configuration
-write-kubeconfig-mode: "0640"
+write-kubeconfig-mode: "0600"
 cluster-cidr: "10.42.0.0/16"
 service-cidr: "10.43.0.0/16"
 flannel-backend: "vxlan"
@@ -134,7 +134,7 @@ func TestValidateK3sConfigAcceptsCompilerOutput(t *testing.T) {
 }
 
 func TestValidateK3sConfigAcceptsSafeKubeletArgs(t *testing.T) {
-	sliceCfg := `write-kubeconfig-mode: "0640"
+	sliceCfg := `write-kubeconfig-mode: "0600"
 cluster-cidr: "10.42.0.0/16"
 kubelet-arg:
   - "eviction-hard=memory.available<256Mi,nodefs.available<10%"
@@ -275,7 +275,6 @@ func TestValidateK3sConfigStrictValuesAndYAML(t *testing.T) {
 		"agent join":         "server: \"https://192.168.1.2:6443\"\ntoken-file: \"/var/lib/eluvixos/k3s-join.token\"\n",
 		"ipv6 server":        "server: \"https://[fd00::1]:6443\"\ntoken-file: \"/var/lib/eluvixos/k3s-join.token\"\n",
 		"mode 0600":          "write-kubeconfig-mode: \"0600\"\n",
-		"mode 0640":          "write-kubeconfig-mode: \"0640\"\nwrite-kubeconfig-group: \"axonwall-api\"\n",
 		"datastore postgres": "datastore-endpoint: \"postgres://k3s:secret@10.0.0.5:5432/k3s?sslmode=require\"\n",
 		"datastore mysql":    "datastore-endpoint: \"mysql://k3s:secret@tcp(10.0.0.5:3306)/k3s\"\n",
 		"datastore etcd":     "datastore-endpoint: \"https://10.0.0.1:2379,https://10.0.0.2:2379\"\n",

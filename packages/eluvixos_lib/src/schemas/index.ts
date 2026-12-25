@@ -6011,7 +6011,10 @@ export const AlertStackConfigSchema = z.object({
   alertmanagerHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('alerts.axonwall.local'),
   ingressEnabled: z.boolean().default(true),
   tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
-  ntfyWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  ntfyWebhookUrl: z
+    .string()
+    .regex(/^https?:\/\/[^\s\r\n"';`$|&<>()]+$/)
+    .optional(),
   discordWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   slackWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   matrixHomeserverUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
@@ -6058,10 +6061,10 @@ export const BeaverIngestConfigSchema = z.object({
   udpPort: z.number().int().min(1).max(65535).default(514),
   requireClientCert: z.boolean().default(false),
   allowedSources: z.array(z.string().refine(isValidCIDR, { message: 'Invalid source CIDR' })).default([]),
-  certFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/eluvixos/certs/hub.crt'),
-  keyFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/eluvixos/certs/hub.key'),
-  caFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/eluvixos/certs/ca.crt'),
-  spoolDir: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/var/lib/eluvixos/beaver/spool'),
+  certFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/hub.crt'),
+  keyFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/hub.key'),
+  caFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/ca.crt'),
+  spoolDir: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/var/lib/eluvixos/beaver/spool'),
   maxMessageSize: z.string().regex(/^[0-9]+[kKmMgG]?$/).default('64k'),
 });
 export type BeaverIngestConfig = z.infer<typeof BeaverIngestConfigSchema>;

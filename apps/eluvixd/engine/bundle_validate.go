@@ -253,7 +253,7 @@ func validateNfsExports(content string) error {
 
 var k3sConfigAllowedKeys = map[string]bool{
 	// Emitted by packages/eluvixos_lib compile/k3s:
-	"write-kubeconfig-mode": true, "write-kubeconfig-group": true, "cluster-cidr": true,
+	"write-kubeconfig-mode": true, "cluster-cidr": true,
 	"service-cidr": true, "flannel-backend": true, "flannel-iface": true,
 	"server": true, "token": true, "token-file": true,
 	"cluster-init": true, "disable": true, "tls-san": true,
@@ -677,14 +677,11 @@ func validateK3sConfig(content string) error {
 		switch key {
 		case "write-kubeconfig-mode":
 			s, ok := rawVal.(string)
-			if !ok || (s != "0600" && s != "0640") {
-				return fmt.Errorf("k3s config.yaml: write-kubeconfig-mode must be strictly \"0600\" or \"0640\"")
+			if !ok || s != "0600" {
+				return fmt.Errorf("k3s config.yaml: write-kubeconfig-mode must be strictly \"0600\"")
 			}
 		case "write-kubeconfig-group":
-			s, ok := rawVal.(string)
-			if !ok || !k3sConfigGroupRe.MatchString(s) {
-				return fmt.Errorf("k3s config.yaml: write-kubeconfig-group %v is invalid", rawVal)
-			}
+			return fmt.Errorf("k3s config.yaml: write-kubeconfig-group is not permitted in a bundle")
 		case "server":
 			s, ok := rawVal.(string)
 			if !ok {

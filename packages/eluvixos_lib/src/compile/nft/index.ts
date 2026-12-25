@@ -992,6 +992,7 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   emitHookFiles('gatus-ntfy');
   emitHookFiles('alert-stack');
   emitHookFiles('glitchtip');
+  emitHookFiles('beaver-log-ingest');
 
   // Emit Axonwall Blackbox (ebpf-threat-harvester) configuration when opted-in
   const threatHarvesterPlugin = state.plugins?.find((p) => p.id === 'ebpf-threat-harvester');
@@ -2594,6 +2595,13 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   }
   lines.push(...nftRulesFor('observability', { lanExpr: nfLanExpr }).map((r) => `    ${r}`));
   lines.push(...nftRulesFor('snmp', { lanExpr: nfLanExpr }).map((r) => `    ${r}`));
+  if (nfLanExpr || (state.beaver?.ingest?.allowedSources?.length ?? 0) > 0) {
+    lines.push(
+      ...nftRulesFor('beaver-log-ingest', { lanExpr: nfLanExpr })
+        .filter((r) => !r.includes('__no_lan__'))
+        .map((r) => `    ${r}`),
+    );
+  }
 
   // Interface dispatcher for input
   for (const iface of state.interfaces) {
