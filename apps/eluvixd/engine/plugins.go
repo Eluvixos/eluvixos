@@ -2873,6 +2873,13 @@ func newDownloadVerifiedClient(allowLoopback bool) (*http.Client, *http.Transpor
 // so a redirecting or compromised upstream cannot steer the root
 // daemon at link-local / IMDS / loopback / private targets.
 func downloadVerified(rawURL, wantSHA256, tmpDir string) (string, error) {
+	parsedURL, perr := url.Parse(rawURL)
+	if perr != nil || parsedURL.Hostname() == "" || parsedURL.User != nil {
+		return "", fmt.Errorf("download %s: invalid or credential-bearing URL", rawURL)
+	}
+	if !testDownloadVerifiedAllowLoopback && parsedURL.Scheme != "https" {
+		return "", fmt.Errorf("download %s: only https:// URLs are permitted", rawURL)
+	}
 	client, tr := newDownloadVerifiedClient(testDownloadVerifiedAllowLoopback)
 	defer tr.CloseIdleConnections()
 	resp, err := client.Get(rawURL)
@@ -2957,7 +2964,7 @@ func debianPoolURL(b PluginBundledBinary) (string, error) {
 		return "", fmt.Errorf("bundled binary %q: version %q has no version after the epoch", b.Name, b.Version)
 	}
 	file := fmt.Sprintf("%s_%s_%s.deb", b.Package, ver, b.Arch)
-	return fmt.Sprintf("http://deb.debian.org/debian/pool/main/%s/%s/%s", dir, source, file), nil
+	return fmt.Sprintf("https://deb.debian.org/debian/pool/main/%s/%s/%s", dir, source, file), nil
 }
 
 // safeArchiveName cleans an archive member name and rejects anything

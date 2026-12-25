@@ -51,6 +51,8 @@ ingress:
   # portal.axonwall.com with a named TLS secret on a plain
   # `helm install`. Opt in explicitly.
   enabled: false
+  requireTls: true
+  allowInsecureHttp: false
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"

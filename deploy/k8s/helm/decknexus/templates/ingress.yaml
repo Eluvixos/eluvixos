@@ -1,4 +1,22 @@
 {{- if .Values.ingress.enabled -}}
+{{- $requireTls := true -}}
+{{- if hasKey .Values.ingress "requireTls" -}}
+{{- $requireTls = .Values.ingress.requireTls -}}
+{{- end -}}
+{{- $allowInsecure := false -}}
+{{- if hasKey .Values.ingress "allowInsecureHttp" -}}
+{{- $allowInsecure = .Values.ingress.allowInsecureHttp -}}
+{{- end -}}
+{{- if and $requireTls (not $allowInsecure) -}}
+  {{- if not .Values.ingress.tls -}}
+    {{- fail "ingress.tls must be configured when ingress.enabled=true and ingress.requireTls=true (or explicitly set ingress.allowInsecureHttp=true)" -}}
+  {{- end -}}
+  {{- range .Values.ingress.tls -}}
+    {{- if not (trim (default "" .secretName)) -}}
+      {{- fail "every ingress.tls entry must specify a non-empty secretName when ingress.requireTls=true" -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

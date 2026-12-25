@@ -235,6 +235,12 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   fi
 
   if [[ -f "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
+    if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
+      sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi"
+    elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
+      echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
+      exit 1
+    fi
     mkdir -p "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A"
     cp "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
     chmod 0644 "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"

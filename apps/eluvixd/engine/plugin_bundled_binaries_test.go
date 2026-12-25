@@ -1933,7 +1933,7 @@ func TestDownloadVerifiedBlocksSSRFTargets(t *testing.T) {
 	dir := t.TempDir()
 	for _, target := range []string{
 		"https://169.254.169.254/latest/meta-data/",
-		"http://127.0.0.1:9/secret",
+		"https://127.0.0.1:9/secret",
 		"https://metadata.google.internal/",
 	} {
 		if _, err := downloadVerified(target, "0000000000000000000000000000000000000000000000000000000000000000", dir); err == nil {
@@ -1941,5 +1941,11 @@ func TestDownloadVerifiedBlocksSSRFTargets(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "disallowed") {
 			t.Fatalf("downloadVerified(%q) failed without naming the block, got: %v", target, err)
 		}
+	}
+	if _, err := downloadVerified("http://deb.debian.org/debian/pool/main/f/foo/foo.deb", "0000000000000000000000000000000000000000000000000000000000000000", dir); err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("expected non-https URL to be rejected, got: %v", err)
+	}
+	if _, err := downloadVerified("https://user:pass@example.com/bin", "0000000000000000000000000000000000000000000000000000000000000000", dir); err == nil || !strings.Contains(err.Error(), "credential") {
+		t.Fatalf("expected credential-bearing URL to be rejected, got: %v", err)
 	}
 }

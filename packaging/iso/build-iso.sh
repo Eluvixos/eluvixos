@@ -856,6 +856,12 @@ if [[ -d "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin" ]]; then
   cp -r "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/"* config/includes.chroot/usr/share/eluvixos/satellites/ 2>/dev/null || true
 fi
 if [[ -f "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
+  if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
+    sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi"
+  elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
+    echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
+    exit 1
+  fi
   mkdir -p config/includes.chroot/usr/lib/eluvixos/edge/slot-A
   cp "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
   chmod 0644 config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi

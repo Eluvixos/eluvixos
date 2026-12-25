@@ -154,6 +154,7 @@ spec:
             - "/var/lib/eluvixos/bundles"
           securityContext:
             runAsNonRoot: true
+            runAsUser: 1001
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -210,6 +211,7 @@ spec:
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           securityContext:
             runAsNonRoot: true
+            runAsUser: 1002
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -229,21 +231,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "axonwall-analytics.secretName" . }}
                   key: jwt-secret
-            - name: AXONWALL_ZTP_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "axonwall-analytics.secretName" . }}
-                  key: ztp-token
             - name: AXONWALL_FLEET_ADMIN_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ include "axonwall-analytics.secretName" . }}
                   key: fleet-admin-token
-            - name: AXONWALL_OBSERVABILITY_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "axonwall-analytics.secretName" . }}
-                  key: observability-ingest-token
             - name: LOCAL_ADMIN_USER
               valueFrom:
                 secretKeyRef:
@@ -268,11 +260,6 @@ spec:
               value: {{ .Values.clickhouse.username | quote }}
             - name: CLICKHOUSE_DB
               value: {{ .Values.clickhouse.database | quote }}
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "axonwall-analytics.secretName" . }}
-                  key: clickhouse-password
             - name: VICTORIAMETRICS_URL
               value: "http://{{ $fullname }}-vm:8428/vm"
             - name: VICTORIALOGS_URL
@@ -304,6 +291,7 @@ spec:
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           securityContext:
             runAsNonRoot: true
+            runAsUser: 1003
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

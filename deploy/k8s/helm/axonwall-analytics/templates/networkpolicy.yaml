@@ -27,7 +27,6 @@ spec:
                 values:
                   - collector
                   - obs-proxy
-                  - librenms
       ports:
         - protocol: TCP
           port: 8428
@@ -59,7 +58,6 @@ spec:
                 values:
                   - collector
                   - obs-proxy
-                  - librenms
       ports:
         - protocol: TCP
           port: 9428
@@ -90,8 +88,6 @@ spec:
                 operator: In
                 values:
                   - collector
-                  - obs-proxy
-                  - librenms
       ports:
         - protocol: TCP
           port: 8123
@@ -123,13 +119,37 @@ spec:
               - key: app.kubernetes.io/component
                 operator: In
                 values:
-                  - collector
-                  - obs-proxy
                   - librenms
       ports:
         - protocol: TCP
-          port: 3306
-        - protocol: TCP
           port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-obs-proxy-ingress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axonwall-analytics.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: obs-proxy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - ingress-nginx
+                  - traefik
+      ports:
+        - protocol: TCP
+          port: 8080
 {{- end }}
 {{- end }}
