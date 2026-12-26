@@ -1,6 +1,6 @@
 # Multi-stage build for EluvixOS Fleet Controller & MCP Server
 
-FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS base
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS base
 
 ENV PNPM_HOME="/pnpm"
 
@@ -40,7 +40,7 @@ RUN pnpm --filter @eluvixos/lib build && pnpm --filter eluvixos-controller build
 # so only production dependencies are needed at runtime.
 RUN pnpm install --frozen-lockfile --prod
 
-FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS runner
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runner
 
 WORKDIR /app
 
