@@ -1,6 +1,6 @@
 {
   "name": "eluvixos-controller",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "private": true,
   "license": "GPL-2.0-or-later",
   "engines": {
