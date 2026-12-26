@@ -27,6 +27,7 @@ LimitMEMLOCK=infinity
 LimitCORE=0
 TasksMax=infinity
 TimeoutStartSec=0
+TimeoutStopSec=45s
 Restart=always
 RestartSec=5s
 ExecStartPre=-/usr/sbin/modprobe br_netfilter

@@ -1371,6 +1371,8 @@ export function compileHostedEdge(
     usbPassthrough: [],
     autostart: true,
     haManaged: edgeCfg.ha.enabled,
+    haRestartPolicy: 'always',
+    haMaxRestarts: 20,
     agent: false,
     enabled: true,
   };

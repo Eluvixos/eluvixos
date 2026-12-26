@@ -730,12 +730,13 @@ ENV_EOF
         done
 
         # 5c-ter. Disable Debian 13 socket-activated SSSD responder units that conflict
-        # with sssd.conf `services = nss, pam, ssh` and log boot failures.
+        # with sssd.conf `services = nss, pam, ssh` and log boot failures, plus
+        # conflicting clamav-freshclam-once and BIND9 units on fresh installs.
         if command -v systemctl >/dev/null 2>&1; then
-            systemctl disable sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket >/dev/null 2>&1 || true
+            systemctl disable sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket clamav-freshclam-once.timer clamav-freshclam-once.service named.service bind9.service >/dev/null 2>&1 || true
             if [ -d /run/systemd/system ]; then
-                systemctl stop sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket >/dev/null 2>&1 || true
-                systemctl reset-failed sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket >/dev/null 2>&1 || true
+                systemctl stop sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket clamav-freshclam-once.timer clamav-freshclam-once.service named.service bind9.service >/dev/null 2>&1 || true
+                systemctl reset-failed sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket clamav-freshclam-once.timer clamav-freshclam-once.service named.service bind9.service >/dev/null 2>&1 || true
             fi
         fi
 

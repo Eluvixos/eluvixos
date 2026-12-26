@@ -291,17 +291,21 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
   }
   configLines.push('');
 
-  const openEbsDocs: string[] = [
-    [
-      replicatedStorageEnabled
-        ? '# Axonwall Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV + Replicated HA)'
-        : '# Axonwall Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV)',
-      'apiVersion: v1',
-      'kind: Namespace',
-      'metadata:',
-      '  name: openebs',
-    ].join('\n'),
-  ];
+  const openEbsDocs: string[] = [];
+
+  if (zfsLocalPvEnabled || replicatedStorageEnabled) {
+    openEbsDocs.push(
+      [
+        replicatedStorageEnabled
+          ? '# Axonwall Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV + Replicated HA)'
+          : '# Axonwall Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV)',
+        'apiVersion: v1',
+        'kind: Namespace',
+        'metadata:',
+        '  name: openebs',
+      ].join('\n'),
+    );
+  }
 
   if (zfsLocalPvEnabled) {
     openEbsDocs.push(
@@ -348,7 +352,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
     );
   }
 
-  const openEbsManifestYaml = openEbsDocs.join('\n---\n') + '\n';
+  const openEbsManifestYaml = openEbsDocs.length > 0 ? openEbsDocs.join('\n---\n') + '\n' : '';
 
   const sanitizeK8sId = (v: string) => sanitizeK8sToken(v);
 

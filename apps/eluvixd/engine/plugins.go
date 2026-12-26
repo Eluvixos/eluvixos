@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -2824,6 +2825,89 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+type bundledHashCacheKey struct {
+	path     string
+	dev      uint64
+	ino      uint64
+	size     int64
+	mtimSec  int64
+	mtimNsec int64
+	ctimSec  int64
+	ctimNsec int64
+}
+
+var (
+	bundledHashCacheMu sync.Mutex
+	bundledHashCache   = make(map[bundledHashCacheKey]string)
+)
+
+const bundledHashCacheMinBytes = 1 << 20 // 1 MiB
+
+// sha256BundledTarget hashes path directly for files under 1 MiB, and caches
+// SHA-256 digests keyed on (path, dev, ino, size, mtime, ctime) for larger
+// bundled binaries such as k3s (69 MiB) so repeated kubectl calls do not
+// re-read the entire binary on every invocation.
+func sha256BundledTarget(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("refusing non-regular file %q", path)
+	}
+	if info.Size() < bundledHashCacheMinBytes {
+		return sha256File(path)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return sha256File(path)
+	}
+	key := bundledHashCacheKey{
+		path:     path,
+		dev:      uint64(st.Dev),
+		ino:      uint64(st.Ino),
+		size:     st.Size,
+		mtimSec:  int64(st.Mtim.Sec),
+		mtimNsec: int64(st.Mtim.Nsec),
+		ctimSec:  int64(st.Ctim.Sec),
+		ctimNsec: int64(st.Ctim.Nsec),
+	}
+	bundledHashCacheMu.Lock()
+	if cached, hit := bundledHashCache[key]; hit {
+		bundledHashCacheMu.Unlock()
+		return cached, nil
+	}
+	bundledHashCacheMu.Unlock()
+
+	sum, err := sha256File(path)
+	if err != nil {
+		return "", err
+	}
+	if after, err := os.Lstat(path); err == nil && after.Mode().IsRegular() {
+		if stAfter, ok := after.Sys().(*syscall.Stat_t); ok {
+			afterKey := bundledHashCacheKey{
+				path:     path,
+				dev:      uint64(stAfter.Dev),
+				ino:      uint64(stAfter.Ino),
+				size:     stAfter.Size,
+				mtimSec:  int64(stAfter.Mtim.Sec),
+				mtimNsec: int64(stAfter.Mtim.Nsec),
+				ctimSec:  int64(stAfter.Ctim.Sec),
+				ctimNsec: int64(stAfter.Ctim.Nsec),
+			}
+			if afterKey == key {
+				bundledHashCacheMu.Lock()
+				if len(bundledHashCache) >= 64 {
+					bundledHashCache = make(map[bundledHashCacheKey]string)
+				}
+				bundledHashCache[key] = sum
+				bundledHashCacheMu.Unlock()
+			}
+		}
+	}
+	return sum, nil
+}
+
 // testDownloadVerifiedAllowLoopback is false in production and may
 // only be set inside unit tests: the engine tests serve download
 // fixtures from httptest (loopback), which the production client
@@ -4285,7 +4369,7 @@ func verifyBundledBinaryFile(pluginDir, pluginID, entryName, relPath string) err
 		}
 		targetPath = filepath.Join(filepath.Dir(targetPath), filepath.FromSlash(found.LinkTarget))
 	}
-	sum, err := sha256File(targetPath)
+	sum, err := sha256BundledTarget(targetPath)
 	if err != nil {
 		return fmt.Errorf("plugin %q: bundled binary %q is missing or unreadable: %w", pluginID, relSlash, err)
 	}

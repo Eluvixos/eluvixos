@@ -44,7 +44,7 @@ if [ -f /usr/share/dns/root.key ] && { [ ! -s /var/lib/unbound/root.key ] || ! g
 fi
 chown -R unbound:unbound /var/lib/unbound 2>/dev/null || true
 rm -f /etc/unbound/unbound.conf.d/root-auto-trust-anchor-file.conf 2>/dev/null || true
-systemctl disable suricata kea-dhcp4-server unbound unbound-resolvconf frr strongswan strongswan-starter openvpn conntrackd keepalived tgt lxc lxc-net sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket 2>/dev/null || true
+systemctl disable suricata kea-dhcp4-server unbound unbound-resolvconf frr strongswan strongswan-starter openvpn conntrackd keepalived tgt lxc lxc-net sssd-nss.socket sssd-pam.socket sssd-ssh.socket sssd-sudo.socket sssd-autofs.socket sssd-pac.socket sssd-kcm.socket clamav-freshclam-once.timer clamav-freshclam-once.service named.service bind9.service 2>/dev/null || true
 if [ -f /lib/systemd/system/lxc-net.service ] || [ -f /usr/lib/systemd/system/lxc-net.service ]; then
   ln -sf /dev/null /etc/systemd/system/lxc-net.service
 fi

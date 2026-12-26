@@ -1137,6 +1137,14 @@ func validateAndNormalizeVMSpec(spec CompiledVmSpec) (CompiledVmSpec, error) {
 	if strings.TrimSpace(spec.InitrdPath) != "" && !isAllowedQemuKernelOrBiosPath(strings.TrimSpace(spec.InitrdPath)) {
 		return CompiledVmSpec{}, fmt.Errorf("initrdPath %q is outside permitted directories", spec.InitrdPath)
 	}
+	if spec.VMID == 100 && spec.Autostart {
+		if policy := strings.ToLower(strings.TrimSpace(spec.HaRestartPolicy)); policy == "" || policy == "none" {
+			spec.HaRestartPolicy = "always"
+		}
+		if spec.HaMaxRestarts < 20 {
+			spec.HaMaxRestarts = 20
+		}
+	}
 	return spec, nil
 }
 

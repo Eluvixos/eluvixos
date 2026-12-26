@@ -174,6 +174,26 @@ describe('compileK3s (standard & barebones-storage profiles, server & agent role
     expect(cfgToken['token-file']).toBeUndefined();
   });
 
+  it('omits openEbsManifestYaml completely when OpenEBS storage classes are disabled', () => {
+    const state = DesiredStateSchema.parse({
+      interfaces: [
+        { name: 'lan', device: 'enp2s0', enabled: true, ipv4Address: '10.46.49.2/24' },
+      ],
+      k3s: {
+        enabled: true,
+        profile: 'standard',
+        role: 'server',
+        openEbs: {
+          enabled: false,
+          zfsLocalPvEnabled: false,
+          replicatedStorageEnabled: false,
+        },
+      },
+    });
+    const compiled = compileK3s(state);
+    expect(compiled.openEbsManifestYaml).toBe('');
+  });
+
   it('resolveApplianceLanIp uses inferInterfaceRole to prefer lan and exclude wan before VIP/fallback', () => {
     expect(
       resolveApplianceLanIp({

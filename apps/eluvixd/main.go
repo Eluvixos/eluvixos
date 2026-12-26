@@ -2172,14 +2172,10 @@ func schedulePostApplyForwardingProbe(s *AgentServer, jobID string, gen uint64, 
 	postApplyProbeCancel = cancel
 	postApplyProbeMu.Unlock()
 
-	// BH1-08: capture the manager pointer once under s.mu before
-	// spawning the goroutine; reading s.virtManager inside it raced
-	// SetVirtManager.
+	// Caller (ApplyBundle) already holds s.mu via lockMu(); do not re-lock s.mu here.
 	var virtMgr *engine.VirtManager
 	if s != nil {
-		s.mu.Lock()
 		virtMgr = s.virtManager
-		s.mu.Unlock()
 	}
 
 	go func() {
