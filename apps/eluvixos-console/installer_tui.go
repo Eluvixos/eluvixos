@@ -137,7 +137,12 @@ type InstallerConfig struct {
 	UkiPairServer           string   // EluvixOS Hub host:port used for Edge UKI pairing
 	UkiPairBundlePath       string   // path to mode-0600 /run/eluvixos/uki-pair-*.json
 	UkiPairSummary          string   // human-readable pairing summary
-	customDiskRoles         bool     // true once operator manually changes disk roles in Step 2
+	RootGB                  int                    // fixed system root GB in zbm/btrfs large-disk mode (0 = auto 64G)
+	SwapGB                  int                    // swap partition GB (0 = auto on >=128G disks, -1 = disabled)
+	TailMode                string                 // remainder partition mode: "zfs-pool" (default), "btrfs-data", "ext4-data", "xfs-data", "raw-partition", "unallocated"
+	HostRAMMB               int                    // detected host RAM in MiB for swap auto-sizing
+	CustomPartitions        []CustomPartitionEntry // operator-edited partition table from Interactive Partition Editor
+	customDiskRoles         bool                   // true once operator manually changes disk roles in Step 2
 }
 
 type installerStarterPack struct {
@@ -212,9 +217,11 @@ type PartitionLayout struct {
 	SlotAMB int
 	SlotBMB int
 	LogsMB  int
+	SwapMB  int
 	DataMB  int
 	ZfsMB   int
 	BtrfsMB int
+	TankMB  int
 }
 
 // readEditionFile returns the canonical edition from /etc/eluvixos/edition,
@@ -1757,6 +1764,9 @@ func RefreshHardwareEval(disks []DiskDevice, cfg *InstallerConfig) HardwareEvalu
 	}
 
 	ramMB := detectTotalRAMMB()
+	if cfg.HostRAMMB == 0 && ramMB > 0 {
+		cfg.HostRAMMB = ramMB
+	}
 	fwMode := "Legacy BIOS"
 	if hasUEFIFirmware() {
 		fwMode = "UEFI"
@@ -1992,6 +2002,9 @@ func ValidatePartitionLayoutFit(diskMB int, cfg InstallerConfig) error {
 	if diskMB <= 0 {
 		return fmt.Errorf("no valid primary system disk size (%d MiB)", diskMB)
 	}
+	if len(cfg.CustomPartitions) > 0 {
+		return ValidateCustomPartitions(diskMB, cfg.InstallMode, cfg.CustomPartitions)
+	}
 	if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
 		if cfg.InstallMode == "uki-dual-esp" {
 			if diskMB < 1024 {
@@ -2010,11 +2023,12 @@ func ValidatePartitionLayoutFit(diskMB int, cfg InstallerConfig) error {
 		if cfg.LuksEnabled {
 			dataMB = 4096
 		}
-		btrfsMB := diskMB - efiMB - dataMB - 16
+		swapMB := computeAutoSwapMB(cfg, diskMB)
+		btrfsMB := diskMB - efiMB - dataMB - swapMB - 16
 		if btrfsMB < 6144 {
 			return fmt.Errorf(
-				"partition layout overflows disk capacity: EFI (%d MiB) + LUKS data (%d MiB) + 6144 MiB min Btrfs root requires >= %d MiB, disk has %d MiB",
-				efiMB, dataMB, efiMB+dataMB+16+6144, diskMB,
+				"partition layout overflows disk capacity: EFI (%d MiB) + Swap (%d MiB) + LUKS data (%d MiB) + 6144 MiB min Btrfs root requires >= %d MiB, disk has %d MiB",
+				efiMB, swapMB, dataMB, efiMB+swapMB+dataMB+16+6144, diskMB,
 			)
 		}
 		return nil
@@ -2025,11 +2039,12 @@ func ValidatePartitionLayoutFit(diskMB int, cfg InstallerConfig) error {
 		if cfg.LuksEnabled {
 			dataMB = 4096
 		}
-		zfsMB := diskMB - efiMB - dataMB - 16
+		swapMB := computeAutoSwapMB(cfg, diskMB)
+		zfsMB := diskMB - efiMB - dataMB - swapMB - 16
 		if zfsMB < 4096 {
 			return fmt.Errorf(
-				"partition layout overflows disk capacity: EFI (%d MiB) + LUKS data (%d MiB) + 4096 MiB min ZFS zroot requires >= %d MiB, disk has %d MiB",
-				efiMB, dataMB, efiMB+dataMB+16+4096, diskMB,
+				"partition layout overflows disk capacity: EFI (%d MiB) + Swap (%d MiB) + LUKS data (%d MiB) + 4096 MiB min ZFS zroot requires >= %d MiB, disk has %d MiB",
+				efiMB, swapMB, dataMB, efiMB+swapMB+dataMB+16+4096, diskMB,
 			)
 		}
 		return nil
@@ -2096,12 +2111,14 @@ func ComputePartitionLayout(diskMB int, cfg InstallerConfig) PartitionLayout {
 	if cfg.InstallMode == "zbm" {
 		efiMB := 512
 		logsMB := 0
-		remMB := diskMB - efiMB - 16
+		swapMB := computeAutoSwapMB(cfg, diskMB)
+		remMB := diskMB - efiMB - swapMB - 16
 		if remMB < 1024 {
 			remMB = 1024
 		}
 		dataMB := 0
 		zfsMB := remMB
+		tankMB := 0
 		if cfg.LuksEnabled {
 			dataMB = 4096
 			if remMB > 6144 {
@@ -2109,6 +2126,17 @@ func ComputePartitionLayout(diskMB int, cfg InstallerConfig) PartitionLayout {
 			} else {
 				dataMB = remMB / 2
 				zfsMB = remMB - dataMB
+			}
+		}
+		if shouldUseLargeDiskTailSplit(cfg, diskMB) {
+			rootMB := 65536
+			if cfg.RootGB > 0 {
+				rootMB = cfg.RootGB * 1024
+			}
+			avail := remMB - dataMB
+			if avail > rootMB+1024 {
+				zfsMB = rootMB
+				tankMB = avail - rootMB
 			}
 		}
 		return PartitionLayout{
@@ -2117,18 +2145,22 @@ func ComputePartitionLayout(diskMB int, cfg InstallerConfig) PartitionLayout {
 			SlotAMB: 0,
 			SlotBMB: 0,
 			LogsMB:  logsMB,
+			SwapMB:  swapMB,
 			DataMB:  dataMB,
 			ZfsMB:   zfsMB,
+			TankMB:  tankMB,
 		}
 	}
 	if cfg.InstallMode == "btrfs" {
 		efiMB := 512
-		remMB := diskMB - efiMB - 16
+		swapMB := computeAutoSwapMB(cfg, diskMB)
+		remMB := diskMB - efiMB - swapMB - 16
 		if remMB < 1024 {
 			remMB = 1024
 		}
 		dataMB := 0
 		btrfsMB := remMB
+		tankMB := 0
 		if cfg.LuksEnabled {
 			dataMB = 4096
 			if remMB > 6144 {
@@ -2138,15 +2170,28 @@ func ComputePartitionLayout(diskMB int, cfg InstallerConfig) PartitionLayout {
 				btrfsMB = remMB - dataMB
 			}
 		}
+		if shouldUseLargeDiskTailSplit(cfg, diskMB) {
+			rootMB := 65536
+			if cfg.RootGB > 0 {
+				rootMB = cfg.RootGB * 1024
+			}
+			avail := remMB - dataMB
+			if avail > rootMB+1024 {
+				btrfsMB = rootMB
+				tankMB = avail - rootMB
+			}
+		}
 		return PartitionLayout{
 			TotalMB: diskMB,
 			EfiMB:   efiMB,
 			SlotAMB: 0,
 			SlotBMB: 0,
 			LogsMB:  0,
+			SwapMB:  swapMB,
 			DataMB:  dataMB,
 			ZfsMB:   0,
 			BtrfsMB: btrfsMB,
+			TankMB:  tankMB,
 		}
 	}
 
@@ -2221,10 +2266,13 @@ func ComputePartitionLayout(diskMB int, cfg InstallerConfig) PartitionLayout {
 
 // RenderPartitionBar returns an ANSI-colored visual bar chart and legend for the partition layout.
 func RenderPartitionBar(layout PartitionLayout, cfg InstallerConfig, width int) string {
+	if len(cfg.CustomPartitions) > 0 {
+		return RenderCustomPartitionBar(layout.TotalMB, cfg.CustomPartitions, width)
+	}
 	if width < 24 {
 		width = 60
 	}
-	total := layout.EfiMB + layout.SlotAMB + layout.SlotBMB + layout.LogsMB + layout.DataMB + layout.ZfsMB + layout.BtrfsMB
+	total := layout.EfiMB + layout.SlotAMB + layout.SlotBMB + layout.LogsMB + layout.SwapMB + layout.DataMB + layout.ZfsMB + layout.BtrfsMB + layout.TankMB
 	if total <= 0 {
 		total = 1
 	}
@@ -2266,6 +2314,9 @@ func RenderPartitionBar(layout PartitionLayout, cfg InstallerConfig, width int) 
 	if layout.LogsMB > 0 && cfg.InstallMode != "zbm" && cfg.InstallMode != "btrfs" {
 		segments = append(segments, seg{label: "Logs", mb: layout.LogsMB, color: colorYellow + colorBold, char: "█"})
 	}
+	if layout.SwapMB > 0 {
+		segments = append(segments, seg{label: "Swap", mb: layout.SwapMB, color: colorYellow + colorBold, char: "█"})
+	}
 	if layout.DataMB > 0 {
 		dataLabel := "Data"
 		if cfg.Edition == "edge-uki" || cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp" {
@@ -2283,7 +2334,21 @@ func RenderPartitionBar(layout PartitionLayout, cfg InstallerConfig, width int) 
 		if cfg.InstallMode == "zbm" {
 			poolName = "ZFS:zroot"
 		}
-		segments = append(segments, seg{label: poolName, mb: layout.ZfsMB, color: colorGreen + colorBold, char: "█"})
+		segments = append(segments, seg{label: poolName, mb: layout.ZfsMB, color: colorEmerald + colorBold, char: "█"})
+	}
+	if layout.TankMB > 0 {
+		tankLabel := "ZFS:tank"
+		switch normalizeTailPoolMode(cfg.TailMode) {
+		case "btrfs-data":
+			tankLabel = "Btrfs:/mnt/tank"
+		case "ext4-data":
+			tankLabel = "ext4:/mnt/tank"
+		case "xfs-data":
+			tankLabel = "XFS:/mnt/tank"
+		case "raw-partition":
+			tankLabel = "Raw:tail"
+		}
+		segments = append(segments, seg{label: tankLabel, mb: layout.TankMB, color: colorGreen + colorBold, char: "█"})
 	}
 
 	// Allocate character cells proportionally, guaranteeing at least 2 chars per active segment
@@ -2408,6 +2473,18 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 		fmt.Sprintf("K3S_JOIN_TOKEN=%s", shellQuote(cfg.K3sJoinToken)),
 		fmt.Sprintf("K3S_PAIR_BUNDLE_PATH=%s", shellQuote(cfg.K3sPairBundlePath)),
 		fmt.Sprintf("ZFS_ARC_MAX_MB=%d", cfg.ZfsArcMaxMB),
+		fmt.Sprintf("ROOT_SIZE_GB=%d", cfg.RootGB),
+		fmt.Sprintf("SWAP_SIZE_GB=%d", cfg.SwapGB),
+		fmt.Sprintf("TAIL_POOL_MODE=%s", shellQuote(normalizeTailPoolMode(cfg.TailMode))),
+	}
+	if cfg.HostRAMMB > 0 {
+		lines = append(lines, fmt.Sprintf("HOST_RAM_MB=%d", cfg.HostRAMMB))
+	}
+	if len(cfg.CustomPartitions) > 0 {
+		lines = append(lines,
+			"CUSTOM_PARTITIONS_ENABLED=1",
+			fmt.Sprintf("CUSTOM_PARTITION_SPEC=%s", shellQuote(SerializeCustomPartitionSpec(cfg.CustomPartitions))),
+		)
 	}
 	if cfg.K3sPairServer != "" {
 		lines = append(lines, fmt.Sprintf("K3S_PAIR_SERVER=%s", shellQuote(cfg.K3sPairServer)))
@@ -3987,24 +4064,36 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			case "UP", "K":
 				if archCursor > 0 {
 					archCursor--
-					cfg.InstallMode = archOptions[archCursor].mode
+					if cfg.InstallMode != archOptions[archCursor].mode {
+						cfg.InstallMode = archOptions[archCursor].mode
+						cfg.CustomPartitions = nil
+					}
 					normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
 				}
 			case "DOWN", "J":
 				if archCursor < len(archOptions)-1 {
 					archCursor++
-					cfg.InstallMode = archOptions[archCursor].mode
+					if cfg.InstallMode != archOptions[archCursor].mode {
+						cfg.InstallMode = archOptions[archCursor].mode
+						cfg.CustomPartitions = nil
+					}
 					normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
 				}
 			case "1", "2", "3", "4":
 				idx, _ := strconv.Atoi(key)
 				if idx-1 >= 0 && idx-1 < len(archOptions) {
 					archCursor = idx - 1
-					cfg.InstallMode = archOptions[archCursor].mode
+					if cfg.InstallMode != archOptions[archCursor].mode {
+						cfg.InstallMode = archOptions[archCursor].mode
+						cfg.CustomPartitions = nil
+					}
 					normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
 				}
 			case "SPACE":
-				cfg.InstallMode = archOptions[archCursor].mode
+				if cfg.InstallMode != archOptions[archCursor].mode {
+					cfg.InstallMode = archOptions[archCursor].mode
+					cfg.CustomPartitions = nil
+				}
 				normalizeSlotMBForMode(&cfg, recommendedSlotGBForDiskMB(primaryMB), primaryMB)
 			case "S":
 				if cfg.InstallMode == "rolling" {
@@ -4324,8 +4413,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 			}
 
 			if cfg.InstallMode == "zbm" {
-				// All-in-ZFS (ZFSBootMenu Root-on-ZFS) — no ext4/ZFS split prompts needed!
-				fmt.Printf(" %sAll-in-ZFS Storage Architecture (ZFSBootMenu Root-on-ZFS):%s\n\n", colorBold, colorReset)
+				fmt.Printf(" %sZFSBootMenu Root-on-ZFS Storage & Partitioning Architecture:%s\n\n", colorBold, colorReset)
 				fmt.Println(RenderPartitionBar(layout, cfg, 64))
 				fmt.Println()
 
@@ -4333,35 +4421,67 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				if len(cfg.SystemDisks) >= 2 {
 					zrootTopo = fmt.Sprintf("RAID-1 Mirror (%d System Disks)", len(cfg.SystemDisks))
 				}
-				fmt.Printf(" %s%s[●] System Root Pool (zroot):%s 100%% of remaining space on [%s] (%s)\n",
-					colorEmerald, colorBold, colorReset, strings.Join(cfg.SystemDisks, ", "), zrootTopo)
-				fmt.Printf("     %sDatasets: zroot/ROOT/axonwall (Boot Environment) + zroot/var/lib/eluvixos (lz4)%s\n\n", colorDim, colorReset)
+				if len(cfg.CustomPartitions) > 0 {
+					fmt.Printf(" %s%s[●] Custom Partition Table Active:%s %d partition(s) edited in Partition Editor\n",
+						colorYellow, colorBold, colorReset, len(cfg.CustomPartitions))
+				} else if layout.TankMB > 0 {
+					fmt.Printf(" %s%s[●] Split Large-Disk Layout:%s 512M EFI + %s Swap + %s ZFS zroot (%s) + %s Remainder\n",
+						colorEmerald, colorBold, colorReset, formatMiBShort(layout.SwapMB), formatMiBShort(layout.ZfsMB), zrootTopo, formatMiBShort(layout.TankMB))
+					fmt.Printf("     %sRemainder Target:%s %s\n", colorDim, colorReset, tailPoolModeDisplay(cfg.TailMode))
+				} else {
+					fmt.Printf(" %s%s[●] System Root Pool (zroot):%s %s on [%s] (%s)\n",
+						colorEmerald, colorBold, colorReset, formatMiBShort(layout.ZfsMB), strings.Join(cfg.SystemDisks, ", "), zrootTopo)
+				}
+				fmt.Printf("     %sDatasets: zroot/ROOT/axonwall (Boot Environment) + zroot/data/axonwall (lz4)%s\n\n", colorDim, colorReset)
 
 				if len(cfg.ZfsExtraDisks) > 0 {
-					fmt.Printf(" %s%s[●] Dedicated Storage Pool (tank):%s %d Whole-Disk Data VDEV(s) [%s] mounted at /mnt/tank\n",
+					fmt.Printf(" %s%s[●] Dedicated Extra Disks (tank):%s %d Whole-Disk Data VDEV(s) [%s] mounted at /mnt/tank\n",
 						colorGreen, colorBold, colorReset, len(cfg.ZfsExtraDisks), strings.Join(cfg.ZfsExtraDisks, ", "))
-					fmt.Printf("     %sDatasets: tank/axonwall, tank/backups, tank/pcap, tank/logs (Topology: %s)%s\n",
-						colorDim, strings.ToUpper(cfg.ZfsTopology), colorReset)
-				} else {
-					fmt.Printf(" %s[i] Dedicated Storage Pool (tank):%s None — all datasets reside inside unified 'zroot' pool.\n",
-						colorCyan+colorBold, colorReset)
-					fmt.Printf("     %sTip: Press [D] to assign dedicated [ZFS DATA], [ZFS SLOG], or [ZFS L2ARC] disks in Step 2.%s\n",
-						colorDim, colorReset)
 				}
 
+				rootDisp := "Auto (64 GB on >=128G disk)"
+				if cfg.RootGB > 0 {
+					rootDisp = fmt.Sprintf("%d GB", cfg.RootGB)
+				}
+				swapDisp := "Auto (4–16 GB on >=128G disk)"
+				if cfg.SwapGB < 0 {
+					swapDisp = "Disabled"
+				} else if cfg.SwapGB > 0 {
+					swapDisp = fmt.Sprintf("%d GB", cfg.SwapGB)
+				}
 				fmt.Println("────────────────────────────────────────────────────────────────────────────────")
+				fmt.Printf(" %s[S] ZFS System (zroot) Size :%s %s%s%s\n", colorBold, colorReset, colorEmerald+colorBold, rootDisp, colorReset)
+				fmt.Printf(" %s[W] Swap Partition Size     :%s %s%s%s\n", colorBold, colorReset, colorYellow+colorBold, swapDisp, colorReset)
+				fmt.Printf(" %s[M] Remainder / Tank Type   :%s %s%s%s\n", colorBold, colorReset, colorGreen+colorBold, tailPoolModeDisplay(cfg.TailMode), colorReset)
 				fmt.Printf(" %s[T] OpenZFS Pool Topology   :%s %s%s%s\n", colorBold, colorReset, colorCyan+colorBold, strings.ToUpper(cfg.ZfsTopology), colorReset)
-				fmt.Printf(" %s[L] Dedicated /var/log Part :%s %s\n", colorBold, colorReset, logsStatus)
-				fmt.Printf(" %s    SLOG (Separate ZIL Log) :%s %s\n", colorBold, colorReset, slogDesc)
-				fmt.Printf(" %s    L2ARC (Read Cache)      :%s %s\n", colorBold, colorReset, l2arcDesc)
-				fmt.Printf(" %s    Hot Spare Devices       :%s %s\n", colorBold, colorReset, spareDesc)
+				fmt.Printf(" %s[L] Dedicated /var/log Set  :%s %s\n", colorBold, colorReset, logsStatus)
+				fmt.Printf(" %s    SLOG / L2ARC / Spare    :%s %s | %s | %s\n", colorBold, colorReset, slogDesc, l2arcDesc, spareDesc)
 				fmt.Println("────────────────────────────────────────────────────────────────────────────────")
-				fmt.Printf(" %sControls:%s [T] Cycle Topology  [L] Toggle /var/log  [D] Edit Disk Roles  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset)
+				fmt.Printf(" %sControls:%s [P] Partition Editor  [S] Root GB  [W] Swap GB  [M] Remainder Type  [T] Topology  [L] /var/log  [D] Disks  [B] Back  [Enter] Next\n", colorDim, colorReset)
 
 				key := readRawKey()
 				switch key {
 				case "V":
 					runInstallerLogsScreen(cfg, eval, nil, reader)
+				case "P":
+					runPartitionEditorScreen(&cfg, primaryMB, reader)
+				case "S":
+					cfg.CustomPartitions = nil
+					fmt.Printf("\n Enter ZFS system (zroot) size in GB (0 = auto 64G) [%d]: ", cfg.RootGB)
+					line, _ := reader.ReadString('\n')
+					if v, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && v >= 0 {
+						cfg.RootGB = v
+					}
+				case "W":
+					cfg.CustomPartitions = nil
+					fmt.Printf("\n Enter Swap size in GB (0 = auto, -1 = disable) [%d]: ", cfg.SwapGB)
+					line, _ := reader.ReadString('\n')
+					if v, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && v >= -1 {
+						cfg.SwapGB = v
+					}
+				case "M":
+					cfg.CustomPartitions = nil
+					cfg.TailMode = cycleTailPoolMode(cfg.TailMode)
 				case "L":
 					cfg.LogsEnabled = !cfg.LogsEnabled
 				case "T":
@@ -4380,7 +4500,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					return
 				}
 			} else if cfg.InstallMode == "btrfs" {
-				fmt.Printf(" %sBtrfs + Snapper Subvolume Architecture:%s\n\n", colorBold, colorReset)
+				fmt.Printf(" %sBtrfs + Snapper Storage & Partitioning Architecture:%s\n\n", colorBold, colorReset)
 				fmt.Println(RenderPartitionBar(layout, cfg, 64))
 				fmt.Println()
 
@@ -4388,8 +4508,17 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				if len(cfg.SystemDisks) >= 2 {
 					btrfsTopo = fmt.Sprintf("Native Btrfs RAID-1 Mirror (%d System Disks, -d raid1 -m raid1)", len(cfg.SystemDisks))
 				}
-				fmt.Printf(" %s%s[●] Btrfs Root Volume (LABEL=axon_btrfs):%s %.1f GB on [%s] (%s)\n",
-					colorCyan, colorBold, colorReset, float64(layout.BtrfsMB)/1024.0, strings.Join(cfg.SystemDisks, ", "), btrfsTopo)
+				if len(cfg.CustomPartitions) > 0 {
+					fmt.Printf(" %s%s[●] Custom Partition Table Active:%s %d partition(s) edited in Partition Editor\n",
+						colorYellow, colorBold, colorReset, len(cfg.CustomPartitions))
+				} else if layout.TankMB > 0 {
+					fmt.Printf(" %s%s[●] Split Large-Disk Layout:%s 512M EFI + %s Swap + %s Btrfs Root (%s) + %s Remainder\n",
+						colorCyan, colorBold, colorReset, formatMiBShort(layout.SwapMB), formatMiBShort(layout.BtrfsMB), btrfsTopo, formatMiBShort(layout.TankMB))
+					fmt.Printf("     %sRemainder Target:%s %s\n", colorDim, colorReset, tailPoolModeDisplay(cfg.TailMode))
+				} else {
+					fmt.Printf(" %s%s[●] Btrfs Root Volume (LABEL=axon_btrfs):%s %.1f GB on [%s] (%s)\n",
+						colorCyan, colorBold, colorReset, float64(layout.BtrfsMB)/1024.0, strings.Join(cfg.SystemDisks, ", "), btrfsTopo)
+				}
 				if cfg.LuksEnabled {
 					fmt.Printf("     %sSubvolumes: @ (/), @snapshots (/.snapshots), @var_log (/var/log) | /var/lib/eluvixos on LUKS2 axon_data%s\n\n", colorDim, colorReset)
 				} else {
@@ -4397,30 +4526,53 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 
 				if len(cfg.ZfsExtraDisks) > 0 {
-					fmt.Printf(" %s%s[●] Dedicated OpenZFS Pool (tank):%s %d Whole-Disk Data VDEV(s) [%s] mounted at /mnt/tank\n",
+					fmt.Printf(" %s%s[●] Dedicated Extra Disks (tank):%s %d Whole-Disk Data VDEV(s) [%s] mounted at /mnt/tank\n",
 						colorGreen, colorBold, colorReset, len(cfg.ZfsExtraDisks), strings.Join(cfg.ZfsExtraDisks, ", "))
-					fmt.Printf("     %sDatasets: tank/axonwall, tank/backups, tank/pcap, tank/logs (Topology: %s)%s\n",
-						colorDim, strings.ToUpper(cfg.ZfsTopology), colorReset)
-				} else {
-					fmt.Printf(" %s[i] Dedicated Storage Pool (tank):%s None — OS and persistent data reside on Btrfs subvolumes.\n",
-						colorCyan+colorBold, colorReset)
-					fmt.Printf("     %sTip: Press [D] to assign dedicated [ZFS DATA], [ZFS SLOG], or [ZFS L2ARC] disks in Step 2.%s\n",
-						colorDim, colorReset)
 				}
 
-				fmt.Println("────────────────────────────────────────────────────────────────────────────────")
-				fmt.Printf(" %s    Snapper Rollback Engine :%s %sActive (@ + @snapshots + GRUB2 Bootable Snapshot Submenu)%s\n",
-					colorBold, colorReset, colorEmerald+colorBold, colorReset)
-				if len(cfg.ZfsExtraDisks) > 0 {
-					fmt.Printf(" %s[T] Dedicated ZFS Topology  :%s %s%s%s\n", colorBold, colorReset, colorCyan+colorBold, strings.ToUpper(cfg.ZfsTopology), colorReset)
+				rootDisp := "Auto (64 GB on >=128G disk)"
+				if cfg.RootGB > 0 {
+					rootDisp = fmt.Sprintf("%d GB", cfg.RootGB)
+				}
+				swapDisp := "Auto (4–16 GB on >=128G disk)"
+				if cfg.SwapGB < 0 {
+					swapDisp = "Disabled"
+				} else if cfg.SwapGB > 0 {
+					swapDisp = fmt.Sprintf("%d GB", cfg.SwapGB)
 				}
 				fmt.Println("────────────────────────────────────────────────────────────────────────────────")
-				fmt.Printf(" %sControls:%s [T] ZFS Topology  [D] Edit Disk Roles  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset)
+				fmt.Printf(" %s[S] Btrfs Root Size         :%s %s%s%s\n", colorBold, colorReset, colorCyan+colorBold, rootDisp, colorReset)
+				fmt.Printf(" %s[W] Swap Partition Size     :%s %s%s%s\n", colorBold, colorReset, colorYellow+colorBold, swapDisp, colorReset)
+				fmt.Printf(" %s[M] Remainder / Tank Type   :%s %s%s%s\n", colorBold, colorReset, colorGreen+colorBold, tailPoolModeDisplay(cfg.TailMode), colorReset)
+				fmt.Printf(" %s    Snapper Rollback Engine :%s %sActive (@ + @snapshots + GRUB2 Bootable Snapshot Submenu)%s\n",
+					colorBold, colorReset, colorEmerald+colorBold, colorReset)
+				fmt.Printf(" %s[T] OpenZFS Pool Topology   :%s %s%s%s\n", colorBold, colorReset, colorCyan+colorBold, strings.ToUpper(cfg.ZfsTopology), colorReset)
+				fmt.Println("────────────────────────────────────────────────────────────────────────────────")
+				fmt.Printf(" %sControls:%s [P] Partition Editor  [S] Root GB  [W] Swap GB  [M] Remainder Type  [T] Topology  [D] Disks  [B] Back  [Enter] Next\n", colorDim, colorReset)
 
 				key := readRawKey()
 				switch key {
 				case "V":
 					runInstallerLogsScreen(cfg, eval, nil, reader)
+				case "P":
+					runPartitionEditorScreen(&cfg, primaryMB, reader)
+				case "S":
+					cfg.CustomPartitions = nil
+					fmt.Printf("\n Enter Btrfs system root size in GB (0 = auto 64G) [%d]: ", cfg.RootGB)
+					line, _ := reader.ReadString('\n')
+					if v, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && v >= 0 {
+						cfg.RootGB = v
+					}
+				case "W":
+					cfg.CustomPartitions = nil
+					fmt.Printf("\n Enter Swap size in GB (0 = auto, -1 = disable) [%d]: ", cfg.SwapGB)
+					line, _ := reader.ReadString('\n')
+					if v, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && v >= -1 {
+						cfg.SwapGB = v
+					}
+				case "M":
+					cfg.CustomPartitions = nil
+					cfg.TailMode = cycleTailPoolMode(cfg.TailMode)
 				case "T":
 					topos := []string{"auto", "mirror", "raidz1", "raidz2", "raidz3", "stripe"}
 					for i, t := range topos {
@@ -4493,12 +4645,14 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				fmt.Printf(" %s    L2ARC (Read Cache)        :%s %s\n", colorBold, colorReset, l2arcDesc)
 				fmt.Printf(" %s    Hot Spare Devices         :%s %s\n", colorBold, colorReset, spareDesc)
 				fmt.Println("────────────────────────────────────────────────────────────────────────────────")
-				fmt.Printf(" %sControls:%s [↑/↓] Move  [Space/1-4] Select  [C] Custom GB  [T] Topology  [L] /var/log  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset)
+				fmt.Printf(" %sControls:%s [P] Partition Editor  [↑/↓] Move  [Space/1-4] Select  [C] Custom GB  [T] Topology  [L] /var/log  [V] Logs  [B] Back  [Enter] Next\n", colorDim, colorReset)
 
 				key := readRawKey()
 				switch key {
 				case "V":
 					runInstallerLogsScreen(cfg, eval, nil, reader)
+				case "P":
+					runPartitionEditorScreen(&cfg, primaryMB, reader)
 				case "UP", "K":
 					if zfsCursor > 0 {
 						zfsCursor--

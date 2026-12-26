@@ -872,6 +872,12 @@ ZFS_RAID_TOPOLOGY="auto"
 LOGS_ENABLED=0
 LOGS_GB=8
 LOGS_FSTYPE="xfs"
+ROOT_SIZE_GB=0
+SWAP_SIZE_GB=0
+TAIL_POOL_MODE="zfs-pool"
+HOST_RAM_MB=0
+CUSTOM_PARTITIONS_ENABLED=0
+CUSTOM_PARTITION_SPEC=""
 LUKS_ENABLED=0
 LUKS_TPM2=0
 LUKS_PASSPHRASE=""
@@ -2186,14 +2192,60 @@ else
   END_LOGS=$((END_B + LOGS_MB))
 fi
 
-REM_MB=$((DISK_MB - END_LOGS - 16))
+compute_auto_swap_mb() {
+  _cas_disk_mb="$1"
+  if [ "${SWAP_SIZE_GB:-0}" -lt 0 ] 2>/dev/null; then
+    echo 0
+    return 0
+  fi
+  if [ "${SWAP_SIZE_GB:-0}" -gt 0 ] 2>/dev/null; then
+    echo $(( SWAP_SIZE_GB * 1024 ))
+    return 0
+  fi
+  if [ "$_cas_disk_mb" -lt 131072 ]; then
+    echo 0
+    return 0
+  fi
+  _cas_ram_mb="${HOST_RAM_MB:-0}"
+  if [ "$_cas_ram_mb" -le 0 ] && [ -r /proc/meminfo ]; then
+    _cas_ram_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+    _cas_ram_mb=$(( _cas_ram_kb / 1024 ))
+  fi
+  if [ "$_cas_ram_mb" -le 0 ]; then
+    _cas_ram_mb=16384
+  elif [ "$_cas_ram_mb" -lt 4096 ]; then
+    _cas_ram_mb=4096
+  elif [ "$_cas_ram_mb" -gt 16384 ]; then
+    _cas_ram_mb=16384
+  fi
+  echo "$_cas_ram_mb"
+}
+
+SWAP_MB=0
+if [ "$INSTALL_MODE" = "zbm" ] || [ "$INSTALL_MODE" = "btrfs" ]; then
+  SWAP_MB="$(compute_auto_swap_mb "$DISK_MB")"
+elif [ "${SWAP_SIZE_GB:-0}" -gt 0 ] 2>/dev/null; then
+  SWAP_MB=$(( SWAP_SIZE_GB * 1024 ))
+fi
+
+REM_MB=$((DISK_MB - END_LOGS - SWAP_MB - 16))
 if [ "$REM_MB" -lt 1024 ]; then
   REM_MB=1024
 fi
 
 ZFS_MB=0
 BTRFS_MB=0
+TANK_MB=0
 DATA_MB="$REM_MB"
+
+_use_tail_split=0
+if [ "$INSTALL_MODE" = "zbm" ] || [ "$INSTALL_MODE" = "btrfs" ]; then
+  if [ "${TAIL_POOL_MODE:-zfs-pool}" != "unallocated" ] && [ "${TAIL_POOL_MODE:-zfs-pool}" != "none" ]; then
+    if [ "$DISK_MB" -ge 131072 ] || [ "${ROOT_SIZE_GB:-0}" -gt 0 ] 2>/dev/null; then
+      _use_tail_split=1
+    fi
+  fi
+fi
 
 if [ "$INSTALL_MODE" = "zbm" ]; then
   if [ "${LUKS_ENABLED:-0}" = "1" ]; then
@@ -2208,6 +2260,17 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
     DATA_MB=0
     ZFS_MB="$REM_MB"
   fi
+  if [ "$_use_tail_split" = "1" ]; then
+    _root_target_mb=65536
+    if [ "${ROOT_SIZE_GB:-0}" -gt 0 ] 2>/dev/null; then
+      _root_target_mb=$(( ROOT_SIZE_GB * 1024 ))
+    fi
+    _avail_mb=$(( REM_MB - DATA_MB ))
+    if [ "$_avail_mb" -gt $(( _root_target_mb + 1024 )) ]; then
+      ZFS_MB="$_root_target_mb"
+      TANK_MB=$(( _avail_mb - _root_target_mb ))
+    fi
+  fi
 elif [ "$INSTALL_MODE" = "btrfs" ]; then
   if [ "${LUKS_ENABLED:-0}" = "1" ]; then
     DATA_MB=4096
@@ -2220,6 +2283,17 @@ elif [ "$INSTALL_MODE" = "btrfs" ]; then
   else
     DATA_MB=0
     BTRFS_MB="$REM_MB"
+  fi
+  if [ "$_use_tail_split" = "1" ]; then
+    _root_target_mb=65536
+    if [ "${ROOT_SIZE_GB:-0}" -gt 0 ] 2>/dev/null; then
+      _root_target_mb=$(( ROOT_SIZE_GB * 1024 ))
+    fi
+    _avail_mb=$(( REM_MB - DATA_MB ))
+    if [ "$_avail_mb" -gt $(( _root_target_mb + 1024 )) ]; then
+      BTRFS_MB="$_root_target_mb"
+      TANK_MB=$(( _avail_mb - _root_target_mb ))
+    fi
   fi
 else
   case "${ZFS_ALLOC_MODE:-remainder}" in
@@ -2284,12 +2358,15 @@ for md_dev in /dev/md0 /dev/md1 /dev/md2 /dev/md3; do
 done
 
 ZFS_VDEVS=""
+TANK_SYS_VDEVS=""
 BTRFS_DEVS=""
+EXTRA_CUSTOM_PARTS=""
 DISK_IDX=0
 EFI_PART_NUM=2
 ROOT_A_PART_NUM=""
 ROOT_B_PART_NUM=""
 LOGS_PART_NUM=""
+SWAP_PART_NUM=""
 DATA_PART_NUM=""
 ZFS_PART_NUM=""
 BTRFS_PART_NUM=""
@@ -2433,8 +2510,117 @@ for sys_disk in $SYSTEM_DISKS; do
   wipefs -a "$sys_disk" 2>/dev/null || true
   dd if=/dev/zero of="$sys_disk" bs=1M count=16 conv=notrunc 2>/dev/null || true
 
-  if [ "$INSTALL_MODE" = "zbm" ]; then
-    ui_echo "[+] Creating pure ZFSBootMenu GPT partition table on ${sys_disk} (ESP=512MB, LUKS_Data=${DATA_MB}MB, ZFS_zroot=${ZFS_MB}MB)..."
+  if [ "${CUSTOM_PARTITIONS_ENABLED:-0}" = "1" ] && [ -n "${CUSTOM_PARTITION_SPEC:-}" ]; then
+    ui_echo "[+] Applying custom GPT partition table on ${sys_disk}..."
+    parted -s "$sys_disk" mklabel gpt
+    NEXT_PART=1
+    CUR_START=1
+    ROOT_A_PART_NUM=""
+    ROOT_B_PART_NUM=""
+    LOGS_PART_NUM=""
+    SWAP_PART_NUM=""
+    DATA_PART_NUM=""
+
+    _old_ifs="$IFS"
+    IFS=';'
+    for _c_entry in $CUSTOM_PARTITION_SPEC; do
+      IFS="$_old_ifs"
+      [ -n "$_c_entry" ] || continue
+      _c_role="$(printf '%s' "$_c_entry" | cut -d: -f1)"
+      _c_fs="$(printf '%s' "$_c_entry" | cut -d: -f2)"
+      _c_sz="$(printf '%s' "$_c_entry" | cut -d: -f3)"
+      _c_lbl="$(printf '%s' "$_c_entry" | cut -d: -f4)"
+      _c_mp="$(printf '%s' "$_c_entry" | cut -d: -f5)"
+
+      case "$_c_lbl" in
+        ''|*[!A-Za-z0-9_-]*) _c_lbl="axon_part_${NEXT_PART}" ;;
+      esac
+      if [ "$_c_sz" = "remainder" ]; then
+        _c_end="100%"
+      else
+        case "$_c_sz" in
+          ''|*[!0-9]*)
+            ui_echo "[!] FATAL: Invalid custom partition size '${_c_sz}' for ${_c_lbl}."
+            exit 1
+            ;;
+        esac
+        _c_end="$(( CUR_START + _c_sz ))MiB"
+      fi
+
+      case "$_c_fs" in
+        bios_grub)
+          parted -s "$sys_disk" mkpart "$_c_lbl" "${CUR_START}MiB" "$_c_end"
+          parted -s "$sys_disk" set "$NEXT_PART" bios_grub on
+          ;;
+        vfat)
+          parted -s "$sys_disk" mkpart "$_c_lbl" fat32 "${CUR_START}MiB" "$_c_end"
+          if [ "$_c_role" = "esp" ]; then
+            parted -s "$sys_disk" set "$NEXT_PART" esp on
+            if [ "$INSTALL_MODE" = "zbm" ]; then
+              parted -s "$sys_disk" set "$NEXT_PART" legacy_boot on
+            fi
+          fi
+          ;;
+        swap)
+          parted -s "$sys_disk" mkpart "$_c_lbl" linux-swap "${CUR_START}MiB" "$_c_end"
+          ;;
+        zfs)
+          parted -s "$sys_disk" mkpart "${_c_lbl}" "${CUR_START}MiB" "$_c_end"
+          sgdisk -t "${NEXT_PART}:bf01" "$sys_disk" 2>/dev/null || true
+          ;;
+        btrfs|ext4|xfs)
+          parted -s "$sys_disk" mkpart "$_c_lbl" "$_c_fs" "${CUR_START}MiB" "$_c_end"
+          ;;
+        *)
+          parted -s "$sys_disk" mkpart "$_c_lbl" "${CUR_START}MiB" "$_c_end"
+          ;;
+      esac
+
+      _c_dev="$(part_dev "$sys_disk" "$NEXT_PART")"
+      case "$_c_role" in
+        esp) EFI_PART_NUM="$NEXT_PART" ;;
+        swap) SWAP_PART_NUM="$NEXT_PART" ;;
+        root_a) ROOT_A_PART_NUM="$NEXT_PART" ;;
+        root_b) ROOT_B_PART_NUM="$NEXT_PART" ;;
+        logs) LOGS_PART_NUM="$NEXT_PART" ;;
+        data) DATA_PART_NUM="$NEXT_PART" ;;
+        zroot)
+          ZFS_PART_NUM="$NEXT_PART"
+          ZFS_VDEVS="${ZFS_VDEVS} ${_c_dev}"
+          ;;
+        btrfs)
+          BTRFS_PART_NUM="$NEXT_PART"
+          BTRFS_DEVS="${BTRFS_DEVS} ${_c_dev}"
+          ;;
+        tank)
+          if [ "$_c_fs" = "zfs" ]; then
+            TANK_SYS_VDEVS="${TANK_SYS_VDEVS} ${_c_dev}"
+          elif [ "$_c_fs" != "raw" ] && [ "$DISK_IDX" -eq 1 ]; then
+            EXTRA_CUSTOM_PARTS="${EXTRA_CUSTOM_PARTS}${_c_dev}|${_c_fs}|${_c_lbl}|${_c_mp}
+"
+          fi
+          ;;
+        extra)
+          if [ "$_c_fs" = "zfs" ]; then
+            TANK_SYS_VDEVS="${TANK_SYS_VDEVS} ${_c_dev}"
+          elif [ "$_c_fs" = "swap" ]; then
+            SWAP_PART_NUM="$NEXT_PART"
+          elif [ "$_c_fs" != "raw" ] && [ "$DISK_IDX" -eq 1 ]; then
+            EXTRA_CUSTOM_PARTS="${EXTRA_CUSTOM_PARTS}${_c_dev}|${_c_fs}|${_c_lbl}|${_c_mp}
+"
+          fi
+          ;;
+      esac
+
+      if [ "$_c_sz" != "remainder" ]; then
+        CUR_START=$(( CUR_START + _c_sz ))
+      fi
+      NEXT_PART=$(( NEXT_PART + 1 ))
+      IFS=';'
+    done
+    IFS="$_old_ifs"
+  elif [ "$INSTALL_MODE" = "zbm" ]; then
+    ui_echo "[+] Creating ZFSBootMenu GPT partition table on ${sys_disk} (ESP=512MB, Swap=${SWAP_MB}MB, LUKS_Data=${DATA_MB}MB, ZFS_zroot=${ZFS_MB}MB, Tail=${TANK_MB}MB [${TAIL_POOL_MODE}])..."
     EFI_PART_NUM=1
     parted -s "$sys_disk" \
       mklabel gpt \
@@ -2447,22 +2633,63 @@ for sys_disk in $SYSTEM_DISKS; do
     ROOT_A_PART_NUM=""
     ROOT_B_PART_NUM=""
     LOGS_PART_NUM=""
+    SWAP_PART_NUM=""
     DATA_PART_NUM=""
 
-    if [ "$DATA_MB" -gt 0 ]; then
-      DATA_PART_NUM="$NEXT_PART"
-      parted -s "$sys_disk" mkpart axon_data "${DATA_FSTYPE}" "${CUR_START}MiB" "${END_DATA}MiB"
-      CUR_START="$END_DATA"
+    if [ "$SWAP_MB" -gt 0 ]; then
+      SWAP_PART_NUM="$NEXT_PART"
+      END_SWAP=$(( CUR_START + SWAP_MB ))
+      parted -s "$sys_disk" mkpart axon_swap linux-swap "${CUR_START}MiB" "${END_SWAP}MiB"
+      CUR_START="$END_SWAP"
       NEXT_PART=$(( NEXT_PART + 1 ))
     fi
 
-    ZFS_PART_NUM="$NEXT_PART"
-    parted -s "$sys_disk" mkpart "axon_zfs_${DISK_IDX}" "${CUR_START}MiB" 100%
-    sgdisk -t "${ZFS_PART_NUM}:bf01" "$sys_disk" 2>/dev/null || true
-    ZFS_PART=$(part_dev "$sys_disk" "$ZFS_PART_NUM")
-    ZFS_VDEVS="${ZFS_VDEVS} ${ZFS_PART}"
+    if [ "$DATA_MB" -gt 0 ]; then
+      DATA_PART_NUM="$NEXT_PART"
+      END_DATA_PART=$(( CUR_START + DATA_MB ))
+      parted -s "$sys_disk" mkpart axon_data "${DATA_FSTYPE}" "${CUR_START}MiB" "${END_DATA_PART}MiB"
+      CUR_START="$END_DATA_PART"
+      NEXT_PART=$(( NEXT_PART + 1 ))
+    fi
+
+    if [ "$TANK_MB" -gt 0 ]; then
+      ZFS_PART_NUM="$NEXT_PART"
+      END_ZROOT=$(( CUR_START + ZFS_MB ))
+      parted -s "$sys_disk" mkpart "axon_zroot_${DISK_IDX}" "${CUR_START}MiB" "${END_ZROOT}MiB"
+      sgdisk -t "${ZFS_PART_NUM}:bf01" "$sys_disk" 2>/dev/null || true
+      ZFS_PART=$(part_dev "$sys_disk" "$ZFS_PART_NUM")
+      ZFS_VDEVS="${ZFS_VDEVS} ${ZFS_PART}"
+      CUR_START="$END_ZROOT"
+      NEXT_PART=$(( NEXT_PART + 1 ))
+
+      _tail_dev=$(part_dev "$sys_disk" "$NEXT_PART")
+      case "${TAIL_POOL_MODE:-zfs-pool}" in
+        zfs-pool|zfs|tank)
+          parted -s "$sys_disk" mkpart "axon_zfs_${DISK_IDX}" "${CUR_START}MiB" 100%
+          sgdisk -t "${NEXT_PART}:bf01" "$sys_disk" 2>/dev/null || true
+          TANK_SYS_VDEVS="${TANK_SYS_VDEVS} ${_tail_dev}"
+          ;;
+        btrfs-data|ext4-data|xfs-data)
+          _tail_fs="${TAIL_POOL_MODE%-data}"
+          parted -s "$sys_disk" mkpart "axon_tank_${DISK_IDX}" "$_tail_fs" "${CUR_START}MiB" 100%
+          if [ "$DISK_IDX" -eq 1 ]; then
+            EXTRA_CUSTOM_PARTS="${EXTRA_CUSTOM_PARTS}${_tail_dev}|${_tail_fs}|axon_tank_1|/mnt/tank
+"
+          fi
+          ;;
+        raw-partition|raw)
+          parted -s "$sys_disk" mkpart "axon_raw_${DISK_IDX}" "${CUR_START}MiB" 100%
+          ;;
+      esac
+    else
+      ZFS_PART_NUM="$NEXT_PART"
+      parted -s "$sys_disk" mkpart "axon_zfs_${DISK_IDX}" "${CUR_START}MiB" 100%
+      sgdisk -t "${ZFS_PART_NUM}:bf01" "$sys_disk" 2>/dev/null || true
+      ZFS_PART=$(part_dev "$sys_disk" "$ZFS_PART_NUM")
+      ZFS_VDEVS="${ZFS_VDEVS} ${ZFS_PART}"
+    fi
   elif [ "$INSTALL_MODE" = "btrfs" ]; then
-    ui_echo "[+] Creating Btrfs + Snapper GPT partition table on ${sys_disk} (BIOS+ESP=516MB, LUKS_Data=${DATA_MB}MB, Btrfs=${BTRFS_MB}MB)..."
+    ui_echo "[+] Creating Btrfs + Snapper GPT partition table on ${sys_disk} (BIOS+ESP=516MB, Swap=${SWAP_MB}MB, LUKS_Data=${DATA_MB}MB, Btrfs=${BTRFS_MB}MB, Tail=${TANK_MB}MB [${TAIL_POOL_MODE}])..."
     EFI_PART_NUM=2
     parted -s "$sys_disk" \
       mklabel gpt \
@@ -2476,19 +2703,59 @@ for sys_disk in $SYSTEM_DISKS; do
     ROOT_A_PART_NUM=""
     ROOT_B_PART_NUM=""
     LOGS_PART_NUM=""
+    SWAP_PART_NUM=""
     DATA_PART_NUM=""
 
-    if [ "$DATA_MB" -gt 0 ]; then
-      DATA_PART_NUM="$NEXT_PART"
-      parted -s "$sys_disk" mkpart axon_data "${DATA_FSTYPE}" "${CUR_START}MiB" "${END_DATA}MiB"
-      CUR_START="$END_DATA"
+    if [ "$SWAP_MB" -gt 0 ]; then
+      SWAP_PART_NUM="$NEXT_PART"
+      END_SWAP=$(( CUR_START + SWAP_MB ))
+      parted -s "$sys_disk" mkpart axon_swap linux-swap "${CUR_START}MiB" "${END_SWAP}MiB"
+      CUR_START="$END_SWAP"
       NEXT_PART=$(( NEXT_PART + 1 ))
     fi
 
-    BTRFS_PART_NUM="$NEXT_PART"
-    parted -s "$sys_disk" mkpart "axon_btrfs_${DISK_IDX}" btrfs "${CUR_START}MiB" 100%
-    BTRFS_PART=$(part_dev "$sys_disk" "$BTRFS_PART_NUM")
-    BTRFS_DEVS="${BTRFS_DEVS} ${BTRFS_PART}"
+    if [ "$DATA_MB" -gt 0 ]; then
+      DATA_PART_NUM="$NEXT_PART"
+      END_DATA_PART=$(( CUR_START + DATA_MB ))
+      parted -s "$sys_disk" mkpart axon_data "${DATA_FSTYPE}" "${CUR_START}MiB" "${END_DATA_PART}MiB"
+      CUR_START="$END_DATA_PART"
+      NEXT_PART=$(( NEXT_PART + 1 ))
+    fi
+
+    if [ "$TANK_MB" -gt 0 ]; then
+      BTRFS_PART_NUM="$NEXT_PART"
+      END_BTRFS=$(( CUR_START + BTRFS_MB ))
+      parted -s "$sys_disk" mkpart "axon_btrfs_${DISK_IDX}" btrfs "${CUR_START}MiB" "${END_BTRFS}MiB"
+      BTRFS_PART=$(part_dev "$sys_disk" "$BTRFS_PART_NUM")
+      BTRFS_DEVS="${BTRFS_DEVS} ${BTRFS_PART}"
+      CUR_START="$END_BTRFS"
+      NEXT_PART=$(( NEXT_PART + 1 ))
+
+      _tail_dev=$(part_dev "$sys_disk" "$NEXT_PART")
+      case "${TAIL_POOL_MODE:-zfs-pool}" in
+        zfs-pool|zfs|tank)
+          parted -s "$sys_disk" mkpart "axon_zfs_${DISK_IDX}" "${CUR_START}MiB" 100%
+          sgdisk -t "${NEXT_PART}:bf01" "$sys_disk" 2>/dev/null || true
+          TANK_SYS_VDEVS="${TANK_SYS_VDEVS} ${_tail_dev}"
+          ;;
+        btrfs-data|ext4-data|xfs-data)
+          _tail_fs="${TAIL_POOL_MODE%-data}"
+          parted -s "$sys_disk" mkpart "axon_tank_${DISK_IDX}" "$_tail_fs" "${CUR_START}MiB" 100%
+          if [ "$DISK_IDX" -eq 1 ]; then
+            EXTRA_CUSTOM_PARTS="${EXTRA_CUSTOM_PARTS}${_tail_dev}|${_tail_fs}|axon_tank_1|/mnt/tank
+"
+          fi
+          ;;
+        raw-partition|raw)
+          parted -s "$sys_disk" mkpart "axon_raw_${DISK_IDX}" "${CUR_START}MiB" 100%
+          ;;
+      esac
+    else
+      BTRFS_PART_NUM="$NEXT_PART"
+      parted -s "$sys_disk" mkpart "axon_btrfs_${DISK_IDX}" btrfs "${CUR_START}MiB" 100%
+      BTRFS_PART=$(part_dev "$sys_disk" "$BTRFS_PART_NUM")
+      BTRFS_DEVS="${BTRFS_DEVS} ${BTRFS_PART}"
+    fi
   else
     ui_echo "[+] Creating GPT partition table on ${sys_disk} (Mode=${INSTALL_MODE}, Slot=${SLOT_MB}MB, Logs=${LOGS_MB}MB, Data=${DATA_MB}MB, ZFS=${ZFS_MB}MB)..."
     EFI_PART_NUM=2
@@ -2743,6 +3010,36 @@ if [ -n "$DATA_DEV" ]; then
   format_fs "$TARGET_DATA_MAPPER" "$DATA_FSTYPE" "axon_data"
 fi
 
+SWAP_DEV=""
+if [ -n "${SWAP_PART_NUM:-}" ]; then
+  SWAP_DEV=$(part_dev "$PRIMARY_DISK" "$SWAP_PART_NUM")
+  if [ -b "$SWAP_DEV" ] && command -v mkswap >/dev/null 2>&1; then
+    ui_echo "[+] Formatting Swap (${SWAP_DEV} -> axon_swap)..."
+    mkswap -L axon_swap "$SWAP_DEV" >/dev/null 2>&1 || mkswap "$SWAP_DEV" >/dev/null 2>&1 || true
+  fi
+fi
+
+if [ -n "${EXTRA_CUSTOM_PARTS:-}" ]; then
+  printf '%s' "$EXTRA_CUSTOM_PARTS" | while IFS='|' read -r _ep_dev _ep_fs _ep_lbl _ep_mp; do
+    [ -n "$_ep_dev" ] || continue
+    [ -b "$_ep_dev" ] || continue
+    ui_echo "[+] Formatting additional partition (${_ep_dev} -> ${_ep_lbl}, ${_ep_fs})..."
+    case "$_ep_fs" in
+      btrfs)
+        if command -v mkfs.btrfs >/dev/null 2>&1; then
+          mkfs.btrfs -f -L "$_ep_lbl" "$_ep_dev" >/dev/null
+        fi
+        ;;
+      xfs)
+        format_fs "$_ep_dev" "xfs" "$_ep_lbl"
+        ;;
+      ext4)
+        format_fs "$_ep_dev" "ext4" "$_ep_lbl"
+        ;;
+    esac
+  done
+fi
+
 udevadm settle 2>/dev/null || mdev -s 2>/dev/null || true
 
 # ==============================================================================
@@ -2911,7 +3208,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   [ "$ZROOT_TOPO" != "stripe" ] && ZROOT_ARGS="$ZROOT_TOPO"
 
   ZROOT_ACCEL=""
-  if [ -z "$EXTRA_DATA_VDEVS" ]; then
+  if [ -z "$EXTRA_DATA_VDEVS" ] && [ -z "${TANK_SYS_VDEVS:-}" ]; then
     ZROOT_ACCEL="$ZPOOL_ACCEL_ARGS"
   fi
 
@@ -3826,6 +4123,28 @@ FSTAB_EOF
   if [ -n "$LOGS_DEV" ]; then
     echo "LABEL=axon_logs     /var/log            ${LOGS_FSTYPE}    defaults,noatime        0 2" >> /mnt/slot_a/etc/fstab
   fi
+fi
+
+if [ -n "${SWAP_DEV:-}" ] && [ -b "$SWAP_DEV" ]; then
+  if [ "${LUKS_ENABLED:-0}" = "1" ]; then
+    _swap_puuid="$(blkid -s PARTUUID -o value "$SWAP_DEV" 2>/dev/null || true)"
+    _swap_src="$SWAP_DEV"
+    [ -n "$_swap_puuid" ] && _swap_src="PARTUUID=${_swap_puuid}"
+    echo "cryptswap ${_swap_src} /dev/urandom swap,cipher=aes-xts-plain64:sha256,size=512" >> /mnt/slot_a/etc/crypttab
+    echo "/dev/mapper/cryptswap none              swap    sw                      0 0" >> /mnt/slot_a/etc/fstab
+  else
+    echo "LABEL=axon_swap     none                swap    sw                      0 0" >> /mnt/slot_a/etc/fstab
+  fi
+fi
+
+if [ -n "${EXTRA_CUSTOM_PARTS:-}" ]; then
+  printf '%s' "$EXTRA_CUSTOM_PARTS" | while IFS='|' read -r _ep_dev _ep_fs _ep_lbl _ep_mp; do
+    [ -n "$_ep_dev" ] && [ -n "$_ep_mp" ] || continue
+    mkdir -p "/mnt/slot_a${_ep_mp}"
+    _ep_pass=2
+    [ "$_ep_fs" = "btrfs" ] && _ep_pass=0
+    echo "LABEL=${_ep_lbl}    ${_ep_mp}           ${_ep_fs}    defaults,noatime,nofail 0 ${_ep_pass}" >> /mnt/slot_a/etc/fstab
+  done
 fi
 
 # Persist mdadm configuration if System RAID-1 is active
@@ -4789,6 +5108,7 @@ fi
 emit_phase 7 8 "Configuring OpenZFS storage pool topology & accelerators..."
 
 SYS_ZFS_VDEVS=$(echo "$ZFS_VDEVS" | tr -s ' ' | sed 's/^ //;s/ $//')
+TANK_SYS_VDEVS=$(echo "${TANK_SYS_VDEVS:-}" | tr -s ' ' | sed 's/^ //;s/ $//')
 EXTRA_DATA_VDEVS=""
 for xd in $ZFS_EXTRA_DISKS; do
   if [ -b "$xd" ]; then
@@ -4868,11 +5188,15 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   JSON_L2ARC=$(to_json_array "$L2ARC_VDEVS")
   JSON_SPARE=$(to_json_array "$SPARE_VDEVS")
   ZFS_GB=$(( ZFS_MB / 1024 ))
+  TANK_ALL_VDEVS=$(echo "${TANK_SYS_VDEVS} ${EXTRA_DATA_VDEVS}" | tr -s ' ' | sed 's/^ //;s/ $//')
 
-  if [ -n "$EXTRA_DATA_VDEVS" ]; then
-    TANK_CNT=$(echo "$EXTRA_DATA_VDEVS" | wc -w | tr -d ' ')
+  if [ -n "$TANK_ALL_VDEVS" ]; then
+    TANK_CNT=$(echo "$TANK_ALL_VDEVS" | wc -w | tr -d ' ')
     RESOLVED_TOPOLOGY=$(resolve_zfs_topology "${ZFS_RAID_TOPOLOGY:-auto}" "$TANK_CNT")
-    JSON_VDEVS=$(to_json_array "$EXTRA_DATA_VDEVS")
+    JSON_VDEVS=$(to_json_array "$TANK_ALL_VDEVS")
+    if [ "${TANK_MB:-0}" -gt 0 ]; then
+      ZFS_GB=$(( TANK_MB / 1024 ))
+    fi
 
     cat << ZFS_JSON_EOF > /mnt/data/install-zfs.json
 {
@@ -4893,11 +5217,11 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
 }
 ZFS_JSON_EOF
 
-    ui_echo "[+] Creating Dedicated OpenZFS Storage Pool 'tank' (topology=${RESOLVED_TOPOLOGY}, vdevs=${EXTRA_DATA_VDEVS})..."
+    ui_echo "[+] Creating Dedicated OpenZFS Storage Pool 'tank' (topology=${RESOLVED_TOPOLOGY}, vdevs=${TANK_ALL_VDEVS})..."
     TANK_ARGS=""
     [ "$RESOLVED_TOPOLOGY" != "stripe" ] && TANK_ARGS="$RESOLVED_TOPOLOGY"
     # shellcheck disable=SC2086
-    zpool create -f -o ashift=12 -o autotrim=on -O compression=lz4 -O acltype=posixacl -O xattr=sa -O normalization=formD -O mountpoint=/mnt/tank -R /mnt/slot_a tank $TANK_ARGS $EXTRA_DATA_VDEVS $ZPOOL_ACCEL_ARGS 2>/dev/null || true
+    zpool create -f -o ashift=12 -o autotrim=on -O compression=lz4 -O acltype=posixacl -O xattr=sa -O normalization=formD -O mountpoint=/mnt/tank -R /mnt/slot_a tank $TANK_ARGS $TANK_ALL_VDEVS $ZPOOL_ACCEL_ARGS 2>/dev/null || true
   else
     zfs create -o mountpoint=/mnt/tank zroot/tank 2>/dev/null || true
     cat << ZFS_JSON_EOF > /mnt/data/install-zfs.json
@@ -4921,7 +5245,7 @@ ZFS_JSON_EOF
   ui_echo "[+] Taking immutable @factory-initial snapshot on ${INIT_BE}..."
   zfs snapshot "${INIT_BE}@factory-initial" 2>/dev/null || true
 else
-  ZFS_VDEVS=$(echo "${SYS_ZFS_VDEVS} ${EXTRA_DATA_VDEVS}" | tr -s ' ' | sed 's/^ //;s/ $//')
+  ZFS_VDEVS=$(echo "${SYS_ZFS_VDEVS} ${TANK_SYS_VDEVS} ${EXTRA_DATA_VDEVS}" | tr -s ' ' | sed 's/^ //;s/ $//')
   if [ -n "$ZFS_VDEVS" ]; then
     VDEV_COUNT=$(echo "$ZFS_VDEVS" | wc -w | tr -d ' ')
     RESOLVED_TOPOLOGY=$(resolve_zfs_topology "${ZFS_RAID_TOPOLOGY:-auto}" "$VDEV_COUNT")
@@ -4932,7 +5256,7 @@ else
     JSON_SPARE=$(to_json_array "$SPARE_VDEVS")
 
     TARGET_POOL_NAME="tank"
-    ZFS_GB=$(( ZFS_MB / 1024 ))
+    ZFS_GB=$(( (ZFS_MB + TANK_MB) / 1024 ))
     cat << ZFS_JSON_EOF > /mnt/data/install-zfs.json
 {
   "poolName": "${TARGET_POOL_NAME}",
