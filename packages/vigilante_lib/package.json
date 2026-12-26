@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@casl/ability": "^7.1.4",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "detect-port": "^2.1.0",
     "execa": "^10.2.1",
     "fast-xml-parser": "^5.12.1",
