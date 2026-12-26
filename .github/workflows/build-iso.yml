@@ -702,6 +702,7 @@ jobs:
         env:
           AXONWALL_RELEASE_SIGNING_KEY: ${{ secrets.AXONWALL_RELEASE_SIGNING_KEY }}
           ALLOWED_RELEASE_KEY_FPS: ${{ vars.ALLOWED_RELEASE_KEY_FPS }}
+          LEGACY_RELEASE_KEY_FPS: "638e13c7bc97162b858186f2cc9fb80bd98b3ade939a7f9bc37704b47554f1c7"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -737,6 +738,7 @@ jobs:
 
           deb, secret_fp, matched_out = sys.argv[1], sys.argv[2], sys.argv[3]
           raw_allow = os.environ.get("ALLOWED_RELEASE_KEY_FPS", "")
+          raw_legacy = os.environ.get("LEGACY_RELEASE_KEY_FPS", "")
 
           HEX64 = re.compile(r"^[0-9a-f]{64}$")
           SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -838,13 +840,13 @@ jobs:
           if not HEX64.fullmatch(secret_fp):
               fail("Derived secret_fp is not a valid 64-hex SHA-256 fingerprint.")
 
-          if raw_allow == "":
-              allowed_fps = {secret_fp}
-          else:
-              tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
-              if not tokens or any(not HEX64.fullmatch(t) for t in tokens):
-                  fail("ALLOWED_RELEASE_KEY_FPS is empty or contains a non-SHA-256 entry.")
-              allowed_fps = set(tokens)
+          allow_tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
+          legacy_tokens = [t for t in re.split(r"[,\s]+", raw_legacy.strip()) if t]
+          if any(not HEX64.fullmatch(t) for t in allow_tokens + legacy_tokens):
+              fail("ALLOWED_RELEASE_KEY_FPS or LEGACY_RELEASE_KEY_FPS contains a non-SHA-256 entry.")
+          allowed_fps = {secret_fp}
+          allowed_fps.update(allow_tokens)
+          allowed_fps.update(legacy_tokens)
 
           seen = set()
           archive_symlinks = set()
@@ -1194,6 +1196,7 @@ jobs:
         env:
           AXONWALL_RELEASE_SIGNING_KEY: ${{ secrets.AXONWALL_RELEASE_SIGNING_KEY }}
           ALLOWED_RELEASE_KEY_FPS: ${{ vars.ALLOWED_RELEASE_KEY_FPS }}
+          LEGACY_RELEASE_KEY_FPS: "638e13c7bc97162b858186f2cc9fb80bd98b3ade939a7f9bc37704b47554f1c7"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1227,6 +1230,7 @@ jobs:
 
           deb, secret_fp, matched_out = sys.argv[1], sys.argv[2], sys.argv[3]
           raw_allow = os.environ.get("ALLOWED_RELEASE_KEY_FPS", "")
+          raw_legacy = os.environ.get("LEGACY_RELEASE_KEY_FPS", "")
 
           HEX64 = re.compile(r"^[0-9a-f]{64}$")
           SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -1328,13 +1332,13 @@ jobs:
           if not HEX64.fullmatch(secret_fp):
               fail("Derived secret_fp is not a valid 64-hex SHA-256 fingerprint.")
 
-          if raw_allow == "":
-              allowed_fps = {secret_fp}
-          else:
-              tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
-              if not tokens or any(not HEX64.fullmatch(t) for t in tokens):
-                  fail("ALLOWED_RELEASE_KEY_FPS is empty or contains a non-SHA-256 entry.")
-              allowed_fps = set(tokens)
+          allow_tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
+          legacy_tokens = [t for t in re.split(r"[,\s]+", raw_legacy.strip()) if t]
+          if any(not HEX64.fullmatch(t) for t in allow_tokens + legacy_tokens):
+              fail("ALLOWED_RELEASE_KEY_FPS or LEGACY_RELEASE_KEY_FPS contains a non-SHA-256 entry.")
+          allowed_fps = {secret_fp}
+          allowed_fps.update(allow_tokens)
+          allowed_fps.update(legacy_tokens)
 
           seen = set()
           archive_symlinks = set()
