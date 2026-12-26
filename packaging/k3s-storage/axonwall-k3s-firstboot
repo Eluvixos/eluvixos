@@ -960,7 +960,7 @@ metadata:
   namespace: kube-system
 spec:
   chart: oci://ghcr.io/eluvixos/charts/axonwall-analytics
-  version: "0.33.0"
+  version: "0.34.0"
   targetNamespace: axonwall-analytics
   createNamespace: true
   valuesContent: |-
