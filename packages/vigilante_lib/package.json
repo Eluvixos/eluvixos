@@ -33,7 +33,7 @@
     "ink-select-input": "^6.2.0",
     "ink-spinner": "^5.0.0",
     "jose": "^6.3.1",
-    "js-yaml": "^5.3.0",
+    "js-yaml": "^5.6.1",
     "nastymap": "workspace:*",
     "react": "^19.3.1",
     "sudo-prompt": "^9.2.1",
