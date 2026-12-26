@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Capture physical KEY_POWER presses on EluvixOS appliances without powering off."""
+import glob, json, os, select, socket, struct, subprocess, time, urllib.request
+
+EV_KEY = 0x01
+KEY_POWER = 116
+EVENT_FMT = "llHHi"
+EVENT_SIZE = struct.calcsize(EVENT_FMT)
+DEBOUNCE_SEC = 5.0
+
+
+def supports_power_key(event_name):
+    cap_path = f"/sys/class/input/{event_name}/device/capabilities/key"
+    try:
+        words = open(cap_path).read().strip().split()
+        bits = 0
+        for i, w in enumerate(reversed(words)):
+            bits |= int(w, 16) << (i * 64)
+        return bool(bits & (1 << KEY_POWER))
+    except Exception:
+        return False
+
+
+def find_power_devices():
+    return [
+        path
+        for path in sorted(glob.glob("/dev/input/event*"))
+        if supports_power_key(os.path.basename(path))
+    ]
+
+
+def dispatch_alert(dev_path):
+    host = socket.gethostname()
+    msg = (
+        f"[CRIT] Physical power button pressed on {host} ({dev_path}) "
+        f"— power-off suppressed by eluvixos-powerkey-guard."
+    )
+    try:
+        subprocess.run(["logger", "-p", "daemon.crit", "-t", "eluvixos-powerkey", msg], check=False)
+    except Exception:
+        pass
+    urls = []
+    for cfg_path in [
+        "/etc/eluvixos/managed/gatus_ntfy_config.json",
+        "/etc/eluvixos/managed/alert_stack_config.json",
+    ]:
+        try:
+            data = json.load(open(cfg_path))
+            for k in ("ntfyUrl", "webhookUrl"):
+                u = data.get(k) or (data.get("ntfy", {}) or {}).get("url")
+                if isinstance(u, str) and u.startswith(("http://", "https://")):
+                    urls.append(u)
+        except Exception:
+            pass
+    for u in dict.fromkeys(urls):
+        try:
+            req = urllib.request.Request(
+                u,
+                data=msg.encode("utf-8"),
+                method="POST",
+                headers={"Title": f"Power button pressed on {host}", "Priority": "urgent"},
+            )
+            urllib.request.urlopen(req, timeout=5).close()
+        except Exception:
+            pass
+
+
+def main():
+    fds = {}
+    for p in find_power_devices():
+        try:
+            fds[os.open(p, os.O_RDONLY | os.O_NONBLOCK)] = p
+        except OSError:
+            pass
+    if not fds:
+        while True:
+            time.sleep(60)
+    last_ts = 0.0
+    while True:
+        rlist, _, _ = select.select(list(fds.keys()), [], [], 30.0)
+        for fd in rlist:
+            try:
+                buf = os.read(fd, EVENT_SIZE * 16)
+            except OSError:
+                continue
+            for off in range(0, len(buf) - EVENT_SIZE + 1, EVENT_SIZE):
+                _, _, ev_type, ev_code, ev_val = struct.unpack_from(EVENT_FMT, buf, off)
+                if ev_type == EV_KEY and ev_code == KEY_POWER and ev_val == 1:
+                    now = time.monotonic()
+                    if now - last_ts >= DEBOUNCE_SEC:
+                        last_ts = now
+                        dispatch_alert(fds[fd])
+
+
+if __name__ == "__main__":
+    main()

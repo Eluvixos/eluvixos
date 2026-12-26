@@ -1,0 +1,12 @@
+[Unit]
+Description=EluvixOS Power Button Capture & Alert Guard
+After=local-fs.target systemd-logind.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/eluvixos-powerkey-guard
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

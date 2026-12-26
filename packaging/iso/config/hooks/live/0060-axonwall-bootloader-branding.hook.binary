@@ -84,7 +84,7 @@ if [ -d "${BIN_DIR}/boot/grub" ]; then
   mkdir -p "${BIN_DIR}/boot/grub/live-theme"
 
   cat > "${BIN_DIR}/boot/grub/live-theme/theme.txt" << 'GRUB_THEME_EOF'
-desktop-image: "../splash.png"
+desktop-image: "splash.png"
 title-color: "#34d399"
 title-font: "Unifont Regular 16"
 title-text: ""

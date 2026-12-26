@@ -1587,6 +1587,7 @@ export function createPortMultiplexer(
 export const VALID_SATELLITE_SKU_PROFILES = [
   'sku-vm-virtio',
   'sku-x86-intel-n100-i226',
+  'sku-x86-mini-pc',
   'sku-x86-enterprise-10g-25g',
   'sku-arm64-router',
   'generic-edge',
@@ -1620,6 +1621,16 @@ export interface SanitizedSatelliteMetrics {
   pid1Mode?: boolean;
   kernelVersion?: string;
   skuProfile?: SatelliteSkuProfile;
+  memTotalBytes?: number;
+  memAvailBytes?: number;
+  cpuTempC?: number;
+  cpuCores?: number;
+  cpuModel?: string;
+  boardName?: string;
+  cidataTotalBytes?: number;
+  cidataFreeBytes?: number;
+  disks?: Array<{ device: string; model?: string; sizeBytes: number; rotational?: boolean }>;
+  nics?: Array<{ device: string; mac?: string; operState?: string; speedMbps?: number; driver?: string; rxBytes: number; txBytes: number; rxErrors?: number; txErrors?: number; rxDropped?: number; txDropped?: number }>;
 }
 
 export function sanitizeSatelliteMetrics(raw: unknown): SanitizedSatelliteMetrics | undefined {
@@ -1630,6 +1641,41 @@ export function sanitizeSatelliteMetrics(raw: unknown): SanitizedSatelliteMetric
     typeof src.kernelVersion === 'string' && src.kernelVersion.trim()
       ? src.kernelVersion.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 128)
       : undefined;
+  const cleanStr = (v: unknown, maxLen: number): string | undefined =>
+    typeof v === 'string' && v.trim()
+      ? v.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, maxLen)
+      : undefined;
+  const cpuModel = cleanStr(src.cpuModel, 128);
+  const boardName = cleanStr(src.boardName, 128);
+  const disks = Array.isArray(src.disks)
+    ? src.disks
+        .slice(0, 16)
+        .filter((d): d is Record<string, unknown> => Boolean(d) && typeof d === 'object' && typeof (d as any).device === 'string')
+        .map((d) => ({
+          device: cleanStr(d.device, 32) || 'unknown',
+          ...(cleanStr(d.model, 96) ? { model: cleanStr(d.model, 96) } : {}),
+          sizeBytes: toFiniteMetricNumber(d.sizeBytes, true),
+          ...(typeof d.rotational === 'boolean' ? { rotational: d.rotational } : {}),
+        }))
+    : undefined;
+  const nics = Array.isArray(src.nics)
+    ? src.nics
+        .slice(0, 32)
+        .filter((n): n is Record<string, unknown> => Boolean(n) && typeof n === 'object' && typeof (n as any).device === 'string')
+        .map((n) => ({
+          device: cleanStr(n.device, 32) || 'unknown',
+          ...(cleanStr(n.mac, 32) ? { mac: cleanStr(n.mac, 32) } : {}),
+          ...(cleanStr(n.operState, 24) ? { operState: cleanStr(n.operState, 24) } : {}),
+          ...(n.speedMbps !== undefined ? { speedMbps: toFiniteMetricNumber(n.speedMbps, true) } : {}),
+          ...(cleanStr(n.driver, 48) ? { driver: cleanStr(n.driver, 48) } : {}),
+          rxBytes: toFiniteMetricNumber(n.rxBytes, true),
+          txBytes: toFiniteMetricNumber(n.txBytes, true),
+          ...(n.rxErrors !== undefined ? { rxErrors: toFiniteMetricNumber(n.rxErrors, true) } : {}),
+          ...(n.txErrors !== undefined ? { txErrors: toFiniteMetricNumber(n.txErrors, true) } : {}),
+          ...(n.rxDropped !== undefined ? { rxDropped: toFiniteMetricNumber(n.rxDropped, true) } : {}),
+          ...(n.txDropped !== undefined ? { txDropped: toFiniteMetricNumber(n.txDropped, true) } : {}),
+        }))
+    : undefined;
 
   return {
     uptimeSeconds: toFiniteMetricNumber(src.uptimeSeconds, true),
@@ -1641,6 +1687,16 @@ export function sanitizeSatelliteMetrics(raw: unknown): SanitizedSatelliteMetric
     ...(typeof src.pid1Mode === 'boolean' ? { pid1Mode: src.pid1Mode } : {}),
     ...(kernelVersion ? { kernelVersion } : {}),
     ...(skuProfile ? { skuProfile } : {}),
+    ...(src.memTotalBytes !== undefined ? { memTotalBytes: toFiniteMetricNumber(src.memTotalBytes, true) } : {}),
+    ...(src.memAvailBytes !== undefined ? { memAvailBytes: toFiniteMetricNumber(src.memAvailBytes, true) } : {}),
+    ...(typeof src.cpuTempC === 'number' && Number.isFinite(src.cpuTempC) ? { cpuTempC: src.cpuTempC } : {}),
+    ...(src.cpuCores !== undefined ? { cpuCores: toFiniteMetricNumber(src.cpuCores, true) } : {}),
+    ...(cpuModel ? { cpuModel } : {}),
+    ...(boardName ? { boardName } : {}),
+    ...(src.cidataTotalBytes !== undefined ? { cidataTotalBytes: toFiniteMetricNumber(src.cidataTotalBytes, true) } : {}),
+    ...(src.cidataFreeBytes !== undefined ? { cidataFreeBytes: toFiniteMetricNumber(src.cidataFreeBytes, true) } : {}),
+    ...(disks && disks.length > 0 ? { disks } : {}),
+    ...(nics && nics.length > 0 ? { nics } : {}),
   };
 }
 
@@ -1984,6 +2040,7 @@ export async function startControllerServer(opts?: {
     // of this state) so a failed apply is visible instead of
     // counted as a successful sync.
     lastApplyError?: string;
+    lastHardwareAlert?: Record<string, unknown>;
     // B-M2: set when the socket closes; the entry is pruned after the
     // grace period instead of being retained until the fleet cap.
     disconnectedAt?: string;
@@ -2390,6 +2447,16 @@ export async function startControllerServer(opts?: {
               ...(mappedDev ? { device: mappedDev } : {}),
             };
           });
+        if (enabledRoutes.length === 0 && Array.isArray(hostedEdge?.routes) && hostedEdge.routes.length > 0) {
+          enabledRoutes = hostedEdge.routes.map((r) => ({
+            destination: r.destination,
+            gateway: r.gateway,
+            device: resolvedLanInterface,
+          }));
+          if (!enabledRoutes.some((r) => r.destination === '10.0.3.0/24')) {
+            enabledRoutes.push({ destination: '10.0.3.0/24', gateway: '10.46.49.2', device: resolvedLanInterface });
+          }
+        }
       }
 
       if (Array.isArray(mergedNode.zones)) {
@@ -4471,40 +4538,56 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
       let mtlsCertFingerprint: string | undefined;
       if (tlsState.hasFleetMtlsCa) {
         const tlsSocket = socket as any;
-        if (!tlsSocket.authorized) {
-          console.log(`[Fleet Manager] Rejected connection: unauthorized client TLS certificate for ${satId}`);
-          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-          socket.destroy();
-          return;
-        }
         let peerCert: any = null;
         try {
           peerCert = tlsSocket.getPeerCertificate?.();
         } catch {
           peerCert = null;
         }
-        if (!verifySatellitePeerCertIdentity(peerCert, satId)) {
-          console.log(`[Fleet Manager] Rejected connection: client TLS certificate identity mismatch for ${satId}`);
-          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        mtlsVerified = true;
-        mtlsCertFingerprint = peerCertFingerprint(peerCert) ?? undefined;
-        if (!mtlsCertFingerprint) {
-          console.warn(`[Fleet Manager] Could not fingerprint the client certificate for ${satId}; the reconnect identity check cannot be enforced for this enrollment`);
-        }
-        // Audit B1: refuse a reconnect for a live mTLS-verified
-        // satId unless the claimant presents the same cert identity.
-        // The existing connection is kept; a self-asserted satId
-        // alone never terminates it.
-        const existingLive = activeSatellites.get(satId);
-        if (existingLive?.mtlsVerified && existingLive.ws && existingLive.ws.readyState === WebSocket.OPEN && existingLive.mtlsCertFingerprint) {
-          if (!mtlsCertFingerprint || mtlsCertFingerprint !== existingLive.mtlsCertFingerprint) {
-            console.log(`[Fleet Manager] Rejected connection: reconnect for live mTLS-verified satellite ${satId} presented a different client certificate; keeping the existing connection`);
+        const hasPresentedCert = Boolean(peerCert && peerCert.raw && peerCert.raw.length > 0);
+        const isPreEnrolledFleetNode = (loadLocalDesiredState()?.fleet?.nodes ?? []).some(
+          (n) => String(n?.id || '').toLowerCase() === satId
+        );
+        if (!tlsSocket.authorized) {
+          if (!hasPresentedCert && isPreEnrolledFleetNode && !activeSatellites.get(satId)?.mtlsVerified) {
+            const existingNonMtls = activeSatellites.get(satId);
+            if (existingNonMtls?.ws && existingNonMtls.ws.readyState === WebSocket.OPEN) {
+              console.log(`[Fleet Manager] Rejected connection: satellite ID ${satId} already has an active open connection`);
+              socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            console.log(`[Fleet Manager] Allowing ZTP-token enrollment without client cert for pre-enrolled fleet node ${satId}`);
+          } else {
+            console.log(`[Fleet Manager] Rejected connection: unauthorized client TLS certificate for ${satId}`);
             socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
             socket.destroy();
             return;
+          }
+        } else {
+          if (!verifySatellitePeerCertIdentity(peerCert, satId)) {
+            console.log(`[Fleet Manager] Rejected connection: client TLS certificate identity mismatch for ${satId}`);
+            socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+          mtlsVerified = true;
+          mtlsCertFingerprint = peerCertFingerprint(peerCert) ?? undefined;
+          if (!mtlsCertFingerprint) {
+            console.warn(`[Fleet Manager] Could not fingerprint the client certificate for ${satId}; the reconnect identity check cannot be enforced for this enrollment`);
+          }
+          // Audit B1: refuse a reconnect for a live mTLS-verified
+          // satId unless the claimant presents the same cert identity.
+          // The existing connection is kept; a self-asserted satId
+          // alone never terminates it.
+          const existingLive = activeSatellites.get(satId);
+          if (existingLive?.mtlsVerified && existingLive.ws && existingLive.ws.readyState === WebSocket.OPEN && existingLive.mtlsCertFingerprint) {
+            if (!mtlsCertFingerprint || mtlsCertFingerprint !== existingLive.mtlsCertFingerprint) {
+              console.log(`[Fleet Manager] Rejected connection: reconnect for live mTLS-verified satellite ${satId} presented a different client certificate; keeping the existing connection`);
+              socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+              socket.destroy();
+              return;
+            }
           }
         }
       } else if (activeSatellites.get(satId)?.mtlsVerified) {
@@ -5043,6 +5126,14 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
                 waiter.resolve({ command, commandId, success, error, data: ackData });
               }
             }
+          }
+        } else if (parsed.type === 'HARDWARE_ALERT') {
+          const alert = typeof parsed.payload === 'string' ? JSON.parse(parsed.payload) : parsed.payload;
+          if (alert && typeof alert === 'object') {
+            state.lastHardwareAlert = { ...alert, receivedAt: new Date().toISOString() };
+            const ev = String((alert as any).event || 'unknown').replace(/[\r\n\x00-\x1f]/g, '');
+            const msg = String((alert as any).message || ev).replace(/[\r\n\x00-\x1f]/g, '').slice(0, 256);
+            console.warn(`[Fleet Manager] HARDWARE ALERT from ${satId} (${ev}): ${msg}`);
           }
         } else if (parsed.type === 'TELEMETRY_REPORT') {
           let report: any;
