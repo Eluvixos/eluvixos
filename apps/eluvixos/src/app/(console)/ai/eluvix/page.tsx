@@ -873,7 +873,7 @@ export default function EluvixRouterStudioPage() {
 
                 <label className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 p-4">
                   <div>
-                    <div className="text-sm font-medium text-slate-200">Auto-Bind Local Axonwall Directory</div>
+                    <div className="text-sm font-medium text-slate-200">Auto-Bind Local EluvixOS Directory</div>
                     <div className="text-xs text-slate-400">Inject credentials via /etc/eluvixos/ldap-plugins/eluvix.json</div>
                   </div>
                   <input

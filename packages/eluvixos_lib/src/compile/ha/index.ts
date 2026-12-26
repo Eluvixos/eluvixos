@@ -63,7 +63,7 @@ export function compileKeepalived(
   const lines: string[] = [];
   const safeHostname = hostname.split(/[\r\n]/)[0].trim().replace(/[^a-zA-Z0-9_.-]/g, '') || 'axonwall';
 
-  lines.push('! Configuration File for keepalived (Axonwall Managed)');
+  lines.push('! Configuration File for keepalived (EluvixOS Managed)');
   lines.push('');
   lines.push('global_defs {');
   lines.push(`    router_id ${safeHostname}`);
@@ -198,7 +198,7 @@ export function compileConntrackd(ha: HighAvailabilityConfig, localIp: string = 
   const safeInterface = sync.interface.split(/[\r\n]/)[0].trim().replace(/[^a-zA-Z0-9_.-]/g, '');
   const safePort = Math.max(1, Math.min(65535, Number(sync.port) || 3780));
 
-  lines.push('# conntrackd.conf - Axonwall High Availability State Synchronization');
+  lines.push('# conntrackd.conf - EluvixOS High Availability State Synchronization');
   lines.push('Sync {');
   lines.push(`    Mode ${safeMode} {`);
   if (safeMode === 'FTFW') {
@@ -444,7 +444,7 @@ export function compileLitestreamConfig(ha: HighAvailabilityConfig): string {
   };
   const lines: string[] = [];
 
-  lines.push('# /etc/litestream.yml - Managed by Axonwall High Availability');
+  lines.push('# /etc/litestream.yml - Managed by EluvixOS High Availability');
   lines.push('# Documentation: https://litestream.io/reference/config/');
   lines.push('');
   lines.push('dbs:');
@@ -489,7 +489,7 @@ export function compileLitestreamConfig(ha: HighAvailabilityConfig): string {
 }
 
 /**
- * Compiles native Axonwall SQLite sync daemon configuration (/etc/eluvixos/sqlite_sync.json).
+ * Compiles native EluvixOS SQLite sync daemon configuration (/etc/eluvixos/sqlite_sync.json).
  */
 export function compileSqliteSyncConfig(ha: HighAvailabilityConfig, localIp: string = '127.0.0.1'): Record<string, any> {
   const sync = ha.sqliteSync ?? {

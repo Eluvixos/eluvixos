@@ -238,7 +238,7 @@ export default function ThreatHarvesterPage() {
       setStatusBanner({
         kind: liveRes.success ? 'ok' : 'warn',
         text: liveRes.success
-          ? `Axonwall Blackbox harvester ${!pluginEnabled ? 'enabled' : 'disabled'} in DesiredState and live daemon.`
+          ? `EluvixOS Blackbox harvester ${!pluginEnabled ? 'enabled' : 'disabled'} in DesiredState and live daemon.`
           : `Saved DesiredState toggle, but live daemon returned: ${liveRes.error || 'unreachable'}`,
       });
       await loadAll();
@@ -411,7 +411,7 @@ export default function ThreatHarvesterPage() {
               <Binary className="w-6 h-6" />
             </span>
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Axonwall Blackbox: eBPF Threat-LLM Harvester
+              EluvixOS Blackbox: eBPF Threat-LLM Harvester
             </h1>
             <span
               className={`px-2.5 py-0.5 text-xs font-mono font-semibold rounded-full border ${
@@ -690,7 +690,7 @@ export default function ThreatHarvesterPage() {
               </div>
               <p className="text-xs text-slate-400">
                 To prevent key material leakage and observer feedback loops, <code className="text-cyan-300">uprobe/SSL_write</code>{' '}
-                is unconditionally blocked for these Axonwall control-plane daemons even if specified in an allowlist:
+                is unconditionally blocked for these EluvixOS control-plane daemons even if specified in an allowlist:
               </p>
               <div className="flex flex-wrap gap-2">
                 {(status?.excludedUprobeDaemons || []).map((daemon) => (
@@ -1420,7 +1420,7 @@ export default function ThreatHarvesterPage() {
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <Upload className="w-4 h-4 text-emerald-400" />
-              Axonwall Vault / Fleet S3 Data-Lake Shipper (AWS SigV4)
+              EluvixOS Vault / Fleet S3 Data-Lake Shipper (AWS SigV4)
             </h2>
 
             <label className="flex items-center gap-2.5 text-xs text-slate-200">
@@ -1435,7 +1435,7 @@ export default function ThreatHarvesterPage() {
                 }
                 className="rounded border-slate-700 bg-slate-950 text-emerald-500"
               />
-              Enable AWS SigV4 corpus shipping to S3 / MinIO / Axonwall Vault
+              Enable AWS SigV4 corpus shipping to S3 / MinIO / EluvixOS Vault
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

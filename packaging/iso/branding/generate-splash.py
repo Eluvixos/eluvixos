@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Axonwall Bootloader Splash Screen Generator (640x480 PNG)
+EluvixOS Bootloader Splash Screen Generator (640x480 PNG)
 =========================================================
 Zero-dependency pure-Python vector/pixel renderer that generates the branded
 BIOS (ISOLINUX vesamenu) and UEFI (GRUB2 gfxterm) 640x480 background splash
-images for Axonwall Appliance ISOs:
-  - splash.png       (Axonwall Enterprise Linux Next-Generation Firewall)
-  - splash-vault.png (Axonwall Vault Immutable Backup & Storage Appliance)
+images for EluvixOS Appliance ISOs:
+  - splash.png       (EluvixOS Enterprise Linux Next-Generation Firewall)
+  - splash-vault.png (EluvixOS Vault Immutable Backup & Storage Appliance)
 """
 
 from __future__ import annotations

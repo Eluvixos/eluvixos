@@ -1,5 +1,5 @@
 # ==============================================================================
-# Axonwall Self-Contained OpenEBS ZFS-LocalPV v2.6.0 Operator Manifest
+# EluvixOS Self-Contained OpenEBS ZFS-LocalPV v2.6.0 Operator Manifest
 # ==============================================================================
 # Tuned for barebones K3s + OpenZFS storage appliances (low 32Mi memory requests,
 # analytics disabled, pinned upstream CSI sidecar & OpenEBS v2.6.0 images).

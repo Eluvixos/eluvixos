@@ -502,7 +502,7 @@ const frrHook: NftPluginHook = {
         mergedNeighbors.push({
           peerIp: '127.0.0.1',
           remoteAs: effectiveFrr.bgp.asNumber,
-          description: 'Axonwall K3s Cilium BGP Speaker',
+          description: 'EluvixOS K3s Cilium BGP Speaker',
           bfd: false,
           nextHopSelf: true,
           softReconfiguration: true,
@@ -556,7 +556,7 @@ const bgpLookingGlassHook: NftPluginHook = {
       return EMPTY_FILES;
     }
     const caddy = [
-      '# Managed by Axonwall BGP Looking Glass plugin',
+      '# Managed by EluvixOS BGP Looking Glass plugin',
       `${rawDomain} {`,
       '\t@lg_api {',
       '\t\tmethod GET POST',
@@ -1135,7 +1135,7 @@ const openvpnHook: NftPluginHook = {
       });
       files.push({
         path: `/etc/openvpn/ccd/${safeSrv}/.keep`,
-        content: '# Managed by Axonwall\n',
+        content: '# Managed by EluvixOS\n',
         fileMode: 0o600,
       });
       for (const [cn, ccdContent] of Object.entries(srv.ccdFiles)) {

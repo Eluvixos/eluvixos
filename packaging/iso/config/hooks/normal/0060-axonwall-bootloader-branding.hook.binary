@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall ISO Bootloader Branding Hook (GRUB2 UEFI & ISOLINUX BIOS)
+# EluvixOS ISO Bootloader Branding Hook (GRUB2 UEFI & ISOLINUX BIOS)
 # ==============================================================================
 set -e
 

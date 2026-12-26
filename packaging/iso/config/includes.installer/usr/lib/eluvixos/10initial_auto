@@ -55,7 +55,7 @@ db_fset partman/exception_handler seen true 2>/dev/null || true
 db_set partman-base/exception_handler "Ignore" 2>/dev/null || true
 db_fset partman-base/exception_handler seen true 2>/dev/null || true
 
-# Load Axonwall debconf templates into live cdebconf daemon (and fallback to debconf-loadtemplate)
+# Load EluvixOS debconf templates into live cdebconf daemon (and fallback to debconf-loadtemplate)
 if [ -f /usr/lib/eluvixos/axonwall.templates ]; then
 	if type db_x_loadtemplatefile >/dev/null 2>&1; then
 		db_x_loadtemplatefile /usr/lib/eluvixos/axonwall.templates axonwall 2>/dev/null || true
@@ -123,7 +123,7 @@ if db_get partman-auto/disk && [ "$RET" ]; then
 	disks="$RET"
 fi
 
-# Axonwall: Prompt user to select target disk(s) and RAID/ZFS topology if not set
+# EluvixOS: Prompt user to select target disk(s) and RAID/ZFS topology if not set
 if [ "$method" ] && [ -z "$disks" ]; then
 	# Enumerate all candidate block devices for multi-disk RAID & ZFS selection (excluding installer media & Cloud-Init seed)
 	all_devs=""
@@ -1390,7 +1390,7 @@ DATA_BLOCK
 			if printf '%s\n' "$_lbl_lines" | grep -qE '^(axon_|zbm_esp)' 2>/dev/null; then
 				_di_non_empty=1
 				_di_axon=1
-				_arch="Axonwall Layout"
+				_arch="EluvixOS Layout"
 				if printf '%s\n' "$_lbl_lines" | grep -qE '^axon_root_(a|b)' 2>/dev/null; then
 					_arch="Dual-Root A/B"
 				elif printf '%s\n' "$_lbl_lines" | grep -qE '^(zbm_esp|zroot)$' 2>/dev/null; then
@@ -1398,7 +1398,7 @@ DATA_BLOCK
 				elif printf '%s\n' "$_lbl_lines" | grep -qE '^axon_root($|_[0-9]+$)' 2>/dev/null; then
 					_arch="Rolling Single-Root"
 				fi
-				_sum="Axonwall Installation (${_arch})"
+				_sum="EluvixOS Installation (${_arch})"
 			elif case "$_fs_p $_pt_p" in *" bitlocker "*|*" e3c9e316-0b5c-4db8-817d-f92df00215ae "*|*" de94bba4-06d1-4d40-a16a-bfd50179d6ac "*) true ;; *) false ;; esac || \
 			     ( case "$_fs_p" in *" ntfs "*) true ;; *) false ;; esac && { case "$_fs_p $_pt_p" in *" vfat "*|*" c12a7328-f81f-11d2-ba4b-00a0c93ec93b "*|*" 0xef "*|*" 0x07 "*) true ;; *) false ;; esac || [ "$_ptt" = "dos" ] || printf '%s\n' "$_lbl_lines" | grep -qE 'windows|microsoft|winre|system|recovery' 2>/dev/null; } ); then
 				_di_non_empty=1
@@ -1442,7 +1442,7 @@ DATA_BLOCK
 
 		if [ "$_di_non_empty" -eq 1 ]; then
 			if [ "$_di_axon" -eq 1 ]; then
-				detected_summary="WARNING - Existing Axonwall installation detected! Target disk contents: ${_di_items}."
+				detected_summary="WARNING - Existing EluvixOS installation detected! Target disk contents: ${_di_items}."
 			elif [ "$_di_other_os" -eq 1 ]; then
 				detected_summary="WARNING - Existing operating system detected! Target disk contents: ${_di_items}."
 			else

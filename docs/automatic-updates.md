@@ -1,6 +1,6 @@
 # Automatic Updates
 
-Automatic updates are **on by default**. Every Axonwall checks its
+Automatic updates are **on by default**. Every EluvixOS host checks its
 configured release channel (`/etc/eluvixos/release-channel`) on a
 jittered schedule and picks up a new release within 24 hours:
 first check 5–65 minutes after daemon start, then every

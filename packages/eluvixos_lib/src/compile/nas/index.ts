@@ -206,10 +206,10 @@ function sanitizeIniSection(v?: string): string {
 
 export function compileSmbConf(nas?: NasConfig): string {
   const lines: string[] = [
-    '# Axonwall Auto-Generated Samba (SMB3) Configuration',
+    '# EluvixOS Auto-Generated Samba (SMB3) Configuration',
     '[global]',
     `  workgroup = ${sanitizeIniVal(nas?.workgroup) || 'WORKGROUP'}`,
-    `  server string = ${sanitizeIniVal(nas?.serverString) || 'Axonwall Enterprise ZFS NAS'}`,
+    `  server string = ${sanitizeIniVal(nas?.serverString) || 'EluvixOS Enterprise ZFS NAS'}`,
     '  security = user',
     '  map to guest = Bad User',
     '  server min protocol = SMB2_10',
@@ -290,7 +290,7 @@ export function compileSmbConf(nas?: NasConfig): string {
 
 export function compileNfsExports(nas?: NasConfig): string {
   const lines: string[] = [
-    '# Axonwall Auto-Generated NFSv4 Exports',
+    '# EluvixOS Auto-Generated NFSv4 Exports',
   ];
 
   for (const exp of nas?.nfsExports ?? []) {
@@ -408,7 +408,7 @@ export function compileS3MinioEnv(nas?: NasConfig): string {
   const accessKey = escapeEnvDoubleQuoted(s3.accessKey || 'axonwall-admin');
   const secretKey = escapeEnvDoubleQuoted(s3.secretKey || '');
   return [
-    '# Axonwall Auto-Generated S3 Object Storage (MinIO) Configuration',
+    '# EluvixOS Auto-Generated S3 Object Storage (MinIO) Configuration',
     `MINIO_VOLUMES="${rootDir}"`,
     `MINIO_OPTS="--address :${s3.listenPort || 9000} --console-address :${s3.consolePort || 9001}"`,
     `MINIO_ROOT_USER="${accessKey}"`,

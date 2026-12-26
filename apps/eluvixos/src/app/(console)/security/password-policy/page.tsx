@@ -287,7 +287,7 @@ export default function PasswordPolicyPage() {
             Password Policy &amp; Stealth Portal Reset
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Unified credential enforcement across Axonwall, OpenLDAP, FreeIPA, Keycloak, Authelia, PAM, and DeckNexus
+            Unified credential enforcement across EluvixOS, OpenLDAP, FreeIPA, Keycloak, Authelia, PAM, and DeckNexus
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -625,7 +625,7 @@ export default function PasswordPolicyPage() {
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
                 >
                   <option value="decknexus">DeckNexus ({dnDomain})</option>
-                  <option value="console">Axonwall Console</option>
+                  <option value="console">EluvixOS Console</option>
                 </select>
               </label>
             </div>

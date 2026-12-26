@@ -138,7 +138,7 @@ case "$1" in
         if ! getent passwd axonwall >/dev/null 2>&1; then
             useradd --system --gid axonwall --home-dir /var/lib/eluvixos \
                 --no-create-home --shell /usr/sbin/nologin \
-                --comment "Axonwall Firewall System User" axonwall
+                --comment "EluvixOS Firewall System User" axonwall
         fi
 
         # Service-identity split (audit B-12): the controller runs as its own
@@ -151,7 +151,7 @@ case "$1" in
         if ! getent passwd axonwall-controller >/dev/null 2>&1; then
             useradd --system --gid axonwall-controller --home-dir /var/lib/eluvixos \
                 --no-create-home --shell /usr/sbin/nologin \
-                --comment "Axonwall Controller Service User" axonwall-controller
+                --comment "EluvixOS Controller Service User" axonwall-controller
         fi
         usermod -a -G axonwall-api axonwall 2>/dev/null || true
         usermod -a -G axonwall-api axonwall-controller 2>/dev/null || true
@@ -166,7 +166,7 @@ case "$1" in
             if ! getent passwd axonwall-headscale >/dev/null 2>&1; then
                 useradd --system --gid axonwall-headscale --home-dir /var/lib/eluvixos \
                     --no-create-home --shell /usr/sbin/nologin \
-                    --comment "Axonwall Headscale Service User" axonwall-headscale
+                    --comment "EluvixOS Headscale Service User" axonwall-headscale
             fi
             usermod -a -G axonwall-headscale axonwall 2>/dev/null || true
             usermod -a -G axonwall-headscale axonwall-controller 2>/dev/null || true
@@ -182,7 +182,7 @@ case "$1" in
         if ! getent passwd axonwall-vault >/dev/null 2>&1; then
             useradd --system --gid axonwall-vault --home-dir /var/lib/eluvixos/vault \
                 --no-create-home --shell /usr/sbin/nologin \
-                --comment "Axonwall Vault Service User" axonwall-vault
+                --comment "EluvixOS Vault Service User" axonwall-vault
         fi
         gpasswd -d axonwall-vault axonwall-api >/dev/null 2>&1 || true
         fi
@@ -380,7 +380,7 @@ case "$1" in
                         -keyout /etc/eluvixos/certs/hub.key \
                         -out /etc/eluvixos/certs/hub.crt \
                         -days 3650 \
-                        -subj "/O=Axonwall/OU=Appliance/CN=$(hostname 2>/dev/null || echo axonwall)" \
+                        -subj "/O=EluvixOS/OU=Appliance/CN=$(hostname 2>/dev/null || echo axonwall)" \
                         -addext "subjectAltName=${SAN}"
                 ) || { echo "Error: TLS certificate generation failed; fix the PKI and re-run dpkg --configure." >&2; exit 1; }
             else
@@ -422,7 +422,7 @@ case "$1" in
             JWT_SECRET="$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
             ADMIN_PASS="$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
             if [ "${#JWT_SECRET}" -lt 64 ] || [ "${#ADMIN_PASS}" -lt 16 ]; then
-                echo "Error: CSPRNG failed to generate required entropy for Axonwall secrets" >&2
+                echo "Error: CSPRNG failed to generate required entropy for EluvixOS secrets" >&2
                 exit 1
             fi
 
@@ -609,7 +609,7 @@ ENV_EOF
 
         # 5. Snapshot /etc if etckeeper-audit was already initialized on upgrade
         if command -v etckeeper >/dev/null 2>&1 && [ -d /etc/.git ]; then
-            etckeeper commit "Post-upgrade etckeeper snapshot for Axonwall appliance" || true
+            etckeeper commit "Post-upgrade etckeeper snapshot for EluvixOS appliance" || true
         fi
 
         # 5b. Configure VIM as standard editor & vi via update-alternatives, and ZSH as default interactive shell
@@ -639,18 +639,18 @@ ENV_EOF
                 echo '/usr/bin/zsh' >> /etc/shells
             fi
             if [ -f /etc/zsh/zshrc ] && ! grep -q '/etc/zsh/axonwall.zsh' /etc/zsh/zshrc; then
-                printf '\n# Load Axonwall ZSH environment\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' >> /etc/zsh/zshrc
+                printf '\n# Load EluvixOS ZSH environment\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' >> /etc/zsh/zshrc
             fi
             mkdir -p /etc/zsh
             if [ ! -f /etc/zsh/zshenv ] || ! grep -q '/usr/share/eluvixos/zshenv' /etc/zsh/zshenv; then
-                printf '\n# Load Axonwall ZSH env defaults\n[ -f /usr/share/eluvixos/zshenv ] && source /usr/share/eluvixos/zshenv\n' >> /etc/zsh/zshenv
+                printf '\n# Load EluvixOS ZSH env defaults\n[ -f /usr/share/eluvixos/zshenv ] && source /usr/share/eluvixos/zshenv\n' >> /etc/zsh/zshenv
             fi
             mkdir -p /etc/skel
             if [ ! -f /etc/skel/.zshrc ]; then
-                printf '# Axonwall Default User ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /etc/skel/.zshrc
+                printf '# EluvixOS Default User ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /etc/skel/.zshrc
             fi
             if [ ! -f /root/.zshrc ]; then
-                printf '# Axonwall Root ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /root/.zshrc
+                printf '# EluvixOS Root ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /root/.zshrc
             fi
             if [ -d /usr/share/oh-my-zsh ] && [ ! -e /root/.oh-my-zsh ]; then
                 ln -s /usr/share/oh-my-zsh /root/.oh-my-zsh 2>/dev/null || true
@@ -740,7 +740,7 @@ ENV_EOF
             fi
         fi
 
-        # 5d. Configure Axonwall Plymouth graphical boot theme when plymouth is installed
+        # 5d. Configure EluvixOS Plymouth graphical boot theme when plymouth is installed
         if [ -x /usr/sbin/plymouth-set-default-theme ] && [ -f /usr/share/plymouth/themes/axonwall/axonwall.plymouth ]; then
             /usr/sbin/plymouth-set-default-theme axonwall >/dev/null 2>&1 || true
             if [ -d /run/systemd/system ] && command -v update-initramfs >/dev/null 2>&1; then
@@ -776,7 +776,7 @@ ENV_EOF
                 systemctl enable --now dbus.socket >/dev/null 2>&1 || true
             fi
             # Mask lxc-net.service so lxc.service's Wants=lxc-net.service never launches
-            # a conflicting dnsmasq on UDP :67/:53 (Axonwall Kea/Unbound owns lxcbr0).
+            # a conflicting dnsmasq on UDP :67/:53 (EluvixOS Kea/Unbound owns lxcbr0).
             if [ -f /lib/systemd/system/lxc-net.service ] || [ -f /usr/lib/systemd/system/lxc-net.service ]; then
                 systemctl mask --now lxc-net.service >/dev/null 2>&1 || true
             fi
@@ -816,11 +816,11 @@ ENV_EOF
                     ;;
                 *)
                     if ! systemctl enable axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service axonwall-hub-cert-renew.timer ssh.service chrony.service; then
-                        echo "Error: failed to enable Axonwall services; dpkg configure failed. Fix systemd and re-run dpkg --configure." >&2
+                        echo "Error: failed to enable EluvixOS services; dpkg configure failed. Fix systemd and re-run dpkg --configure." >&2
                         exit 1
                     fi
                     if ! systemctl restart --no-block axonwalld.service axonwall-controller.service axonwall-ui.service ssh.service chrony.service; then
-                        echo "Error: failed to restart Axonwall services; dpkg configure failed. Fix systemd and re-run dpkg --configure." >&2
+                        echo "Error: failed to restart EluvixOS services; dpkg configure failed. Fix systemd and re-run dpkg --configure." >&2
                         exit 1
                     fi
                     if systemctl is-active --quiet headscale.service 2>/dev/null; then

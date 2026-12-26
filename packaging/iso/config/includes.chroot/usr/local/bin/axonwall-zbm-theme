@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall ZFSBootMenu Visual Theme & Bootloader Management Utility
+# EluvixOS ZFSBootMenu Visual Theme & Bootloader Management Utility
 # Also serves as `generate-zbm` and `zbm-kcl` when invoked via symlink.
 # ==============================================================================
 set -euo pipefail
@@ -195,7 +195,7 @@ cmd_set_palette() {
   local seq=""
   case "$scheme" in
     axonwall|default)
-      printf "[+] Applying Axonwall Cyber-Slate & Emerald palette...\n"
+      printf "[+] Applying EluvixOS Cyber-Slate & Emerald palette...\n"
       seq="P0090e1a\033]P1f43f5e\033]P210b981\033]P3f59e0b\033]P40284c7\033]P58b5cf6\033]P606b6d4\033]P7cbd5e1\033]P81e293b\033]P9fb7185\033]PA34d399\033]PBfbbf24\033]PC38bdf8\033]PDa78bfa\033]PE22d3ee\033]PFf8fafc"
       ;;
     cyber-cyan)
@@ -224,7 +224,7 @@ cmd_set_palette() {
 
   cat << HOOK_EOF > "$ZBM_THEME_HOOK"
 #!/bin/bash
-# Axonwall ZFSBootMenu Visual Theme Hook (${scheme})
+# EluvixOS ZFSBootMenu Visual Theme Hook (${scheme})
 TERM_DEV="\${control_term:-/dev/tty1}"
 case "\$TERM_DEV" in
   /dev/tty[0-9]*) ;;

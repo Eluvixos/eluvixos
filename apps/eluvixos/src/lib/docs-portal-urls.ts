@@ -1,4 +1,4 @@
-export const ONLINE_DOCS_BASE_URL = 'https://axonwall.com/docs';
+export const ONLINE_DOCS_BASE_URL = 'https://eluvix.com/docs';
 
 const SLUG_SEGMENT_PATTERN = /^[a-z0-9-]+$/;
 

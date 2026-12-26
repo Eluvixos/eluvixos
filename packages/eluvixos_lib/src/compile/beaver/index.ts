@@ -47,7 +47,7 @@ function compileRsyslogConf(cfg: BeaverConfig): string {
   const ing = cfg.ingest;
   const spoolDir = assertSafeConfigPath(ing.spoolDir, 'spoolDir');
   const lines: string[] = [
-    '# Managed by Axonwall Beaver log server -- do not edit.',
+    '# Managed by EluvixOS Beaver log server -- do not edit.',
     '# Centralized syslog ingest: TLS-first, disk-assisted queue to',
     '# Loki, per-host local archive as the final destination.',
     `global(maxMessageSize="${ing.maxMessageSize}" workDirectory="${spoolDir}")`,
@@ -116,7 +116,7 @@ function compileRsyslogConf(cfg: BeaverConfig): string {
 function compileSyslogNgConf(cfg: BeaverConfig): string {
   const ing = cfg.ingest;
   const lines: string[] = [
-    '# Managed by Axonwall Beaver log server -- do not edit.',
+    '# Managed by EluvixOS Beaver log server -- do not edit.',
     '@version: 4.1',
     'source s_beaver {',
   ];
@@ -250,7 +250,7 @@ function compileArchivePolicyJson(cfg: BeaverConfig): string {
 /**
  * Compiles the Beaver log-server bundle: syslog ingest (rsyslog or
  * syslog-ng, TLS-first), Loki in k3s, and the immutable S3 archive
- * posture. Mix-and-match: enabling the plugins on full Axonwall and
+ * posture. Mix-and-match: enabling the plugins on full EluvixOS and
  * the beaver installer variant both land here; the variant only
  * seeds this DesiredState section (profile defaults differ).
  */

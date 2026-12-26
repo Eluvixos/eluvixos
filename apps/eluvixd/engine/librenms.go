@@ -1270,7 +1270,7 @@ func (m *LibreNMSManager) buildSnmpDevicePayload(hostname string, port int, bund
 	return payload
 }
 
-// SyncDevices dry-runs or enrolls configured Axonwall hosts, HA peer, fleet satellites, and topology peers into LibreNMS.
+// SyncDevices dry-runs or enrolls configured EluvixOS hosts, HA peer, fleet satellites, and topology peers into LibreNMS.
 func (m *LibreNMSManager) SyncDevices(ctx context.Context, req *LibreNMSSyncRequest) (*LibreNMSSyncResult, error) {
 	if req == nil {
 		req = &LibreNMSSyncRequest{}

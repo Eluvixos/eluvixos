@@ -635,16 +635,16 @@ export default function SystemUpdatesPage() {
       if (info) {
         setReleaseInfo(info);
         if (info.isUpToDate) {
-          alert(`Axonwall Release Channel Check: Up to date! Currently running latest release v${info.currentVersion}.`);
+          alert(`EluvixOS Release Channel Check: Up to date! Currently running latest release v${info.currentVersion}.`);
         } else {
           alert(
-            `New Axonwall Release Available: v${info.latestVersion} (Current: v${info.currentVersion})\n\nRelease Notes: ${info.releaseNotes?.slice(0, 150)}...\n\nClick "Flash New Image to Standby" to apply this firmware update.`
+            `New EluvixOS Release Available: v${info.latestVersion} (Current: v${info.currentVersion})\n\nRelease Notes: ${info.releaseNotes?.slice(0, 150)}...\n\nClick "Flash New Image to Standby" to apply this firmware update.`
           );
         }
       }
     } catch {
       alert(
-        `Axonwall Release Channel Check: Unable to reach GitHub release channel. Currently running v${releaseInfo?.currentVersion || activeSlot?.version || 'unknown'}.`
+        `EluvixOS Release Channel Check: Unable to reach GitHub release channel. Currently running v${releaseInfo?.currentVersion || activeSlot?.version || 'unknown'}.`
       );
     } finally {
       setIsCheckingCloud(false);
@@ -814,7 +814,7 @@ export default function SystemUpdatesPage() {
           isBtrfsMode
             ? 'Btrfs + Snapper pre/post update complete & GRUB snapshot menu refreshed!'
             : isRollingMode
-              ? 'In-place update complete! Restarting Axonwall services...'
+              ? 'In-place update complete! Restarting EluvixOS services...'
               : 'Arming GRUB boot-counting watchdog (bootcount=0, bootlimit=3)...'
         );
         setTimeout(() => {
@@ -933,7 +933,7 @@ export default function SystemUpdatesPage() {
               : isBtrfsMode
                 ? 'Btrfs Copy-on-Write subvolume root (@) paired with isolated Snapper snapshots (@snapshots), persistent logs (@var_log), and bootable GRUB snapshot rollback.'
                 : isRollingMode
-                  ? 'Standard Debian 13 single-root (/) installation with in-place Axonwall updates and permanent APT package persistence.'
+                  ? 'Standard Debian 13 single-root (/) installation with in-place EluvixOS updates and permanent APT package persistence.'
                   : 'Zero-downtime atomic operating system upgrades with GRUB automated boot-counting and kernel health verification.'}
           </p>
         </div>
@@ -986,7 +986,7 @@ export default function SystemUpdatesPage() {
             </div>
             <div>
               <div className="font-bold text-white flex items-center gap-2">
-                <span>Axonwall Firmware v{releaseInfo.latestVersion} Available</span>
+                <span>EluvixOS Firmware v{releaseInfo.latestVersion} Available</span>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-mono">
                   Current: v{releaseInfo.currentVersion}
                 </span>
@@ -1704,7 +1704,7 @@ export default function SystemUpdatesPage() {
                   Snapper Root Snapshots ({btrfsSnapshots.length})
                 </h3>
                 <span className="text-[11px] text-slate-500 font-mono">
-                  Bootable read-only entries appear under GRUB &rarr; Axonwall Btrfs Snapshots
+                  Bootable read-only entries appear under GRUB &rarr; EluvixOS Btrfs Snapshots
                 </span>
               </div>
 

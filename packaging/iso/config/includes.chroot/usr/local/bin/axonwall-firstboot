@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Appliance Firstboot Provisioner
+# EluvixOS Appliance Firstboot Provisioner
 # ==============================================================================
 set -euo pipefail
 
@@ -32,9 +32,9 @@ if [[ ! -f "$MARKER" ]]; then
   exit 0
 fi
 
-echo "[Axonwall Firstboot] Initializing network appliance..."
+echo "[EluvixOS Firstboot] Initializing network appliance..."
 if command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null; then
-  plymouth display-message --text="Provisioning Axonwall Security Appliance..." 2>/dev/null || true
+  plymouth display-message --text="Provisioning EluvixOS Security Appliance..." 2>/dev/null || true
 fi
 
 # D-M9 (marker): preserve minimal edition if installed as Minimal, otherwise
@@ -42,7 +42,7 @@ fi
 TARGET_EDITION="axonwall"
 _edition_now="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
 if [[ "$_edition_now" == "vault" || "$_edition_now" == "k3s-storage" || -f /etc/eluvixos/.vault-edition || -f /etc/eluvixos/.k3s-edition ]]; then
-  echo "[Axonwall Firstboot] Non-NGFW edition detected ('${_edition_now:-marker}'); refusing to overwrite /etc/eluvixos/edition."
+  echo "[EluvixOS Firstboot] Non-NGFW edition detected ('${_edition_now:-marker}'); refusing to overwrite /etc/eluvixos/edition."
   exit 0
 fi
 if [[ "$_edition_now" == "minimal" || -f /etc/eluvixos/.minimal-edition ]]; then
@@ -50,7 +50,7 @@ if [[ "$_edition_now" == "minimal" || -f /etc/eluvixos/.minimal-edition ]]; then
 fi
 if [[ "$_edition_now" != "$TARGET_EDITION" ]]; then
   printf '%s\n' "$TARGET_EDITION" | atomic_write_file /etc/eluvixos/edition 0644
-  echo "[Axonwall Firstboot] edition file set to '${TARGET_EDITION}' (was '${_edition_now:-<missing>}')"
+  echo "[EluvixOS Firstboot] edition file set to '${TARGET_EDITION}' (was '${_edition_now:-<missing>}')"
 fi
 
 # Suppress kernel printk and systemd console status broadcasts so background
@@ -103,7 +103,7 @@ sysctl --system || true
 if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
   (
     set +e
-    echo "[Axonwall Firstboot] Standby slot population pending -- cloning booted slot to standby..."
+    echo "[EluvixOS Firstboot] Standby slot population pending -- cloning booted slot to standby..."
     _ab_ok=0
     _ab_root_dev=""
     if command -v findmnt >/dev/null 2>&1; then
@@ -122,7 +122,7 @@ if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
       fi
     fi
     if [[ "$_ab_boot_label" == "axon_root_b" ]]; then
-      echo "[Axonwall Firstboot] WARNING: booted from standby slot B; refusing to clone B onto itself. Standby slot A will be populated by the next update." >&2
+      echo "[EluvixOS Firstboot] WARNING: booted from standby slot B; refusing to clone B onto itself. Standby slot A will be populated by the next update." >&2
       # D-M2: this refusal is permanent for this boot direction -- the
       # clone can only ever run A->B -- so keeping the pending marker
       # would re-run full firstboot on *every* B boot forever (the
@@ -133,13 +133,13 @@ if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
       # running root), and slot A will be populated by the next update.
       rm -f /etc/eluvixos/.ab-clone-pending
     elif [[ "$_ab_boot_label" != "axon_root_a" ]]; then
-      echo "[Axonwall Firstboot] WARNING: could not determine the booted root slot (label='${_ab_boot_label:-<none>}'); skipping standby population rather than risk cloning the wrong direction." >&2
+      echo "[EluvixOS Firstboot] WARNING: could not determine the booted root slot (label='${_ab_boot_label:-<none>}'); skipping standby population rather than risk cloning the wrong direction." >&2
     else
       _ab_dev="$(blkid -L axon_root_b 2>/dev/null || true)"
       if [[ -z "$_ab_dev" || ! -b "$_ab_dev" ]]; then
-        echo "[Axonwall Firstboot] WARNING: standby slot (label axon_root_b) not found; skipping standby population." >&2
+        echo "[EluvixOS Firstboot] WARNING: standby slot (label axon_root_b) not found; skipping standby population." >&2
       elif ! command -v rsync >/dev/null 2>&1; then
-        echo "[Axonwall Firstboot] WARNING: rsync not found; cannot populate standby slot." >&2
+        echo "[EluvixOS Firstboot] WARNING: rsync not found; cannot populate standby slot." >&2
       else
         _ab_mnt="/run/eluvixos-ab-clone"
         mkdir -p "$_ab_mnt"
@@ -158,7 +158,7 @@ if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
             _ab_populated=1
           fi
           if [[ "$_ab_populated" == "1" ]]; then
-            echo "[Axonwall Firstboot] Standby slot already populated; skipping clone and consuming the pending marker."
+            echo "[EluvixOS Firstboot] Standby slot already populated; skipping clone and consuming the pending marker."
             _ab_ok=1
           elif rsync -aHAX --delete \
               --exclude='/boot/efi/*' \
@@ -191,14 +191,14 @@ if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
             _ab_ts="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
             mkdir -p "$_ab_mnt/etc/eluvixos" 2>/dev/null || true
             printf '{\n  "slotA": "%s",\n  "slotB": "%s (Factory Standby)",\n  "updatedAt": "%s"\n}\n' "$_ab_ver" "$_ab_ver" "$_ab_ts" > "$_ab_mnt/etc/eluvixos/slot_versions.json" 2>/dev/null || true
-            echo "[Axonwall Firstboot] Standby slot B populated from booted slot A."
+            echo "[EluvixOS Firstboot] Standby slot B populated from booted slot A."
             _ab_ok=1
           else
-            echo "[Axonwall Firstboot] WARNING: standby slot clone (rsync) failed; slot B stays empty until the next update populates it." >&2
+            echo "[EluvixOS Firstboot] WARNING: standby slot clone (rsync) failed; slot B stays empty until the next update populates it." >&2
           fi
           umount "$_ab_mnt" 2>/dev/null || umount -l "$_ab_mnt" 2>/dev/null || true
         else
-          echo "[Axonwall Firstboot] WARNING: could not mount standby slot ${_ab_dev}; skipping standby population." >&2
+          echo "[EluvixOS Firstboot] WARNING: could not mount standby slot ${_ab_dev}; skipping standby population." >&2
         fi
         rmdir "$_ab_mnt" 2>/dev/null || true
       fi
@@ -206,7 +206,7 @@ if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
     if [[ "$_ab_ok" == "1" ]]; then
       rm -f /etc/eluvixos/.ab-clone-pending
     fi
-  ) || echo "[Axonwall Firstboot] WARNING: standby slot population step failed unexpectedly; slot B stays empty until the next update populates it." >&2
+  ) || echo "[EluvixOS Firstboot] WARNING: standby slot population step failed unexpectedly; slot B stays empty until the next update populates it." >&2
 fi
 
 # Generate missing SSH host keys early (after standby slot B clone so slot B
@@ -261,7 +261,7 @@ if [[ ! -s /var/lib/cloud/seed/nocloud-net/user-data && ! -s /var/lib/cloud/inst
   rmdir /run/eluvixos-ci-mnt 2>/dev/null || true
 fi
 if [[ -x /usr/local/bin/axonwall-cloud-init ]]; then
-  echo "[Axonwall Firstboot] Checking for cloud-init provisioning metadata..."
+  echo "[EluvixOS Firstboot] Checking for cloud-init provisioning metadata..."
   /usr/local/bin/axonwall-cloud-init --no-apply 2>&1 || true
 fi
 
@@ -277,7 +277,7 @@ for _cfg_file in /etc/eluvixos/conf.d/99-cloudinit.yaml /etc/eluvixos/system.yam
   fi
 done
 if [[ "$HOST_MODE" == "1" ]]; then
-  echo "[Axonwall Firstboot] Host Mode detected (core-firewall disabled) — skipping router LAN gateway & WAN lockdown defaults..."
+  echo "[EluvixOS Firstboot] Host Mode detected (core-firewall disabled) — skipping router LAN gateway & WAN lockdown defaults..."
   LAN_DEFAULT_MODE="dhcp"
   LAN_DEFAULT_IPV4=""
   LAN_DEFAULT_DHCP="false"
@@ -308,7 +308,7 @@ if [[ -f /var/lib/eluvixos/etc-axonwall/.interfaces_configured && -s /var/lib/el
   cp -a /var/lib/eluvixos/etc-axonwall/.interfaces_configured /etc/eluvixos/.interfaces_configured 2>/dev/null || true
 fi
 if [[ ( -f /etc/eluvixos/.interfaces_configured || -f /var/lib/eluvixos/etc-axonwall/.interfaces_configured ) && -s /etc/eluvixos/interfaces.conf ]]; then
-  echo "[Axonwall Firstboot] Preserving pre-configured network interfaces from /etc/eluvixos/interfaces.conf..."
+  echo "[EluvixOS Firstboot] Preserving pre-configured network interfaces from /etc/eluvixos/interfaces.conf..."
   PRECONFIGURED_IFACES=1
   WAN_IF="$(grep '^WAN_INTERFACE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || true)"
   WAN_MODE="$(grep '^WAN_MODE=' /etc/eluvixos/interfaces.conf | head -n1 | cut -d= -f2- || echo "dhcp")"
@@ -329,7 +329,7 @@ else
   OPT1_IF="${INTERFACES[2]:-}"
   OPT2_IF="${INTERFACES[3]:-}"
 
-  echo "[Axonwall Firstboot] Detected WAN: ${WAN_IF}, LAN: ${LAN_IF:-<none>}, OPT1: ${OPT1_IF:-<none>}, OPT2: ${OPT2_IF:-<none>}"
+  echo "[EluvixOS Firstboot] Detected WAN: ${WAN_IF}, LAN: ${LAN_IF:-<none>}, OPT1: ${OPT1_IF:-<none>}, OPT2: ${OPT2_IF:-<none>}"
 
   mkdir -p /etc/eluvixos
   cat << CONF_EOF > /etc/eluvixos/interfaces.conf
@@ -394,7 +394,7 @@ CONF_OPT_EOF
   # Ensure /etc/network/interfaces is populated persistently
   mkdir -p /etc/network /etc/network/interfaces.d
   cat << IFACES_EOF > /etc/network/interfaces
-# /etc/network/interfaces -- Generated by Axonwall
+# /etc/network/interfaces -- Generated by EluvixOS
 auto lo
 iface lo inet loopback
 
@@ -524,7 +524,7 @@ else
         printf '\ninterface %s\n  nogateway\n  nohook resolv.conf\n' "$_opt_dev" >> /etc/dhcpcd.conf 2>/dev/null || true
       fi
       start_dhcp_if_missing "$_opt_dev" "lan"
-      echo "[Axonwall Firstboot] OPT${_opt_num} interface ($_opt_dev) brought UP (Non-authoritative / attached network)"
+      echo "[EluvixOS Firstboot] OPT${_opt_num} interface ($_opt_dev) brought UP (Non-authoritative / attached network)"
     fi
   done
 fi
@@ -564,8 +564,8 @@ if [[ -f /usr/share/eluvixos/lockdown.nft ]]; then
   nft -f /usr/share/eluvixos/lockdown.nft || true
 fi
 
-# 5. Initialize Axonwall System User & Environment
-echo "[Axonwall Firstboot] Setting up permissions and environment..."
+# 5. Initialize EluvixOS System User & Environment
+echo "[EluvixOS Firstboot] Setting up permissions and environment..."
 if ! id -u axonwall &>/dev/null; then
   groupadd -r axonwall 2>/dev/null || true
   useradd -r -g axonwall -s /usr/sbin/nologin -d /var/lib/eluvixos -m axonwall 2>/dev/null || true
@@ -599,7 +599,7 @@ fi
 # idempotent and never disturbs an operator CA.
 mkdir -p /etc/eluvixos/certs
 if command -v axonwall-rotate-hub-cert >/dev/null 2>&1; then
-  echo "[Axonwall Firstboot] Provisioning appliance TLS PKI (CA + hub leaf)..."
+  echo "[EluvixOS Firstboot] Provisioning appliance TLS PKI (CA + hub leaf)..."
   axonwall-rotate-hub-cert --ensure || true
 fi
 # D-M4: the old elif fallback only ran when the tool was missing, so
@@ -613,10 +613,10 @@ fi
 # D-M3), so the next boot retries rather than silently degrading.
 if [[ ! -s /etc/eluvixos/certs/hub.crt || ! -s /etc/eluvixos/certs/hub.key ]]; then
   if [[ -s /etc/eluvixos/certs/ca.crt ]]; then
-    echo "[Axonwall Firstboot] ERROR: hub certificate pair missing but an appliance CA exists; refusing to mint a non-chaining certificate. Fix the PKI and re-run firstboot." >&2
+    echo "[EluvixOS Firstboot] ERROR: hub certificate pair missing but an appliance CA exists; refusing to mint a non-chaining certificate. Fix the PKI and re-run firstboot." >&2
     exit 1
   fi
-  echo "[Axonwall Firstboot] Generating appliance TLS certificate..."
+  echo "[EluvixOS Firstboot] Generating appliance TLS certificate..."
   SAN="DNS:$(hostname),DNS:axonwall.local,DNS:localhost,IP:127.0.0.1"
   for ip in $(hostname -I 2>/dev/null || true); do SAN="${SAN},IP:${ip}"; done
   # D-L4: a failed generation used to be swallowed (`|| true`) and the
@@ -627,8 +627,8 @@ if [[ ! -s /etc/eluvixos/certs/hub.crt || ! -s /etc/eluvixos/certs/hub.key ]]; t
     -keyout /etc/eluvixos/certs/hub.key \
     -out /etc/eluvixos/certs/hub.crt \
     -days 3650 \
-    -subj "/O=Axonwall/OU=Appliance/CN=$(hostname)" \
-    -addext "subjectAltName=${SAN}" || { echo "[Axonwall Firstboot] ERROR: TLS certificate generation failed; keeping the firstboot marker so the next boot retries." >&2; exit 1; }
+    -subj "/O=EluvixOS/OU=Appliance/CN=$(hostname)" \
+    -addext "subjectAltName=${SAN}" || { echo "[EluvixOS Firstboot] ERROR: TLS certificate generation failed; keeping the firstboot marker so the next boot retries." >&2; exit 1; }
 fi
 # Always fix ownership: the controller (its own user since B-12) reads the key
 chown root:axonwall-api /etc/eluvixos /etc/eluvixos/certs 2>/dev/null || true
@@ -730,22 +730,22 @@ if [[ -s /var/lib/eluvixos/install-zfs.json ]] && command -v zpool &>/dev/null; 
     return 0
   }
   if [[ -n "$_zfs_pool" ]] && ! _valid_zfs_pool "$_zfs_pool"; then
-    echo "[Axonwall Firstboot] Refusing invalid poolName '${_zfs_pool}' from install-zfs.json" >&2
+    echo "[EluvixOS Firstboot] Refusing invalid poolName '${_zfs_pool}' from install-zfs.json" >&2
     _zfs_pool=""
   fi
   if ! _valid_zfs_topo "$_zfs_topo"; then
-    echo "[Axonwall Firstboot] Refusing invalid topology '${_zfs_topo}' from install-zfs.json" >&2
+    echo "[EluvixOS Firstboot] Refusing invalid topology '${_zfs_topo}' from install-zfs.json" >&2
     _zfs_vdevs=""
   fi
   if ! _valid_zfs_topo "$_zroot_topo"; then
-    echo "[Axonwall Firstboot] Refusing invalid zrootTopology '${_zroot_topo}' from install-zfs.json" >&2
+    echo "[EluvixOS Firstboot] Refusing invalid zrootTopology '${_zroot_topo}' from install-zfs.json" >&2
     _zroot_vdevs=""
   fi
-  _valid_zfs_vdevs "$_zfs_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid vdevs in install-zfs.json" >&2; _zfs_vdevs=""; }
-  _valid_zfs_vdevs "$_zroot_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid zrootVdevs in install-zfs.json" >&2; _zroot_vdevs=""; }
-  _valid_zfs_vdevs "$_slog_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid slogVdevs in install-zfs.json" >&2; _slog_vdevs=""; }
-  _valid_zfs_vdevs "$_l2arc_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid l2arcVdevs in install-zfs.json" >&2; _l2arc_vdevs=""; }
-  _valid_zfs_vdevs "$_spare_vdevs" || { echo "[Axonwall Firstboot] Refusing invalid spareVdevs in install-zfs.json" >&2; _spare_vdevs=""; }
+  _valid_zfs_vdevs "$_zfs_vdevs" || { echo "[EluvixOS Firstboot] Refusing invalid vdevs in install-zfs.json" >&2; _zfs_vdevs=""; }
+  _valid_zfs_vdevs "$_zroot_vdevs" || { echo "[EluvixOS Firstboot] Refusing invalid zrootVdevs in install-zfs.json" >&2; _zroot_vdevs=""; }
+  _valid_zfs_vdevs "$_slog_vdevs" || { echo "[EluvixOS Firstboot] Refusing invalid slogVdevs in install-zfs.json" >&2; _slog_vdevs=""; }
+  _valid_zfs_vdevs "$_l2arc_vdevs" || { echo "[EluvixOS Firstboot] Refusing invalid l2arcVdevs in install-zfs.json" >&2; _l2arc_vdevs=""; }
+  _valid_zfs_vdevs "$_spare_vdevs" || { echo "[EluvixOS Firstboot] Refusing invalid spareVdevs in install-zfs.json" >&2; _spare_vdevs=""; }
 
   _accel_args=""
   if [[ -n "$_slog_vdevs" ]]; then
@@ -779,17 +779,17 @@ if [[ -s /var/lib/eluvixos/install-zfs.json ]] && command -v zpool &>/dev/null; 
       _topo_arg=""
       [[ "$_zfs_topo" != "stripe" && "$_zfs_topo" != "auto" && -n "$_zfs_topo" ]] && _topo_arg="$_zfs_topo"
       if [[ "$_zfs_pool" == "zroot" ]]; then
-        echo "[Axonwall Firstboot] Creating ZFSBootMenu Root-on-ZFS pool 'zroot' (${_zfs_topo}: ${_zfs_vdevs})..."
+        echo "[EluvixOS Firstboot] Creating ZFSBootMenu Root-on-ZFS pool 'zroot' (${_zfs_topo}: ${_zfs_vdevs})..."
         # shellcheck disable=SC2086
         zpool create -f -o ashift=12 -o autotrim=on -O compression=lz4 -O acltype=posixacl -O xattr=sa -O normalization=formD -O canmount=off -O mountpoint=none zroot $_topo_arg $_zfs_vdevs $_accel_args 2>/dev/null || true
       else
-        echo "[Axonwall Firstboot] Creating OpenZFS storage pool '${_zfs_pool}' (${_zfs_topo}: ${_zfs_vdevs}, accel: ${_accel_args})..."
+        echo "[EluvixOS Firstboot] Creating OpenZFS storage pool '${_zfs_pool}' (${_zfs_topo}: ${_zfs_vdevs}, accel: ${_accel_args})..."
         # shellcheck disable=SC2086
         zpool create -f -o ashift=12 -o autotrim=on -O compression=lz4 -O acltype=posixacl -O xattr=sa -O normalization=formD -O mountpoint=/mnt/tank "$_zfs_pool" $_topo_arg $_zfs_vdevs $_accel_args 2>/dev/null || true
       fi
     fi
     if zpool list -H zroot &>/dev/null && ! zfs list -H zroot/ROOT &>/dev/null; then
-      echo "[Axonwall Firstboot] Initializing ZFSBootMenu boot environment datasets on 'zroot'..."
+      echo "[EluvixOS Firstboot] Initializing ZFSBootMenu boot environment datasets on 'zroot'..."
       _app_ver="$(head -n1 /etc/eluvixos/version 2>/dev/null | tr -d '\r\n ' || echo "0.11.41")"
       [[ -z "$_app_ver" ]] && _app_ver="0.11.41"
       _init_be="zroot/ROOT/axonwall-${_app_ver}"
@@ -843,7 +843,7 @@ if command -v zpool >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; then
       case "$_jc" in lz4|off|zstd|gzip) _tank_comp="$_jc" ;; esac
     fi
     if [[ "$_tank_bytes" -ge 34359738368 ]]; then
-      echo "[Axonwall Firstboot] Offloading K3s containerd/kubelet/etcd-snapshots onto ZFS pool 'tank'..."
+      echo "[EluvixOS Firstboot] Offloading K3s containerd/kubelet/etcd-snapshots onto ZFS pool 'tank'..."
       mkdir -p /var/lib/rancher/k3s/server/db/snapshots /var/lib/kubelet /var/lib/rancher/k3s/agent/containerd
       if ! zfs list -H tank/k3s-snapshots &>/dev/null; then
         zfs create -p -o mountpoint=/var/lib/rancher/k3s/server/db/snapshots -o canmount=on -o compression="$_tank_comp" -o atime=off tank/k3s-snapshots 2>/dev/null || true
@@ -882,10 +882,10 @@ fi
 
 # Generate secure random appliance secrets if absent
 if [[ ! -s /etc/eluvixos/axonwall.env ]]; then
-  echo "[Axonwall Firstboot] Generating unique appliance security tokens and credentials..."
+  echo "[EluvixOS Firstboot] Generating unique appliance security tokens and credentials..."
   JWT_SECRET=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
   if [[ "${#JWT_SECRET}" -lt 64 ]]; then
-    echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate JWT_SECRET." >&2
+    echo "[EluvixOS Firstboot] ERROR: CSPRNG failed to generate JWT_SECRET." >&2
     exit 1
   fi
 
@@ -901,7 +901,7 @@ if [[ ! -s /etc/eluvixos/axonwall.env ]]; then
   if [[ -z "$INSTALL_PASS" ]]; then
     INSTALL_PASS="$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
     if [[ "${#INSTALL_PASS}" -lt 32 ]]; then
-      echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate initial admin password." >&2
+      echo "[EluvixOS Firstboot] ERROR: CSPRNG failed to generate initial admin password." >&2
       exit 1
     fi
   fi
@@ -925,7 +925,7 @@ ENV_EOF
       chown root:root /etc/eluvixos/initial-admin-password
       chmod 0600 /etc/eluvixos/initial-admin-password
     else
-      echo "[Axonwall Firstboot] Administrator credentials established during installation."
+      echo "[EluvixOS Firstboot] Administrator credentials established during installation."
     fi
   )
 fi
@@ -960,7 +960,7 @@ if [[ -z "${ZTP_TOKEN}" ]]; then
   NEED_WRITE_ZTP=1
   ZTP_TOKEN=$(openssl rand -hex 16 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
   if [[ "${#ZTP_TOKEN}" -lt 32 ]]; then
-    echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate AXONWALL_ZTP_TOKEN." >&2
+    echo "[EluvixOS Firstboot] ERROR: CSPRNG failed to generate AXONWALL_ZTP_TOKEN." >&2
     exit 1
   fi
 fi
@@ -974,7 +974,7 @@ if [[ -z "${FLEET_ADMIN_TOKEN}" ]]; then
   if [[ -z "${FLEET_ADMIN_TOKEN}" ]]; then
     FLEET_ADMIN_TOKEN=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
     if [[ "${#FLEET_ADMIN_TOKEN}" -lt 64 || "${FLEET_ADMIN_TOKEN}" == "${ZTP_TOKEN}" ]]; then
-      echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate AXONWALL_FLEET_ADMIN_TOKEN." >&2
+      echo "[EluvixOS Firstboot] ERROR: CSPRNG failed to generate AXONWALL_FLEET_ADMIN_TOKEN." >&2
       exit 1
     fi
   fi
@@ -1059,7 +1059,7 @@ fi
 if [[ ! -s /etc/eluvixos/mcp-audit-hmac.key ]]; then
   _mcp_hmac_key=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
   if [[ "${#_mcp_hmac_key}" -lt 64 ]]; then
-    echo "[Axonwall Firstboot] ERROR: CSPRNG failed to generate /etc/eluvixos/mcp-audit-hmac.key." >&2
+    echo "[EluvixOS Firstboot] ERROR: CSPRNG failed to generate /etc/eluvixos/mcp-audit-hmac.key." >&2
     exit 1
   fi
   (
@@ -1083,10 +1083,10 @@ fi
 # not block firstboot (the key itself is already provisioned above).
 if command -v axonwallctl >/dev/null 2>&1; then
   axonwallctl mcp reanchor-audit || \
-    echo "[Axonwall Firstboot] WARNING: axonwallctl mcp reanchor-audit did not complete; run it manually once the controller is up." >&2
+    echo "[EluvixOS Firstboot] WARNING: axonwallctl mcp reanchor-audit did not complete; run it manually once the controller is up." >&2
 fi
 
-# Ensure immutable root ownership of Axonwall application code directory
+# Ensure immutable root ownership of EluvixOS application code directory
 chown -R root:root /opt/eluvixos 2>/dev/null || true
 chmod -R go-w /opt/eluvixos 2>/dev/null || true
 
@@ -1105,9 +1105,9 @@ if [[ -f /etc/eluvixos/starter-packs.seed ]] && command -v axonwallctl &>/dev/nu
   while IFS= read -r _pack_id || [[ -n "$_pack_id" ]]; do
     _pack_id="${_pack_id//[$' \t\r,']/}"
     [[ -z "$_pack_id" ]] && continue
-    echo "[Axonwall Firstboot] Installing starter pack '${_pack_id}'..."
+    echo "[EluvixOS Firstboot] Installing starter pack '${_pack_id}'..."
     if ! axonwallctl plugin pack install "$_pack_id"; then
-      echo "[Axonwall Firstboot] Warning: starter pack '${_pack_id}' failed; keeping in /etc/eluvixos/starter-packs.seed for retry" >&2
+      echo "[EluvixOS Firstboot] Warning: starter pack '${_pack_id}' failed; keeping in /etc/eluvixos/starter-packs.seed for retry" >&2
       _failed_packs="${_failed_packs:+${_failed_packs}$'\n'}${_pack_id}"
     fi
   done < <(tr ',' '\n' < /etc/eluvixos/starter-packs.seed)
@@ -1121,8 +1121,8 @@ fi
 
 # Commit /etc snapshot only if etckeeper-audit was already initialized on upgrade
 if command -v etckeeper &>/dev/null && [[ -d /etc/.git ]]; then
-  echo "[Axonwall Firstboot] Recording etckeeper snapshot for /etc..."
-  etckeeper commit "Axonwall firstboot /etc snapshot" || true
+  echo "[EluvixOS Firstboot] Recording etckeeper snapshot for /etc..."
+  etckeeper commit "EluvixOS firstboot /etc snapshot" || true
 fi
 
 # Ensure SSH host keys are generated
@@ -1145,14 +1145,14 @@ if [[ "$TARGET_EDITION" != "minimal" && -x /usr/bin/zsh ]]; then
     echo '/usr/bin/zsh' >> /etc/shells
   fi
   if [[ -f /etc/zsh/zshrc ]] && ! grep -q '/etc/zsh/axonwall.zsh' /etc/zsh/zshrc; then
-    printf '\n# Load Axonwall ZSH environment\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' >> /etc/zsh/zshrc
+    printf '\n# Load EluvixOS ZSH environment\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' >> /etc/zsh/zshrc
   fi
   mkdir -p /etc/skel
   if [[ ! -f /etc/skel/.zshrc ]]; then
-    printf '# Axonwall Default User ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /etc/skel/.zshrc
+    printf '# EluvixOS Default User ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /etc/skel/.zshrc
   fi
   if [[ ! -f /root/.zshrc ]]; then
-    printf '# Axonwall Root ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /root/.zshrc
+    printf '# EluvixOS Root ZSH Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n' > /root/.zshrc
   fi
   chsh -s /usr/bin/zsh root 2>/dev/null || usermod -s /usr/bin/zsh root 2>/dev/null || true
 
@@ -1239,10 +1239,10 @@ while [[ $_wait_apply -lt 15 ]]; do
 done
 
 if [[ -x /usr/local/bin/axonwallctl ]]; then
-  echo "[Axonwall Firstboot] Compiling declarative YAML configuration..."
+  echo "[EluvixOS Firstboot] Compiling declarative YAML configuration..."
   /usr/local/bin/axonwallctl apply 2>&1 || true
 elif command -v axonwallctl &>/dev/null; then
-  echo "[Axonwall Firstboot] Compiling declarative YAML configuration..."
+  echo "[EluvixOS Firstboot] Compiling declarative YAML configuration..."
   axonwallctl apply 2>&1 || true
 fi
 
@@ -1258,7 +1258,7 @@ PRIMARY_IP="${PRIMARY_IP:-192.168.1.1}"
 if [[ "$TARGET_EDITION" == "minimal" ]]; then
   cat << ISSUE_EOF > /etc/issue
 ================================================================================
-Axonwall Minimal Edition (Debian 13) — Reduced Attack Surface Host
+EluvixOS Minimal Edition (Debian 13) — Reduced Attack Surface Host
 Web Console       : https://${PRIMARY_IP}:2966
 Roles & Plugins   : Install on demand from Web Console -> System -> Plugins or axonwallctl
 Appliance Console : Login with administrator credentials
@@ -1269,7 +1269,7 @@ ISSUE_EOF
 else
   cat << ISSUE_EOF > /etc/issue
 ================================================================================
-Axonwall Appliance (Debian 13)
+EluvixOS Appliance (Debian 13)
 Web Console (LAN): https://${PRIMARY_IP}:2966
 WAN Inbound      : Blocked by default (Anti-Lockout enabled on LAN only)
 Appliance Console: Login with administrator credentials
@@ -1280,7 +1280,7 @@ ISSUE_EOF
 fi
 
 echo "================================================================================"
-echo "[Axonwall Firstboot] Provisioning complete."
+echo "[EluvixOS Firstboot] Provisioning complete."
 echo "  Web Management Console: https://${PRIMARY_IP}:2966"
 if [[ "$TARGET_EDITION" == "minimal" ]]; then
   echo "  Edition               : Minimal (Reduced Attack Surface Host)"
@@ -1306,7 +1306,7 @@ echo "==========================================================================
 # failure). A booted-from-B refusal already consumed it in step 1.1,
 # so this keep-marker path no longer fires forever on B boots.
 if [[ -f /etc/eluvixos/.ab-clone-pending ]]; then
-  echo "[Axonwall Firstboot] WARNING: standby slot clone is still pending; keeping the firstboot marker so the next boot retries the clone." >&2
+  echo "[EluvixOS Firstboot] WARNING: standby slot clone is still pending; keeping the firstboot marker so the next boot retries the clone." >&2
 else
   rm -f "$MARKER"
 fi

@@ -203,7 +203,7 @@ export function compileThreatFeedNft(
   const nftCommands: string[] = [];
   // Ensure the set exists with interval flags
   nftCommands.push(
-    `add set inet ${tableName} ${setName} { type ipv4_addr; flags interval; auto-merge; comment "Axonwall Dynamic Threat Feeds"; }`
+    `add set inet ${tableName} ${setName} { type ipv4_addr; flags interval; auto-merge; comment "EluvixOS Dynamic Threat Feeds"; }`
   );
 
   // Chunk elements for atomic batch execution without exceeding netlink payload limits
@@ -218,7 +218,7 @@ export function compileThreatFeedNft(
 
   if (v6Entries.length > 0) {
     nftCommands.push(
-      `add set inet ${tableName} ${setName}6 { type ipv6_addr; flags interval; auto-merge; comment "Axonwall Dynamic Threat Feeds (IPv6)"; }`
+      `add set inet ${tableName} ${setName}6 { type ipv6_addr; flags interval; auto-merge; comment "EluvixOS Dynamic Threat Feeds (IPv6)"; }`
     );
     for (let i = 0; i < v6Entries.length; i += safeChunkSize) {
       const chunk = v6Entries.slice(i, i + safeChunkSize);

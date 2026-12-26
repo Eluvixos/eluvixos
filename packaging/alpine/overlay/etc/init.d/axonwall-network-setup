@@ -9,7 +9,7 @@ depend() {
 }
 
 start() {
-    ebegin "Generating Axonwall network configuration (if missing)"
+    ebegin "Generating EluvixOS network configuration (if missing)"
     /usr/local/bin/axonwall-generate-interfaces
     eend 0
 }

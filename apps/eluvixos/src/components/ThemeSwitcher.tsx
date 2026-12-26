@@ -233,7 +233,7 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
 
   const categories = [
     { id: 'all', label: 'All Themes' },
-    { id: 'axonwall', label: 'Axonwall' },
+    { id: 'axonwall', label: 'EluvixOS' },
     { id: 'solarized', label: 'Solarized' },
     { id: 'gruvbox', label: 'Gruvbox' },
     { id: 'catppuccin', label: 'Catppuccin' },

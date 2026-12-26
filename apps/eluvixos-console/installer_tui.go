@@ -62,7 +62,7 @@ type DiskDevice struct {
 	SystemDisk     bool
 	ZfsExtra       bool
 	ContentKind    DiskContentKind // "empty", "axonwall", "other_os", "data"
-	ContentSummary string          // Human-readable summary of detected OS / Axonwall / data / empty
+	ContentSummary string          // Human-readable summary of detected OS / EluvixOS / data / empty
 	ContentDetails []string        // Per-partition / signature diagnostic lines
 }
 
@@ -124,7 +124,7 @@ type InstallerConfig struct {
 	K3sRole                 string   // "server" (default) or "agent"
 	K3sServerURL            string   // control plane URL (e.g. https://10.0.0.1:6443) when K3sRole == "agent" or HA join
 	K3sJoinToken            string   // cluster join token
-	K3sPairServer           string   // Axonwall control-plane host:port used for LAN pairing
+	K3sPairServer           string   // EluvixOS control-plane host:port used for LAN pairing
 	K3sPairBundlePath       string   // path to mode-0600 /run/eluvixos/k3s-pair-*.json bundle
 	K3sPairSummary          string   // human-readable pairing summary for TUI display
 	ZfsArcMaxMB             int      // 0 = auto-tuned from host RAM
@@ -134,7 +134,7 @@ type InstallerConfig struct {
 	UkiSourcePath           string   // local path or /dev/part:/rel/path.efi
 	UkiDownloadURL          string   // optional explicit https:// URL for network download
 	UkiExpectedSHA256       string   // optional/paired 64-char hex digest for .efi verification
-	UkiPairServer           string   // Axonwall Hub host:port used for Edge UKI pairing
+	UkiPairServer           string   // EluvixOS Hub host:port used for Edge UKI pairing
 	UkiPairBundlePath       string   // path to mode-0600 /run/eluvixos/uki-pair-*.json
 	UkiPairSummary          string   // human-readable pairing summary
 	customDiskRoles         bool     // true once operator manually changes disk roles in Step 2
@@ -635,7 +635,7 @@ func DiscoverDisksForEdition(edition string) []DiskDevice {
 	return candidates
 }
 
-// ProbeDiskContent inspects a block device and classifies its existing OS, Axonwall, data, or empty status.
+// ProbeDiskContent inspects a block device and classifies its existing OS, EluvixOS, data, or empty status.
 func ProbeDiskContent(devPath string) (DiskContentKind, string, []string) {
 	return probeDiskContentWithMaps(devPath, collectBlkidMap(), collectSymlinkLabelMap("/dev/disk/by-label"), collectSymlinkLabelMap("/dev/disk/by-partlabel"))
 }
@@ -1092,7 +1092,7 @@ func hasAxonwallRaidMemberLabel(lbl string) bool {
 	return false
 }
 
-// ClassifyDiskContent classifies probed block device metadata into Empty, Existing Axonwall, Other OS, or Non-Empty Data.
+// ClassifyDiskContent classifies probed block device metadata into Empty, Existing EluvixOS, Other OS, or Non-Empty Data.
 func ClassifyDiskContent(in DiskProbeInput) (DiskContentKind, string, []string) {
 	var details []string
 	var allLabels []string
@@ -1172,7 +1172,7 @@ func ClassifyDiskContent(in DiskProbeInput) (DiskContentKind, string, []string) 
 		details = append(details, "raw boot sector or non-zero header data present")
 	}
 
-	// Priority 1: Existing Axonwall Installation
+	// Priority 1: Existing EluvixOS Installation
 	axonMatch := false
 	hasRootAB := false
 	hasUkiDual := false
@@ -1871,7 +1871,7 @@ func RefreshHardwareEval(disks []DiskDevice, cfg *InstallerConfig) HardwareEvalu
 	if hasNonEmpty, hasAxonwall, hasOtherOS, diskWarnings := SummarizeTargetDiskWarnings(disks, *cfg); hasNonEmpty {
 		prefix := "NON-EMPTY DISK"
 		if hasAxonwall {
-			prefix = "EXISTING AXONWALL DETECTED"
+			prefix = "EXISTING ELUVIXOS DETECTED"
 		} else if hasOtherOS {
 			prefix = "EXISTING OS DETECTED"
 		}
@@ -2966,7 +2966,7 @@ func collectHardwareAndStorageProbeLines(cfg InstallerConfig, eval HardwareEvalu
 func FormatInstallerDiagnosticsBundle(cfg InstallerConfig, eval HardwareEvaluation, rawLines []string) string {
 	var sb strings.Builder
 	sb.WriteString("================================================================================\n")
-	sb.WriteString(" AXONWALL NEXT-GEN INSTALLER — DIAGNOSTICS & LOG BUNDLE\n")
+	sb.WriteString(" ELUVIXOS NEXT-GEN INSTALLER — DIAGNOSTICS & LOG BUNDLE\n")
 	sb.WriteString(fmt.Sprintf(" Generated: %s\n", time.Now().Format(time.RFC3339)))
 	sb.WriteString("================================================================================\n\n")
 
@@ -3061,7 +3061,7 @@ func runInstallerLogsScreen(cfg InstallerConfig, eval HardwareEvaluation, rawLin
 			accent = colorBrightCya
 		}
 		fmt.Printf("%s%s╔══════════════════════════════════════════════════════════════════════════════╗%s\n", accent, colorBold, colorReset)
-		fmt.Printf("%s%s║  📋  AXONWALL INSTALLER — LOGS, CAPTURED CONSOLE & DIAGNOSTICS PANE          ║%s\n", accent, colorBold, colorReset)
+		fmt.Printf("%s%s║  📋  ELUVIXOS INSTALLER — LOGS, CAPTURED CONSOLE & DIAGNOSTICS PANE          ║%s\n", accent, colorBold, colorReset)
 		fmt.Printf("%s%s║      Raw cloud-init, service & kernel output is intercepted & preserved here ║%s\n", colorCyan, colorBold, colorReset)
 		fmt.Printf("%s%s╚══════════════════════════════════════════════════════════════════════════════╝%s\n", accent, colorBold, colorReset)
 
@@ -3232,20 +3232,20 @@ func renderInstallerBanner(cfg InstallerConfig, step int) {
 		tpmStr = colorEmerald + colorBold + "TPM 2.0 Ready" + colorReset
 	}
 
-	title := "AXONWALL NEXT-GEN APPLIANCE INSTALLER"
+	title := "ELUVIXOS NEXT-GEN APPLIANCE INSTALLER"
 	subtitle := "Enterprise Linux Next-Generation Firewall & SD-WAN Platform"
 	accent := colorEmerald
 	switch cfg.Edition {
 	case "minimal":
-		title = "AXONWALL MINIMAL EDITION INSTALLER"
+		title = "ELUVIXOS MINIMAL EDITION INSTALLER"
 		subtitle = "Hardened Minimal Appliance (Reduced Attack Surface — Plugins on Demand)"
 		accent = colorEmerald
 	case "vault":
-		title = "AXONWALL VAULT EDITION INSTALLER"
+		title = "ELUVIXOS VAULT EDITION INSTALLER"
 		subtitle = "Hardened Immutable S3 Object-Lock Backup Appliance (SeaweedFS)"
 		accent = colorBrightCya
 	case "beaver":
-		title = "AXONWALL BEAVER LOG SERVER INSTALLER"
+		title = "ELUVIXOS BEAVER LOG SERVER INSTALLER"
 		subtitle = "Centralized TLS Syslog Ingest + Loki + Immutable S3 Archive"
 		accent = colorBrightCya
 	case "k3s-storage":
@@ -3322,7 +3322,7 @@ func renderTargetDiskWarningsLine(disks []DiskDevice, cfg InstallerConfig) strin
 	joined := strings.Join(warnings, " | ")
 	switch {
 	case hasAxonwall:
-		return fmt.Sprintf(" %s⚠️  EXISTING AXONWALL INSTALLATION DETECTED: %s%s\n", colorYellow+colorBold, joined, colorReset)
+		return fmt.Sprintf(" %s⚠️  EXISTING ELUVIXOS INSTALLATION DETECTED: %s%s\n", colorYellow+colorBold, joined, colorReset)
 	case hasOtherOS:
 		return fmt.Sprintf(" %s⚠️  EXISTING OPERATING SYSTEM DETECTED: %s%s\n", colorRed+colorBold, joined, colorReset)
 	default:
@@ -3339,7 +3339,7 @@ func confirmReinstallFromInstalledSystem(reader *bufio.Reader, out io.Writer) bo
 	mode := readInstalledMode()
 
 	fmt.Fprintf(out, "%s%s╔══════════════════════════════════════════════════════════════════════════════╗%s\n", colorRed, colorBold, colorReset)
-	fmt.Fprintf(out, "%s%s║  ⚠️   WARNING: SYSTEM IS BOOTED INTO AN ACTIVE AXONWALL INSTALLATION         ║%s\n", colorRed, colorBold, colorReset)
+	fmt.Fprintf(out, "%s%s║  ⚠️   WARNING: SYSTEM IS BOOTED INTO AN ACTIVE ELUVIXOS INSTALLATION         ║%s\n", colorRed, colorBold, colorReset)
 	fmt.Fprintf(out, "%s%s╚══════════════════════════════════════════════════════════════════════════════╝%s\n\n", colorRed, colorBold, colorReset)
 	fmt.Fprintf(out, "  Host: %s%s%s | Edition: %s%s%s | Active Mode: %s%s%s\n\n",
 		colorBold, hostname, colorReset,
@@ -3407,7 +3407,7 @@ func confirmTargetDiskOverwrite(disks []DiskDevice, cfg InstallerConfig, reader 
 	switch {
 	case hasAxonwall:
 		hdrColor = colorYellow
-		hdrTitle = "⚠️   EXISTING AXONWALL INSTALLATION DETECTED ON TARGET STORAGE"
+		hdrTitle = "⚠️   EXISTING ELUVIXOS INSTALLATION DETECTED ON TARGET STORAGE"
 		leadText = "We detected an existing EluvixOS installation on the target disk(s). Continuing will overwrite it:"
 	case hasOtherOS:
 		hdrColor = colorRed
@@ -3535,7 +3535,7 @@ func runStarterPacksSelector(cfg *InstallerConfig) {
 	}
 }
 
-// RunNextGenInstallerTUI launches the interactive multi-step Axonwall Next-Gen Installer TUI.
+// RunNextGenInstallerTUI launches the interactive multi-step EluvixOS Next-Gen Installer TUI.
 func RunNextGenInstallerTUI(reader *bufio.Reader) {
 	suppressConsoleNoise()
 	installerPath := "/usr/local/bin/axonwall-install"
@@ -4993,10 +4993,10 @@ func executeLiveInstallation(cfg InstallerConfig, eval HardwareEvaluation, insta
 	drawProgress := func(statusMsg string, finished bool, failed bool) {
 		clearScreen()
 		hdrColor := colorEmerald
-		hdrTitle := "⚡ AXONWALL NEXT-GEN DIRECT-IMAGING INSTALLER — LIVE PROGRESS              "
+		hdrTitle := "⚡ ELUVIXOS NEXT-GEN DIRECT-IMAGING INSTALLER — LIVE PROGRESS              "
 		if failed {
 			hdrColor = colorRed
-			hdrTitle = "✗  AXONWALL INSTALLER — INSTALLATION FAILED (DO NOT BOOT TARGET DISK)      "
+			hdrTitle = "✗  ELUVIXOS INSTALLER — INSTALLATION FAILED (DO NOT BOOT TARGET DISK)      "
 		}
 		fmt.Printf("%s%s╔══════════════════════════════════════════════════════════════════════════════╗%s\n", hdrColor, colorBold, colorReset)
 		fmt.Printf("%s%s║  %s║%s\n", hdrColor, colorBold, hdrTitle, colorReset)
@@ -5844,7 +5844,7 @@ func runFleetUkiPairWizard(cfg *InstallerConfig, reader *bufio.Reader) {
 	}
 
 	fmt.Printf("\n %s=== Edge UKI Cluster Pairing (6-Digit Single-Use Code) ===%s\n", colorCyan+colorBold, colorReset)
-	fmt.Printf(" Enter Axonwall Hub IP/hostname [%s]: ", defaultSrv)
+	fmt.Printf(" Enter EluvixOS Hub IP/hostname [%s]: ", defaultSrv)
 	srvLine, _ := reader.ReadString('\n')
 	srvLine = strings.TrimSpace(srvLine)
 	if srvLine == "" {

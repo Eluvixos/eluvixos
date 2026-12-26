@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Appliance Firmware & System Updater (Debian 13 Dual-Root A/B)
+# EluvixOS Appliance Firmware & System Updater (Debian 13 Dual-Root A/B)
 # ==============================================================================
 set -eu
 
@@ -1059,7 +1059,7 @@ reload_edition_services() {
         ;;
     esac
     if [ -n "$_units" ]; then
-      echo "[+] Scheduling asynchronous reload of Axonwall services (${_units})..."
+      echo "[+] Scheduling asynchronous reload of EluvixOS services (${_units})..."
       nohup sh -c "sleep 3 && systemctl try-restart ${_units}" >/dev/null 2>&1 &
     fi
   elif command -v rc-service >/dev/null 2>&1; then
@@ -2314,10 +2314,10 @@ elif [ "$BTRFS_MODE" = "1" ]; then
   PRE_SNAP_ID=""
   SNAP_DESC_VER="${CLEAN_VER:-update}"
   if command -v snapper >/dev/null 2>&1; then
-    PRE_SNAP_ID="$(snapper -c root create --type pre --print-number --cleanup-algorithm number --description "Pre-update Axonwall v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
+    PRE_SNAP_ID="$(snapper -c root create --type pre --print-number --cleanup-algorithm number --description "Pre-update EluvixOS v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
   fi
   if [ -z "$PRE_SNAP_ID" ] && [ -x /usr/local/bin/axonwall-btrfs-grub ]; then
-    PRE_SNAP_ID="$(/usr/local/bin/axonwall-btrfs-grub create-snapshot --type pre --description "Pre-update Axonwall v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
+    PRE_SNAP_ID="$(/usr/local/bin/axonwall-btrfs-grub create-snapshot --type pre --description "Pre-update EluvixOS v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
   fi
   if [ -z "$PRE_SNAP_ID" ]; then
     echo "[-] ERROR: Failed to create pre-update Btrfs/Snapper snapshot; aborting update before modifying root subvolume @." >&2
@@ -2395,10 +2395,10 @@ elif [ "$BTRFS_MODE" = "1" ]; then
 
   POST_SNAP_ID=""
   if command -v snapper >/dev/null 2>&1; then
-    POST_SNAP_ID="$(snapper -c root create --type post --pre-number "$PRE_SNAP_ID" --print-number --cleanup-algorithm number --description "Post-update Axonwall v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
+    POST_SNAP_ID="$(snapper -c root create --type post --pre-number "$PRE_SNAP_ID" --print-number --cleanup-algorithm number --description "Post-update EluvixOS v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
   fi
   if [ -z "$POST_SNAP_ID" ] && [ -x /usr/local/bin/axonwall-btrfs-grub ]; then
-    POST_SNAP_ID="$(/usr/local/bin/axonwall-btrfs-grub create-snapshot --type post --pre-number "$PRE_SNAP_ID" --description "Post-update Axonwall v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
+    POST_SNAP_ID="$(/usr/local/bin/axonwall-btrfs-grub create-snapshot --type post --pre-number "$PRE_SNAP_ID" --description "Post-update EluvixOS v${SNAP_DESC_VER}" 2>/dev/null | tr -dc '0-9' || true)"
   fi
   if [ -z "$POST_SNAP_ID" ]; then
     # Hunt S4-12: a failed post-update snapshot used to be ignored

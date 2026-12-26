@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-# seaweedfs — Axonwall Vault storage (SeaweedFS all-in-one: master,
+# seaweedfs — EluvixOS Vault storage (SeaweedFS all-in-one: master,
 # volume, filer, S3 gateway). Installed into the Alpine overlay only
 # for the vault flavor by build-alpine-iso.sh.
 #
@@ -20,7 +20,7 @@
 # checkpath here defends against).
 
 name="seaweedfs"
-description="Axonwall Vault storage (SeaweedFS)"
+description="EluvixOS Vault storage (SeaweedFS)"
 command="/usr/sbin/weed"
 command_args="server -dir=/var/lib/eluvixos/vault -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.port=9333 -volume.port=8080 -master.volumeSizeLimitMB=5120 -filer.port=8888 -filer.disableHttp=true -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.port.iceberg=0 -s3.port.lance=0 -s3.config=/etc/eluvixos/seaweedfs-s3.json -s3.allowDeleteBucketNotEmpty=false -s3.autoCreateBucket=false -s3.cert.file=/etc/eluvixos/certs/hub.crt -s3.key.file=/etc/eluvixos/certs/hub.key"
 command_user="axonwall-vault:axonwall-vault"

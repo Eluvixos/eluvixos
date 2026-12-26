@@ -296,7 +296,7 @@ const K8S_PLAYBOOKS: K8sTroubleshootingPlaybook[] = [
 hubble observe --protocol dns --verdict DROPPED,ERROR --last 25
 bpftool map dump name flow_map | grep -B1 -A4 "dst_port: 53"`,
     remediation:
-      'Enable NodeLocal DNSCache or tune net.core.rmem_max via Axonwall System Tunables, and verify Cilium socket-level LB bypasses per-packet UDP conntrack races.',
+      'Enable NodeLocal DNSCache or tune net.core.rmem_max via EluvixOS System Tunables, and verify Cilium socket-level LB bypasses per-packet UDP conntrack races.',
   },
   {
     id: 'tcp-retransmits',
@@ -339,7 +339,7 @@ zfs get sync,logbias,recordsize,compression tank/openebs`,
     traditionalBlindSpot:
       'Auditd rules add heavy syscall overhead and only log after the syscall is invoked; attackers can spoof argv[0] or prctl(PR_SET_NAME) to masquerade as a benign worker.',
     ebpfAdvantage:
-      'Axonwall CO-RE BPF-LSM inspects task->mm->exe_file->f_inode (s_dev, i_ino) in-kernel and returns -EPERM synchronously before execution or socket allocation completes.',
+      'EluvixOS CO-RE BPF-LSM inspects task->mm->exe_file->f_inode (s_dev, i_ino) in-kernel and returns -EPERM synchronously before execution or socket allocation completes.',
     diagnosticCommand: `# Stream real-time BPF-LSM ring-buffer denials and Tetragon process events
 axonwallctl security lsm-events --follow
 kubectl logs -n kube-system -l app.kubernetes.io/name=tetragon -c export-stdout --tail=20`,
@@ -752,7 +752,7 @@ function EbpfObservabilityConsolePageContent() {
       setDesiredState(nextState);
       setSaveBanner({
         ok: true,
-        text: rpc.result.message || 'Saved Axonwall eBPF APM & probe configuration to DesiredState.',
+        text: rpc.result.message || 'Saved EluvixOS eBPF APM & probe configuration to DesiredState.',
       });
       // The save rewrote the on-disk config, so the fingerprint captured
       // at mount is stale — refresh it for this page's next save.
@@ -1065,7 +1065,7 @@ function EbpfObservabilityConsolePageContent() {
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
-              Axonwall eBPF Sensor &amp; Overhead Guardrails (<code className="font-mono">observability.ebpfApm</code>)
+              EluvixOS eBPF Sensor &amp; Overhead Guardrails (<code className="font-mono">observability.ebpfApm</code>)
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
               Core socket/VFS probes run continuously at &lt;0.8% CPU. Higher-overhead TLS uprobes and 99 Hz stack-trace
@@ -1206,7 +1206,7 @@ function EbpfObservabilityConsolePageContent() {
 
         <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Axonwall Automated RCA Status</span>
+            <span>EluvixOS Automated RCA Status</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-bold font-mono tabular-nums text-white">
@@ -1428,7 +1428,7 @@ function EbpfObservabilityConsolePageContent() {
               </p>
               <div className="pt-2 border-t border-slate-800/80 space-y-1 text-[11px] font-mono text-slate-300">
                 <div>• XDP L3/L4 packet &amp; byte counters (`flow_map`)</div>
-                <div>• Axonwall L7 RED metrics (HTTP/gRPC/SQL/Redis/Kafka)</div>
+                <div>• EluvixOS L7 RED metrics (HTTP/gRPC/SQL/Redis/Kafka)</div>
                 <div>• VFS / OpenEBS ZFS read/write/fsync histograms</div>
               </div>
             </div>
@@ -1545,7 +1545,7 @@ function EbpfObservabilityConsolePageContent() {
               <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/30 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                    Axonwall CO-RE eBPF + Coroot Node Agent
+                    EluvixOS CO-RE eBPF + Coroot Node Agent
                   </span>
                   <span className="text-xs font-mono text-emerald-300">
                     Estimated saving: {((sidecarRamMb - ebpfRamMb) / 1024).toFixed(1)} GB RAM
@@ -1758,7 +1758,7 @@ function EbpfObservabilityConsolePageContent() {
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                  Axonwall Automated Root-Cause Analysis (RCA) &amp; SLO Audit Engine
+                  EluvixOS Automated Root-Cause Analysis (RCA) &amp; SLO Audit Engine
                 </h2>
                 <p className="text-xs text-slate-400">
                   Evaluates 6 deterministic kernel and container telemetry checks across SLO availability, CPU CFS
@@ -1920,7 +1920,7 @@ function EbpfObservabilityConsolePageContent() {
               <p className="text-xs text-slate-300 leading-relaxed">
                 When a container inside a K3s pod or LXC instance makes a network call, it executes inside a dedicated
                 Linux <code className="text-emerald-300">cgroup v2</code> hierarchy and network namespace (
-                <code className="text-emerald-300">netns</code>). Axonwall + Axonwall eBPF hooks call{' '}
+                <code className="text-emerald-300">netns</code>). EluvixOS eBPF hooks call{' '}
                 <code className="text-white font-mono">bpf_get_current_cgroup_id()</code> at socket creation, connect,
                 and L7 read/write:
               </p>
@@ -2186,7 +2186,7 @@ function EbpfObservabilityConsolePageContent() {
                   Unprivileged User Namespace (`CLONE_NEWUSER`) eBPF Delegation Without Host `CAP_BPF`
                 </h2>
                 <p className="text-xs text-slate-300 max-w-4xl leading-relaxed">
-                  Axonwall mounts dedicated <code className="text-sky-300 font-mono">bpffs</code> instances configured
+                  EluvixOS mounts dedicated <code className="text-sky-300 font-mono">bpffs</code> instances configured
                   with the four Linux 6.9+ delegation bitmasks (<code className="text-slate-200 font-mono">delegate_cmds</code>,{' '}
                   <code className="text-slate-200 font-mono">delegate_progs</code>,{' '}
                   <code className="text-slate-200 font-mono">delegate_maps</code>,{' '}
@@ -2194,7 +2194,7 @@ function EbpfObservabilityConsolePageContent() {
                   <code className="text-emerald-300 font-mono">hostUsers: false</code> pods and unprivileged LXC
                   containers can load XDP, TC, Socket, and Cgroup packet filters via{' '}
                   <code className="text-emerald-300 font-mono">LIBBPF_BPF_TOKEN_PATH=/sys/fs/bpf</code>. Simultaneously,
-                  Axonwall&apos;s CO-RE BPF-LSM hooks (<code className="text-sky-300 font-mono">lsm/bpf_token_create</code> &amp;{' '}
+                  EluvixOS&apos;s CO-RE BPF-LSM hooks (<code className="text-sky-300 font-mono">lsm/bpf_token_create</code> &amp;{' '}
                   <code className="text-sky-300 font-mono">lsm/bpf_token_cmd</code>) unconditionally veto{' '}
                   <code className="text-rose-300 font-mono">kprobe</code>,{' '}
                   <code className="text-rose-300 font-mono">tracepoint</code>,{' '}

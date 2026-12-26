@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Next-Gen Unified Appliance Installer (Debian 13 & Alpine Linux)
+# EluvixOS Next-Gen Unified Appliance Installer (Debian 13 & Alpine Linux)
 # Supports:
 #   - Interactive Branded Go TUI Wizard (/usr/sbin/axonwall-console --install)
 #   - Direct Live SquashFS / Rootfs High-Speed Imaging
@@ -59,7 +59,7 @@ while [ $# -gt 0 ]; do
       echo "                --apply-config paths (also: 'allow_wipe_existing: true' in the"
       echo "                cloud-init seed, or ALLOW_WIPE_EXISTING=1 in the config file)."
       echo "                Without it, an unattended install aborts instead of wiping a"
-      echo "                disk that holds an Axonwall install, another OS, or any data."
+      echo "                disk that holds an EluvixOS install, another OS, or any data."
       exit 0
       ;;
     *)
@@ -402,9 +402,9 @@ selective_print_plan() {
     ui_echo "  ${_spp_dev} size=$(selective_size_mb "$_spp_dev")MiB fs=$(selective_dev_field "$_spp_dev" TYPE) label=$(selective_dev_field "$_spp_dev" LABEL)${_spp_note}"
   done
   if [ "${ESP_MODE:-reuse}" = "reuse" ]; then
-    ui_echo "Bootloader: GRUB/ZBM into EFI/axonwall/ (or EFI/ZBM/) on ${ESP_PARTITION}, new UEFI entry \"Axonwall\"; existing entries (Windows etc.) preserved."
+    ui_echo "Bootloader: GRUB/ZBM into EFI/axonwall/ (or EFI/ZBM/) on ${ESP_PARTITION}, new UEFI entry \"EluvixOS\"; existing entries (Windows etc.) preserved."
   else
-    ui_echo "Bootloader: dedicated ESP ${ESP_PARTITION} formatted AXON_EFI; new UEFI entry \"Axonwall\"; other entries preserved."
+    ui_echo "Bootloader: dedicated ESP ${ESP_PARTITION} formatted AXON_EFI; new UEFI entry \"EluvixOS\"; other entries preserved."
   fi
   ui_echo "Confirmation required, exactly: ${SELECTIVE_CONFIRM_EXPECTED}"
 }
@@ -538,14 +538,14 @@ ${_sg_names}"
   _fs_pad=" ${_fstypes} "
   _pt_pad=" ${_parttypes} "
 
-  # Priority 1: Existing Axonwall Installation
+  # Priority 1: Existing EluvixOS Installation
   _axon_hit=0
   if printf '%s\n' "$_labels" | grep -qE '^(axon_|zbm_esp)' 2>/dev/null; then
     _axon_hit=1
   fi
   if [ "$_axon_hit" -eq 1 ]; then
     PROBE_KIND="axonwall"
-    _arch="Axonwall Storage/Data Layout"
+    _arch="EluvixOS Storage/Data Layout"
     if printf '%s\n' "$_labels" | grep -qE '^axon_root_(a|b)' 2>/dev/null; then
       _arch="Dual-Root A/B"
     elif printf '%s\n' "$_labels" | grep -qE '^(zbm_esp|zroot)$' 2>/dev/null; then
@@ -571,7 +571,7 @@ ${_sg_names}"
         fi
         ;;
     esac
-    PROBE_SUMMARY="Axonwall Installation (${_arch})"
+    PROBE_SUMMARY="EluvixOS Installation (${_arch})"
     return 0
   fi
 
@@ -701,7 +701,7 @@ if [ -f /etc/alpine-release ]; then
   OS_FAMILY="alpine"
 fi
 
-EDITION_LABEL="Axonwall NGFW Appliance"
+EDITION_LABEL="EluvixOS NGFW Appliance"
 INSTALL_EDITION="axonwall"
 INSTALL_STARTER_PACKS="${INSTALL_STARTER_PACKS:-}"
 K3S_ROLE="server"
@@ -757,19 +757,19 @@ validate_install_starter_packs() {
 _edition_file="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
 case "$_edition_file" in
   vault)
-    EDITION_LABEL="Axonwall Vault Edition"
+    EDITION_LABEL="EluvixOS Vault Edition"
     INSTALL_EDITION="vault"
     ;;
   k3s-storage)
-    EDITION_LABEL="Axonwall K3s + ZFS Storage Host"
+    EDITION_LABEL="EluvixOS K3s + ZFS Storage Host"
     INSTALL_EDITION="k3s-storage"
     ;;
   minimal)
-    EDITION_LABEL="Axonwall Minimal Edition"
+    EDITION_LABEL="EluvixOS Minimal Edition"
     INSTALL_EDITION="minimal"
     ;;
   beaver)
-    EDITION_LABEL="Axonwall Beaver Log Server"
+    EDITION_LABEL="EluvixOS Beaver Log Server"
     INSTALL_EDITION="beaver"
     ;;
   axonwall|"")
@@ -785,16 +785,16 @@ case "$_edition_file" in
       echo "[!] ERROR: multiple conflicting edition markers exist under /etc/eluvixos/; refusing to guess edition." >&2
       exit 1
     elif [ "$_vault_m" = "1" ]; then
-      EDITION_LABEL="Axonwall Vault Edition"
+      EDITION_LABEL="EluvixOS Vault Edition"
       INSTALL_EDITION="vault"
     elif [ "$_k3s_m" = "1" ]; then
-      EDITION_LABEL="Axonwall K3s + ZFS Storage Host"
+      EDITION_LABEL="EluvixOS K3s + ZFS Storage Host"
       INSTALL_EDITION="k3s-storage"
     elif [ "$_min_m" = "1" ]; then
-      EDITION_LABEL="Axonwall Minimal Edition"
+      EDITION_LABEL="EluvixOS Minimal Edition"
       INSTALL_EDITION="minimal"
     elif [ "$_beaver_m" = "1" ]; then
-      EDITION_LABEL="Axonwall Beaver Log Server"
+      EDITION_LABEL="EluvixOS Beaver Log Server"
       INSTALL_EDITION="beaver"
     elif grep -qsE '(^|[[:space:]])(axonwall_edition|axonwall\.edition)=[^[:space:]]+' /proc/cmdline 2>/dev/null; then
       _cmd_eds="$(grep -oE '(^|[[:space:]])(axonwall_edition|axonwall\.edition)=[^[:space:]]+' /proc/cmdline 2>/dev/null | sed -E 's/^[[:space:]]*[^=]+=//' | sort -u)"
@@ -805,23 +805,23 @@ case "$_edition_file" in
       fi
       case "$_cmd_eds" in
         vault)
-          EDITION_LABEL="Axonwall Vault Edition"
+          EDITION_LABEL="EluvixOS Vault Edition"
           INSTALL_EDITION="vault"
           ;;
         k3s-storage)
-          EDITION_LABEL="Axonwall K3s + ZFS Storage Host"
+          EDITION_LABEL="EluvixOS K3s + ZFS Storage Host"
           INSTALL_EDITION="k3s-storage"
           ;;
         minimal)
-          EDITION_LABEL="Axonwall Minimal Edition"
+          EDITION_LABEL="EluvixOS Minimal Edition"
           INSTALL_EDITION="minimal"
           ;;
         beaver)
-          EDITION_LABEL="Axonwall Beaver Log Server"
+          EDITION_LABEL="EluvixOS Beaver Log Server"
           INSTALL_EDITION="beaver"
           ;;
         axonwall)
-          EDITION_LABEL="Axonwall NGFW Appliance"
+          EDITION_LABEL="EluvixOS NGFW Appliance"
           INSTALL_EDITION="axonwall"
           ;;
         *)
@@ -1008,11 +1008,11 @@ if [ "$MODE" = "apply-config" ]; then
     uki-compact|compact-esp) INSTALL_MODE="uki-compact" ;;
   esac
   case "${INSTALL_EDITION:-axonwall}" in
-    axonwall) EDITION_LABEL="Axonwall NGFW Appliance" ;;
-    minimal) EDITION_LABEL="Axonwall Minimal Edition" ;;
-    vault) EDITION_LABEL="Axonwall Vault Edition" ;;
-    beaver) EDITION_LABEL="Axonwall Beaver Log Server" ;;
-    k3s-storage) EDITION_LABEL="Axonwall K3s + ZFS Storage Host" ;;
+    axonwall) EDITION_LABEL="EluvixOS NGFW Appliance" ;;
+    minimal) EDITION_LABEL="EluvixOS Minimal Edition" ;;
+    vault) EDITION_LABEL="EluvixOS Vault Edition" ;;
+    beaver) EDITION_LABEL="EluvixOS Beaver Log Server" ;;
+    k3s-storage) EDITION_LABEL="EluvixOS K3s + ZFS Storage Host" ;;
     edge-uki) EDITION_LABEL="Axonwall Edge UKI A/B Appliance" ;;
     *)
       echo "[!] ERROR: invalid INSTALL_EDITION '${INSTALL_EDITION}' in '${CONFIG_FILE}' (expected axonwall, minimal, vault, beaver, k3s-storage, or edge-uki)." >&2
@@ -1045,23 +1045,23 @@ elif [ "$MODE" = "unattended" ]; then
     case "$ci_edition" in
       vault|s3)
         INSTALL_EDITION="vault"
-        EDITION_LABEL="Axonwall Vault Edition"
+        EDITION_LABEL="EluvixOS Vault Edition"
         ;;
       k3s-storage|k3s_storage|k3s)
         INSTALL_EDITION="k3s-storage"
-        EDITION_LABEL="Axonwall K3s + ZFS Storage Host"
+        EDITION_LABEL="EluvixOS K3s + ZFS Storage Host"
         ;;
       minimal|hardened|bare)
         INSTALL_EDITION="minimal"
-        EDITION_LABEL="Axonwall Minimal Edition"
+        EDITION_LABEL="EluvixOS Minimal Edition"
         ;;
       beaver|log-server|logs)
         INSTALL_EDITION="beaver"
-        EDITION_LABEL="Axonwall Beaver Log Server"
+        EDITION_LABEL="EluvixOS Beaver Log Server"
         ;;
       axonwall|ngfw|firewall)
         INSTALL_EDITION="axonwall"
-        EDITION_LABEL="Axonwall NGFW Appliance"
+        EDITION_LABEL="EluvixOS NGFW Appliance"
         ;;
       edge-uki|uki)
         INSTALL_EDITION="edge-uki"
@@ -1283,32 +1283,32 @@ else
   read -r SHELL_CUSTOM
 
   if [ "$SHELL_CUSTOM" = "c" ] || [ "$SHELL_CUSTOM" = "C" ]; then
-    printf "Enter system disk(s) to install Axonwall [%s]: " "$SYSTEM_DISKS"
+    printf "Enter system disk(s) to install EluvixOS [%s]: " "$SYSTEM_DISKS"
     read -r INPUT_DISKS
     [ -n "$INPUT_DISKS" ] && SYSTEM_DISKS="$INPUT_DISKS"
 
     echo ""
     echo "Select Appliance Edition:"
-    echo "  [1] Axonwall NGFW & Router Appliance [Default]"
-    echo "  [2] Axonwall Minimal Edition (Reduced Attack Surface Host)"
-    echo "  [3] Axonwall Vault Edition (Immutable S3 Object-Lock Backup Appliance)"
-    echo "  [4] Axonwall K3s + ZFS Storage Host (Barebones)"
+    echo "  [1] EluvixOS NGFW & Router Appliance [Default]"
+    echo "  [2] EluvixOS Minimal Edition (Reduced Attack Surface Host)"
+    echo "  [3] EluvixOS Vault Edition (Immutable S3 Object-Lock Backup Appliance)"
+    echo "  [4] EluvixOS K3s + ZFS Storage Host (Barebones)"
     echo "  [5] Axonwall Super-Slim Edge UKI (Zero-Shell UEFI A/B Appliance)"
-    echo "  [6] Axonwall Beaver Log Server (TLS Syslog + Loki + Immutable S3 Archive)"
+    echo "  [6] EluvixOS Beaver Log Server (TLS Syslog + Loki + Immutable S3 Archive)"
     printf "Choice [1-6] (default 1): "
     read -r EDITION_CHOICE
     case "${EDITION_CHOICE:-1}" in
       2|minimal|MINIMAL|hardened|bare)
         INSTALL_EDITION="minimal"
-        EDITION_LABEL="Axonwall Minimal Edition"
+        EDITION_LABEL="EluvixOS Minimal Edition"
         ;;
       3|vault|VAULT)
         INSTALL_EDITION="vault"
-        EDITION_LABEL="Axonwall Vault Edition"
+        EDITION_LABEL="EluvixOS Vault Edition"
         ;;
       6|beaver|BEAVER|log-server)
         INSTALL_EDITION="beaver"
-        EDITION_LABEL="Axonwall Beaver Log Server"
+        EDITION_LABEL="EluvixOS Beaver Log Server"
         ;;
       5|edge-uki|uki|UKI)
         INSTALL_EDITION="edge-uki"
@@ -1340,7 +1340,7 @@ else
         ;;
       4|k3s-storage|k3s|K3S)
         INSTALL_EDITION="k3s-storage"
-        EDITION_LABEL="Axonwall K3s + ZFS Storage Host"
+        EDITION_LABEL="EluvixOS K3s + ZFS Storage Host"
         echo ""
         echo "Select K3s Storage Host Setup Mode:"
         echo "  [1] Pair with Existing Cluster via 6-Digit Code [Recommended]"
@@ -1361,7 +1361,7 @@ else
               fi
               _cli_gw="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}' || true)"
               if [ -z "${K3S_PAIR_SERVER:-}" ]; then
-                printf "Enter Axonwall Control-Plane IP/hostname [%s]: " "${_cli_gw:-192.168.1.1}"
+                printf "Enter EluvixOS Control-Plane IP/hostname [%s]: " "${_cli_gw:-192.168.1.1}"
                 read -r _cli_srv || _cli_srv=""
                 K3S_PAIR_SERVER="${_cli_srv:-${_cli_gw:-192.168.1.1}}"
               fi
@@ -1418,7 +1418,7 @@ else
         ;;
       *)
         INSTALL_EDITION="axonwall"
-        EDITION_LABEL="Axonwall NGFW Appliance"
+        EDITION_LABEL="EluvixOS NGFW Appliance"
         if [ -t 0 ] && [ -z "${INSTALL_STARTER_PACKS:-}" ]; then
           echo ""
           echo "Optional Starter Packs (press Enter for Lean Router/NGFW Core only):"
@@ -1637,7 +1637,7 @@ else
     echo "================================================================================"
     if [ "$_has_axonwall" -eq 1 ]; then
       echo "  [!] EXISTING AXONWALL INSTALLATION DETECTED ON TARGET DISK(S)!"
-      echo "      We detected an existing Axonwall installation; proceeding will overwrite it."
+      echo "      We detected an existing EluvixOS installation; proceeding will overwrite it."
     elif [ "$_has_other_os" -eq 1 ]; then
       echo "  [!] EXISTING OPERATING SYSTEM DETECTED ON TARGET DISK(S)!"
       echo "      Proceeding will permanently erase the existing operating system below."
@@ -1706,7 +1706,7 @@ fi
 
 # R4-D-H1: the unattended / --apply-config paths previously skipped the
 # existing-OS / reinstall guard entirely (no probe, no confirmation) and
-# could silently wipe a live Axonwall install or another OS. Apply the
+# could silently wipe a live EluvixOS install or another OS. Apply the
 # same guard here, before any destructive partitioning: probe every
 # target disk and check whether the system is booted into an installed
 # system, and ABORT (fail closed) unless the operator explicitly opted in
@@ -1740,7 +1740,7 @@ fi
 if { [ "$MODE" = "unattended" ] || [ "$MODE" = "apply-config" ]; } && [ "${SELECTIVE_PARTITIONS:-0}" != "1" ]; then
   if [ "${AXONWALL_REINSTALL_CONFIRMED:-0}" != "1" ] && is_booted_installed_system; then
     if [ "${ALLOW_WIPE_EXISTING:-0}" != "1" ]; then
-      ui_echo "[!] Aborting: this system is booted into an installed Axonwall system."
+      ui_echo "[!] Aborting: this system is booted into an installed EluvixOS system."
       ui_echo "    Unattended install refuses to wipe a live install without an explicit opt-in:"
       ui_echo "    set 'allow_wipe_existing: true' in the cloud-init seed, ALLOW_WIPE_EXISTING=1 in the --apply-config file, or pass --force-wipe."
       exit 1
@@ -2746,7 +2746,7 @@ fi
 udevadm settle 2>/dev/null || mdev -s 2>/dev/null || true
 
 # ==============================================================================
-# PHASE 3: Image Axonwall OS onto Slot A (or ZFS Boot Environment in zbm mode)
+# PHASE 3: Image EluvixOS OS onto Slot A (or ZFS Boot Environment in zbm mode)
 # ==============================================================================
 emit_phase 3 8 "Imaging ${EDITION_LABEL} root filesystem..."
 
@@ -3084,7 +3084,7 @@ echo "${INSTALL_MODE}" > /mnt/data/install-mode
 # builder always stages the payload, so this only fires where the
 # payload cannot exist.
 if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] && [ ! -f /mnt/slot_a/usr/share/eluvixos/vault/weed ]; then
-  echo "[!] ERROR: Axonwall Vault Edition requires the SeaweedFS 'weed' payload at /usr/share/eluvixos/vault/weed, but it is missing from this install media (the Alpine builder never stages a vault payload). Refusing to install a vault with no storage daemon." >&2
+  echo "[!] ERROR: EluvixOS Vault Edition requires the SeaweedFS 'weed' payload at /usr/share/eluvixos/vault/weed, but it is missing from this install media (the Alpine builder never stages a vault payload). Refusing to install a vault with no storage daemon." >&2
   exit 1
 fi
 # D-M9 (marker): the canonical edition file for the installed slot.
@@ -3093,7 +3093,7 @@ fi
 printf '%s\n' "${INSTALL_EDITION:-axonwall}" > /mnt/slot_a/etc/eluvixos/edition
 
 if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
-  ui_echo "[+] Configuring target as Axonwall Vault Edition (hardened immutable S3 storage appliance)..."
+  ui_echo "[+] Configuring target as EluvixOS Vault Edition (hardened immutable S3 storage appliance)..."
   mkdir -p /mnt/slot_a/etc/eluvixos /mnt/slot_a/etc/systemd/system/multi-user.target.wants
   touch /mnt/slot_a/etc/eluvixos/.vault-edition /mnt/slot_a/etc/eluvixos/.vault-firstboot
   rm -f /mnt/slot_a/etc/eluvixos/.firstboot \
@@ -3175,7 +3175,7 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
     HOSTNAME_OVERRIDE="axonwall-vault"
   fi
 elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
-  ui_echo "[+] Configuring target as Axonwall K3s + ZFS Storage Host (role=${K3S_ROLE:-server})..."
+  ui_echo "[+] Configuring target as EluvixOS K3s + ZFS Storage Host (role=${K3S_ROLE:-server})..."
   # Execute LAN pairing (staged bundle or server+code-file) targeting /mnt/slot_a
   # BEFORE the R5-C-M5 binary check so Unified ISO fetches & verifies k3s over LAN.
   _pair_bin=""
@@ -3197,7 +3197,7 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       ( umask 077 && printf '%s\n' "$K3S_PAIR_CODE" > "$K3S_PAIR_CODE_FILE" && chmod 0600 "$K3S_PAIR_CODE_FILE" )
       K3S_PAIR_CODE=""
     fi
-    ui_echo "[+] Pairing /mnt/slot_a with Axonwall cluster (${K3S_PAIR_SERVER})..."
+    ui_echo "[+] Pairing /mnt/slot_a with EluvixOS cluster (${K3S_PAIR_SERVER})..."
     if [ -z "${K3S_PAIR_TLS_SHA256:-}" ] && [ "${K3S_PAIR_INSECURE_TOFU:-0}" != "1" ]; then
       echo "[!] ERROR: K3S_PAIR_SERVER + pairing code requires K3S_PAIR_TLS_SHA256 (or explicit K3S_PAIR_INSECURE_TOFU=1)." >&2
       exit 1
@@ -3396,7 +3396,7 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
     HOSTNAME_OVERRIDE="axonwall-storage"
   fi
 elif [ "${INSTALL_EDITION:-axonwall}" = "minimal" ]; then
-  ui_echo "[+] Configuring target as Axonwall Minimal Edition (reduced attack surface host)..."
+  ui_echo "[+] Configuring target as EluvixOS Minimal Edition (reduced attack surface host)..."
   mkdir -p /mnt/slot_a/etc/eluvixos /mnt/data/etc-axonwall /mnt/slot_a/var/lib/eluvixos /mnt/data
   printf 'minimal\n' > /mnt/slot_a/etc/eluvixos/edition
   touch /mnt/slot_a/etc/eluvixos/.minimal-edition /mnt/slot_a/etc/eluvixos/.firstboot
@@ -3545,7 +3545,7 @@ else
         /mnt/data/etc-axonwall/workstation.disabled
   touch /mnt/slot_a/etc/eluvixos/.firstboot
   if [ "${INSTALL_EDITION:-axonwall}" = "beaver" ]; then
-    # Beaver is full Axonwall plus the seeded log-server pack; the
+    # Beaver is full EluvixOS plus the seeded log-server pack; the
     # marker only records the variant preset for console/status.
     touch /mnt/slot_a/etc/eluvixos/.beaver-edition
     mkdir -p /mnt/slot_a/var/log/eluvixos-beaver /mnt/slot_a/var/lib/eluvixos/beaver/spool
@@ -3704,7 +3704,7 @@ elif [ "$INSTALL_MODE" = "btrfs" ]; then
     BTRFS_DATA_FSTAB_LINE="LABEL=axon_btrfs    /var/lib/eluvixos   btrfs   subvol=@var_lib_axonwall,${BTRFS_FSTAB_OPTS} 0 0"
   fi
   cat << FSTAB_EOF > /mnt/slot_a/etc/fstab
-# /etc/fstab: Axonwall Btrfs + Snapper Root (subvol=@ mounted via GRUB rootflags=subvol=@; omit subvol= here for snapshot/rollback safety)
+# /etc/fstab: EluvixOS Btrfs + Snapper Root (subvol=@ mounted via GRUB rootflags=subvol=@; omit subvol= here for snapshot/rollback safety)
 LABEL=axon_btrfs    /                   btrfs   ${BTRFS_FSTAB_OPTS}          0 0
 LABEL=axon_btrfs    /.snapshots         btrfs   subvol=@snapshots,${BTRFS_FSTAB_OPTS} 0 0
 LABEL=axon_btrfs    /var/log            btrfs   subvol=@var_log,${BTRFS_FSTAB_OPTS}   0 0
@@ -3862,9 +3862,9 @@ if [ "$OS_FAMILY" = "alpine" ] && [ -d /mnt/slot_a/etc ]; then
   cat > /mnt/slot_a/etc/motd << 'MOTD_EOF'
 
 ================================================================================
-  Welcome to Axonwall Appliance
+  Welcome to EluvixOS Appliance
 ================================================================================
-  To launch the Axonwall Interactive Console Menu, run:
+  To launch the EluvixOS Interactive Console Menu, run:
       axonwall-console
 ================================================================================
 MOTD_EOF
@@ -4143,7 +4143,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
 
   mkdir -p /mnt/slot_a/boot/efi/EFI/ZBM /mnt/slot_a/boot/efi/EFI/BOOT /mnt/slot_a/etc/zfsbootmenu/dracut.conf.d /mnt/slot_a/etc/zfsbootmenu/hooks/early-setup.d /mnt/slot_a/etc/zfsbootmenu/hooks/setup.d /mnt/slot_a/boot/efi/EFI/ZBM/hooks/early-setup.d /mnt/slot_a/boot/efi/EFI/ZBM/hooks/setup.d
 
-  # Locate and stage Axonwall branded ZFSBootMenu splash bitmap
+  # Locate and stage EluvixOS branded ZFSBootMenu splash bitmap
   SPLASH_BMP="splash.bmp"
   if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] || [ -f /mnt/slot_a/etc/eluvixos/.vault-edition ]; then
     SPLASH_BMP="splash-vault.bmp"
@@ -4183,7 +4183,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
     fi
   done
 
-  # Stage Axonwall early theme hook and watchdog hook into both /etc/zfsbootmenu/hooks and /boot/efi/EFI/ZBM/hooks
+  # Stage EluvixOS early theme hook and watchdog hook into both /etc/zfsbootmenu/hooks and /boot/efi/EFI/ZBM/hooks
   for f_hook in /etc/zfsbootmenu/hooks/early-setup.d/90-axonwall-theme.sh /etc/zfsbootmenu/hooks/early-setup.d/15-axonwall-theme.sh /mnt/slot_a/etc/zfsbootmenu/hooks/early-setup.d/90-axonwall-theme.sh /mnt/slot_a/etc/zfsbootmenu/hooks/early-setup.d/15-axonwall-theme.sh; do
     if [ -f "$f_hook" ]; then
       cp -f "$f_hook" /mnt/slot_a/etc/zfsbootmenu/hooks/early-setup.d/15-axonwall-theme.sh
@@ -4207,7 +4207,7 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
   # Ensure UKI has .splash, embedded initramfs hooks, and normalized cmdline parameters
   THEMED_SUCCESS=0
   if command -v python3 >/dev/null 2>&1 && [ -x /usr/lib/eluvixos/theme-zbm-uki.py ] && [ -n "$ZBM_BMP" ]; then
-    ui_echo "[+] Embedding Axonwall splash bitmap and console styling into target UKI..."
+    ui_echo "[+] Embedding EluvixOS splash bitmap and console styling into target UKI..."
     if python3 /usr/lib/eluvixos/theme-zbm-uki.py "$ZBM_UKI" \
       -o /mnt/slot_a/boot/efi/EFI/ZBM/VMLINUZ.EFI \
       -s "$ZBM_BMP" \
@@ -4358,7 +4358,7 @@ ZBM_SYSLINUX_EOF
   # Register ZFSBootMenu in UEFI NVRAM if booted in UEFI mode
   if [ -d /sys/firmware/efi/efivars ] && command -v efibootmgr >/dev/null 2>&1; then
     for sys_disk in $SYSTEM_DISKS; do
-      efibootmgr -c -d "$sys_disk" -p "$EFI_PART_NUM" -L "Axonwall ZFSBootMenu" -l '\EFI\ZBM\VMLINUZ.EFI' 2>/dev/null || echo "[!] WARNING: efibootmgr NVRAM registration failed for ${sys_disk}; the --removable EFI install still boots." >&2
+      efibootmgr -c -d "$sys_disk" -p "$EFI_PART_NUM" -L "EluvixOS ZFSBootMenu" -l '\EFI\ZBM\VMLINUZ.EFI' 2>/dev/null || echo "[!] WARNING: efibootmgr NVRAM registration failed for ${sys_disk}; the --removable EFI install still boots." >&2
     done
   fi
 
@@ -4391,7 +4391,7 @@ else
     # beside Windows/other loaders and register a distinct UEFI entry.
     grub-install --target=x86_64-efi --efi-directory=/mnt/slot_a/boot/efi --boot-directory=/mnt/slot_a/boot --bootloader-id=axonwall --no-nvram
     if [ -d /sys/firmware/efi/efivars ] && command -v efibootmgr >/dev/null 2>&1; then
-      efibootmgr -c -d "$PRIMARY_DISK" -p "$EFI_PART_NUM" -L "Axonwall" -l '\EFI\axonwall\grubx64.efi' 2>/dev/null || echo "[!] WARNING: efibootmgr NVRAM registration failed; select EFI/axonwall/grubx64.efi from the firmware boot menu." >&2
+      efibootmgr -c -d "$PRIMARY_DISK" -p "$EFI_PART_NUM" -L "EluvixOS" -l '\EFI\axonwall\grubx64.efi' 2>/dev/null || echo "[!] WARNING: efibootmgr NVRAM registration failed; select EFI/axonwall/grubx64.efi from the firmware boot menu." >&2
     fi
     if command -v sgdisk >/dev/null 2>&1; then
       mkdir -p /mnt/slot_a/boot/efi/EFI/axonwall
@@ -4404,7 +4404,7 @@ else
     grub-install --target=x86_64-efi --efi-directory=/mnt/slot_a/boot/efi --boot-directory=/mnt/slot_a/boot --removable --no-nvram
   fi
 
-  # Copy branded Axonwall splash image, fonts, and theme into installed /boot/grub/
+  # Copy branded EluvixOS splash image, fonts, and theme into installed /boot/grub/
   mkdir -p /mnt/slot_a/boot/grub/themes/axonwall /mnt/slot_a/etc/eluvixos/branding
 
   SPLASH_IMG="splash.png"
@@ -4550,7 +4550,7 @@ THEME_EOF
 set default=0
 set timeout=3
 
-# Graphical Terminal & Axonwall Theme Initialization
+# Graphical Terminal & EluvixOS Theme Initialization
 if [ x\$feature_default_font_path = xy ] ; then
   font=unicode
 else
@@ -4650,18 +4650,18 @@ GRUB_ENV_EOF
   if [ "${INSTALL_MODE}" = "ab" ]; then
     cat << GRUB_ENTRIES_EOF >> /mnt/slot_a/boot/grub/grub.cfg
 if [ "\${active_slot}" = "B" ]; then
-  set default="Axonwall OS (Slot B - Standby)"
+  set default="EluvixOS OS (Slot B - Standby)"
 else
-  set default="Axonwall OS (Slot A - Primary)"
+  set default="EluvixOS OS (Slot A - Primary)"
 fi
 
-menuentry "Axonwall OS (Slot A - Primary)" {
+menuentry "EluvixOS OS (Slot A - Primary)" {
   search --no-floppy --label --set=root axon_root_a
   linux /boot/vmlinuz root=LABEL=axon_root_a ro rootfstype=${ROOT_FSTYPE} slot=A ${EXTRA_KARGS} ${CONSOLE_KARGS}
   initrd /boot/initrd.img
 }
 
-menuentry "Axonwall OS (Slot B - Standby)" {
+menuentry "EluvixOS OS (Slot B - Standby)" {
   search --no-floppy --label --set=root axon_root_b
   linux /boot/vmlinuz root=LABEL=axon_root_b ro rootfstype=${ROOT_FSTYPE} slot=B ${EXTRA_KARGS} ${CONSOLE_KARGS}
   initrd /boot/initrd.img
@@ -4677,11 +4677,11 @@ menuentry "${EDITION_LABEL} (Btrfs + Snapper Root)" {
 }
 
 if [ -f /@/boot/grub/btrfs-snapshots.cfg ]; then
-  submenu "Axonwall Btrfs Snapshots (Snapper Rollback)" {
+  submenu "EluvixOS Btrfs Snapshots (Snapper Rollback)" {
     source /@/boot/grub/btrfs-snapshots.cfg
   }
 elif [ -f \$prefix/btrfs-snapshots.cfg ]; then
-  submenu "Axonwall Btrfs Snapshots (Snapper Rollback)" {
+  submenu "EluvixOS Btrfs Snapshots (Snapper Rollback)" {
     source \$prefix/btrfs-snapshots.cfg
   }
 fi
@@ -4760,7 +4760,7 @@ GRUB_WIN_EOF
   <num>1</num>
   <date>${_snap_date}</date>
   <cleanup>number</cleanup>
-  <description>Axonwall Factory Initial (v${INSTALL_VER})</description>
+  <description>EluvixOS Factory Initial (v${INSTALL_VER})</description>
   <userdata><key>important</key><value>yes</value></userdata>
 </snapshot>
 SNAP_XML_EOF

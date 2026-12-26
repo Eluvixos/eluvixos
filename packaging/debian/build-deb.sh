@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Debian Package (.deb) Builder
+# EluvixOS Debian Package (.deb) Builder
 # ==============================================================================
 set -euo pipefail
 
@@ -62,7 +62,7 @@ else
 fi
 
 echo "================================================================================"
-echo "Axonwall Debian Package Builder"
+echo "EluvixOS Debian Package Builder"
 echo "  Package: ${PKG_NAME}.deb"
 echo "  Edition: ${EDITION}"
 echo "  Version: ${VERSION}"
@@ -102,23 +102,23 @@ case "${EDITION}" in
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="EluvixOS Minimal Edition — Zero-Role Control Plane Appliance"
-    PKG_DESC_LONG=$' Hardened zero-role Axonwall host containing only the core control\n plane, Web UI, local POSIX auth, and base OS tooling.\n Roles and plugins can be installed on demand after deployment.'
+    PKG_DESC_LONG=$' Hardened zero-role EluvixOS host containing only the core control\n plane, Web UI, local POSIX auth, and base OS tooling.\n Roles and plugins can be installed on demand after deployment.'
     ;;
   beaver)
-    # Beaver = full Axonwall payload + rsyslog ingest; variant preset,
+    # Beaver = full EluvixOS payload + rsyslog ingest; variant preset,
     # not a stripped edition.
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, rsyslog, rsyslog-gnutls, rsyslog-omhttp"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="EluvixOS Beaver Edition \u2014 Centralized Log Server"
-    PKG_DESC_LONG=$' Full Axonwall plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
+    PKG_DESC_LONG=$' Full EluvixOS plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
     ;;
   *)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="EluvixOS — Modern Linux Router, Storage & Lean Next-Gen Appliance"
-    PKG_DESC_LONG=$' Axonwall Lean Router/NGFW Core built on Linux nftables, Kea DHCP,\n Unbound DNS, WireGuard, Next.js Web Console, and a privileged Go\n daemon with commit-confirm transaction safety and on-demand plugins.'
+    PKG_DESC_LONG=$' EluvixOS Lean Router/NGFW Core built on Linux nftables, Kea DHCP,\n Unbound DNS, WireGuard, Next.js Web Console, and a privileged Go\n daemon with commit-confirm transaction safety and on-demand plugins.'
     ;;
 esac
 cat << EOF > "${WORK_DIR}/DEBIAN/control"
@@ -1004,7 +1004,7 @@ fi
 
 (cd "${OUTPUT_DIR}" && sha256sum "${PKG_NAME}.deb" > "${PKG_NAME}.deb.sha256")
 echo "================================================================================"
-echo "[✓] Successfully built Axonwall Debian Package:"
+echo "[✓] Successfully built EluvixOS Debian Package:"
 echo "    ${OUTPUT_DIR}/${PKG_NAME}.deb"
 echo "    ${OUTPUT_DIR}/${PKG_NAME}.deb.sha256"
 echo "================================================================================"

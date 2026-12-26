@@ -7,7 +7,7 @@
 # depend() edges toward seaweedfs).
 
 name="axonwall-vault-firstboot"
-description="Axonwall Vault Firstboot Provisioner"
+description="EluvixOS Vault Firstboot Provisioner"
 
 depend() {
     need localmount
@@ -17,7 +17,7 @@ depend() {
 
 start() {
     if [ -f /etc/eluvixos/.vault-firstboot ]; then
-        ebegin "Running Axonwall Vault Firstboot Provisioner"
+        ebegin "Running EluvixOS Vault Firstboot Provisioner"
         /usr/local/bin/axonwall-vault-firstboot-alpine
         eend $?
     fi

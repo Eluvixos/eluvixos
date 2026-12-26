@@ -11,7 +11,7 @@ depend() {
 
 start() {
     if [ -f /etc/eluvixos/.firstboot ] || [ -f /etc/eluvixos/.k3s-firstboot ]; then
-        ebegin "Running Axonwall Firstboot Provisioner"
+        ebegin "Running EluvixOS Firstboot Provisioner"
         /usr/local/bin/axonwall-firstboot-alpine
         eend $?
     fi

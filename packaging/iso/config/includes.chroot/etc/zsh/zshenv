@@ -1,10 +1,10 @@
 # ==============================================================================
-# /etc/zsh/zshenv — Global ZSH Environment for Axonwall Appliances
+# /etc/zsh/zshenv — Global ZSH Environment for EluvixOS Appliances
 # ==============================================================================
 
 export STARSHIP_CONFIG="/etc/eluvixos/starship.toml"
 export STARSHIP_LOG="error"
 
 # Suppress Debian's interactive zsh-newuser-install wizard so SSH admins/operators
-# immediately enter the preconfigured Axonwall + Starship environment.
+# immediately enter the preconfigured EluvixOS + Starship environment.
 zsh-newuser-install() { :; }

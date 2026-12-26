@@ -160,7 +160,7 @@ function extractCnFromFirstRdn(dnOrNormDn) {
 /**
  * Resolve Vigilante LDAP configuration from:
  * 1. Explicit overrides
- * 2. Axonwall plugin binding JSON (/etc/eluvixos/ldap-plugins/vigilante.json, /etc/eluvixos/vigilante/ldap.json, etc.)
+ * 2. EluvixOS plugin binding JSON (/etc/eluvixos/ldap-plugins/vigilante.json, /etc/eluvixos/vigilante/ldap.json, etc.)
  * 3. Vigilante config.yaml / authz.yaml (ldap section)
  * 4. VIGILANTE_LDAP_* environment variables
  *
@@ -1114,7 +1114,7 @@ function buildFilterFromTemplate(template, replacements) {
 }
 
 /**
- * Authenticate a user against Axonwall's local OpenLDAP directory (or configured LDAPv3 server)
+ * Authenticate a user against EluvixOS's local OpenLDAP directory (or configured LDAPv3 server)
  * and resolve their POSIX group memberships and Vigilante CASL role.
  *
  * @param {string} username

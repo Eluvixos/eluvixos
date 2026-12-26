@@ -585,6 +585,6 @@ func (pm *PluginManager) uninstallDocsPortal() PluginActionResponse {
 
 	return PluginActionResponse{
 		Success: true,
-		Message: "Uninstalled Offline Documentation Portal and freed local bundle storage (online docs remain available at https://axonwall.com/docs).",
+		Message: "Uninstalled Offline Documentation Portal and freed local bundle storage (online docs remain available at https://eluvix.com/docs).",
 	}
 }

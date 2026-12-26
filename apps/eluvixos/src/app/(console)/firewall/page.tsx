@@ -581,7 +581,7 @@ export default function FirewallPage() {
                   Default Deny WAN Policy &amp; Management Isolation ({selectedInterface.toUpperCase()})
                 </h4>
                 <p className="text-xs text-sky-200/80 leading-relaxed">
-                  The configured default-deny policy blocks unsolicited inbound connections from WAN uplinks to the Axonwall host and Web Management Console (ports 2966, 3000, 80, 443) and SSH (port 22). Inbound management is configured to be reachable only from LAN and internal networks, to protect the appliance from internet scanning and unauthorized access.
+                  The configured default-deny policy blocks unsolicited inbound connections from WAN uplinks to the EluvixOS host and Web Management Console (ports 2966, 3000, 80, 443) and SSH (port 22). Inbound management is configured to be reachable only from LAN and internal networks, to protect the appliance from internet scanning and unauthorized access.
                 </p>
               </div>
             </div>

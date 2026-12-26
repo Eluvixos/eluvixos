@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Multi-Vendor Firewall Importer CLI
+# EluvixOS Multi-Vendor Firewall Importer CLI
 # Supports pfSense, OPNsense, VyOS/EdgeOS, MikroTik RouterOS, Linux iptables
 # Compatible with both Debian and Alpine Linux
 # ==============================================================================
@@ -18,7 +18,7 @@ API_COOKIE="${AXONWALL_COOKIE:-}"
 
 show_help() {
   cat << EOF
-Axonwall Firewall Migration Importer CLI
+EluvixOS Firewall Migration Importer CLI
 
 Usage:
   axonwall-import [options] [config_file]
@@ -28,9 +28,9 @@ Options:
   -f, --file PATH        Path to source configuration file (.xml, .boot, .rsc, .v4)
   -v, --vendor VENDOR    Target vendor (auto, pfsense, opnsense, vyos, mikrotik, iptables)
   -a, --apply            Apply converted configuration to live firewall (arms 120s rollback)
-  --json PATH            Save converted Axonwall DesiredState JSON to file
+  --json PATH            Save converted EluvixOS DesiredState JSON to file
   --nft PATH             Save compiled Linux nftables ruleset (.nft) to file
-  --api-url URL          Axonwall API URL (default: http://127.0.0.1:3000)
+  --api-url URL          EluvixOS API URL (default: http://127.0.0.1:3000)
   --token TOKEN          Bearer JWT / API token for authenticated /api/v1/import requests
   --cookie COOKIE        Session cookie (value or 'axonwall_session=...') for /api/v1/import
   -h, --help             Show this help message
@@ -117,7 +117,7 @@ if [ -z "$CONFIG_CONTENT" ]; then
 fi
 
 echo "================================================================================"
-echo "Axonwall Firewall Migration Importer"
+echo "EluvixOS Firewall Migration Importer"
 echo "  Vendor Mode : ${VENDOR}"
 echo "  Live Apply  : ${DO_APPLY}"
 echo "================================================================================"

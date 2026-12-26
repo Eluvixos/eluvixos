@@ -405,7 +405,7 @@ func seedUserZshrc(homeDir string, uid, gid int) {
 	_ = os.Chown(homeDir, uid, gid)
 	zshrcPath := filepath.Join(homeDir, ".zshrc")
 	if _, err := os.Stat(zshrcPath); os.IsNotExist(err) {
-		content := "# Axonwall ZSH User Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n"
+		content := "# EluvixOS ZSH User Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n"
 		if skelData, err := os.ReadFile("/etc/skel/.zshrc"); err == nil && len(skelData) > 0 {
 			content = string(skelData)
 		}
@@ -557,7 +557,7 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 	for attempt := 0; attempt < 3; attempt++ {
 		err = d.CreateUser(CreateUserRequest{
 			Username:      "admin",
-			Comment:       "Axonwall Break-Glass Administrator",
+			Comment:       "EluvixOS Break-Glass Administrator",
 			Password:      adminPass,
 			ApplianceRole: "admin",
 			Shell:         adminShell,
@@ -2495,7 +2495,7 @@ func (d *DirectoryManager) SyncRootSshPolicy() error {
 	}
 
 	sshdConf := fmt.Sprintf(`# ==============================================================================
-# Axonwall Hardened SSH Configuration (Keys Only + SSSD/OpenLDAP Integration)
+# EluvixOS Hardened SSH Configuration (Keys Only + SSSD/OpenLDAP Integration)
 # ==============================================================================
 PermitRootLogin %s
 PasswordAuthentication no
@@ -2865,7 +2865,7 @@ objectClass: top
 objectClass: simpleSecurityObject
 objectClass: organizationalRole
 cn: %s
-description: Axonwall Dedicated LDAP Service Account for %s
+description: EluvixOS Dedicated LDAP Service Account for %s
 userPassword: %s
 `, svcDN, svcCN, pluginID, sshaHash)
 	cmd, cmdErr := d.ldapCommand("ldapadd", "-c")

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Axonwall Ghost-in-the-Ring: Live io_uring Implant & SQPOLL Hunter
+# EluvixOS Ghost-in-the-Ring: Live io_uring Implant & SQPOLL Hunter
 # Scans /proc/[pid]/fd and /proc/[pid]/fdinfo for anon_inode:[io_uring]
 # =============================================================================
 set -euo pipefail

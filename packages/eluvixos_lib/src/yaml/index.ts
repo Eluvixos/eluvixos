@@ -27,77 +27,77 @@ export interface DomainYamlDefinition {
 export const AXONWALL_YAML_DOMAINS: DomainYamlDefinition[] = [
   {
     filename: 'system.yaml',
-    title: 'Axonwall System & Appliance Configuration',
+    title: 'EluvixOS System & Appliance Configuration',
     description:
       'Controls appliance hostname, DNS, management ports, hardware capabilities, plugins, AI copilot, Eluvix Sovereign AI Router, MCP guardrails, identity (including the FreeIPA enterprise tier), observability, SNMP, NUT UPS, ACME certificates, and mkcert quick certs.',
     keys: ['version', 'capabilities', 'system', 'identity', 'freeipa', 'mcp', 'plugins', 'ai', 'eluvix', 'observability', 'gatusNtfy', 'alertStack', 'glitchtip', 'beaver', 'snmp', 'ups', 'acme', 'quickCerts'],
   },
   {
     filename: 'interfaces.yaml',
-    title: 'Axonwall Network Interfaces & L2/L3 Topology',
+    title: 'EluvixOS Network Interfaces & L2/L3 Topology',
     description:
       'Controls physical/logical interface assignments, 802.1Q VLANs, L2 bridges, LACP/bonding groups, CARP/VRRP Virtual IPs, and VRF routing tables.',
     keys: ['interfaces', 'vlans', 'bridges', 'bonds', 'virtualIps', 'vrfs'],
   },
   {
     filename: 'firewall.yaml',
-    title: 'Axonwall Stateful Firewall, NAT & Traffic Shaper',
+    title: 'EluvixOS Stateful Firewall, NAT & Traffic Shaper',
     description:
       'Controls firewall aliases (IP/Port/GeoIP/URL tables), stateful nftables filter rules, SNAT/DNAT/Masquerade/NPTv6 rules, and CAKE/FQ-CoDel QoS queues.',
     keys: ['aliases', 'rules', 'nat', 'trafficShaper', 'containerBridgeTrust'],
   },
   {
     filename: 'routing.yaml',
-    title: 'Axonwall Gateways, SD-WAN & Dynamic Routing (FRR)',
+    title: 'EluvixOS Gateways, SD-WAN & Dynamic Routing (FRR)',
     description:
       'Controls upstream gateways, Multi-WAN failover/load-balance groups, static routes, and FRRouting (BGP, OSPF, BFD).',
     keys: ['gateways', 'gatewayGroups', 'routes', 'frr'],
   },
   {
     filename: 'services.yaml',
-    title: 'Axonwall Core Network Services (DHCPv4/v6, DNS, DNS Authority, Mail, mDNS, UPnP, DDNS, Captive Portal, HAProxy, RADIUS, NetBox, LibreNMS)',
+    title: 'EluvixOS Core Network Services (DHCPv4/v6, DNS, DNS Authority, Mail, mDNS, UPnP, DDNS, Captive Portal, HAProxy, RADIUS, NetBox, LibreNMS)',
     description:
       'Controls DHCPv4/DHCPv6 + SLAAC RA pools & reservations, Unbound DNS resolver & DNSBL blocklists, BIND9/FreeIPA DNS authority zones, mail gateway & enterprise mail, mDNS reflector, hardened UPnP/NAT-PMP, Dynamic DNS, Captive Portal zones, HAProxy load balancer, FreeRADIUS, NetBox DCIM/IPAM, LibreNMS SNMP/LLDP monitoring, caching proxy, PXE netboot, reverse-proxy WAF, looking glass, and DeckNexus portal.',
     keys: ['dhcp', 'dns', 'dnsAuthority', 'mailGateway', 'enterpriseMail', 'mdnsReflector', 'upnp', 'ddns', 'captivePortal', 'haproxy', 'freeradius', 'netbox', 'librenms', 'cachingProxy', 'netbootPxe', 'reverseProxyWaf', 'lookingGlass', 'decknexus'],
   },
   {
     filename: 'vpn.yaml',
-    title: 'Axonwall Virtual Private Networks (WireGuard, Rosenpass PQ-KEM, IPsec, OpenVPN, Mesh)',
+    title: 'EluvixOS Virtual Private Networks (WireGuard, Rosenpass PQ-KEM, IPsec, OpenVPN, Mesh)',
     description:
       'Controls WireGuard kernel tunnels & peers, Rosenpass Hybrid Post-Quantum Dual-KEM (Classic McEliece + ML-KEM), route/policy-based IPsec (strongSwan IKEv2), OpenVPN DCO servers, and Headscale Zero-Config Mesh VPN.',
     keys: ['wireguard', 'rosenpass', 'ipsec', 'openvpn', 'headscale'],
   },
   {
     filename: 'security.yaml',
-    title: 'Axonwall Threat Defense & Zero-Trust Security',
+    title: 'EluvixOS Threat Defense & Zero-Trust Security',
     description:
       'Controls Suricata IDS/IPS, CrowdSec Threat Intelligence, GeoIP filtering, Zero-Trust Identity-Aware Proxy (IAP), Enterprise SSO (OIDC/SAML/LDAP), TLS Decryption, and Host Malware / Rootkit / Ghost-in-the-Ring Kernel Defense.',
     keys: ['suricata', 'crowdsec', 'fail2ban', 'geoip', 'zeroTrust', 'sso', 'tlsDecryption', 'hostDefense', 'threatHarvester'],
   },
   {
     filename: 'ha.yaml',
-    title: 'Axonwall High Availability & Fleet Management',
+    title: 'EluvixOS High Availability & Fleet Management',
     description:
       'Controls active/passive HA state synchronization (VRRP + conntrackd + XML-RPC/gRPC config sync) and multi-site Satellite Fleet management.',
     keys: ['ha', 'fleet'],
   },
   {
     filename: 'storage.yaml',
-    title: 'Axonwall Enterprise ZFS NAS & SAN Storage',
+    title: 'EluvixOS Enterprise ZFS NAS & SAN Storage',
     description:
       'Controls ZFS storage pools (Mirror/RAIDZ/dRAID), datasets, ZVOLs, automated snapshots, SMB/CIFS shares, NFS exports, iSCSI targets, and MinIO S3 object storage.',
     keys: ['nas'],
   },
   {
     filename: 'k3s.yaml',
-    title: 'Axonwall Embedded K3s Kubernetes, OpenEBS CSI & Vigilant Octo Waffle GitOps',
+    title: 'EluvixOS Embedded K3s Kubernetes, OpenEBS CSI & Vigilant Octo Waffle GitOps',
     description:
       'Controls the embedded K3s Kubernetes cluster, WireGuard flannel CNI, OpenEBS ZFS-LocalPV & Replicated StorageClasses, container workloads, and Vigilant Octo Waffle (VOW) GitOps platform.',
     keys: ['k3s', 'vow'],
   },
   {
     filename: 'virt.yaml',
-    title: 'Axonwall Hypervisor, Virtual Machines (KVM/QEMU) & LXC Containers',
+    title: 'EluvixOS Hypervisor, Virtual Machines (KVM/QEMU) & LXC Containers',
     description:
       'Controls KVM virtual machines, Hosted Edge NGFW UKI, Cloud-Init, LXC system containers, ISO images, PCIe VFIO / SR-IOV passthrough, VXLAN SDN zones, and deduplicated backup schedules.',
     keys: ['virt', 'hostedEdge'],
@@ -111,14 +111,14 @@ export const AXONWALL_YAML_DOMAINS: DomainYamlDefinition[] = [
   },
   {
     filename: 'topology.yaml',
-    title: 'Axonwall Topology Studio Fabric, Physical Cables & Peer Hosts',
+    title: 'EluvixOS Topology Studio Fabric, Physical Cables & Peer Hosts',
     description:
-      'Controls visual fabric node layout, planned and installed physical cables, remote peer Axonwall hosts (Vault/Storage/Edge), opt-in non-WAN LLDP neighbor discovery, and What-If scenarios.',
+      'Controls visual fabric node layout, planned and installed physical cables, remote peer EluvixOS hosts (Vault/Storage/Edge), opt-in non-WAN LLDP neighbor discovery, and What-If scenarios.',
     keys: ['topology'],
   },
   {
     filename: 'netflow.yaml',
-    title: 'Axonwall NetFlow / IPFIX / sFlow Collector & Analytics Studio',
+    title: 'EluvixOS NetFlow / IPFIX / sFlow Collector & Analytics Studio',
     description:
       'Controls multi-protocol flow listeners (NetFlow v5/v9, IPFIX, sFlow v5), native kernel/eBPF self-exporter, UDP fan-out replicator, compressed chunk & ClickHouse storage, multi-source enrichment, anomaly detection, and XDP auto-mitigation.',
     keys: ['netflow'],
@@ -186,9 +186,9 @@ export function serializeDesiredStateToSingleYaml(inputState: DesiredState): str
   const state = DesiredStateSchema.parse(inputState);
   const header = [
     `# =============================================================================`,
-    `# Axonwall Unified Configuration Export (axonwall.yaml)`,
+    `# EluvixOS Unified Configuration Export (axonwall.yaml)`,
     `# =============================================================================`,
-    `# Complete desired state across all Axonwall subsystems.`,
+    `# Complete desired state across all EluvixOS subsystems.`,
     `# Can be imported via Web GUI (System -> Backup) or split into /etc/eluvixos/*.yaml.`,
     `# =============================================================================`,
     ``,
@@ -385,7 +385,7 @@ export function parseRawDesiredStateFromYamlFiles(
     const summary = errors
       .map((e) => `[${e.file}${e.path ? ` -> ${e.path}` : ''}] ${e.message}`)
       .join('; ');
-    throw new Error(`Invalid Axonwall YAML configuration: ${summary}`);
+    throw new Error(`Invalid EluvixOS YAML configuration: ${summary}`);
   }
   return mergedRaw;
 }
@@ -447,7 +447,7 @@ export function parseDesiredStateFromYamlFiles(
     const summary = res.errors
       .map((e) => `[${e.file}${e.path ? ` -> ${e.path}` : ''}] ${e.message}`)
       .join('; ');
-    throw new Error(`Invalid Axonwall YAML configuration: ${summary}`);
+    throw new Error(`Invalid EluvixOS YAML configuration: ${summary}`);
   }
   return res.state;
 }

@@ -1442,9 +1442,9 @@ export async function getSystemServicesStatus(): Promise<SystemServiceInfo[]> {
   const desiredState = await getDesiredStateInternal().catch(() => null);
 
   const units: Array<{ name: string; unit: string; description: string; pluginId?: string }> = [
-    { name: 'Axonwall Privileged Daemon', unit: 'axonwalld.service', description: 'Go privileged nftables & netlink transaction supervisor' },
-    { name: 'Axonwall Web Console', unit: 'axonwall-ui.service', description: 'Next.js web management application' },
-    { name: 'Axonwall Controller', unit: 'axonwall-controller.service', description: 'State synchronization and orchestration engine' },
+    { name: 'EluvixOS Privileged Daemon', unit: 'axonwalld.service', description: 'Go privileged nftables & netlink transaction supervisor' },
+    { name: 'EluvixOS Web Console', unit: 'axonwall-ui.service', description: 'Next.js web management application' },
+    { name: 'EluvixOS Controller', unit: 'axonwall-controller.service', description: 'State synchronization and orchestration engine' },
     { name: 'Keepalived VRRP Daemon', unit: 'keepalived.service', description: 'High availability virtual router failover daemon', pluginId: 'high-availability' },
     { name: 'Conntrack State Sync', unit: 'conntrackd.service', description: 'Connection tracking state table sync over FTFW', pluginId: 'high-availability' },
     { name: 'Suricata IDS/IPS', unit: 'suricata.service', description: 'Next-gen intrusion detection and prevention (NFQUEUE)', pluginId: 'suricata-ids' },
@@ -3019,7 +3019,7 @@ export async function getReleaseInfo(forceRefresh = false): Promise<ReleaseInfo>
   }
 
   let latestVersion = currentVersion;
-  let releaseNotes = 'You are running the latest stable release of Axonwall.';
+  let releaseNotes = 'You are running the latest stable release of EluvixOS.';
   let publishedAt = new Date().toISOString();
   let downloadUrl = 'https://github.com/Eluvixos/eluvixos/releases';
   let remoteResolved = false;
@@ -3484,7 +3484,7 @@ export async function getSystemPartitionsTelemetry(): Promise<SystemPartitionsTe
       bootLimit: daemonData.bootLimit ?? 3,
       healthVerified: Boolean(daemonData.healthVerified),
       kernelVersion: daemonData.kernelVersion || kernel,
-      osVersion: daemonData.osVersion || `Axonwall OS v${currentVersion}`,
+      osVersion: daemonData.osVersion || `EluvixOS v${currentVersion}`,
       // B22: when the daemon omits checks, do not substitute three
       // hardcoded PASS checks that never ran — an empty list means
       // "checks unavailable" and the page renders it as such.
@@ -3617,7 +3617,7 @@ export async function getSystemPartitionsTelemetry(): Promise<SystemPartitionsTe
     bootLimit: 3,
     healthVerified: false,
     kernelVersion: kernel,
-    osVersion: `Axonwall OS v${currentVersion}`,
+    osVersion: `EluvixOS v${currentVersion}`,
     checks: [
       {
         name: 'Daemon telemetry unavailable',

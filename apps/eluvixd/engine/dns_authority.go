@@ -270,7 +270,7 @@ func (m *DnsAuthorityManager) seedDynamicZonesLocked(cfg *DnsAuthorityManagedCon
 			return err
 		}
 		seed := fmt.Sprintf(
-			"; Zone %s - seeded by Axonwall dns-authority plugin; BIND journal owns this zone. Do not edit or regenerate.\n"+
+			"; Zone %s - seeded by EluvixOS dns-authority plugin; BIND journal owns this zone. Do not edit or regenerate.\n"+
 				"$ORIGIN %s.\n$TTL 300\n"+
 				"@ IN SOA ns1.%s. hostmaster.%s. ( 1 3600 600 604800 300 )\n"+
 				"@ 300 IN NS ns1.%s.\n",

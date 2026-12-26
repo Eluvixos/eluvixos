@@ -17,10 +17,10 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Axonwall Firewall REST API',
+      title: 'EluvixOS Firewall REST API',
       version: '0.31.0',
       description:
-        'Declarative REST API for managing Axonwall Linux nftables firewalls, routing, services, and commit-confirm apply pipeline. Optional extension endpoints fail closed (HTTP 403) when their backing plugin is disabled in DesiredState, while core POSIX user administration (/api/system/users) remains available without directory-ldap.',
+        'Declarative REST API for managing EluvixOS Linux nftables firewalls, routing, services, and commit-confirm apply pipeline. Optional extension endpoints fail closed (HTTP 403) when their backing plugin is disabled in DesiredState, while core POSIX user administration (/api/system/users) remains available without directory-ldap.',
     },
     servers: [
       {
@@ -103,7 +103,7 @@ export async function GET() {
       '/import': {
         post: {
           summary: 'Import legacy firewall configuration',
-          description: 'Translates pfSense XML, OPNsense XML, Cisco IOS/ASA/FTD CLI, VyOS/EdgeOS config.boot, MikroTik RouterOS /export, Linux iptables-save, or firewalld XML/CLI directly into Axonwall DesiredState and Linux nftables.',
+          description: 'Translates pfSense XML, OPNsense XML, Cisco IOS/ASA/FTD CLI, VyOS/EdgeOS config.boot, MikroTik RouterOS /export, Linux iptables-save, or firewalld XML/CLI directly into EluvixOS DesiredState and Linux nftables.',
           requestBody: {
             required: true,
             content: {
@@ -227,7 +227,7 @@ export async function GET() {
       },
       '/mcp': {
         post: {
-          summary: 'Axonwall Model Context Protocol (MCP) JSON-RPC 2.0 Streamable HTTP Endpoint',
+          summary: 'EluvixOS Model Context Protocol (MCP) JSON-RPC 2.0 Streamable HTTP Endpoint',
           description:
             'Authenticated (Bearer axw_mcp_*) JSON-RPC 2.0 endpoint exposing 16 read-only MCP Resources and 25 guardrailed MCP Tools across Firewall, Ring-0 eBPF & BPF_TOKEN_CREATE, KVM/LXC Virtualization, K3s Kubernetes, OpenZFS NAS, and 9-Vendor Migration.',
           responses: {
@@ -239,7 +239,7 @@ export async function GET() {
       },
       '/system/kernel': {
         get: {
-          summary: 'Inspect Axonwall Studio host hardware inventory & running kernel posture',
+          summary: 'Inspect EluvixOS Studio host hardware inventory & running kernel posture',
           description:
             'Returns detected CPU flags, IOMMU/TPM2/watchdog/PCIe/NIC/storage hardware, loaded modules, compiled Kconfig fragment, and 25-check kernel hardening audit.',
           responses: {
@@ -259,7 +259,7 @@ export async function GET() {
       },
       '/security/threat-harvester/status': {
         get: {
-          summary: 'Inspect Axonwall Blackbox (ebpf-threat-harvester) telemetry, hooks & spool stats',
+          summary: 'Inspect EluvixOS Blackbox (ebpf-threat-harvester) telemetry, hooks & spool stats',
           description:
             'Returns live CO-RE TCX/tracepoint/uprobe hook status, packet & Tier-0/Tier-1 counts, DLP redactions, hardcoded control-plane TLS uprobe exclusions, and OpenZFS spool quota usage.',
           responses: {
@@ -268,7 +268,7 @@ export async function GET() {
           },
         },
         post: {
-          summary: 'Update live Axonwall Blackbox harvester configuration',
+          summary: 'Update live EluvixOS Blackbox harvester configuration',
           description:
             'Validates ThreatHarvesterConfigSchema and pushes updated captureMode, watchedInterfaces, canaryPorts, enableTlsUprobes, teacherLlm, and fleetShipper settings to axonwalld (admin required).',
           responses: {
@@ -314,7 +314,7 @@ export async function GET() {
         post: {
           summary: 'Ship anonymized Dual-Track .tar.zst corpus via AWS SigV4 to S3 / Vault',
           description:
-            'Triggers an immediate stdlib AWS SigV4 PUT upload of the anonymized training bundle to the configured MinIO / Axonwall Vault / S3 endpoint (admin required).',
+            'Triggers an immediate stdlib AWS SigV4 PUT upload of the anonymized training bundle to the configured MinIO / EluvixOS Vault / S3 endpoint (admin required).',
           responses: {
             '200': { description: 'Shipped S3 object key confirmation' },
             '400': { description: 'Shipper disabled or S3 upload failed' },
@@ -572,7 +572,7 @@ export async function GET() {
       },
       '/services/netbox/sync': {
         post: {
-          summary: 'Run idempotent Axonwall-to-NetBox DCIM/IPAM inventory reconciliation',
+          summary: 'Run idempotent EluvixOS-to-NetBox DCIM/IPAM inventory reconciliation',
           responses: {
             '200': { description: 'NetBox sync report' },
           },

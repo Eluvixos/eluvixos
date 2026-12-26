@@ -225,7 +225,7 @@ export function generateGitOpsSnapshot(state: DesiredState): { filename: string;
   // Audit D1: redact a clone before serializing — the snapshot is
   // config-only; a rollback cannot restore secrets from it.
   const redacted = redactDesiredStateSecrets(state);
-  const content = `# Axonwall GitOps Firewall State Snapshot
+  const content = `# EluvixOS GitOps Firewall State Snapshot
 # Generated: ${timestamp}
 # Hostname: ${state.system.hostname}.${state.system.domain}
 # Version: ${state.version}

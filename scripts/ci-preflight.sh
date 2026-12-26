@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall CI & Packaging Preflight Verification
+# EluvixOS CI & Packaging Preflight Verification
 # ==============================================================================
 # Catches packaging, shell compatibility, merged-usr, Next.js standalone payload,
 # and script-parity regressions locally and early in CI before slow ISO builds.
@@ -36,7 +36,7 @@ pass() {
   echo "[✓] $*"
 }
 
-echo "=== Axonwall CI & Packaging Preflight ==="
+echo "=== EluvixOS CI & Packaging Preflight ==="
 
 # ------------------------------------------------------------------------------
 # 1. POSIX sh & Bash syntax checks

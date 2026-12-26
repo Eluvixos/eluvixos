@@ -86,7 +86,7 @@ export function buildPcapBinary(packets: CapturedPacket[]): Buffer {
   for (let i = 0; i < packets.length; i++) {
     const pkt = packets[i];
     // Construct synthetic Ethernet (14B) + IPv4 (20B) + UDP/TCP frame
-    const payload = Buffer.from(pkt.info || 'Axonwall live capture packet data');
+    const payload = Buffer.from(pkt.info || 'EluvixOS live capture packet data');
     const ethHeader = Buffer.alloc(14);
     // Dest MAC: 02:00:00:00:00:02, Src MAC: 02:00:00:00:00:01
     ethHeader[0] = 0x02; ethHeader[5] = 0x02;

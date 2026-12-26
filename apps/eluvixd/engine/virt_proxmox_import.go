@@ -92,7 +92,7 @@ func parsePveSizeGb(spec string) int {
 }
 
 // ParseProxmoxQmConf parses a Proxmox `/etc/pve/qemu-server/<vmid>.conf` text
-// into an Axonwall import plan. Handles CPU, memory, OVMF/SeaBIOS, agent, onboot,
+// into an EluvixOS import plan. Handles CPU, memory, OVMF/SeaBIOS, agent, onboot,
 // NIC models/MACs/bridges/VLAN tags, and SCSI/VirtIO/SATA/IDE disks.
 func ParseProxmoxQmConf(raw string) (*ProxmoxVmImportPlan, error) {
 	if strings.TrimSpace(raw) == "" {
@@ -223,7 +223,7 @@ func isAllowedProxmoxDiskSource(path string) (string, error) {
 }
 
 // ImportProxmoxVM converts a Proxmox qm.conf (and optional disk image) into a
-// registered Axonwall CompiledVmSpec, supporting dry-run preview.
+// registered EluvixOS CompiledVmSpec, supporting dry-run preview.
 func (m *VirtManager) ImportProxmoxVM(req ProxmoxImportRequest, user string) (*ProxmoxImportResult, error) {
 	if req.VMID < 100 || req.VMID > 99999 {
 		return nil, fmt.Errorf("invalid vmid %d: must be between 100 and 99999", req.VMID)

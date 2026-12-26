@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Btrfs + Snapper Boot Menu & Atomic Rollback Helper
+# EluvixOS Btrfs + Snapper Boot Menu & Atomic Rollback Helper
 #
 # Manages:
 #   1) Generating /boot/grub/btrfs-snapshots.cfg from Snapper snapshots under

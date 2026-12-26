@@ -144,7 +144,7 @@ export function compileUnboundSinkhole(
 
   // 4. Generate Unbound Configuration Lines
   const lines: string[] = [];
-  lines.push('# Axonwall Unbound DNS Sinkhole / Threat Intelligence Configuration');
+  lines.push('# EluvixOS Unbound DNS Sinkhole / Threat Intelligence Configuration');
   lines.push('# Generated automatically by @eluvixos/lib');
   lines.push('server:');
 

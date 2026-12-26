@@ -749,13 +749,13 @@ func (we *WatchdogEngine) detectInitialState() {
 	if activeSlot == "B" && installMode != "zbm" {
 		activeVer = slotBVer
 	}
-	osVer := fmt.Sprintf("Axonwall OS v%s", activeVer)
+	osVer := fmt.Sprintf("EluvixOS v%s", activeVer)
 	if installMode == "rolling" {
-		osVer = fmt.Sprintf("Axonwall OS v%s (Rolling)", activeVer)
+		osVer = fmt.Sprintf("EluvixOS v%s (Rolling)", activeVer)
 	} else if installMode == "zbm" {
-		osVer = fmt.Sprintf("Axonwall OS v%s (Root-on-ZFS)", activeVer)
+		osVer = fmt.Sprintf("EluvixOS v%s (Root-on-ZFS)", activeVer)
 	} else if installMode == "btrfs" {
-		osVer = fmt.Sprintf("Axonwall OS v%s (Btrfs + Snapper)", activeVer)
+		osVer = fmt.Sprintf("EluvixOS v%s (Btrfs + Snapper)", activeVer)
 	}
 
 	we.status = PartitionStatus{
@@ -874,7 +874,7 @@ func (we *WatchdogEngine) GetStatus() PartitionStatus {
 		we.status.InactiveSlot = "A"
 		we.status.SlotAVersion = appVer
 		we.status.SlotBVersion = "Rolling (Single-Root)"
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Rolling)", appVer)
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s (Rolling)", appVer)
 		return we.status
 	} else if we.status.InstallMode == "btrfs" {
 		we.status.ActiveSlot = "A"
@@ -894,7 +894,7 @@ func (we *WatchdogEngine) GetStatus() PartitionStatus {
 			}
 		}
 		we.status.SlotAVersion = appVer
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Btrfs + Snapper)", appVer)
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s (Btrfs + Snapper)", appVer)
 		return we.status
 	} else if we.status.InstallMode == "zbm" {
 		we.status.ActiveSlot = "A"
@@ -949,7 +949,7 @@ func (we *WatchdogEngine) GetStatus() PartitionStatus {
 		if we.status.SlotBVersion == "" {
 			we.status.SlotBVersion = "Standby BE"
 		}
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Root-on-ZFS)", we.status.SlotAVersion)
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s (Root-on-ZFS)", we.status.SlotAVersion)
 		return we.status
 	}
 
@@ -999,7 +999,7 @@ func (we *WatchdogEngine) GetStatus() PartitionStatus {
 		activeVer = we.status.SlotBVersion
 	}
 	if activeVer != "" {
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s", activeVer)
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s", activeVer)
 	}
 	return we.status
 }
@@ -2234,8 +2234,8 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		if err := os.MkdirAll("/etc/eluvixos", 0770); err == nil {
 			_ = writeFileAtomic(atomicFileWrite{path: "/etc/eluvixos/version", content: targetVersion + "\n", perm: 0644})
 		}
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Btrfs + Snapper)", targetVersion)
-		return fmt.Sprintf("Axonwall v%s updated in-place on Btrfs @ subvolume with pre/post Snapper snapshots.", targetVersion), nil
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s (Btrfs + Snapper)", targetVersion)
+		return fmt.Sprintf("EluvixOS v%s updated in-place on Btrfs @ subvolume with pre/post Snapper snapshots.", targetVersion), nil
 	}
 
 	if isRolling {
@@ -2246,8 +2246,8 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		if err := os.MkdirAll("/etc/eluvixos", 0770); err == nil {
 			_ = writeFileAtomic(atomicFileWrite{path: "/etc/eluvixos/version", content: targetVersion + "\n", perm: 0644})
 		}
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s (Rolling)", targetVersion)
-		return fmt.Sprintf("Axonwall v%s successfully updated in-place on Rolling Root (/). Services are reloading.", targetVersion), nil
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s (Rolling)", targetVersion)
+		return fmt.Sprintf("EluvixOS v%s successfully updated in-place on Rolling Root (/). Services are reloading.", targetVersion), nil
 	}
 
 	if isZbm {
@@ -2297,7 +2297,7 @@ func (we *WatchdogEngine) ApplyFirmwareUpdate(targetSlot, targetVersion string) 
 		if err := os.MkdirAll("/etc/eluvixos", 0770); err == nil {
 			_ = writeFileAtomic(atomicFileWrite{path: "/etc/eluvixos/version", content: targetVersion + "\n", perm: 0644})
 		}
-		we.status.OsVersion = fmt.Sprintf("Axonwall OS v%s", targetVersion)
+		we.status.OsVersion = fmt.Sprintf("EluvixOS v%s", targetVersion)
 	}
 	we.status.BootCount = 0
 	we.status.BootLimit = 3

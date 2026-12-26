@@ -242,7 +242,7 @@ peers = []
 			binPath = resolved
 		}
 		unitContent := fmt.Sprintf(`[Unit]
-Description=Rosenpass Post-Quantum Hybrid Dual-KEM Key Exchange Daemon (Axonwall)
+Description=Rosenpass Post-Quantum Hybrid Dual-KEM Key Exchange Daemon (EluvixOS)
 Documentation=https://rosenpass.eu/
 After=network-online.target wg-quick@wg0.service
 Wants=network-online.target

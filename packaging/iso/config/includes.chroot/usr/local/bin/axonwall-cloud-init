@@ -127,5 +127,5 @@ do
   fi
 done
 
-echo "[Axonwall Cloud-Init] Error: neither axonwallctl nor controller bundle found." >&2
+echo "[EluvixOS Cloud-Init] Error: neither axonwallctl nor controller bundle found." >&2
 exit 1

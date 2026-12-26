@@ -13,5 +13,5 @@ home: https://github.com/Eluvixos/eluvixos
 sources:
   - https://github.com/Eluvixos/eluvixos
 maintainers:
-  - name: Axonwall Team
-    email: ops@axonwall.io
+  - name: EluvixOS Team
+    email: ops@eluvix.com

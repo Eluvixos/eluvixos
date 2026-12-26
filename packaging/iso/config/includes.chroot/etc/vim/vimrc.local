@@ -1,5 +1,5 @@
 " ==============================================================================
-" Axonwall Appliance Modern VIM Configuration (/etc/vim/vimrc.local)
+" EluvixOS Appliance Modern VIM Configuration (/etc/vim/vimrc.local)
 " Optimized for editing /etc/eluvixos/*.yaml, nftables rulesets, and logs
 " ==============================================================================
 

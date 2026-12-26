@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🛡️ Axonwall
+# 🛡️ EluvixOS
 
 ### The Sovereign Linux Next-Generation Firewall, OpenZFS NAS, Hypervisor & Autonomous AI SecOps Platform
 
-*Reimagining perimeter & infrastructure security: from legacy FreeBSD `pf` & PHP to **Linux 6.12+ LTS `nftables`**, **Hardened KSPP Universal & Hardware-Locked Kernels**, **Zero-Shell UEFI UKIs**, **Post-Quantum Dual-KEM & Hardened WAN Mesh Invites**, **CO-RE BPF-LSM & Blackbox Threat-LLM Harvesting**, **Edge-to-Central NetFlow/Prometheus/VictoriaLogs Offload**, **OpenZFS**, **Btrfs + Snapper**, **K3s**, **KVM/LXC**, and **Guardrailed MCP AI**.*
+*Reimagining perimeter & infrastructure security: from legacy FreeBSD `pf` & PHP to **Linux 6.12+ LTS `nftables`**, **Hardened KSPP Universal & Hardware-Locked Kernels**, **Zero-Shell UEFI UKIs (Axonwall)**, **Post-Quantum Dual-KEM & Hardened WAN Mesh Invites**, **CO-RE BPF-LSM & Blackbox Threat-LLM Harvesting**, **Edge-to-Central NetFlow/Prometheus/VictoriaLogs Offload**, **OpenZFS**, **Btrfs + Snapper**, **K3s**, **KVM/LXC**, and **Guardrailed MCP AI**.*
 
-[![Release](https://img.shields.io/github/v/release/axonwall/axonwall?sort=semver&label=Release&color=10b981)](https://github.com/Eluvixos/eluvixos/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Eluvixos/eluvixos?sort=semver&label=Release&color=10b981)](https://github.com/Eluvixos/eluvixos/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Kernel](https://img.shields.io/badge/Kernel-Linux_6.12+_LTS-orange.svg)](https://www.kernel.org/)
 [![Engine](https://img.shields.io/badge/Firewall-nftables_1.1+%20%26%20eBPF%2FXDP-red.svg)](https://netfilter.org/projects/nftables/)
@@ -14,19 +14,19 @@
 [![Control Plane](https://img.shields.io/badge/Daemon-Go_1.26+%20%26%20TypeScript-00ADD8.svg)](https://golang.org/)
 [![Appliance](https://img.shields.io/badge/Appliance-Debian_13_Trixie_%7C_ZFSBootMenu_&_Btrfs+Snapper-A80030.svg)](https://www.debian.org/)
 
-[Website](https://axonwall.com) • [Documentation (26 Guides)](https://axonwall.com/docs) • [Releases & Checksums](https://axonwall.com/releases) • [Release Notes](RELEASE_NOTES.md) • [2-Host HA Setup Guide](https://axonwall.com/docs/high-availability) • [Proxmox Mini EFI Edge Guide](https://axonwall.com/docs/proxmox-mini-edge) • [Vault Operator Guide](https://axonwall.com/docs/vault-operator-guide) • [Terraform Provider](apps/terraform-provider-axonwall/README.md) • [Business Plan](business-plan.md)
+[Website](https://eluvix.com) • [Documentation (26 Guides)](https://eluvix.com/docs) • [Releases & Checksums](https://eluvix.com/releases) • [Release Notes](RELEASE_NOTES.md) • [2-Host HA Setup Guide](https://eluvix.com/docs/high-availability) • [Proxmox Mini EFI Edge Guide](https://eluvix.com/docs/proxmox-mini-edge) • [Vault Operator Guide](https://eluvix.com/docs/vault-operator-guide) • [Terraform Provider](apps/terraform-provider-axonwall/README.md) • [Business Plan](business-plan.md)
 
 </div>
 
 ---
 
-## ⚡ Why Axonwall?
+## ⚡ Why EluvixOS?
 
 For more than two decades, open-source firewalls relied on FreeBSD (`m0n0wall`, `pfSense®`, `OPNsense®`) and server-rendered PHP scripts. In modern 10G/25G/100G, cloud-native, and AI-assisted environments, that legacy stack creates severe bottlenecks: single-core `pf` state-table contention, multi-year NIC/Wi-Fi 7 driver lag, instant-lockout applies, and zero native container or hypervisor coexistence.
 
-**Axonwall** replaces that legacy stack from the kernel up—unifying **5 modular Core Roles** and **59 first-party Extension Plugins** (64 plugins total, with SHA-256-verified bundled binary archives and on-demand provisioning) over a strictly validated, declarative **14-file YAML control plane** (`/etc/eluvixos/*.yaml`) with Junos-style **Commit-Confirm** automatic rollback.
+**EluvixOS** is the full sovereign appliance OS that replaces that legacy stack from the kernel up—unifying **5 modular Core Roles** and **59 first-party Extension Plugins** (64 plugins total, with SHA-256-verified bundled binary archives and on-demand provisioning) over a strictly validated, declarative **14-file YAML control plane** (`/etc/eluvixos/*.yaml`) with Junos-style **Commit-Confirm** automatic rollback. (**Axonwall** is the Zero-Shell UEFI UKI and pure-Go dataplane binary that powers Edge NGFW nodes and the Ring-0 firewall engine.)
 
-> **Lean Router/NGFW Core Architecture (`v0.16.1+`):** Fresh standard `axonwall` installations start lean with **only `core-firewall` enabled by default** (`nftables`, Kea DHCPv4/v6, Unbound DNS+RPZ, WireGuard, ACME, QoS, GeoIP, Aliases, static/multi-WAN routing, local POSIX users, health/flow/insight reporting, basic diagnostics, backups, updates, and the Plugin Store), while `axonwall-minimal` starts zero-role (`core-firewall` disabled, local break-glass/POSIX auth only). Every advanced NGFW/routing/VPN/directory/HA/observability/AI module installs on demand individually or via **5 Curated Starter Packs** (`enterprise-ngfw`, `remote-access-vpn`, `operator-diagnostics`, `ai-observability`, `enterprise-identity`) or an **Air-Gapped Offline Plugin Cache** (`scripts/build-plugins-bundle.sh`)—while existing `v0.15.x` upgrades automatically preserve active features.
+> **Lean Router/NGFW Core Architecture (`v0.16.1+`):** Fresh standard `eluvixos` installations start lean with **only `core-firewall` enabled by default** (`nftables`, Kea DHCPv4/v6, Unbound DNS+RPZ, WireGuard, ACME, QoS, GeoIP, Aliases, static/multi-WAN routing, local POSIX users, health/flow/insight reporting, basic diagnostics, backups, updates, and the Plugin Store), while `minimal` starts zero-role (`core-firewall` disabled, local break-glass/POSIX auth only). Every advanced NGFW/routing/VPN/directory/HA/observability/AI module installs on demand individually or via **5 Curated Starter Packs** (`enterprise-ngfw`, `remote-access-vpn`, `operator-diagnostics`, `ai-observability`, `enterprise-identity`) or an **Air-Gapped Offline Plugin Cache** (`scripts/build-plugins-bundle.sh`)—while existing `v0.15.x` upgrades automatically preserve active features.
 
 ```
                    ┌──────────────────────────────────────────────────────────────────┐
@@ -52,7 +52,7 @@ For more than two decades, open-source firewalls relied on FreeBSD (`m0n0wall`, 
 
 ## 🧩 Five Modular Core Roles & 64 Built-In Plugins
 
-Run Axonwall as a lean perimeter router/firewall (`core-firewall` only), deploy a **Minimal Zero-Role Control Plane** (`minimal`, no preinstalled OpenLDAP/SSSD or firewall role until enabled), run a dedicated **Vault** or **K3s-Storage** appliance, or activate additional roles & plugins on demand:
+Run EluvixOS as a lean perimeter router/firewall (`core-firewall` only), deploy a **Minimal Zero-Role Control Plane** (`minimal`, no preinstalled OpenLDAP/SSSD or firewall role until enabled), run a dedicated **Vault** or **K3s-Storage** appliance, or activate additional roles & plugins on demand:
 
 | Core Role ID | Default | Capabilities |
 | :--- | :--- | :--- |
@@ -65,7 +65,7 @@ Run Axonwall as a lean perimeter router/firewall (`core-firewall` only), deploy 
 ### Opt-In Extension Plugins (59) & Curated Starter Packs (5)
 - **All 59 Built-In Extensions Default to Opt-In (`defaultEnabled: false`):**
   - **Perimeter NGFW, Routing & VPN Extensions:** `suricata-ids`, `crowdsec-bouncer`, `fail2ban` (`/security/fail2ban`, `nftables`/`iptables` ban policies + extensible plugin jails), `frr-routing` (BGP/OSPF/BFD), `openvpn` (`ovpn-dco`), `ipsec-strongswan` (IKEv2), `rosenpass` (Post-Quantum KEM), `headscale`, `tailscale`, `captive-portal`, `tls-decryption`, `identity-aware-proxy`, `haproxy`, `bgp-looking-glass`, `caching-proxy`, `reverse-proxy-waf`, `netboot-pxe`, `decknexus`, `mail-gateway` (Postfix + Rspamd edge gateway: submission/SASL, DKIM, relayhost — no mailboxes), `dns-authority` (BIND9 authoritative-only + Kea D2 DDNS; Unbound stays the client-facing resolver).
-  - **Identity, Audit, HA, Kernel & Operator Extensions:** `directory-ldap` (OpenLDAP + SSSD + syncrepl HA), `freeipa` (enterprise identity tier: FreeIPA directory/Kerberos/DNS/Dogtag CA strictly as a Helm chart in k3s super mode — 3-node definition, 2-node explicitly degraded; runtime spike-gated until hardware verification), `quick-certs` (mkcert lab/internal quick certs — name-unconstrained root, no revocation, not a production CA), `enterprise-mail` (mailbox-stack scaffold behind the mail-gateway edge; engine spike-gated, nothing deployable yet), `enterprise-sso` (OIDC/Entra/Okta/Google), `high-availability` (Keepalived + `conntrackd`), `etckeeper-audit`, `custom-kernel-studio`, `packet-diagnostics` (`tcpdump` + Packet Tracer), `cli-workstation` (Zsh, Oh My Zsh, Starship, Tmux, `axonwall-config`), `web-terminal`, `firewall-importer`, `docs-portal` (~1.1 MB offline docs bundle; falls back online to `axonwall.com/docs`), `nut-ups`, `freeradius`, `snmp`, `cli-emacs`, `cli-emacs-doom`, `cli-emacs-spacemacs`, `cli-diagnostics-nastymap`.
+  - **Identity, Audit, HA, Kernel & Operator Extensions:** `directory-ldap` (OpenLDAP + SSSD + syncrepl HA), `freeipa` (enterprise identity tier: FreeIPA directory/Kerberos/DNS/Dogtag CA strictly as a Helm chart in k3s super mode — 3-node definition, 2-node explicitly degraded; runtime spike-gated until hardware verification), `quick-certs` (mkcert lab/internal quick certs — name-unconstrained root, no revocation, not a production CA), `enterprise-mail` (mailbox-stack scaffold behind the mail-gateway edge; engine spike-gated, nothing deployable yet), `enterprise-sso` (OIDC/Entra/Okta/Google), `high-availability` (Keepalived + `conntrackd`), `etckeeper-audit`, `custom-kernel-studio`, `packet-diagnostics` (`tcpdump` + Packet Tracer), `cli-workstation` (Zsh, Oh My Zsh, Starship, Tmux, `axonwall-config`), `web-terminal`, `firewall-importer`, `docs-portal` (~1.1 MB offline docs bundle; falls back online to `eluvix.com/docs`), `nut-ups`, `freeradius`, `snmp`, `cli-emacs`, `cli-emacs-doom`, `cli-emacs-spacemacs`, `cli-diagnostics-nastymap`.
   - **AI, eBPF Observability, Fabric & SecOps Extensions:** `ai-copilot` (`/ai`), `mcp-ai-control` (`/system/mcp` + `axonwall-mcp`), `fleet-controller` (`/fleet` + ZTP satellites), `coroot-ebpf-apm` (`/reporting/ebpf`), `netflow-collector` (`/reporting/netflow`), `gatus-ntfy` (`/reporting/alerting` + Matrix/ntfy push), `alert-stack` (Alertmanager + vmalert + K8s Event Watcher), `glitchtip` (Sentry-compatible error tracker), `lxc`, `virt-manager`, `libvirt`, `topology-studio` (`/topology`), `ebpf-threat-harvester` (`/security/threat-harvester`), `host-malware-rootkit` (`/security/rootkit-hunter` + CO-RE BPF-LSM), `netbox`, `librenms`, `eluvix`, `vigilant-octo-waffle`, `ntopng`.
 - **5 Curated Starter Packs (`/system/plugins` & `axonwallctl plugin pack list | install <pack-id>`):** `enterprise-ngfw`, `remote-access-vpn`, `operator-diagnostics`, `ai-observability`, `enterprise-identity` (`freeipa` + `dns-authority`).
 - **SHA-256 Bundled Binary Supply Chain & Packaging Diet:** Base `.deb` and ISO images exclude optional plugin daemons, scanners, CLI tools, OpenLDAP/SSSD, and non-`k3s-storage` `k3s`/`k9s` binaries; every plugin installs on demand with OS package hooks and SHA-256 archive verification.
@@ -79,12 +79,12 @@ Run Axonwall as a lean perimeter router/firewall (`core-firewall` only), deploy 
 - **Hardened WAN Headscale Invite Access & Optional Stateful `nftables` Port Knocking (`headscale.wanInvite`, `/vpn/mesh`, `/invite/[token]`):** Safely onboard remote Mesh VPN users from public WAN via a dedicated SNI/Host-pinned HAProxy path allowlist (`fe_headscale_wan_invite`, `http-request silent-drop` keeping `/login`, `/lobby`, `/vpn`, `/admin`, and `/metrics` off WAN), an auto-closing `headscale_wan_window_ports` `nftables` set reconciled by `HeadscaleWanGateManager` (zero open ports at rest once invites expire/redeem/revoke), optional kernel UDP/TCP stateful port knocking, optional scrypt-hashed 6-digit out-of-band PINs with 5-attempt lockout, and single-page post-redeem QR + `tailscale up` setup.
 - **NetBox v4 DCIM/IPAM, LibreNMS Discovery & Interactive Multi-DC Topology Studio (`netbox`, `librenms`, `topology-studio`, `/topology`, `/etc/eluvixos/topology.yaml`):** K3s-native NetBox v4 (with embedded same-origin `/netbox/` UI inside `/services/netbox`, `Authorization: Token` proxy passthrough, local ClusterIP `Host` header override, `ldaps://` pod rewrite, and hierarchical `LDAPGroupQuery` RBAC) + LibreNMS Triad (`ReadWriteMany` `axonwall-zfs-rwx` PVC with `ReadWriteOnce` fallback on non-RWX storage classes and fast startup skipping redundant `vendor/` `chown`), OpenLDAP SSO (`svc-netbox`/`svc-librenms`), idempotent inventory/alert sync, and `@xyflow/react` multi-host/WAN/K3s/cable fabric topology studio with Bi-Directional Multi-DC NetBox Stitching (`dcZone` containers, `pull-all` auto-sync, border Edge UKI auto-detection, single-DC zoom/isolate drill-down), zoom-decoupled LOD (`Auto`/`Compact`/`Standard`/`Detailed`, `D`), Focus Spotlight (`1-Hop`/`2-Hop`, `F`), stack presets & granular `View` controls, persisted view preferences & saved bookmarks (*NOC Wallboard*, *Kaus K3s Debug*, *WAN & VPN Paths*), real-time kernel `rxBps`/`txBps` animated traffic flows (`Live`/`All`/`Off`, `T`) with bidirectional packets, `Health`/`Heatmap`/`Protocol` color modes (`H`), inline 60-sample RX/TX sparklines & NetFlow Top Talkers, Failure-Simulation ("Pull the Cable", `X`) with BFS blast-radius & HA backup detection, expandable K3s namespace grouping (`G`), live Inter-DC TCP RTT latency & rolling packet-loss badges, strict Green/Yellow/Red health probes, WAN-excluded `lldpd`, and phased transactional apply.
 
-- **Btrfs + Snapper Root (`installMode: "btrfs"`):** In-kernel Copy-on-Write alternative to ZFSBootMenu without external DKMS modules—featuring single-disk `compress=zstd:1` or native multi-disk Btrfs RAID-1 (`-d raid1 -m raid1`), flat subvolume isolation (`@`, `@snapshots`, `@var_log`, `@var_lib_axonwall` or LUKS2 `axon_data`), pre/post Snapper update & Kernel Studio pairs (`axonwall-update --btrfs`), bootable GRUB2 `Axonwall Btrfs Snapshots` rollback submenu, and atomic rollback via `axonwall-btrfs-grub`, Web UI, `/v1/system/btrfs`, and `axonwall-tui`.
+- **Btrfs + Snapper Root (`installMode: "btrfs"`):** In-kernel Copy-on-Write alternative to ZFSBootMenu without external DKMS modules—featuring single-disk `compress=zstd:1` or native multi-disk Btrfs RAID-1 (`-d raid1 -m raid1`), flat subvolume isolation (`@`, `@snapshots`, `@var_log`, `@var_lib_axonwall` or LUKS2 `axon_data`), pre/post Snapper update & Kernel Studio pairs (`axonwall-update --btrfs`), bootable GRUB2 `EluvixOS Btrfs Snapshots` rollback submenu, and atomic rollback via `axonwall-btrfs-grub`, Web UI, `/v1/system/btrfs`, and `axonwall-tui`.
 - **Quad-Edition Unified ISO (`axonwall`, `minimal`, `vault`, & `k3s-storage`):** Select **Standard NGFW**, **Minimal Reduced Attack Surface** (bare-minimum boot/management surface with on-demand role/plugin installation via `/system/plugins`), **Immutable S3 Vault** (Debian ISO only; Alpine ISO builds are currently stopped — `BUILD_ALPINE_ISO: 'false'` in CI, builder code retained in `packaging/alpine/`), or **Barebones K3s + OpenZFS/OpenEBS Storage Host** directly from the Debian 13 UEFI/BIOS bootloader menus (all four editions) or the 5-step `axonwall-console --install` wizard.
 - **Expanded Ring-0 eBPF Visualizations & Live Kernel BPF Inventory (`/reporting/ebpf`, `/reporting/flows`, `/v1/ebpf/overview`):** Six live telemetry visualizers (`EbpfDataplaneCharts`, `EbpfFlowTopologyMap`, `EbpfKernelInventoryPanel`, `EbpfCrossDutyVisualizer`, `EbpfSecurityVisualizer` + `ThreatSketchWaveform`, `FlowsLiveVisualStrip`) rendering real-time XDP verdict rates, per-CPU core load, dual-stack/VLAN mix, CIDR blocklist impact, SYN rate meter, loaded kernel BPF programs & maps, and ZFS/KVM cross-duty metrics.
 - **Browser K9s Live Explorer, Telemetry Visualizations & Node Scheduling (`/k3s/explorer`, `/k3s/cluster`, `/k3s/storage`, `/k3s/workloads`, `/k3s/vow`):** Browser-native K9s resource inspector, `K3sCapacityRings`, live Cluster Pulse charts, Top Pod Resource Consumers scatter, Event Reasons histogram, barycenter 5-column SVG Traffic Topology + Node Bin-Packing chassis heatmap, HA Etcd Quorum & OpenEBS PVC→Pod→Node visualizers, live SSE log streaming, container `exec`, YAML dry-run, and interactive Node Roles & Taints Modal (`/v1/k3s/nodes/scheduling`).
 
-- **Axonwall Blackbox: Extreme eBPF Threat-LLM Harvester (`/security/threat-harvester` & `axonwallctl harvester`):** Strictly opt-in (`defaultEnabled: false`) Ring-0 flight recorder correlating `tc_harvester_ingress`/`egress` (TCX flow sketches, `JA4T`, DNS entropy, Tier-1 L7 slices) with `sched_process_exec`, `sys_enter_memfd_create`, and guarded `uprobe/SSL_write`. Enforces mandatory pre-disk DLP secret/PII scrubbing, prefix-preserving AES-128 Crypto-PAn IPv4/IPv6 + HMAC hostname anonymization, hardcoded control-plane TLS uprobe exclusions, 45s Gold/Silver oracle correlation, Teacher-LLM reasoning distillation, OpenZFS `zstd` spooling, Dual-Track `.tar.zst` (`train.jsonl`/`val.jsonl` + Apache Parquet 1.0 `features.parquet`) export, and AWS SigV4 S3/Vault lake shipping.
+- **EluvixOS Blackbox: Extreme eBPF Threat-LLM Harvester (`/security/threat-harvester` & `axonwallctl harvester`):** Strictly opt-in (`defaultEnabled: false`) Ring-0 flight recorder correlating `tc_harvester_ingress`/`egress` (TCX flow sketches, `JA4T`, DNS entropy, Tier-1 L7 slices) with `sched_process_exec`, `sys_enter_memfd_create`, and guarded `uprobe/SSL_write`. Enforces mandatory pre-disk DLP secret/PII scrubbing, prefix-preserving AES-128 Crypto-PAn IPv4/IPv6 + HMAC hostname anonymization, hardcoded control-plane TLS uprobe exclusions, 45s Gold/Silver oracle correlation, Teacher-LLM reasoning distillation, OpenZFS `zstd` spooling, Dual-Track `.tar.zst` (`train.jsonl`/`val.jsonl` + Apache Parquet 1.0 `features.parquet`) export, and AWS SigV4 S3/Vault lake shipping.
 - **Universal & Hardware-Stripped Hardened Linux 6.12 LTS Kernels (`/system/kernel` & `axonwallctl kernel`):** Reproducible 7-fragment KSPP kernel pipeline (`packaging/kernel/`) tuned specifically for `k3s` rootless `USER_NS` + cgroups v2, OpenZFS DKMS symbol preservation (`CONFIG_TRIM_UNUSED_KSYMS=n`), `nftables` flowtable fastpath, and eBPF CO-RE BTF with `integrity` Lockdown LSM—plus an interactive **Custom Kernel Studio** (`/system/kernel`) that audits live host hardware (via `/boot/config-*` or `/proc/config.gz`) against 25 checks, compiles minimal `localmodconfig` kernels, and stages installs safely via ZFS Boot Environments or side-by-side GRUB entries.
 - **Arch Linux Parity & Zero-Config Rootless Dev Sandbox (`.axonwall-dev/`):** Native Arch/Omarchy Linux distro detection, service aliases, `pacman` upgrades, and isolated workspace-local `.axonwall-dev/` daemon/UI execution alongside the Debian 13 bare-metal installer featuring booted-OS hiding (Alpine ISO builds are currently stopped) and existing-disk reinstall guards.
 - **Super-Slim Zero-Shell Edge NGFW (`.efi` UEFI UKI):** 7.1 MB single-file Unified Kernel Image running static `axonwall-satellite` directly as **PID 1 (`/init`)** on Linux 6.12 LTS with **zero `/bin/sh`, zero coreutils, zero SSHD**, and `CONFIG_MODULES=n`.
@@ -123,7 +123,7 @@ Every subsystem compiles deterministically from 14 human-readable, Git-friendly 
 ## 📦 Monorepo Structure
 
 ```text
-axonwall/
+eluvixos/
 ├── apps/
 │   ├── axonwall/                     # Next.js 16 + React 19 Web Console & OpenAPI v3.1 gateway (:2966)
 │   ├── axonwall-controller/          # TypeScript control plane, axonwallctl, axonwall-tui (Ink), & axonwall-mcp
@@ -142,15 +142,15 @@ axonwall/
 │   ├── edge-uki/                     # Linux 6.12 hardened kernel + PID-1 initramfs UEFI UKI (.efi) builder
 │   ├── cloud-image/                  # Cloud-Init QCOW2 image builder with Slot-B first-boot sync
 │   ├── alpine/                       # Lightweight musl/OpenRC Alpine ISO builder (builds currently stopped: BUILD_ALPINE_ISO=false)
-│   ├── vault/                        # Axonwall Vault Edition immutable SeaweedFS S3 Object-Lock appliance
+│   ├── vault/                        # EluvixOS Vault Edition immutable SeaweedFS S3 Object-Lock appliance
 │   └── debian/                       # Standalone axonwall_<ver>_amd64.deb packager
 ├── scripts/                          # Release, bundle & CI helpers (release-tagger.sh, build-docs-bundle.sh, build-plugins-bundle.sh, ci-preflight.sh, update-kubeconfig.sh)
 ├── deploy/                           # Docker Compose, multi-arch images, and K3s Helm charts (axonwall & axonwall-analytics)
-├── docs/                             # Capability program reference + FreeIPA/HA runbooks, audit closeout; operational guides live at https://axonwall.com/docs
+├── docs/                             # Capability program reference + FreeIPA/HA runbooks, audit closeout; operational guides live at https://eluvix.com/docs
 ├── RELEASE_NOTES.md                  # Full changelog & SHA-256 build artifact release notes
-├── axonwall.com/                     # Public website, releases portal, 26-guide docs & interactive demo
+├── eluvix.com/                       # Public website, releases portal, 26-guide docs & interactive demo
 ├── LICENSE                           # GNU General Public License v2.0 (GPL-2.0-or-later)
-└── TRADEMARKS.md                     # Axonwall trademark & branding guidelines
+└── TRADEMARKS.md                     # EluvixOS & Axonwall trademark & branding guidelines
 ```
 
 ---
@@ -170,7 +170,7 @@ sha256sum -c axonwall-debian13-amd64.iso.sha256
 sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
-1. Boot UEFI media and choose **Axonwall NGFW** (`axonwall`), **Minimal Reduced Attack Surface** (`minimal`), **Axonwall Vault S3** (`vault`), or **Barebones K3s + Storage** (`k3s-storage`)—using **Express 1-Click Install** or the **5-Step Custom Wizard** (`ZFSBootMenu`, `Btrfs + Snapper`, `Dual-Root A/B`, or `Rolling`, optional `LUKS2 + TPM 2.0`, plus `[P]` Curated Starter Packs).
+1. Boot UEFI media and choose **EluvixOS NGFW** (`axonwall`), **Minimal Reduced Attack Surface** (`minimal`), **EluvixOS Vault S3** (`vault`), or **Barebones K3s + Storage** (`k3s-storage`)—using **Express 1-Click Install** or the **5-Step Custom Wizard** (`ZFSBootMenu`, `Btrfs + Snapper`, `Dual-Root A/B`, or `Rolling`, optional `LUKS2 + TPM 2.0`, plus `[P]` Curated Starter Packs).
 2. Connect to the LAN interface and open the TLS Web Console:
    - **URL:** `https://192.168.1.1:2966`
    - **Default Credentials:** `admin` / `axonwall` (prompted to rotate on first login)
@@ -182,7 +182,7 @@ sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fs
 - **Zero-Shell Edge NGFW UKI:** [`axonwall-edge-sku-vm-virtio.efi`](https://github.com/Eluvixos/eluvixos/releases/latest/download/axonwall-edge-sku-vm-virtio.efi)
 - **Debian 12/13 & Ubuntu 24.04 Packages:** (`.deb` asset names embed the version, so resolve the latest tag first)
   ```bash
-  VERSION="$(curl -fsSL https://api.github.com/repos/axonwall/axonwall/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
+  VERSION="$(curl -fsSL https://api.github.com/repos/Eluvixos/eluvixos/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
   wget "https://github.com/Eluvixos/eluvixos/releases/download/v${VERSION}/axonwall_${VERSION}_amd64.deb"
   sudo apt-get update && sudo apt-get install -y "./axonwall_${VERSION}_amd64.deb"
   # Edition packages also published per release:
@@ -193,7 +193,7 @@ sudo dd if=axonwall-debian13-amd64.iso of=/dev/sdX bs=4M status=progress conv=fs
 
 ```bash
 git clone --recurse-submodules https://github.com/Eluvixos/eluvixos.git
-cd axonwall
+cd eluvixos
 pnpm install
 pnpm test
 pnpm dev
@@ -204,4 +204,4 @@ pnpm dev
 ## 📄 License & Trademarks
 
 - **Source Code:** Licensed under the [GNU General Public License v2.0 or later (`GPL-2.0-or-later`)](LICENSE). No Contributor License Agreement (CLA) required.
-- **Trademarks:** **Axonwall**, logos, and brand assets are governed by our [Trademark Policy](TRADEMARKS.md).
+- **Trademarks:** **EluvixOS**, **Axonwall**, logos, and brand assets are governed by our [Trademark Policy](TRADEMARKS.md).

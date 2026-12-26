@@ -1,5 +1,5 @@
 /**
- * Axonwall RBAC (Role-Based Access Control)
+ * EluvixOS RBAC (Role-Based Access Control)
  * Granular privileges and modern page permissions.
  */
 

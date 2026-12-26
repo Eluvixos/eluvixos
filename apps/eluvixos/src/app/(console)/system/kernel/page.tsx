@@ -372,10 +372,10 @@ function CustomKernelStudioPageContent() {
             <Cpu className="w-3.5 h-3.5" /> KSPP + Talos / CoreOS + OpenZFS + CO-RE eBPF
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-            Axonwall Studio — Host Kernel Hardening
+            EluvixOS Studio — Host Kernel Hardening
           </h1>
           <p className="text-sm text-slate-400 max-w-3xl">
-            Audit your running kernel against Axonwall&apos;s Kubernetes + OpenZFS + nftables + eBPF hardening baseline,
+            Audit your running kernel against EluvixOS&apos;s Kubernetes + OpenZFS + nftables + eBPF hardening baseline,
             detect live host hardware, and compile a universal or hardware-locked stripped Linux 6.12 LTS kernel.
           </p>
         </div>
@@ -523,12 +523,12 @@ function CustomKernelStudioPageContent() {
           <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 p-4 text-xs sm:text-sm text-slate-300 space-y-2">
             <div className="flex items-center gap-2 font-semibold text-sky-300">
               <Shield className="w-4 h-4" />
-              Why Axonwall Synthesizes Talos KSPP + CoreOS/Flatcar Instead of Desktop linux-hardened
+              Why EluvixOS Synthesizes Talos KSPP + CoreOS/Flatcar Instead of Desktop linux-hardened
             </div>
             <p>
               Desktop <code className="text-sky-200 font-mono">linux-hardened</code> kernels disable unprivileged user namespaces, restrict overlayfs, and force
               <code className="text-sky-200 font-mono"> Lockdown=confidentiality</code>, breaking rootless containers, K3s pods, Cilium/Falco eBPF <code className="text-sky-200 font-mono">bpf_probe_read_kernel()</code>,
-              and external OpenZFS DKMS kmods. Axonwall keeps <code className="text-emerald-300 font-mono">CONFIG_USER_NS=y</code>, <code className="text-emerald-300 font-mono">Lockdown=integrity</code>,{' '}
+              and external OpenZFS DKMS kmods. EluvixOS keeps <code className="text-emerald-300 font-mono">CONFIG_USER_NS=y</code>, <code className="text-emerald-300 font-mono">Lockdown=integrity</code>,{' '}
               <code className="text-emerald-300 font-mono">BPF_UNPRIV_DEFAULT_OFF=y</code>, and <code className="text-emerald-300 font-mono">CONFIG_TRIM_UNUSED_KSYMS=n</code> while enforcing full KSPP heap, stack, and LSM mitigations.
             </p>
             <div className="text-[11px] text-slate-400 font-mono">
@@ -814,7 +814,7 @@ function CustomKernelStudioPageContent() {
                 {spec.mode === 'universal' && <span className="text-[11px] font-bold text-emerald-400">ACTIVE</span>}
               </div>
               <p className="text-xs text-slate-400">
-                Broad x86_64/arm64 bare-metal, cloud, and appliance driver coverage matching Debian 13 portability, layered with full Axonwall KSPP, K3s, OpenZFS, nftables, and CO-RE eBPF hardening.
+                Broad x86_64/arm64 bare-metal, cloud, and appliance driver coverage matching Debian 13 portability, layered with full EluvixOS KSPP, K3s, OpenZFS, nftables, and CO-RE eBPF hardening.
               </p>
             </button>
 

@@ -194,7 +194,7 @@ function Fail2banPageContent() {
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-400">
-            Unified nftables brute-force banning across SSH, Axonwall Console/Controller, and enabled plugin services.
+            Unified nftables brute-force banning across SSH, EluvixOS Console/Controller, and enabled plugin services.
           </p>
         </div>
 

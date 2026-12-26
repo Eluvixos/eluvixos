@@ -1,11 +1,11 @@
 
 ================================================================================
-  Welcome to Axonwall Appliance (Live Mode)
+  Welcome to EluvixOS Appliance (Live Mode)
 ================================================================================
-  To install Axonwall to hard disk storage (A/B + RAID + ZFS), run:
+  To install EluvixOS to hard disk storage (A/B + RAID + ZFS), run:
       axonwall-install
 
-  To launch the Axonwall Interactive TUI, run:
+  To launch the EluvixOS Interactive TUI, run:
       axonwall-console
 ================================================================================
 

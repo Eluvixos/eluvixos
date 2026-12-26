@@ -1230,7 +1230,7 @@ func (m *K3sManager) RestoreEtcdSnapshot(snapshotName string) error {
 // resolution uses — never a second hardcoded copy of the path.
 func defaultK3sServiceUnit() string {
 	return `[Unit]
-Description=Lightweight Kubernetes (Axonwall In-House K3s Engine)
+Description=Lightweight Kubernetes (EluvixOS In-House K3s Engine)
 Documentation=https://k3s.io
 Wants=network-online.target
 After=network-online.target
@@ -1336,7 +1336,7 @@ func ensureK3sLimitsDropIn() {
 
 func ensureK3sBpfSysctl() {
 	const confPath = "/etc/sysctl.d/90-axonwall-k3s-bpf.conf"
-	content := "# Axonwall K3s eBPF JIT budget & cgroupv2 BPF compatibility\n-net.core.bpf_jit_limit = 528482304\n-kernel.unprivileged_bpf_disabled = 1\n"
+	content := "# EluvixOS K3s eBPF JIT budget & cgroupv2 BPF compatibility\n-net.core.bpf_jit_limit = 528482304\n-kernel.unprivileged_bpf_disabled = 1\n"
 	if existing, err := os.ReadFile(confPath); err != nil || string(existing) != content {
 		_ = os.MkdirAll(filepath.Dir(confPath), 0755)
 		_ = os.WriteFile(confPath, []byte(content), 0644)

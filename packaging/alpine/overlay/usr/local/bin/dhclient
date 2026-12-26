@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Alpine Linux udhcpc <-> dhclient Compatibility Shim
+# EluvixOS Alpine Linux udhcpc <-> dhclient Compatibility Shim
 # ==============================================================================
 
 RELEASE=0

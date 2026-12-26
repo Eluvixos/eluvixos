@@ -83,13 +83,13 @@ describe('Offline Documentation Portal (docs-portal)', () => {
     }
   });
 
-  it('builds safe fallback URLs pointing to axonwall.com/docs', () => {
-    expect(buildOnlineDocsUrl()).toBe('https://axonwall.com/docs');
+  it('builds safe fallback URLs pointing to eluvix.com/docs', () => {
+    expect(buildOnlineDocsUrl()).toBe('https://eluvix.com/docs');
     expect(buildOnlineDocsUrl(['high-availability'], '#two-host-setup')).toBe(
-      'https://axonwall.com/docs/high-availability#two-host-setup'
+      'https://eluvix.com/docs/high-availability#two-host-setup'
     );
     expect(buildOnlineDocsUrl(['../etc/passwd', 'architecture'], '#evil<script>')).toBe(
-      'https://axonwall.com/docs/architecture'
+      'https://eluvix.com/docs/architecture'
     );
   });
 

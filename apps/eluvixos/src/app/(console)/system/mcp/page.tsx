@@ -318,7 +318,7 @@ function McpControlPlanePageContent() {
   const handleToggleMasterSwitch = async (newEnabled: boolean) => {
     const actionText = newEnabled ? 'enable' : 'completely disable';
     const confirmPrompt = newEnabled
-      ? 'Enable the Axonwall MCP Subsystem? AI agents with valid keys will be permitted to connect and execute tools.'
+      ? 'Enable the EluvixOS MCP Subsystem? AI agents with valid keys will be permitted to connect and execute tools.'
       : 'COMPLETELY DISABLE AXONWALL MCP SUBSYSTEM?\n\nThis will:\n1. Immediately block all incoming MCP connections on HTTPS port 2966 (/api/v1/mcp)\n2. Forbid Stdio MCP command execution\n3. Reject all mutating /v1/mcp/* daemon endpoints\n4. Automatically flush all active AI tactical leases from the kernel.';
     if (!confirm(confirmPrompt)) {
       return;
@@ -562,7 +562,7 @@ function McpControlPlanePageContent() {
             </button>
           </div>
           <p className="text-xs text-slate-300">
-            Axonwall only stores the SHA-256 digest of this token in <code>/var/lib/eluvixos/mcp-keys.json</code>. Save
+            EluvixOS only stores the SHA-256 digest of this token in <code>/var/lib/eluvixos/mcp-keys.json</code>. Save
             it in your VigilSOC or MCP client configuration now:
           </p>
           <div className="flex items-center gap-2 bg-slate-950 p-3 rounded-lg border border-slate-800 font-mono text-xs text-emerald-300">

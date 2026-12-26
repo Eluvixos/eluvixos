@@ -65,7 +65,7 @@ export const PLUGIN_STARTER_PACKS: PluginStarterPack[] = [
     name: 'Beaver Log Server Pack',
     tagline: 'TLS syslog ingest, Loki, immutable S3 archive',
     description:
-      'Beaver eats logs: centralized rsyslog/syslog-ng consumption (TLS 6514 first) into Grafana Loki alongside monitoring, with an immutable S3 object-lock archive as the final destination. Same pack the beaver installer variant seeds; on full Axonwall the architect mixes it in per network (home defaults vs SLA posture via beaver.profile).',
+      'Beaver eats logs: centralized rsyslog/syslog-ng consumption (TLS 6514 first) into Grafana Loki alongside monitoring, with an immutable S3 object-lock archive as the final destination. Same pack the beaver installer variant seeds; on full EluvixOS the architect mixes it in per network (home defaults vs SLA posture via beaver.profile).',
     pluginIds: ['beaver-log-ingest', 'beaver-loki', 'alert-stack'],
   },
 ];

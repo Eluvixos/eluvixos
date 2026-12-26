@@ -272,7 +272,7 @@ export async function authenticateLdap(
       }
     }
 
-    // 5. Map LDAP groups to Axonwall roles and privileges (fail closed when unmapped)
+    // 5. Map LDAP groups to EluvixOS roles and privileges (fail closed when unmapped)
     const configuredRoleMap = config.groupRoleMap ?? config.groupMapping ?? {};
     const fullDnRoleMap: Record<string, string> = {};
     const cnRoleMap: Record<string, string> = {};

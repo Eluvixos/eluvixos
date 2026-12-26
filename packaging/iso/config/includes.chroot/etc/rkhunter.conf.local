@@ -1,5 +1,5 @@
 # =============================================================================
-# Axonwall Rootkit Hunter (rkhunter) Local Hardening Configuration
+# EluvixOS Rootkit Hunter (rkhunter) Local Hardening Configuration
 # File: /etc/rkhunter.conf.local
 # =============================================================================
 MIRRORS_MODE=0

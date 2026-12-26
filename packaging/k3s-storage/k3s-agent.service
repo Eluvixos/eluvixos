@@ -1,5 +1,5 @@
 [Unit]
-Description=Lightweight Kubernetes Agent (Axonwall K3s + ZFS Storage Host)
+Description=Lightweight Kubernetes Agent (EluvixOS K3s + ZFS Storage Host)
 Documentation=https://k3s.io
 After=network-online.target zfs-import.target zfs-mount.service axonwall-k3s-firstboot.service
 Wants=network-online.target

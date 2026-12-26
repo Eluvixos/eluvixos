@@ -1609,12 +1609,12 @@ export default function MeshVpnPage() {
             </div>
           )}
 
-          {/* Existing Axonwall Directory Users Quick-Enable */}
+          {/* Existing EluvixOS Directory Users Quick-Enable */}
           {directoryAvailable && eligibleExisting.length > 0 && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold text-white">Enable Existing Axonwall Users in Mesh VPN</h2>
+                  <h2 className="text-sm font-semibold text-white">Enable Existing EluvixOS Users in Mesh VPN</h2>
                   <p className="text-xs text-slate-400">
                     One click creates their Headscale namespace (and grants Self-Service Portal access if OS-only).
                   </p>
@@ -2185,7 +2185,7 @@ export default function MeshVpnPage() {
                   Multi-Data Center Subnet Mesh Walkthrough
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Connect all Axonwall appliances and roaming devices through one central HA Headscale plane.
+                  Connect all EluvixOS appliances and roaming devices through one central HA Headscale plane.
                 </p>
               </div>
               <Link
@@ -2215,7 +2215,7 @@ export default function MeshVpnPage() {
                 <div className="font-semibold text-emerald-300">3. Join Each DC Gateway</div>
                 <p className="text-slate-400">
                   Mint a reusable <code className="text-slate-200 font-mono">gateways</code> auth key below and run the generated{' '}
-                  <code className="text-slate-200 font-mono">tailscale up --advertise-routes=...</code> command on each Axonwall host.
+                  <code className="text-slate-200 font-mono">tailscale up --advertise-routes=...</code> command on each EluvixOS host.
                 </p>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-lg p-3.5 space-y-1">
@@ -2242,7 +2242,7 @@ export default function MeshVpnPage() {
               <div className="p-5 text-sm text-slate-400">Loading gateways...</div>
             ) : gatewayMachines.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
-                No subnet routers are advertising routes yet. Generate a gateway join command below and run it on each site Axonwall host.
+                No subnet routers are advertising routes yet. Generate a gateway join command below and run it on each site EluvixOS host.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -2340,7 +2340,7 @@ export default function MeshVpnPage() {
               <div>
                 <h2 className="text-base font-bold text-white">Site Gateway Join Command Generator</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Generate safe copy-paste commands to enroll any remote Axonwall site router or roaming workstation.
+                  Generate safe copy-paste commands to enroll any remote EluvixOS site router or roaming workstation.
                 </p>
               </div>
               <button
@@ -2464,7 +2464,7 @@ export default function MeshVpnPage() {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
                   <div className="bg-slate-950 border border-slate-800 rounded-lg p-3.5 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-white">Axonwall Site Gateway Commands</span>
+                      <span className="font-semibold text-white">EluvixOS Site Gateway Commands</span>
                       <button
                         type="button"
                         onClick={() => void handleCopy(gwCombinedCmd, 'gw-join')}

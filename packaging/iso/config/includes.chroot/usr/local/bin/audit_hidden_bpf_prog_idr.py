@@ -1,6 +1,6 @@
 #!/usr/bin/env drgn
 # =============================================================================
-# Axonwall Ghost-in-the-Ring: Out-of-Band /proc/kcore prog_idr Auditor
+# EluvixOS Ghost-in-the-Ring: Out-of-Band /proc/kcore prog_idr Auditor
 # Usage: sudo drgn /usr/local/bin/audit_hidden_bpf_prog_idr.py
 # =============================================================================
 # Compares the kernel's internal prog_idr radix tree / XArray in /proc/kcore

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Selective-partition install: Axonwall occupies explicitly named partitions
+// Selective-partition install: EluvixOS occupies explicitly named partitions
 // on a disk that also holds other operating systems / data (dual-boot).
 // The partition table and every non-target partition are preserved; only the
 // target partitions are formatted. This file is the pure plan/validation
@@ -15,7 +15,7 @@ import (
 // axonwall-install shell engine's SELECTIVE_PARTITIONS=1 mode. Nothing here
 // touches a block device.
 
-// SelectiveRole is the Axonwall role a target partition will be formatted for.
+// SelectiveRole is the EluvixOS role a target partition will be formatted for.
 type SelectiveRole string
 
 const (
@@ -50,7 +50,7 @@ type ExistingPartition struct {
 	Mountpoints []string
 }
 
-// SelectiveTarget binds one existing partition to an Axonwall role. Every
+// SelectiveTarget binds one existing partition to an EluvixOS role. Every
 // target partition is erased (formatted) by the install.
 type SelectiveTarget struct {
 	Role SelectiveRole
@@ -79,7 +79,7 @@ var selectiveProtectedPartTypes = map[string]string{
 }
 
 // Filesystem signatures that must never be erased without the axon_* label
-// proving the operator pre-selected the partition for Axonwall.
+// proving the operator pre-selected the partition for EluvixOS.
 var selectiveProtectedFSTypes = map[string]bool{
 	"ntfs": true, "bitlocker": true, "crypto_luks": true,
 	"lvm2_member": true, "linux_raid_member": true,
@@ -150,7 +150,7 @@ func ValidateSelectivePlan(plan SelectivePlan) []string {
 			problems = append(problems, fmt.Sprintf("reuse ESP %s is not an EFI System Partition (type=%q fs=%q)", esp.Path, esp.PartType, esp.FSType))
 		}
 		if esp.SizeMB > 0 && esp.SizeMB < 100 {
-			problems = append(problems, fmt.Sprintf("reuse ESP %s is %d MiB; Axonwall needs >=100 MiB free on the ESP", esp.Path, esp.SizeMB))
+			problems = append(problems, fmt.Sprintf("reuse ESP %s is %d MiB; EluvixOS needs >=100 MiB free on the ESP", esp.Path, esp.SizeMB))
 		}
 	case plan.ESPMode == SelectiveESPCreate:
 		if !selectiveLabelMatches(SelectiveRoleESP, esp) {
@@ -296,9 +296,9 @@ func RenderSelectivePlan(plan SelectivePlan) string {
 		b.WriteString("  (none)\n")
 	}
 	if plan.ESPMode == SelectiveESPReuse {
-		fmt.Fprintf(&b, "Bootloader: GRUB into EFI/axonwall/ on %s (--bootloader-id=axonwall, no --removable), new UEFI entry \"Axonwall\"; existing entries (Windows etc.) preserved; Windows chainload entry added if bootmgfw.efi is present.\n", plan.ESPPartition)
+		fmt.Fprintf(&b, "Bootloader: GRUB into EFI/axonwall/ on %s (--bootloader-id=axonwall, no --removable), new UEFI entry \"EluvixOS\"; existing entries (Windows etc.) preserved; Windows chainload entry added if bootmgfw.efi is present.\n", plan.ESPPartition)
 	} else {
-		fmt.Fprintf(&b, "Bootloader: dedicated ESP %s formatted AXON_EFI; new UEFI entry \"Axonwall\"; other disks'/partitions' entries preserved.\n", plan.ESPPartition)
+		fmt.Fprintf(&b, "Bootloader: dedicated ESP %s formatted AXON_EFI; new UEFI entry \"EluvixOS\"; other disks'/partitions' entries preserved.\n", plan.ESPPartition)
 	}
 	fmt.Fprintf(&b, "Confirmation required, exactly: %s\n", SelectiveConfirmPhrase(plan))
 	return b.String()

@@ -46,7 +46,7 @@ export default function NasSharesPage() {
     next.nas = next.nas || {
       enabled: true,
       workgroup: 'WORKGROUP',
-      serverString: 'Axonwall Enterprise ZFS NAS',
+      serverString: 'EluvixOS Enterprise ZFS NAS',
       smbMultichannel: true,
       wsddEnabled: true,
       pools: [],
@@ -128,7 +128,7 @@ export default function NasSharesPage() {
         {
           name: smbName.trim(),
           path: smbPath.trim(),
-          comment: 'Managed by Axonwall ZFS NAS',
+          comment: 'Managed by EluvixOS ZFS NAS',
           browseable: true,
           readOnly: false,
           guestOk: false,

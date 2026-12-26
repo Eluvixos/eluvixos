@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# 🛡️ Axonwall Neovim Super Configurator Launcher (axonwall-config)
+# 🛡️ EluvixOS Neovim Super Configurator Launcher (axonwall-config)
 # Launches Neovim with the zero-chrome Lua form & table TUI (/etc/eluvixos/nvim/init.lua)
 # ==============================================================================
 set -euo pipefail

@@ -27,7 +27,7 @@ export function compileCrowdSec(config?: CrowdSecConfig): CompiledCrowdSec {
   const lapiUrl = (config.lapiUrl || 'http://127.0.0.1:8085/').split(/[\r\n]/)[0].replace(/["']/g, '').trim();
   const apiKey = (config.apiKey || 'CROWDSEC_API_KEY_HERE').split(/[\r\n]/)[0].replace(/["']/g, '').trim();
 
-  const bouncerYaml = `# Axonwall CrowdSec Firewall Bouncer Configuration
+  const bouncerYaml = `# EluvixOS CrowdSec Firewall Bouncer Configuration
 mode: nftables
 pid_dir: /var/run/
 update_frequency: 10s

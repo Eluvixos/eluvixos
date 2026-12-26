@@ -197,7 +197,7 @@ export function compileAcme(config?: AcmeConfig): CompiledAcme {
 
   const lines: string[] = [
     '#!/bin/bash',
-    '# Axonwall Automated ACME Certificate Renewal Script',
+    '# EluvixOS Automated ACME Certificate Renewal Script',
     'set -e',
     '',
     'mkdir -p /var/www/acme-challenge/.well-known/acme-challenge',

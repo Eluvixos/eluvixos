@@ -133,7 +133,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
       ];
 
   if (nodeRole === 'agent') {
-    const agentLines: string[] = ['# Axonwall Auto-Generated K3s Agent Configuration'];
+    const agentLines: string[] = ['# EluvixOS Auto-Generated K3s Agent Configuration'];
     const targetServerUrl = safeServerUrl || haPeerUrl;
     if (targetServerUrl) {
       agentLines.push(`server: ${yamlStr(targetServerUrl)}`);
@@ -191,7 +191,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
   }
 
   const configLines: string[] = [
-    '# Axonwall Auto-Generated K3s Control Plane Configuration',
+    '# EluvixOS Auto-Generated K3s Control Plane Configuration',
     `write-kubeconfig-mode: "0600"`,
     `cluster-cidr: ${yamlStr(k3s.clusterCidr)}`,
     `service-cidr: ${yamlStr(k3s.serviceCidr)}`,
@@ -297,8 +297,8 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
     openEbsDocs.push(
       [
         replicatedStorageEnabled
-          ? '# Axonwall Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV + Replicated HA)'
-          : '# Axonwall Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV)',
+          ? '# EluvixOS Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV + Replicated HA)'
+          : '# EluvixOS Auto-Generated OpenEBS StorageClasses (ZFS-LocalPV)',
         'apiVersion: v1',
         'kind: Namespace',
         'metadata:',
@@ -521,7 +521,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
   if (useCilium) {
     const k8sHost = primaryNodeIp || '127.0.0.1';
     ciliumManifestYaml = [
-      '# Axonwall Auto-Generated Cilium eBPF CNI + Kube-Proxy Replacement Manifest',
+      '# EluvixOS Auto-Generated Cilium eBPF CNI + Kube-Proxy Replacement Manifest',
       'apiVersion: helm.cattle.io/v1',
       'kind: HelmChart',
       'metadata:',
@@ -555,7 +555,7 @@ export function compileK3s(state: DesiredState, joinToken?: string): CompiledK3s
   let serviceLbManifestYaml: string | undefined;
   const lbPools = k3s.serviceLbPools ?? [];
   if (useCilium && lbPools.length > 0) {
-    const lbDocs: string[] = ['# Axonwall Bare-Metal LoadBalancer IP Pools (Cilium LB-IPAM + FRR BGP / L2 ARP)'];
+    const lbDocs: string[] = ['# EluvixOS Bare-Metal LoadBalancer IP Pools (Cilium LB-IPAM + FRR BGP / L2 ARP)'];
     for (const pool of lbPools) {
       const safePoolName = sanitizeK8sId(pool.name);
       lbDocs.push(

@@ -1,6 +1,6 @@
 #cloud-config
 # ==============================================================================
-# Axonwall Appliance Cloud-Init Reference Specification
+# EluvixOS Appliance Cloud-Init Reference Specification
 # ==============================================================================
 # Compatible with:
 # - Bare-metal ISO installation (attach as volume labeled 'cidata' or 'AXONCFG')
@@ -18,7 +18,7 @@ timezone: UTC
 # System user & SSH public keys
 users:
   - name: admin
-    gecos: Axonwall Administrator
+    gecos: EluvixOS Administrator
     sudo: ALL=(ALL) NOPASSWD:ALL
     shell: /bin/bash
     lock_passwd: false

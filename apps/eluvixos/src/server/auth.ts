@@ -204,7 +204,7 @@ export async function generateMfaSetup() {
   // an LDAP user can share a username.
   const enrollmentKey = `${session.source}:${session.username}`;
   pendingMfaEnrollments.set(enrollmentKey, { secret, expiresAt: Date.now() + 10 * 60 * 1000 });
-  const otpauth = generateURI({ issuer: 'Axonwall', label: enrollmentKey, secret, ...plugins });
+  const otpauth = generateURI({ issuer: 'EluvixOS', label: enrollmentKey, secret, ...plugins });
 
   const QRCode = require('qrcode');
   const qrDataUrl = await QRCode.toDataURL(otpauth);

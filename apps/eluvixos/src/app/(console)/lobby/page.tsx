@@ -25,7 +25,7 @@ export default async function LobbyPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-white">System Dashboard</h1>
         <p className="text-sm text-slate-400 mt-1">
-          Operational overview of Axonwall Linux appliance and nftables data plane.
+          Operational overview of EluvixOS Linux appliance and nftables data plane.
         </p>
       </div>
 

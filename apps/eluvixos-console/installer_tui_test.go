@@ -232,7 +232,7 @@ func TestSaveInstallerDiagnosticsBundle(t *testing.T) {
 	}
 
 	bundle := FormatInstallerDiagnosticsBundle(cfg, eval, rawLines)
-	if !strings.Contains(bundle, "AXONWALL NEXT-GEN INSTALLER — DIAGNOSTICS & LOG BUNDLE") {
+	if !strings.Contains(bundle, "ELUVIXOS NEXT-GEN INSTALLER — DIAGNOSTICS & LOG BUNDLE") {
 		t.Errorf("expected header in diagnostics bundle")
 	}
 	if !strings.Contains(bundle, "CAPTURED SERVICE & SYSTEM ERRORS") {
@@ -773,7 +773,7 @@ func TestConfirmTargetDiskOverwrite(t *testing.T) {
 		if confirmTargetDiskOverwrite(axonDisks, cfg, bufio.NewReader(strings.NewReader(reject)), &out) {
 			t.Errorf("expected input %q to reject overwrite", reject)
 		}
-		if !strings.Contains(out.String(), "EXISTING AXONWALL INSTALLATION DETECTED") {
+		if !strings.Contains(out.String(), "EXISTING ELUVIXOS INSTALLATION DETECTED") {
 			t.Errorf("expected Axonwall detection banner in output:\n%s", out.String())
 		}
 	}
@@ -828,7 +828,7 @@ func TestConfirmReinstallFromInstalledSystem(t *testing.T) {
 		if confirmReinstallFromInstalledSystem(bufio.NewReader(strings.NewReader(reject)), &out) {
 			t.Errorf("expected %q to cancel installer entry from installed system", reject)
 		}
-		if !strings.Contains(out.String(), "ACTIVE AXONWALL INSTALLATION") {
+		if !strings.Contains(out.String(), "ACTIVE ELUVIXOS INSTALLATION") {
 			t.Errorf("expected active installation warning in output:\n%s", out.String())
 		}
 	}

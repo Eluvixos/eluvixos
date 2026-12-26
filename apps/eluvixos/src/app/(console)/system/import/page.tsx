@@ -629,7 +629,7 @@ function ImportPageContent() {
               ruleId: rId,
               reason:
                 item.reason ||
-                'Source config used a negated (NOT / !) match. Automatic positive conversion would invert your security policy, so Axonwall imported this rule disabled for your review.',
+                'Source config used a negated (NOT / !) match. Automatic positive conversion would invert your security policy, so EluvixOS imported this rule disabled for your review.',
               originalSummary: item.originalMatch || item.originalSummary,
               status: 'pending',
             });
@@ -662,7 +662,7 @@ function ImportPageContent() {
           detectedReviewsMap.set(ruleId, {
             ruleId,
             reason:
-              'Source config used a negated (NOT / !) match. Automatic positive conversion would invert your security policy, so Axonwall imported this rule disabled for your review.',
+              'Source config used a negated (NOT / !) match. Automatic positive conversion would invert your security policy, so EluvixOS imported this rule disabled for your review.',
             status: 'pending',
           });
         }
@@ -688,7 +688,7 @@ function ImportPageContent() {
                 detectedReviewsMap.set(matchedRuleId, {
                   ruleId: matchedRuleId,
                   reason:
-                    'Source config used a negated (NOT / !) match. Automatic positive conversion would invert your security policy, so Axonwall imported this rule disabled for your review.',
+                    'Source config used a negated (NOT / !) match. Automatic positive conversion would invert your security policy, so EluvixOS imported this rule disabled for your review.',
                   status: 'pending',
                 });
               }
@@ -891,7 +891,7 @@ function ImportPageContent() {
     }
 
     const confirm = window.confirm(
-      `Apply this converted configuration directly to the live Axonwall system?\n\nSafety rollback is automatically armed for 120 seconds.`
+      `Apply this converted configuration directly to the live EluvixOS system?\n\nSafety rollback is automatically armed for 120 seconds.`
     );
     if (!confirm) return;
 
@@ -940,7 +940,7 @@ function ImportPageContent() {
           <span>Unified Appliance Migration Studio</span>
         </h1>
         <p className="text-sm text-slate-400 mt-1">
-          Import and translate firewall, hypervisor, and NAS configurations (pfSense, OPNsense, Proxmox VE 8.x, TrueNAS SCALE, VyOS, MikroTik RouterOS, Cisco ASA, iptables, and firewalld) directly into Axonwall DesiredState, QEMU/LXC specs, ZFS NAS shares, and Linux nftables.
+          Import and translate firewall, hypervisor, and NAS configurations (pfSense, OPNsense, Proxmox VE 8.x, TrueNAS SCALE, VyOS, MikroTik RouterOS, Cisco ASA, iptables, and firewalld) directly into EluvixOS DesiredState, QEMU/LXC specs, ZFS NAS shares, and Linux nftables.
         </p>
       </div>
 
@@ -1072,7 +1072,7 @@ function ImportPageContent() {
               <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-lg flex items-center gap-2 text-xs text-emerald-300">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
                 <span>
-                  Successfully translated {report.vendor.toUpperCase()} configuration into modern Axonwall DesiredState!
+                  Successfully translated {report.vendor.toUpperCase()} configuration into modern EluvixOS DesiredState!
                 </span>
               </div>
 
@@ -1379,7 +1379,7 @@ function ImportPageContent() {
                 <span>Why was this rule imported with enabled: false?</span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Source config used a negated (<code className="text-amber-300">NOT</code> / <code className="text-amber-300">!</code>) match. Automatic positive conversion would invert your security policy, so Axonwall imported this rule disabled for your review.
+                Source config used a negated (<code className="text-amber-300">NOT</code> / <code className="text-amber-300">!</code>) match. Automatic positive conversion would invert your security policy, so EluvixOS imported this rule disabled for your review.
               </p>
             </div>
 

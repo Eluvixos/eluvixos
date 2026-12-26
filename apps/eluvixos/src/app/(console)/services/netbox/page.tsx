@@ -311,7 +311,7 @@ export default function NetBoxStudioPage() {
             </div>
             <p className="text-xs text-slate-400 max-w-2xl">
               K3s-native NetBox source of truth (PostgreSQL 16 + Valkey 8 on OpenEBS ZFS, OpenLDAP SSO via{' '}
-              <code className="text-emerald-300 font-mono">cn=svc-netbox</code>, Unbound Auto-DNS, and idempotent Axonwall IPAM/DCIM sync).
+              <code className="text-emerald-300 font-mono">cn=svc-netbox</code>, Unbound Auto-DNS, and idempotent EluvixOS IPAM/DCIM sync).
             </p>
           </div>
         </div>
@@ -556,7 +556,7 @@ export default function NetBoxStudioPage() {
           <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-bold text-white">Axonwall-to-NetBox Sync Scope</h2>
+                <h2 className="text-sm font-bold text-white">EluvixOS-to-NetBox Sync Scope</h2>
                 <p className="text-xs text-slate-400">
                   Idempotent sync upserts DCIM, IPAM, and Virtualization state via NetBox v4 REST API.
                 </p>
@@ -986,7 +986,7 @@ export default function NetBoxStudioPage() {
             <div>
               <h2 className="text-sm font-bold text-white">OpenLDAP Single Sign-On (`django_auth_ldap`)</h2>
               <p className="text-xs text-slate-400">
-                Uses Axonwall service account <code className="font-mono text-emerald-400">{bundle.bindDn}</code> and rewrites loopback URIs to{' '}
+                Uses EluvixOS service account <code className="font-mono text-emerald-400">{bundle.bindDn}</code> and rewrites loopback URIs to{' '}
                 <code className="font-mono text-sky-400">{bundle.podLdapUrl}</code> so K3s pods reach OpenLDAP cleanly.
               </p>
             </div>

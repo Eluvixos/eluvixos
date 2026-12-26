@@ -133,7 +133,7 @@ export default function FreeIpaPage() {
       <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-sm flex gap-2">
         <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
         <span>
-          Spike-gated (D18): FreeIPA runtime under hostUsers:false on Axonwall k3s is unverified
+          Spike-gated (D18): FreeIPA runtime under hostUsers:false on EluvixOS k3s is unverified
           until the hardware spike reads out. Replication lag, CA expiry, CRL freshness, and role
           ownership below are unknown until then — shown as unknown, never invented.
         </span>
@@ -270,7 +270,7 @@ export default function FreeIpaPage() {
               onChange={(e) => setWizard({ ...wizard, dnsEnabled: e.target.value === 'on' })}
             >
               <option value="on">On (default)</option>
-              <option value="off">Off — Axonwall publishes SRV records into host BIND</option>
+              <option value="off">Off — EluvixOS publishes SRV records into host BIND</option>
             </select>
           </div>
           {wizard.caMode === 'external' && (

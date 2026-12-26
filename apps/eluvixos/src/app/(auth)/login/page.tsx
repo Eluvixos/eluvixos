@@ -34,7 +34,7 @@ export default function LoginPage() {
               <source srcSet="/hero-axonwall.webp" type="image/webp" />
               <img
                 src="/hero-axonwall.png"
-                alt="Axonwall Crest — Neural Cyber-Shield on Fortified Brick Wall with Crossed Axes"
+                alt="EluvixOS Crest — Neural Cyber-Shield on Fortified Brick Wall with Crossed Axes"
                 width={1376}
                 height={768}
                 className="w-full h-36 object-cover object-center"

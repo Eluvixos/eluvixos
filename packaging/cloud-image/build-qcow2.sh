@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Cloud Appliance Image (QCOW2) Builder
+# EluvixOS Cloud Appliance Image (QCOW2) Builder
 # ==============================================================================
 # Builds an optimized, compressed QCOW2 virtual appliance image with:
 # - GPT hybrid BIOS & UEFI boot support (SeaBIOS + OVMF)
@@ -26,7 +26,7 @@ RAW_IMAGE="${WORK_DIR}/${IMAGE_BASE}.raw"
 QCOW2_IMAGE="${OUTPUT_DIR}/${IMAGE_BASE}.qcow2"
 
 echo "================================================================================"
-echo "Axonwall Appliance Cloud Image (QCOW2) Builder"
+echo "EluvixOS Appliance Cloud Image (QCOW2) Builder"
 echo "  Version: ${VERSION}"
 echo "  Target : ${QCOW2_IMAGE}"
 echo "================================================================================"
@@ -172,9 +172,9 @@ if [[ -d "${CHROOT_SRC}/var/lib/eluvixos/core-k3s" ]]; then
   cp -a "${CHROOT_SRC}/var/lib/eluvixos/core-k3s" "${TARGET}/var/lib/eluvixos/"
 fi
 
-# Copy Axonwall chroot overrides and configurations
+# Copy EluvixOS chroot overrides and configurations
 if [[ -d "${ROOT_DIR}/packaging/iso/config/includes.chroot" ]]; then
-  echo "[+] Applying Axonwall appliance includes and hooks..."
+  echo "[+] Applying EluvixOS appliance includes and hooks..."
   # Use rsync -aK (--keep-dirlinks) so merged-usr symlinks on Debian 13
   # (e.g. /lib -> usr/lib) are traversed rather than failing cp -r with
   # "cannot overwrite non-directory '.../mnt/lib' with directory".
@@ -219,7 +219,7 @@ printf 'ab\n' > "${TARGET}/var/lib/eluvixos/install-mode"
 
 # Configure /etc/fstab with deterministic label mounts
 cat << FSTAB_EOF > "${TARGET}/etc/fstab"
-# /etc/fstab: static file system information for Axonwall Appliance
+# /etc/fstab: static file system information for EluvixOS Appliance
 # <file system>        <mount point>       <type>   <options>                        <dump>  <pass>
 LABEL=axon_root_a      /                   ext4     defaults,noatime,errors=remount-ro  0       1
 LABEL=AXON_EFI         /boot/efi           vfat     umask=0077                       0       2
@@ -249,7 +249,7 @@ touch "${TARGET}/etc/eluvixos/.ab-clone-pending"
 # only synthesize a fallback 90_axonwall.cfg if absent, and add growpart drop-in for /var/lib/eluvixos.
 if [[ ! -f "${TARGET}/etc/cloud/cloud.cfg.d/90_axonwall.cfg" ]]; then
   cat << 'CFG_EOF' > "${TARGET}/etc/cloud/cloud.cfg.d/90_axonwall.cfg"
-# Axonwall Appliance Cloud-Init Datasource Configuration
+# EluvixOS Appliance Cloud-Init Datasource Configuration
 datasource_list: [ NoCloud, ConfigDrive, OpenStack, OVF, Ec2, GCE, Azure, None ]
 
 datasource:
@@ -307,7 +307,7 @@ if [[ -f "${TARGET}/usr/share/grub/unicode.pf2" ]]; then
   cp -n "${TARGET}/usr/share/grub/unicode.pf2" "${TARGET}/boot/grub/themes/axonwall/unicode.pf2" 2>/dev/null || true
 fi
 
-# Configure Axonwall Plymouth boot splash theme
+# Configure EluvixOS Plymouth boot splash theme
 chroot "${TARGET}" /usr/sbin/plymouth-set-default-theme axonwall 2>/dev/null || true
 
 # Update GRUB configuration & initialize deterministic grubenv A/B state
@@ -351,7 +351,7 @@ rm -f "${RAW_IMAGE}"
 (cd "${OUTPUT_DIR}" && sha256sum "$(basename "${QCOW2_IMAGE}")" > "$(basename "${QCOW2_IMAGE}").sha256")
 
 echo "================================================================================"
-echo "[✓] Successfully built Axonwall Appliance QCOW2 Image:"
+echo "[✓] Successfully built EluvixOS Appliance QCOW2 Image:"
 echo "    ${QCOW2_IMAGE}"
 echo "    Size: $(du -h "${QCOW2_IMAGE}" | awk '{print $1}')"
 echo "================================================================================"

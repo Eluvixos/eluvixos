@@ -1,4 +1,4 @@
 # ==============================================================================
-# Axonwall Default User ZSH Profile (~/.zshrc)
+# EluvixOS Default User ZSH Profile (~/.zshrc)
 # ==============================================================================
 [[ -f /etc/zsh/axonwall.zsh ]] && source /etc/zsh/axonwall.zsh

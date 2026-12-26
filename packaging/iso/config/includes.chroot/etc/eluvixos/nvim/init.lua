@@ -101,7 +101,7 @@ local App = {
   focused_pane = "form", -- "form" or "sidebar"
   field_map = {},        -- line_nr (1-indexed) -> field descriptor
   validation_errors = {},-- line_nr -> error message
-  status_msg = "Welcome to Axonwall Super Configurator — Full Vim motions inside every field!",
+  status_msg = "Welcome to EluvixOS Super Configurator — Full Vim motions inside every field!",
   status_hl = "AxonValid",
   pending_confirm = false,
   confirm_remaining = 0,
@@ -233,7 +233,7 @@ local function default_state()
     crowdsec = { enabled = false, action = "drop", remediationSetName = "crowdsec_blackhole", logBanned = true },
     geoip = { enabled = false, mode = "block", countries = {} },
     ha = { enabled = false, nodeRole = "master", syncInterface = "lan", peerIp = "", virtualRouterId = 51 },
-    nas = { enabled = false, workgroup = "WORKGROUP", serverString = "Axonwall ZFS NAS", pools = {}, datasets = {}, smbShares = {}, nfsExports = {} },
+    nas = { enabled = false, workgroup = "WORKGROUP", serverString = "EluvixOS ZFS NAS", pools = {}, datasets = {}, smbShares = {}, nfsExports = {} },
     k3s = { enabled = false, clusterCidr = "10.42.0.0/16", serviceCidr = "10.43.0.0/16", flannelBackend = "wireguard-native", disableTraefik = false },
     vow = { enabled = false, cdRunner = "argocd", domain = "vow.axonwall.local", activePreset = "minimal", localTlsMkcert = true, syncUnboundDns = true, authzEnabled = false },
     virt = { enabled = false, defaultPool = "tank", isoPool = "tank", vms = {}, containers = {} },
@@ -431,7 +431,7 @@ local function build_domain_fields(domain_id)
       vtype = "int",
       min = 1,
       max = 65535,
-      desc = "Port for the TLS-multiplexed Axonwall Web GUI (default 2966).",
+      desc = "Port for the TLS-multiplexed EluvixOS Web GUI (default 2966).",
       tip = "Press <C-a> or <C-x> in Normal mode to increment/decrement port.",
       get = function() return tostring(st.system.webGuiPort or 2966) end,
       set = function(v) st.system.webGuiPort = v end,
@@ -1319,7 +1319,7 @@ local function build_domain_fields(domain_id)
       label = "Peer Node IPv4 Address",
       vtype = "ip",
       allow_empty = true,
-      desc = "IP address of the partner Axonwall HA appliance.",
+      desc = "IP address of the partner EluvixOS HA appliance.",
       get = function() return st.ha.peerIp or "" end,
       set = function(v) st.ha.peerIp = v end,
     })
@@ -1334,7 +1334,7 @@ local function build_domain_fields(domain_id)
     })
 
   elseif domain_id == "storage" then
-    st.nas = st.nas or { enabled = false, workgroup = "WORKGROUP", serverString = "Axonwall ZFS NAS", pools = {}, datasets = {} }
+    st.nas = st.nas or { enabled = false, workgroup = "WORKGROUP", serverString = "EluvixOS ZFS NAS", pools = {}, datasets = {} }
     add({
       card_title = "💾 OpenZFS Enterprise Storage & NAS Engine",
       card_subtitle = "/etc/eluvixos/storage.yaml",
@@ -1359,7 +1359,7 @@ local function build_domain_fields(domain_id)
       label = "SMB Server Description",
       vtype = "string",
       desc = "Server string announced to SMB/CIFS clients.",
-      get = function() return st.nas.serverString or "Axonwall Enterprise ZFS NAS" end,
+      get = function() return st.nas.serverString or "EluvixOS Enterprise ZFS NAS" end,
       set = function(v) st.nas.serverString = v end,
     })
 

@@ -3,7 +3,7 @@
 # Kubernetes (K3s + OpenEBS) autocompletion, context switching & operator aliases
 # ==============================================================================
 
-# Auto-detect K3s kubeconfig on Axonwall appliances if KUBECONFIG is not explicitly set
+# Auto-detect K3s kubeconfig on EluvixOS appliances if KUBECONFIG is not explicitly set
 if [[ -z "${KUBECONFIG:-}" ]]; then
   if [[ -r "${HOME}/.kube/config" ]]; then
     export KUBECONFIG="${HOME}/.kube/config"

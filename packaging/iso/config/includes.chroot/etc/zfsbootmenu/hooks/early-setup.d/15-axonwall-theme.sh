@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# Axonwall ZFSBootMenu Visual Theme & Console Styling Hook
+# EluvixOS ZFSBootMenu Visual Theme & Console Styling Hook
 # Located at: /etc/zfsbootmenu/hooks/early-setup.d/15-axonwall-theme.sh
 #             /EFI/ZBM/hooks/early-setup.d/15-axonwall-theme.sh (via zbm.hookroot)
 # ==============================================================================
@@ -14,7 +14,7 @@ esac
 [ -c "$TERM_DEV" ] || TERM_DEV="/dev/tty0"
 
 # 2. Program Linux virtual console 16-color hardware palette
-# Palette: Axonwall Cyberpunk Dark Slate & Emerald (#090e1a / #34d399 / #06b6d4)
+# Palette: EluvixOS Cyberpunk Dark Slate & Emerald (#090e1a / #34d399 / #06b6d4)
 if [ -c "$TERM_DEV" ]; then
   # 0=Black(bg), 1=Red, 2=Green, 3=Yellow, 4=Blue, 5=Magenta, 6=Cyan, 7=White(fg)
   # 8=BrBlack, 9=BrRed, A=BrGreen, B=BrYellow, C=BrBlue, D=BrMagenta, E=BrCyan, F=BrWhite

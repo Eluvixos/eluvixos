@@ -87,7 +87,7 @@ with unit_of_work() as session:
             username=bg_username,
             email=bg_email,
             password_hash=password_hash.hash(bg_password),
-            full_name="Axonwall Break-Glass Admin",
+            full_name="EluvixOS Break-Glass Admin",
             role_id="role-admin",
             is_active=True,
             is_verified=True,
@@ -481,7 +481,7 @@ export function buildDexManifests({
       {
         type: 'ldap',
         id: connectorId,
-        name: 'Axonwall OpenLDAP',
+        name: 'EluvixOS OpenLDAP',
         config: ldapConnectorConfig
       }
     ]
@@ -1826,7 +1826,7 @@ async function persistSyncConfigs({
 
   await writePrivateJsonFile(localPath, stateDoc);
 
-  // Also mirror into Axonwall daemon state path if directory exists or parent is writable
+  // Also mirror into EluvixOS daemon state path if directory exists or parent is writable
   try {
     const axonDir = path.dirname(DEFAULT_AXONWALL_SCIM_CONFIG_PATH);
     if (fsSync.existsSync(axonDir) || fsSync.existsSync('/var/lib/eluvixos')) {
@@ -1846,7 +1846,7 @@ async function persistSyncConfigs({
       await writePrivateJsonFile(DEFAULT_AXONWALL_SCIM_CONFIG_PATH, axonDoc);
     }
   } catch {
-    // Non-Axonwall host or non-root user: keep user config dir copy only
+    // Non-EluvixOS host or non-root user: keep user config dir copy only
   }
 
   return localPath;

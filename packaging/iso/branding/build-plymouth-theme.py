@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Axonwall Plymouth Boot Splash Theme Builder
+EluvixOS Plymouth Boot Splash Theme Builder
 ==========================================
 Deterministically builds the custom `axonwall` Plymouth script theme from the
-master Axonwall Hero Emblem artwork (fortified brick wall + neural cyber-shield
+master EluvixOS Hero Emblem artwork (fortified brick wall + neural cyber-shield
 + twin crossed battle axes) and syncs the complete theme bundle into the Debian
 live-build chroot overlay (/usr/share/plymouth/themes/axonwall).
 """
@@ -283,7 +283,7 @@ ScriptFile=/usr/share/plymouth/themes/axonwall/axonwall.script
 """
 
 PLYMOUTH_SCRIPT = r"""# ==============================================================================
-# Axonwall Fortress Boot Splash Theme (Plymouth Script Plugin)
+# EluvixOS Fortress Boot Splash Theme (Plymouth Script Plugin)
 # Fortified Brick Wall + Neural Cyber-Shield + Twin Crossed Battle Axes
 # ==============================================================================
 
@@ -698,7 +698,7 @@ def main() -> int:
     script_dir = Path(__file__).resolve().parent
     repo_root = script_dir.parent.parent.parent
 
-    parser = argparse.ArgumentParser(description="Build Axonwall Plymouth boot splash theme")
+    parser = argparse.ArgumentParser(description="Build EluvixOS Plymouth boot splash theme")
     parser.add_argument(
         "--hero",
         type=Path,

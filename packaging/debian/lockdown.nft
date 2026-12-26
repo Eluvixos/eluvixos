@@ -1,6 +1,6 @@
 #!/usr/sbin/nft -f
 # /usr/share/eluvixos/lockdown.nft - Fail-safe emergency boot ruleset
-# Axonwall owns ONLY 'table inet axonwall'. Never flushes other tables.
+# EluvixOS owns ONLY 'table inet axonwall'. Never flushes other tables.
 
 # Idempotent: create-if-missing then flush, so re-applying (e.g. on every
 # axonwalld restart via ExecStartPre) doesn't append duplicate rules.

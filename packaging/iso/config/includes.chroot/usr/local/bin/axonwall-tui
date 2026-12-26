@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Interactive Ink JS TUI Launcher (/usr/local/bin/axonwall-tui)
+# EluvixOS Interactive Ink JS TUI Launcher (/usr/local/bin/axonwall-tui)
 # ==============================================================================
 set -euo pipefail
 

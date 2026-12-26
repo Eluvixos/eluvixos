@@ -445,7 +445,7 @@ export function compileKeaDhcp6AndRadvd(
   const raSubnets = activeSubnets6.filter((s) => s.raMode !== 'disabled');
   let radvdConfig: string | undefined;
   if (raSubnets.length > 0) {
-    const lines: string[] = ['# Axonwall Auto-Generated IPv6 Router Advertisement (radvd) Configuration'];
+    const lines: string[] = ['# EluvixOS Auto-Generated IPv6 Router Advertisement (radvd) Configuration'];
     for (const sub of raSubnets) {
       const dev = ifDeviceMap.get(sub.interface) || sub.interface;
       if (!isValidDevice(dev) || !isValidCIDR(sub.subnet)) continue;

@@ -207,7 +207,7 @@ ensure_ca() {
     openssl req -x509 -newkey rsa:4096 -nodes \
         -keyout "$_tmpd/ca.key" -out "$_tmpd/ca.crt" \
         -days 3650 -sha256 \
-        -subj "/O=Axonwall/OU=Appliance/CN=Axonwall Appliance CA" \
+        -subj "/O=EluvixOS/OU=Appliance/CN=EluvixOS Appliance CA" \
         -addext "basicConstraints=critical,CA:TRUE" \
         -addext "keyUsage=critical,keyCertSign,cRLSign" \
         -addext "subjectKeyIdentifier=hash" >/dev/null 2>&1
@@ -239,7 +239,7 @@ subjectAltName=$(san_profile)
 EOF
     openssl req -new -newkey rsa:2048 -nodes \
         -keyout "$_tmpd/hub.key" -out "$_tmpd/hub.csr" \
-        -subj "/O=Axonwall/OU=Appliance/CN=$(subj_name)" >/dev/null 2>&1
+        -subj "/O=EluvixOS/OU=Appliance/CN=$(subj_name)" >/dev/null 2>&1
     openssl x509 -req -in "$_tmpd/hub.csr" \
         -CA "$CA_CRT" -CAkey "$CA_KEY" -CAserial "$CA_SRL" -CAcreateserial \
         -out "$_tmpd/hub.crt" -days "$1" -sha256 \
@@ -288,7 +288,7 @@ subjectAltName=DNS:axonwall-ui,DNS:localhost,IP:127.0.0.1
 EOF
     openssl req -new -newkey rsa:2048 -nodes \
         -keyout "$_tmpd/ui-client.key" -out "$_tmpd/ui-client.csr" \
-        -subj "/O=Axonwall/OU=Appliance/CN=axonwall-ui" >/dev/null 2>&1
+        -subj "/O=EluvixOS/OU=Appliance/CN=axonwall-ui" >/dev/null 2>&1
     openssl x509 -req -in "$_tmpd/ui-client.csr" \
         -CA "$CA_CRT" -CAkey "$CA_KEY" -CAserial "$CA_SRL" -CAcreateserial \
         -out "$_tmpd/ui-client.crt" -days "${1:-825}" -sha256 \
@@ -329,7 +329,7 @@ issue_selfsigned() {
     _tmpd="$(mktemp -d)"
     openssl req -x509 -newkey rsa:2048 -nodes \
         -keyout "$_tmpd/hub.key" -out "$_tmpd/hub.crt" \
-        -days "$1" -subj "/O=Axonwall/OU=Appliance/CN=$(subj_name)" \
+        -days "$1" -subj "/O=EluvixOS/OU=Appliance/CN=$(subj_name)" \
         -addext "subjectAltName=$(san_profile)" >/dev/null 2>&1
     if ! pair_matches "$_tmpd/hub.crt" "$_tmpd/hub.key"; then
         rm -rf "$_tmpd"

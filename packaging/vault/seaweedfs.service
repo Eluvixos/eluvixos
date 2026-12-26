@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Vault storage (SeaweedFS)
+Description=EluvixOS Vault storage (SeaweedFS)
 Documentation=https://github.com/seaweedfs/seaweedfs
 After=network-online.target nftables.service axonwall-vault-firstboot.service
 Wants=network-online.target

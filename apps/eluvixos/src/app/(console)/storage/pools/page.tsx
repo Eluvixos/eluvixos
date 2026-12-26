@@ -76,7 +76,7 @@ export default function ZfsPoolsPage() {
       next.nas = next.nas || {
         enabled: true,
         workgroup: 'WORKGROUP',
-        serverString: 'Axonwall Enterprise ZFS NAS',
+        serverString: 'EluvixOS Enterprise ZFS NAS',
         pools: [],
         datasets: [],
         snapshotPolicies: [],

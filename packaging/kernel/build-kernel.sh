@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Hardened Linux Kernel Builder (Universal & Hardware-Stripped)
+# EluvixOS Hardened Linux Kernel Builder (Universal & Hardware-Stripped)
 # ==============================================================================
 # Builds either:
 #   1. universal   — Debian-13-equivalent broad hardware support + KSPP,
@@ -458,7 +458,7 @@ dedup_fragments() {
 }
 
 {
-  echo "# Axonwall Hardened Kernel Fragment (${MODE}, Linux ${KERNEL_VERSION}, ${TARGET_ARCH})"
+  echo "# EluvixOS Hardened Kernel Fragment (${MODE}, Linux ${KERNEL_VERSION}, ${TARGET_ARCH})"
   echo "# Capabilities: ${CAPABILITIES} | Lockdown: ${LOCKDOWN_TIER} | march: ${MARCH_TARGET}"
   echo ""
   dedup_fragments "${WORK_DIR}/dedup.body" "${SELECTED_FRAGMENTS[@]}"
@@ -558,7 +558,7 @@ EOF
 }
 
 echo "================================================================================"
-echo "=== Axonwall Hardened Kernel Builder                                         ==="
+echo "=== EluvixOS Hardened Kernel Builder                                         ==="
 echo "=== Mode         : ${MODE} (arch=${TARGET_ARCH}, march=${MARCH_TARGET})"
 echo "=== Kernel       : Linux ${KERNEL_VERSION} LTS"
 echo "=== Capabilities : ${CAPABILITIES}"
@@ -639,7 +639,7 @@ if [[ "${MODE}" == "stripped" && -n "${LSMOD_FILE}" ]]; then
   (yes "" || true) | make -C "${KSRC}" ARCH="${KMAKE_ARCH}" LSMOD="${LSMOD_FILE}" localmodconfig >/dev/null
 fi
 
-echo "[+] Merging Axonwall hardening & capability fragments..."
+echo "[+] Merging EluvixOS hardening & capability fragments..."
 ARCH="${KMAKE_ARCH}" KCONFIG_CONFIG="${KSRC}/.config" "${KSRC}/scripts/kconfig/merge_config.sh" -m "${KSRC}/.config" "${MERGED_FRAGMENT_OUT}" >/dev/null
 make -C "${KSRC}" ARCH="${KMAKE_ARCH}" olddefconfig >/dev/null
 
@@ -728,7 +728,7 @@ fi
 write_manifest "${DEB_JSON}"
 
 echo "================================================================================"
-echo "[✓] Built Axonwall Hardened Kernel (${MODE}) in ${OUTPUT_DIR}"
+echo "[✓] Built EluvixOS Hardened Kernel (${MODE}) in ${OUTPUT_DIR}"
 echo "    Manifest : ${MANIFEST_OUT}"
 echo "    Sysctl   : ${SYSCTL_OUT}"
 echo "================================================================================"

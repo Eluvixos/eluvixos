@@ -54,7 +54,7 @@ export function importTruenasConfig(content: string): ImportReport {
   const snapshotPolicies: ZfsSnapshotPolicy[] = [];
   const cloudSyncTasks: CloudSyncTask[] = [];
   let workgroup = 'WORKGROUP';
-  let serverString = 'Axonwall Enterprise ZFS NAS (Migrated from TrueNAS)';
+  let serverString = 'EluvixOS Enterprise ZFS NAS (Migrated from TrueNAS)';
   let smbMultichannel = true;
 
   if (trimmed.startsWith('{')) {

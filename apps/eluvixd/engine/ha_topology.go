@@ -292,7 +292,7 @@ func ResolveHaTopology(enabled bool, nodeID string, nodes []HaNodeConfig, peerAd
 // peer output is byte-identical to the legacy pair rendering.
 func ChronyHaPeerConf(peers []string) string {
 	var b strings.Builder
-	b.WriteString("# Managed by Axonwall HA Engine\n")
+	b.WriteString("# Managed by EluvixOS HA Engine\n")
 	for _, peer := range peers {
 		peer = strings.TrimSpace(peer)
 		if peer == "" {

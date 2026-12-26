@@ -34,7 +34,7 @@ PrivateTmp=yes
 RestrictSUIDSGID=true
 LockPersonality=true
 # headscale serves HTTP/gRPC on localhost (127.0.0.1:8080/9090/50443/3478) and /run/headscale/headscale.sock.
-# Axonwall data is stored in /var/lib/eluvixos/headscale.
+# EluvixOS data is stored in /var/lib/eluvixos/headscale.
 RuntimeDirectory=headscale
 RuntimeDirectoryMode=0770
 RuntimeDirectoryPreserve=yes

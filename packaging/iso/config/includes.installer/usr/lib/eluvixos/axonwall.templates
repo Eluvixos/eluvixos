@@ -1,7 +1,7 @@
 Template: passwd/root-password
 Type: password
-Description: Axonwall Administrator Password:
- Please enter the administrator password for Axonwall. This password will be
+Description: EluvixOS Administrator Password:
+ Please enter the administrator password for EluvixOS. This password will be
  used to log into the Web Console (https://<ip>:2966) and Appliance Console as
  'admin', as well as the underlying system root account.
  .
@@ -9,7 +9,7 @@ Description: Axonwall Administrator Password:
 
 Template: passwd/root-password-again
 Type: password
-Description: Re-enter Axonwall Administrator Password:
+Description: Re-enter EluvixOS Administrator Password:
  Please enter the administrator password again to verify that you have typed it
  correctly.
 
@@ -17,14 +17,14 @@ Template: axonwall/appliance_edition
 Type: select
 Choices: axonwall, minimal, k3s-storage, vault, beaver
 Default: axonwall
-Description: Select Axonwall appliance edition:
+Description: Select EluvixOS appliance edition:
  Choose the operating persona to deploy onto the target hardware:
  .
   - axonwall: Full NGFW, Router, SD-WAN, Directory & Unified Appliance.
   - minimal: Reduced Attack Surface Minimal Host (core control plane, Web UI & LDAP/SSSD only).
   - k3s-storage: Barebones K3s + OpenZFS + OpenEBS CSI Storage Host.
   - vault: Hardened Immutable S3 Object-Lock Backup Appliance (SeaweedFS).
-  - beaver: Log Server (TLS syslog ingest + Loki + immutable S3 archive; full Axonwall).
+  - beaver: Log Server (TLS syslog ingest + Loki + immutable S3 archive; full EluvixOS).
 
 Template: axonwall/k3s_role
 Type: select
@@ -38,9 +38,9 @@ Description: Select K3s Storage Host node role:
 
 Template: axonwall/ab_explanation
 Type: note
-Description: Axonwall A/B Dual-Root & ZFS Storage Partition Architecture:
+Description: EluvixOS A/B Dual-Root & ZFS Storage Partition Architecture:
  To ensure zero-downtime, unbrickable operating system and firmware upgrades,
- Axonwall implements an enterprise A/B Dual-Root Partition Scheme with an
+ EluvixOS implements an enterprise A/B Dual-Root Partition Scheme with an
  autonomous watchdog, optional RAID-1 System Disk Mirroring, and integrated
  OpenZFS Storage Pool provisioning.
  .
@@ -51,7 +51,7 @@ Description: Axonwall A/B Dual-Root & ZFS Storage Partition Architecture:
   - Optional ZFS Storage Partition: [axon_zfs] (for NAS & K3s OpenEBS)
  .
  WHY TWO IDENTICAL SYSTEM SLOTS?
- When software or firmware updates are applied, Axonwall installs them onto
+ When software or firmware updates are applied, EluvixOS installs them onto
  the inactive standby slot in the background while your network remains live.
  Upon reboot, the system verifies hardware health, kernel netfilter readiness,
  and control plane quorum. If a kernel panic occurs or connectivity is lost,
@@ -67,7 +67,7 @@ Type: select
 Choices: Single Disk (Standard A/B Dual-Root), RAID-1 Mirror across Multiple Disks (Redundant A/B Dual-Root)
 Default: Single Disk (Standard A/B Dual-Root)
 Description: Select system disk redundancy mode:
- If your appliance has 2 or more drives, Axonwall can mirror the system
+ If your appliance has 2 or more drives, EluvixOS can mirror the system
  partitions (Slot A, Slot B, Swap, /var/lib/eluvixos, and UEFI/BIOS bootloaders)
  across multiple disks using Linux RAID-1 (mdadm) so the appliance survives
  a complete primary drive failure.
@@ -84,7 +84,7 @@ Type: select
 Choices: 16 GB per slot (Recommended - Standard 32 GB+ drive), 8 GB per slot (Compact - 16-32 GB embedded/eMMC), 32 GB per slot (Expanded - 128 GB+ enterprise SSD), Custom (Enter specific size in GB)
 Default: 16 GB per slot (Recommended - Standard 32 GB+ drive)
 Description: Select system root partition size (per slot):
- Please choose the partition size for each system slot. Remember that Axonwall
+ Please choose the partition size for each system slot. Remember that EluvixOS
  will allocate this size twice (for Slot A and Slot B):
  .
   - 16 GB per slot: Recommended for most firewall deployments with IDS/IPS.
@@ -115,7 +115,7 @@ Type: select
 Choices: Allocate remaining space to ZFS storage (16 GB axon_data + Remainder ZFS), Split remaining space (50% axon_data / 50% ZFS storage), Custom ZFS partition size (Enter specific size in GB), No ZFS partition on system disk (100% remaining space to axon_data)
 Default: Allocate remaining space to ZFS storage (16 GB axon_data + Remainder ZFS)
 Description: Select ZFS storage allocation on system disk(s):
- Axonwall can carve out a dedicated OpenZFS storage partition (axon_zfs) on
+ EluvixOS can carve out a dedicated OpenZFS storage partition (axon_zfs) on
  the system drive(s) for NAS shares (SMB/NFS/iSCSI/S3) and K3s OpenEBS volumes:
  .
   - Allocate remaining space to ZFS: Reserves 16 GB (or 8 GB on compact drives)
@@ -259,7 +259,7 @@ Template: axonwall/tpm2_unlock
 Type: boolean
 Default: false
 Description: Enroll TPM2 device for automated, secure unattended unlock?
- If this hardware has a TPM 2.0 cryptoprocessor, Axonwall can bind volume keys
+ If this hardware has a TPM 2.0 cryptoprocessor, EluvixOS can bind volume keys
  to PCR policies via systemd-cryptenroll, permitting automated boot without
  interactive console passphrases while keeping disks locked if removed from the chassis.
 

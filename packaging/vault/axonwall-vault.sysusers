@@ -1,4 +1,4 @@
-# Systemd sysusers configuration for Axonwall Vault Edition
+# Systemd sysusers configuration for EluvixOS Vault Edition
 # Type Name ID GECOS Home Shell
 g axonwall-vault - -
-u axonwall-vault - "Axonwall Vault Service User" /var/lib/eluvixos/vault /usr/sbin/nologin
+u axonwall-vault - "EluvixOS Vault Service User" /var/lib/eluvixos/vault /usr/sbin/nologin

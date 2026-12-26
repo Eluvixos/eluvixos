@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Installer — Early Cloud-Init / NoCloud / ConfigDrive Seed Detector
+# EluvixOS Installer — Early Cloud-Init / NoCloud / ConfigDrive Seed Detector
 # ==============================================================================
 # Runs during:
 #   1. file-preseed (Menu-Item 1400) via preseed/include_command (--print-preseed)

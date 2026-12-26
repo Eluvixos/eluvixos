@@ -228,7 +228,7 @@ export default function PluginManagerPage() {
         next.nas = next.nas || {
           enabled: nextCaps.nasEnabled,
           workgroup: 'WORKGROUP',
-          serverString: 'Axonwall Enterprise ZFS NAS',
+          serverString: 'EluvixOS Enterprise ZFS NAS',
           pools: [],
           datasets: [],
           snapshotPolicies: [],
@@ -833,7 +833,7 @@ export default function PluginManagerPage() {
           <div>
             <h2 className="text-base font-bold text-white tracking-tight">Core Appliance Roles</h2>
             <p className="text-xs text-slate-400">
-              Run Axonwall as a dedicated NGFW, a pure ZFS NAS appliance, or a hyper-converged Firewall + ZFS NAS + K3s HA node.
+              Run EluvixOS as a dedicated NGFW, a pure ZFS NAS appliance, or a hyper-converged Firewall + ZFS NAS + K3s HA node.
             </p>
           </div>
         </div>

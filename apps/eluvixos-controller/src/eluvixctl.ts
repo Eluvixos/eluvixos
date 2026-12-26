@@ -542,7 +542,7 @@ function commitToGitOps(state: DesiredState, message: string): string | null {
     const gitBaseArgs = ['-c', `safe.directory=${GITOPS_DIR}`];
     if (!fs.existsSync(path.join(GITOPS_DIR, '.git'))) {
       execFileSync('git', [...gitBaseArgs, 'init'], { cwd: GITOPS_DIR, stdio: 'ignore' });
-      execFileSync('git', [...gitBaseArgs, 'config', 'user.name', 'Axonwall CLI'], { cwd: GITOPS_DIR, stdio: 'ignore' });
+      execFileSync('git', [...gitBaseArgs, 'config', 'user.name', 'EluvixOS CLI'], { cwd: GITOPS_DIR, stdio: 'ignore' });
       execFileSync('git', [...gitBaseArgs, 'config', 'user.email', 'cli@axonwall.local'], { cwd: GITOPS_DIR, stdio: 'ignore' });
       execFileSync('git', [...gitBaseArgs, 'config', 'core.sharedRepository', 'group'], { cwd: GITOPS_DIR, stdio: 'ignore' });
     }
@@ -565,7 +565,7 @@ function commitToGitOps(state: DesiredState, message: string): string | null {
 
 async function cmdStatus() {
   ensureInitializedYamlFiles();
-  console.log(`${cCyan}${cBold}=== Axonwall YAML Configuration Status (/etc/eluvixos/) ===${cReset}\n`);
+  console.log(`${cCyan}${cBold}=== EluvixOS YAML Configuration Status (/etc/eluvixos/) ===${cReset}\n`);
 
   for (const filename of AXONWALL_YAML_FILENAMES) {
     const etcPath = path.join(ETC_DIR, filename);
@@ -1789,11 +1789,11 @@ async function cmdCloudInit(userArgs: string[]) {
   }
 
   if (!resolvedPath) {
-    console.log(`${cYellow}[Axonwall Cloud-Init] No cloud-init user-data detected in standard locations.${cReset}`);
+    console.log(`${cYellow}[EluvixOS Cloud-Init] No cloud-init user-data detected in standard locations.${cReset}`);
     return;
   }
 
-  console.log(`${cCyan}${cBold}[Axonwall Cloud-Init] Found cloud-config at ${resolvedPath}${cReset}`);
+  console.log(`${cCyan}${cBold}[EluvixOS Cloud-Init] Found cloud-config at ${resolvedPath}${cReset}`);
 
   const isRoot = typeof process.getuid === 'function' ? process.getuid() === 0 : false;
   const isDryRun = userArgs.includes('--dry-run');
@@ -1939,7 +1939,7 @@ async function cmdCloudInit(userArgs: string[]) {
     }
   }
 
-  // 4. Reconcile Axonwall specific configuration and standard Cloud-Init credentials / network-config
+  // 4. Reconcile EluvixOS specific configuration and standard Cloud-Init credentials / network-config
   const axon = cloudConfig.axonwall;
   const rawAdminUser = axon?.auth?.admin_username || cloudConfig.user || 'admin';
   let rawAdminPass = axon?.auth?.admin_password;
@@ -2260,7 +2260,7 @@ async function setCoreRolePlugin(pluginId: string, enable: boolean) {
       state.nas = state.nas || {
         enabled: enable,
         workgroup: 'WORKGROUP',
-        serverString: 'Axonwall Enterprise ZFS NAS',
+        serverString: 'EluvixOS Enterprise ZFS NAS',
         pools: [],
         datasets: [],
         snapshotPolicies: [],
@@ -2443,7 +2443,7 @@ async function cmdPlugin(args: string[]) {
       const caps = resolveCapabilities(state);
       const coreRoles = BUILTIN_PLUGINS.filter((p) => p.category === 'core_role');
 
-      console.log(`\n${cCyan}${cBold}=== Axonwall Core Appliance Roles (/etc/eluvixos/system.yaml) ===${cReset}\n`);
+      console.log(`\n${cCyan}${cBold}=== EluvixOS Core Appliance Roles (/etc/eluvixos/system.yaml) ===${cReset}\n`);
       console.log(
         `  ${cBold}${'ID'.padEnd(28)} ${'NAME'.padEnd(46)} ${'STATUS'.padEnd(16)} SYSTEMD UNITS${cReset}`
       );
@@ -2468,7 +2468,7 @@ async function cmdPlugin(args: string[]) {
 
       try {
         const res = await sendAgentSocketRequest<{ plugins: any[]; osFamily: string }>('/v1/system/plugins', 'GET');
-        console.log(`\n${cCyan}${cBold}=== Axonwall Extension Plugins (${res.osFamily.toUpperCase()} Host) ===${cReset}\n`);
+        console.log(`\n${cCyan}${cBold}=== EluvixOS Extension Plugins (${res.osFamily.toUpperCase()} Host) ===${cReset}\n`);
         console.log(
           `  ${cBold}${'ID'.padEnd(28)} ${'NAME'.padEnd(46)} ${'STATE'.padEnd(14)} ${'INSTALL'.padEnd(14)} PACKAGES${cReset}`
         );
@@ -2490,7 +2490,7 @@ async function cmdPlugin(args: string[]) {
         console.log('');
       } catch (err: any) {
         const extPlugins = BUILTIN_PLUGINS.filter((p) => p.category !== 'core_role');
-        console.log(`\n${cCyan}${cBold}=== Axonwall Extension Plugins (/etc/eluvixos/system.yaml) ===${cReset}\n`);
+        console.log(`\n${cCyan}${cBold}=== EluvixOS Extension Plugins (/etc/eluvixos/system.yaml) ===${cReset}\n`);
         for (const p of extPlugins) {
           const enabled = isPluginEnabled(p.id, state);
           const stateStr = enabled ? `${cGreen}ENABLED${cReset}` : `${cDim}DISABLED${cReset}`;
@@ -2662,7 +2662,7 @@ async function cmdPlugin(args: string[]) {
       const offlineConfigOnly = packArgs.includes('--offline-config-only');
       const packId = packArgs.find((a) => !a.startsWith('-'));
       if (packAction === 'list' || packAction === 'ls') {
-        console.log(`\n${cCyan}${cBold}=== Axonwall Curated Starter Packs ===${cReset}\n`);
+        console.log(`\n${cCyan}${cBold}=== EluvixOS Curated Starter Packs ===${cReset}\n`);
         for (const pack of PLUGIN_STARTER_PACKS) {
           console.log(`  ${cBold}${pack.id.padEnd(24)}${cReset} ${pack.name}`);
           console.log(`    ${cCyan}${pack.tagline}${cReset}`);
@@ -2740,7 +2740,7 @@ async function cmdPlugin(args: string[]) {
     case 'cache-status':
     case 'cache': {
       const cacheRoot = (process.env.AXONWALL_PLUGIN_CACHE_DIR || '/var/lib/eluvixos/plugin-cache').trim();
-      console.log(`\n${cCyan}${cBold}=== Axonwall Offline Plugin Cache (${cacheRoot}) ===${cReset}\n`);
+      console.log(`\n${cCyan}${cBold}=== EluvixOS Offline Plugin Cache (${cacheRoot}) ===${cReset}\n`);
 
       let anyTampered = false;
       for (const osFam of ['debian', 'alpine'] as const) {
@@ -2893,7 +2893,7 @@ async function cmdZbm(args: string[]) {
               : mode === 'rolling'
                 ? 'Rolling Standard Linux'
                 : 'Dual-Root A/B Partition';
-        console.log(`\n${cCyan}${cBold}=== Axonwall Boot Environment & Partition Status (${modeLabel}) ===${cReset}\n`);
+        console.log(`\n${cCyan}${cBold}=== EluvixOS Boot Environment & Partition Status (${modeLabel}) ===${cReset}\n`);
         console.log(
           `  ${cBold}Install Mode:${cReset}   ${mode.toUpperCase()}   ${cBold}Active Root:${cReset} ${res?.activeRootDevice || res?.activeDataset || res?.activeSlot || 'root'}`
         );
@@ -3246,13 +3246,13 @@ async function cmdUpdate(args: string[]) {
   }
 
   if (installMode === 'zbm') {
-    console.log(`${cCyan}${cBold}=== Axonwall ZFSBootMenu Root-on-ZFS System Updater ===${cReset}`);
+    console.log(`${cCyan}${cBold}=== EluvixOS ZFSBootMenu Root-on-ZFS System Updater ===${cReset}`);
   } else if (installMode === 'btrfs') {
-    console.log(`${cCyan}${cBold}=== Axonwall Btrfs + Snapper System Updater ===${cReset}`);
+    console.log(`${cCyan}${cBold}=== EluvixOS Btrfs + Snapper System Updater ===${cReset}`);
   } else if (installMode === 'rolling') {
-    console.log(`${cCyan}${cBold}=== Axonwall Rolling Standard Linux Updater ===${cReset}`);
+    console.log(`${cCyan}${cBold}=== EluvixOS Rolling Standard Linux Updater ===${cReset}`);
   } else {
-    console.log(`${cCyan}${cBold}=== Axonwall Dual-Root A/B Firmware Updater ===${cReset}`);
+    console.log(`${cCyan}${cBold}=== EluvixOS Dual-Root A/B Firmware Updater ===${cReset}`);
   }
 
   if (requestedPkgMgr) {
@@ -3395,7 +3395,7 @@ async function cmdMcp(args: string[]) {
         } catch {
           // Daemon may be offline in standalone mode
         }
-        console.log(`\n${cCyan}${cBold}=== Axonwall MCP Server Status ===${cReset}\n`);
+        console.log(`\n${cCyan}${cBold}=== EluvixOS MCP Server Status ===${cReset}\n`);
         console.log(
           `  Master Switch : ${localStatus.enabled ? `${cGreen}ENABLED${cReset}` : `${cRed}DISABLED${cReset}`} ${localStatus.disabledReason ? `(${localStatus.disabledReason})` : ''}`
         );
@@ -3413,7 +3413,7 @@ async function cmdMcp(args: string[]) {
       break;
     }
     case 'enable': {
-      console.log(`[+] Enabling Axonwall MCP Server...`);
+      console.log(`[+] Enabling EluvixOS MCP Server...`);
       const saved = persistMcpSettings(true);
       if (!saved.ok) {
         console.error(`${cRed}[✗] MCP Master Switch was NOT enabled: ${saved.error}${cReset}`);
@@ -3426,7 +3426,7 @@ async function cmdMcp(args: string[]) {
       break;
     }
     case 'disable': {
-      console.log(`[+] Disabling Axonwall MCP Server and revoking active leases...`);
+      console.log(`[+] Disabling EluvixOS MCP Server and revoking active leases...`);
       // R4-B-M1: the flush/XDP failures used to be swallowed (the
       // XDP call had a bare .catch(() => {})), so the operator was
       // told the disable landed while leases were still enforced.
@@ -3601,7 +3601,7 @@ async function cmdEbpf(args: string[]) {
       const lsm = overview?.lsm || {};
       const tok = overview?.bpfTokens || {};
       const caps = tok?.capabilities || {};
-      console.log(`${cCyan}${cBold}Axonwall Ring-0 eBPF Dataplane, BPF-LSM & Linux 6.9+ BPF_TOKEN Posture${cReset}`);
+      console.log(`${cCyan}${cBold}EluvixOS Ring-0 eBPF Dataplane, BPF-LSM & Linux 6.9+ BPF_TOKEN Posture${cReset}`);
       console.log(`  Kernel Release:     ${cBold}${caps.kernelRelease || os.release()}${cReset}`);
       console.log(
         `  BPF_TOKEN_CREATE:   ${
@@ -3739,7 +3739,7 @@ async function cmdHarvester(args: string[]) {
       }
       const cfg = snap?.config || {};
       const stats = snap?.stats || {};
-      console.log(`${cCyan}${cBold}Axonwall Blackbox: Extreme eBPF Threat-LLM Harvester${cReset}`);
+      console.log(`${cCyan}${cBold}EluvixOS Blackbox: Extreme eBPF Threat-LLM Harvester${cReset}`);
       console.log(
         `  Opt-In State:       ${cfg.enabled ? `${cGreen}${cBold}ENABLED${cReset}` : `${cYellow}DISABLED${cReset}`} (mode=${cfg.captureMode || 'adaptive'})`,
       );
@@ -4563,7 +4563,7 @@ async function cmdImport(args: string[]) {
   const rawContent = fs.readFileSync(filePath, 'utf8');
   const report = importFirewallConfig(rawContent, forcedVendor);
 
-  console.log(`${cCyan}${cBold}=== Axonwall Competitor Configuration Import (${report.vendor.toUpperCase()}) ===${cReset}`);
+  console.log(`${cCyan}${cBold}=== EluvixOS Competitor Configuration Import (${report.vendor.toUpperCase()}) ===${cReset}`);
   console.log(
     `  Interfaces: ${report.interfacesCount} | VLANs: ${report.vlansCount} | Aliases: ${report.aliasesCount} | Rules: ${report.rulesCount} | NAT: ${report.natRulesCount}`,
   );
@@ -4676,10 +4676,10 @@ _axonwallctl() {
     'reload:Reload all services and Web GUI state from /etc/eluvixos/*.yaml'
     'zbm:Manage ZFSBootMenu Boot Environments and arbitrary ZFS root snapshots'
     'be:Alias for zbm — manage ZFS Boot Environments'
-    'update:Update Axonwall packages in-place or flash standby A/B slot'
+    'update:Update EluvixOS packages in-place or flash standby A/B slot'
     'plugin:Manage core appliance roles and extension plugins'
     'ebpf:Inspect Ring-0 XDP dataplane, BPF-LSM guard, and Linux 6.9+ BPF_TOKEN delegations'
-    'mcp:Manage Axonwall MCP server master switch and leases'
+    'mcp:Manage EluvixOS MCP server master switch and leases'
     'cloudinit:Reconcile or export cloud-init (#cloud-config) user-data'
     'edit:Open /etc/eluvixos/<section>.yaml in \$EDITOR, validate, and apply'
     'export:Output complete unified configuration as a single YAML document'
@@ -4905,7 +4905,7 @@ async function cmdKernel(subArgs: string[]) {
       console.log(JSON.stringify({ hardware: studio.hardware, resolvedSymbols: resolved }, null, 2));
       return;
     }
-    console.log(`${cCyan}${cBold}Axonwall Hardware & Kernel Module Detection${cReset}`);
+    console.log(`${cCyan}${cBold}EluvixOS Hardware & Kernel Module Detection${cReset}`);
     console.log(`  Hostname       : ${studio.hardware.hostname}`);
     console.log(`  Running Kernel : ${studio.hardware.kernelRelease} (${studio.hardware.arch})`);
     console.log(`  CPU            : ${studio.hardware.cpuModel} (${studio.hardware.cpuCores} cores, suggested --march ${studio.hardware.suggestedMarch})`);
@@ -4925,7 +4925,7 @@ async function cmdKernel(subArgs: string[]) {
       return;
     }
     const color = report.score >= 85 ? cGreen : report.score >= 60 ? cYellow : cRed;
-    console.log(`${cCyan}${cBold}Axonwall Running Kernel Hardening Audit${cReset}`);
+    console.log(`${cCyan}${cBold}EluvixOS Running Kernel Hardening Audit${cReset}`);
     console.log(`  Score  : ${color}${report.score}/100${cReset} (${report.passedCount} PASS, ${report.warnCount} WARN, ${report.failCount} FAIL)`);
     console.log(`  Source : ${report.configSource || 'unavailable (/proc/config.gz and /boot/config-* unreadable)'}`);
     for (const chk of report.checks) {
@@ -4982,7 +4982,7 @@ async function cmdKexecStatus() {
     installMode: string;
     activeRoot: string;
   }>('/v1/system/kexec/status', 'GET', undefined, 5000);
-  console.log(`${cCyan}${cBold}Axonwall kexec_file_load Status${cReset}`);
+  console.log(`${cCyan}${cBold}EluvixOS kexec_file_load Status${cReset}`);
   console.log(`  Supported     : ${st.supported ? `${cGreen}yes${cReset}` : `${cYellow}no${cReset}`}`);
   console.log(`  Image Loaded  : ${st.loaded ? `${cGreen}yes${cReset}` : 'no'}`);
   console.log(`  Signed Only   : ${st.signedOnly ? `${cGreen}enforced (CONFIG_KEXEC_SIG_FORCE=y)${cReset}` : 'optional / unforced'}`);
@@ -5538,7 +5538,7 @@ async function cmdEdge(args: string[]) {
 }
 
 function showHelp() {
-  console.log(`${cCyan}${cBold}axonwallctl — Axonwall Declarative YAML CLI (/etc/eluvixos/*.yaml)${cReset}
+  console.log(`${cCyan}${cBold}axonwallctl — EluvixOS Declarative YAML CLI (/etc/eluvixos/*.yaml)${cReset}
 
 ${cBold}USAGE:${cReset}
   axonwallctl <command> [arguments]
@@ -5554,7 +5554,7 @@ ${cBold}COMMANDS:${cReset}
   zbm <cmd> [args]    Manage ZFSBootMenu Boot Environments & Snapshots (list, snapshot, clone, activate, delete, delete-snapshot)
   reboot [options]    Reboot appliance (--mode auto|kexec|cold, --slot A|B) using signed kexec_file_load when available
   kexec-status        Show kernel kexec_file_load capability, lockdown posture, and staged image status
-  update [options]    Update Axonwall packages in-place (ZBM / Rolling) or flash standby slot (A/B mode)
+  update [options]    Update EluvixOS packages in-place (ZBM / Rolling) or flash standby slot (A/B mode)
                       Options: [--pkg-upgrade|--apt|--pacman|--apk] [--version <ver>] [--slot <A|B>]
                       (--version defaults to the installed version; the updater is always invoked with an explicit --version)
   kernel <cmd> [args] Detect hardware/modules, audit running kernel KSPP posture, or export stripped .config (detect, audit, config)

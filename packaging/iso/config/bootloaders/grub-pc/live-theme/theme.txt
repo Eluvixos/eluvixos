@@ -17,7 +17,7 @@ terminal-font: "Unifont Regular 16"
 	font = "Unifont Regular 16"
 }
 
-# Branded Axonwall Boot Menu inside viewport frame
+# Branded EluvixOS Boot Menu inside viewport frame
 + boot_menu {
 	left = 9%
 	width = 82%

@@ -1,5 +1,5 @@
 #!/bin/sh
-# axonwall-k3s-status -- read-only operator status summary for an Axonwall
+# axonwall-k3s-status -- read-only operator status summary for an EluvixOS
 # Barebones K3s + OpenZFS + OpenEBS Storage Host (`k3s-storage`).
 set -u
 
@@ -20,7 +20,7 @@ else
     SVC_NAME="k3s"
 fi
 
-echo "== Axonwall K3s + OpenZFS Storage Host Status =="
+echo "== EluvixOS K3s + OpenZFS Storage Host Status =="
 echo "time (UTC):   $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "edition:      k3s-storage (v${VERSION})"
 echo "hostname:     $(hostname 2>/dev/null || echo unknown)"

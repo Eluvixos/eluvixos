@@ -1,5 +1,5 @@
 /**
- * Axonwall Network Utilities
+ * EluvixOS Network Utilities
  * High-performance IP, CIDR, Port, and MAC manipulation
  */
 

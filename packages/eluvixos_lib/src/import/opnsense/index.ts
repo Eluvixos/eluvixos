@@ -1092,7 +1092,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
   const dnsmasqEnabled = isXmlEnableActive(root.dnsmasq?.enable);
   if (dnsmasqEnabled) {
     warnings.push(
-      `OPNsense Dnsmasq was enabled on port ${root.dnsmasq?.port || '53'} (regdhcp=${root.dnsmasq?.regdhcp || '0'}, regdhcpstatic=${root.dnsmasq?.regdhcpstatic || '0'}); host overrides (${asArray(root.dnsmasq?.hosts).length}) were consolidated into Axonwall Unbound on port 53.`,
+      `OPNsense Dnsmasq was enabled on port ${root.dnsmasq?.port || '53'} (regdhcp=${root.dnsmasq?.regdhcp || '0'}, regdhcpstatic=${root.dnsmasq?.regdhcpstatic || '0'}); host overrides (${asArray(root.dnsmasq?.hosts).length}) were consolidated into EluvixOS Unbound on port 53.`,
     );
   }
 
@@ -1941,7 +1941,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
       listenPort: 161,
       version: 'v2c',
       community: snmpdNode?.rocommunity ? String(snmpdNode.rocommunity).trim() : 'public',
-      sysLocation: String(snmpdNode?.syslocation || 'Axonwall').trim() || 'Axonwall',
+      sysLocation: String(snmpdNode?.syslocation || 'EluvixOS').trim() || 'EluvixOS',
       sysContact: String(snmpdNode?.syscontact || 'admin@axonwall.local').trim() || 'admin@axonwall.local',
       v3Users: [],
     };

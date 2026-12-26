@@ -1,6 +1,6 @@
 #!/bin/sh
 # axonwall-vault-firstboot-alpine — first-boot provisioning for the
-# Alpine Axonwall Vault Edition (the Alpine counterpart of the Debian
+# Alpine EluvixOS Vault Edition (the Alpine counterpart of the Debian
 # flavor's axonwall-vault-firstboot; the two share the provisioning
 # tool and the posture model, not the storage stack: the data device
 # format here is ext4/btrfs instead of ZFS).
@@ -48,7 +48,7 @@ if [ -f "$CONF_DIR/vault.env" ]; then
     . "$CONF_DIR/vault.env"
 else
     cat > "$CONF_DIR/vault.env" <<'EOF'
-# Axonwall Vault operator knobs, read by the vault firstboot and the
+# EluvixOS Vault operator knobs, read by the vault firstboot and the
 # provision service at every boot while firstboot is pending.
 # VAULT_BUCKET=backups
 # VAULT_RETENTION_DAYS=30

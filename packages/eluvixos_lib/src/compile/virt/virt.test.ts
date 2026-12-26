@@ -257,7 +257,7 @@ describe('Virt / Hypervisor Compilers', () => {
 
     const files = serializeDesiredStateToYamlFiles(state);
     expect(files['virt.yaml']).toBeDefined();
-    expect(files['virt.yaml']).toContain('Axonwall Hypervisor');
+    expect(files['virt.yaml']).toContain('EluvixOS Hypervisor');
     expect(files['virt.yaml']).toContain('test-vm');
     expect(files['virt.yaml']).toContain('web-ct');
 

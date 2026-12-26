@@ -716,7 +716,7 @@ export function authenticateMcpToken(
       authenticated: false,
       clientIp: cleanIp,
       errorStatus: 503,
-      errorMessage: serverStatus.disabledReason || 'Axonwall MCP server is disabled by administrator policy',
+      errorMessage: serverStatus.disabledReason || 'EluvixOS MCP server is disabled by administrator policy',
     };
   }
 
@@ -725,7 +725,7 @@ export function authenticateMcpToken(
       authenticated: false,
       clientIp: cleanIp,
       errorStatus: 401,
-      errorMessage: 'Missing or malformed Axonwall MCP Bearer token (expected axw_mcp_<id>_<secret>)',
+      errorMessage: 'Missing or malformed EluvixOS MCP Bearer token (expected axw_mcp_<id>_<secret>)',
     };
   }
 
@@ -783,7 +783,7 @@ export function authenticateMcpToken(
       authenticated: false,
       clientIp: cleanIp,
       errorStatus: 401,
-      errorMessage: 'Invalid or revoked Axonwall MCP API key',
+      errorMessage: 'Invalid or revoked EluvixOS MCP API key',
     };
   }
 

@@ -1,4 +1,4 @@
-# Axonwall OpenLDAP Bootstrap Data (accounts disabled until password set via ldappasswd)
+# EluvixOS OpenLDAP Bootstrap Data (accounts disabled until password set via ldappasswd)
 dn: ou=users,dc=axonwall,dc=internal
 objectClass: organizationalUnit
 ou: users
@@ -41,12 +41,12 @@ userPassword: {SSHA}DISABLED_SET_VIA_LDAPPASSWD
 dn: cn=admins,ou=groups,dc=axonwall,dc=internal
 objectClass: groupOfNames
 cn: admins
-description: Axonwall Full Administrators Group
+description: EluvixOS Full Administrators Group
 member: uid=admin,ou=users,dc=axonwall,dc=internal
 
 # Operators Group
 dn: cn=operators,ou=groups,dc=axonwall,dc=internal
 objectClass: groupOfNames
 cn: operators
-description: Axonwall Network Operators Group
+description: EluvixOS Network Operators Group
 member: uid=operator,ou=users,dc=axonwall,dc=internal

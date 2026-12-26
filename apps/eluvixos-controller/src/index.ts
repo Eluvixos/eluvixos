@@ -118,7 +118,7 @@ function leafChainsToCa(certPath: string, caPath: string): boolean | null {
 function assertNotOperatorCaWithoutKey(caPath: string, caKeyPath: string): void {
   if (fs.existsSync(caPath) && !fs.existsSync(caKeyPath)) {
     throw new Error(
-      '[Axonwall Controller] Refusing to mint a self-signed hub certificate: ca.crt exists but no ' +
+      '[EluvixOS Controller] Refusing to mint a self-signed hub certificate: ca.crt exists but no ' +
       'matching on-box CA key was found (operator-CA mode). Install an operator-issued hub.crt/hub.key ' +
       'pair that chains to ca.crt, or remove ca.crt to use appliance-CA provisioning.'
     );
@@ -281,7 +281,7 @@ export function verifyFreshLeafOrThrow(certPath: string, caPath: string): void {
   if (!fs.existsSync(caPath)) return;
   if (leafChainsToCa(certPath, caPath) === false) {
     throw new Error(
-      `[Axonwall Controller] Freshly minted hub certificate does not chain to the on-disk CA (${caPath}); refusing to serve it. Regenerate the CA or remove the stale CA certificate.`
+      `[EluvixOS Controller] Freshly minted hub certificate does not chain to the on-disk CA (${caPath}); refusing to serve it. Regenerate the CA or remove the stale CA certificate.`
     );
   }
 }
@@ -301,7 +301,7 @@ function mintEmergencyTlsCert(caPath: string, caKeyPath: string): { cert: Buffer
     try {
       generateSignedOrSelfSignedCert(tmpKey, tmpCert, '30', caPath, caKeyPath);
     } catch (mintErr) {
-      console.warn('[Axonwall Controller] CA-signed emergency certificate failed; minting a pure self-signed fallback instead:', mintErr);
+      console.warn('[EluvixOS Controller] CA-signed emergency certificate failed; minting a pure self-signed fallback instead:', mintErr);
       generateSelfSignedCert(tmpKey, tmpCert, '30');
       caSigned = false;
     }
@@ -310,7 +310,7 @@ function mintEmergencyTlsCert(caPath: string, caKeyPath: string): { cert: Buffer
     // a pure self-signed one. A self-signed fallback has nothing
     // to chain to, so it is served as-is.
     if (caSigned && fs.existsSync(caPath) && leafChainsToCa(tmpCert, caPath) === false) {
-      console.warn('[Axonwall Controller] Emergency CA-signed certificate does not chain to the on-disk CA; minting a pure self-signed fallback instead.');
+      console.warn('[EluvixOS Controller] Emergency CA-signed certificate does not chain to the on-disk CA; minting a pure self-signed fallback instead.');
       generateSelfSignedCert(tmpKey, tmpCert, '30');
     }
     const cert = fs.readFileSync(tmpCert);
@@ -318,7 +318,7 @@ function mintEmergencyTlsCert(caPath: string, caKeyPath: string): { cert: Buffer
     if (cert.length > 0 && key.length > 0) return { cert, key };
     return null;
   } catch (err) {
-    console.error('[Axonwall Controller] Critical error generating emergency TLS certificate:', err);
+    console.error('[EluvixOS Controller] Critical error generating emergency TLS certificate:', err);
     return null;
   } finally {
     try { fs.unlinkSync(tmpKey); } catch {}
@@ -335,7 +335,7 @@ export function ensureControllerTls(
 ): ControllerTlsConfig | null {
   // If explicit insecure HTTP is requested for testing/mocking
   if (process.env.AXONWALL_INSECURE_HTTP === '1') {
-    console.warn('[Axonwall Controller] AXONWALL_INSECURE_HTTP=1 is set: running in plaintext mode (DEV/TEST ONLY)');
+    console.warn('[EluvixOS Controller] AXONWALL_INSECURE_HTTP=1 is set: running in plaintext mode (DEV/TEST ONLY)');
     return null;
   }
 
@@ -352,20 +352,20 @@ export function ensureControllerTls(
           // B-H3: a leaf that does not chain to the on-disk CA is
           // unusable for CA-pinned satellites; do not serve it. Fall
           // through to re-provisioning (or the operator-CA refusal).
-          console.warn('[Axonwall Controller] Existing hub certificate does not chain to the on-disk CA; ignoring it so it can be re-provisioned instead of served.');
+          console.warn('[EluvixOS Controller] Existing hub certificate does not chain to the on-disk CA; ignoring it so it can be re-provisioned instead of served.');
         } else if (certKeyPairMatches(certPath, keyPath) !== true) {
           // B-M8: a cert whose key does not match (the poisoned pair
           // an interrupted mint leaves behind) makes
           // https.createServer throw synchronously in main() — a
           // crash loop until someone deletes the certs by hand.
           // Ignore the pair so it is re-provisioned instead of served.
-          console.warn('[Axonwall Controller] Existing hub certificate and key do not match (or could not be parsed); ignoring the pair so it can be re-provisioned instead of served.');
+          console.warn('[EluvixOS Controller] Existing hub certificate and key do not match (or could not be parsed); ignoring the pair so it can be re-provisioned instead of served.');
         } else {
           return { cert, key, ca };
         }
       }
     } catch (err) {
-      console.warn('[Axonwall Controller] Existing cert files could not be read:', err);
+      console.warn('[EluvixOS Controller] Existing cert files could not be read:', err);
     }
   }
 
@@ -374,7 +374,7 @@ export function ensureControllerTls(
   const rotateBin = rotateCandidates.find((p) => fs.existsSync(p));
   if (rotateBin) {
     try {
-      console.log(`[Axonwall Controller] Running ${rotateBin} --ensure to provision hub TLS certificate...`);
+      console.log(`[EluvixOS Controller] Running ${rotateBin} --ensure to provision hub TLS certificate...`);
       child_process.execFileSync(rotateBin, ['--ensure'], { timeout: 15000, stdio: 'ignore' });
       if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
         const cert = fs.readFileSync(certPath);
@@ -382,18 +382,18 @@ export function ensureControllerTls(
         if (cert.length > 0 && key.length > 0) {
           const ca = fs.existsSync(caPath) ? fs.readFileSync(caPath) : undefined;
           if (ca && leafChainsToCa(certPath, caPath) === false) {
-            console.warn('[Axonwall Controller] Rotated hub certificate does not chain to the on-disk CA; ignoring it so it can be re-provisioned instead of served.');
+            console.warn('[EluvixOS Controller] Rotated hub certificate does not chain to the on-disk CA; ignoring it so it can be re-provisioned instead of served.');
           } else if (certKeyPairMatches(certPath, keyPath) !== true) {
             // B-M8: same poisoned-pair guard as step 1, for a pair
             // the rotate tool just wrote.
-            console.warn('[Axonwall Controller] Rotated hub certificate and key do not match; ignoring the pair so it can be re-provisioned instead of served.');
+            console.warn('[EluvixOS Controller] Rotated hub certificate and key do not match; ignoring the pair so it can be re-provisioned instead of served.');
           } else {
             return { cert, key, ca };
           }
         }
       }
     } catch (err) {
-      console.warn('[Axonwall Controller] axonwall-rotate-hub-cert execution failed:', err);
+      console.warn('[EluvixOS Controller] axonwall-rotate-hub-cert execution failed:', err);
     }
   }
 
@@ -431,14 +431,14 @@ export function ensureControllerTls(
       if (cert.length > 0 && key.length > 0 && certKeyPairMatches(certPath, keyPath) === true) {
         minted = { cert, key };
       } else if (cert.length > 0 && key.length > 0) {
-        console.warn('[Axonwall Controller] Freshly minted hub certificate and key do not match; ignoring the pair so the emergency fallback is used instead of serving it.');
+        console.warn('[EluvixOS Controller] Freshly minted hub certificate and key do not match; ignoring the pair so the emergency fallback is used instead of serving it.');
       }
     }
   } catch (err) {
-    console.warn('[Axonwall Controller] Generating certificate in target directory failed:', err);
+    console.warn('[EluvixOS Controller] Generating certificate in target directory failed:', err);
   }
   if (minted) {
-    console.log('[Axonwall Controller] Successfully generated local hub certificate via openssl');
+    console.log('[EluvixOS Controller] Successfully generated local hub certificate via openssl');
     // B-H3: include the on-disk CA when it exists, so the mTLS
     // gate (requestCert) is actually armed for CA-issued satellites.
     const ca = fs.existsSync(caPath) ? fs.readFileSync(caPath) : undefined;
@@ -458,11 +458,11 @@ export function ensureControllerTls(
   const emergency = mintEmergencyTlsCert(caPath, caKeyPath);
   if (emergency) {
     console.warn(
-      '[Axonwall Controller] Using emergency temporary self-signed TLS certificate to ensure port 2966 stays encrypted'
+      '[EluvixOS Controller] Using emergency temporary self-signed TLS certificate to ensure port 2966 stays encrypted'
     );
     return { cert: emergency.cert, key: emergency.key, ca, isFallback: true };
   }
-  console.error('[Axonwall Controller] Critical error generating emergency TLS certificate');
+  console.error('[EluvixOS Controller] Critical error generating emergency TLS certificate');
   return null;
 }
 
@@ -1036,7 +1036,7 @@ export function computeRoutesToDelete(previous: SyncedRoute[], current: SyncedRo
 // still unknown — only routes the controller itself pushed after
 // this landed are recorded. Full replace semantics were NOT chosen
 // instead: the satellite has no ownership marker distinguishing
-// Axonwall-pushed kernel routes from operator-added ones, so a
+// EluvixOS-pushed kernel routes from operator-added ones, so a
 // reconcile-against-desired-set would delete hand-added routes;
 // the explicit delete list only ever deletes routes the controller
 // itself pushed. Records are retained after a satellite is pruned
@@ -1567,7 +1567,7 @@ export function createPortMultiplexer(
   });
 
   tcpMultiplexer.on('error', (err) => {
-    console.error('[Axonwall Controller] TCP Multiplexer error:', err);
+    console.error('[EluvixOS Controller] TCP Multiplexer error:', err);
   });
 
   tcpMultiplexer.on('close', () => {
@@ -1889,7 +1889,7 @@ export function refreshControllerTlsContext(
       return { reloaded: false, hasFleetMtlsCa: state.hasFleetMtlsCa };
     }
     if (certKeyPairBuffersMatch(certBuf, keyBuf) !== true) {
-      console.warn('[Axonwall Controller] Skipping runtime TLS reload: cert and key on disk do not match');
+      console.warn('[EluvixOS Controller] Skipping runtime TLS reload: cert and key on disk do not match');
       return { reloaded: false, hasFleetMtlsCa: state.hasFleetMtlsCa };
     }
 
@@ -1899,13 +1899,13 @@ export function refreshControllerTlsContext(
     // If a fleet CA was active, its disappearance is not a reload
     // we honour — keep the previous context and warn loudly.
     if (state.hasFleetMtlsCa && !fs.existsSync(caPath)) {
-      console.warn('[Axonwall Controller] Skipping runtime TLS reload: ca.crt disappeared while a fleet mTLS CA was active; keeping the previous TLS context (refusing silent downgrade to token-only auth)');
+      console.warn('[EluvixOS Controller] Skipping runtime TLS reload: ca.crt disappeared while a fleet mTLS CA was active; keeping the previous TLS context (refusing silent downgrade to token-only auth)');
       return { reloaded: false, hasFleetMtlsCa: state.hasFleetMtlsCa };
     }
     if (fs.existsSync(caPath)) {
       const candidateCa = fs.readFileSync(caPath);
       if (candidateCa.length === 0 || !isValidPemCaBundle(candidateCa)) {
-        console.warn('[Axonwall Controller] Skipping runtime TLS reload: ca.crt on disk is empty or invalid PEM');
+        console.warn('[EluvixOS Controller] Skipping runtime TLS reload: ca.crt on disk is empty or invalid PEM');
         return { reloaded: false, hasFleetMtlsCa: state.hasFleetMtlsCa };
       }
       caBuf = candidateCa;
@@ -1924,10 +1924,10 @@ export function refreshControllerTlsContext(
     } as Parameters<typeof httpsServer.setSecureContext>[0]);
     state.lastSignature = nextSig;
     state.hasFleetMtlsCa = Boolean(caBuf);
-    console.log(`[Axonwall Controller] Reloaded TLS SecureContext from disk (mTLS CA active: ${state.hasFleetMtlsCa})`);
+    console.log(`[EluvixOS Controller] Reloaded TLS SecureContext from disk (mTLS CA active: ${state.hasFleetMtlsCa})`);
     return { reloaded: true, hasFleetMtlsCa: state.hasFleetMtlsCa };
   } catch (err: any) {
-    console.warn(`[Axonwall Controller] Runtime TLS SecureContext reload failed: ${err?.message || err}`);
+    console.warn(`[EluvixOS Controller] Runtime TLS SecureContext reload failed: ${err?.message || err}`);
     return { reloaded: false, hasFleetMtlsCa: state.hasFleetMtlsCa };
   }
 }
@@ -1947,8 +1947,8 @@ export async function startControllerServer(opts?: {
   host?: string;
   uiPort?: number;
 }): Promise<ControllerServerHandle> {
-  console.log('[Axonwall Controller] Starting Axonwall Control Plane Worker...');
-  console.log('[Axonwall Controller] Monitoring config changes and apply pipeline.');
+  console.log('[EluvixOS Controller] Starting EluvixOS Control Plane Worker...');
+  console.log('[EluvixOS Controller] Monitoring config changes and apply pipeline.');
 
   // In-memory fleet registry of active satellites
   interface SatelliteState {
@@ -2604,10 +2604,10 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
   if (!tlsConfig) {
     const insecureDev = process.env.NODE_ENV !== 'production' && process.env.AXONWALL_INSECURE_HTTP === '1';
     if (!insecureDev) {
-      console.error('[Axonwall Controller] FATAL: TLS provisioning failed and insecure HTTP is not explicitly enabled for non-production development (requires NODE_ENV !== "production" AND AXONWALL_INSECURE_HTTP=1); refusing to serve fleet/ZTP traffic in plaintext. Exiting.');
+      console.error('[EluvixOS Controller] FATAL: TLS provisioning failed and insecure HTTP is not explicitly enabled for non-production development (requires NODE_ENV !== "production" AND AXONWALL_INSECURE_HTTP=1); refusing to serve fleet/ZTP traffic in plaintext. Exiting.');
       process.exit(1);
     }
-    console.error('[Axonwall Controller] WARNING: running WITHOUT TLS in explicit insecure development mode (NODE_ENV !== "production" and AXONWALL_INSECURE_HTTP=1). Fleet/ZTP traffic is plaintext — DEV/TEST ONLY, never production.');
+    console.error('[EluvixOS Controller] WARNING: running WITHOUT TLS in explicit insecure development mode (NODE_ENV !== "production" and AXONWALL_INSECURE_HTTP=1). Fleet/ZTP traffic is plaintext — DEV/TEST ONLY, never production.');
   }
   const tlsState = {
     lastSignature: computeTlsFilesSignature(certPath, keyPath, caPath),
@@ -2640,7 +2640,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       // failures / 60 s sliding window as the MCP limiter).
       // Successes are never counted.
       if (fleetAuthFailureLimiter.isBlocked(clientIp)) {
-        console.warn(`[Axonwall Controller] Fleet auth rate-limited for ${clientIp}: too many failed attempts`);
+        console.warn(`[EluvixOS Controller] Fleet auth rate-limited for ${clientIp}: too many failed attempts`);
         res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
         res.end(JSON.stringify({ error: 'Too many failed fleet authentication attempts; rate limited' }));
         return false;
@@ -2673,7 +2673,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       if (!expectedToken) {
         // Fail closed in every environment: there is no hardcoded
         // fallback token and no fallback to AXONWALL_ZTP_TOKEN.
-        console.error('[Axonwall Controller] Fleet admin authentication unconfigured: AXONWALL_FLEET_ADMIN_TOKEN is not set; refusing fleet-admin request (no fallback to the ZTP enrollment token).');
+        console.error('[EluvixOS Controller] Fleet admin authentication unconfigured: AXONWALL_FLEET_ADMIN_TOKEN is not set; refusing fleet-admin request (no fallback to the ZTP enrollment token).');
         res.writeHead(503, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Fleet management authentication unconfigured' }));
         return false;
@@ -2685,7 +2685,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       if (!isValid) {
         const limitOutcome = fleetAuthFailureLimiter.recordFailure(clientIp, 401);
         if (limitOutcome.shouldAudit) {
-          console.warn(`[Axonwall Controller] Fleet auth failures from ${clientIp}${limitOutcome.coalescedNotice ? ' (further failures coalesced/rate-limited)' : ''}`);
+          console.warn(`[EluvixOS Controller] Fleet auth failures from ${clientIp}${limitOutcome.coalescedNotice ? ' (further failures coalesced/rate-limited)' : ''}`);
         }
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Unauthorized: Valid fleet admin token required' }));
@@ -3704,7 +3704,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           id: null,
           error: {
             code: -32000,
-            message: mcpPermitted.reason || 'Axonwall MCP server is disabled by administrator policy',
+            message: mcpPermitted.reason || 'EluvixOS MCP server is disabled by administrator policy',
           },
         }));
         return;
@@ -3922,7 +3922,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       return;
     }
 
-    // Reverse proxy all other HTTP traffic to the Axonwall Web Console on port 3000
+    // Reverse proxy all other HTTP traffic to the EluvixOS Web Console on port 3000
     // Use the actual Host requested on this reverse proxy; never overwrite with client-supplied Origin
     const forwardedHost = req.headers.host || (req.headers['x-forwarded-host'] as string) || 'localhost';
     // Audit B17: cap proxied request bodies at 1 MiB. A declared
@@ -4045,7 +4045,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       res.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<!DOCTYPE html>
 <html>
-<head><title>Axonwall Appliance - Initializing</title>
+<head><title>EluvixOS Appliance - Initializing</title>
 <meta http-equiv="refresh" content="3">
 <style>
 body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
@@ -4058,7 +4058,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
 </head>
 <body>
 <div class="card">
-  <h1>Axonwall Web Console</h1>
+  <h1>EluvixOS Web Console</h1>
   <p>The web management console is initializing. This page will refresh automatically...</p>
   <div class="spinner"></div>
 </div>
@@ -4095,7 +4095,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
       // Async handler: a rejected promise must not crash the
       // controller either (Hunt2 S2-4).
       void requestHandlerInner(req, res).catch((err) => {
-        console.error('[Axonwall Controller] Unhandled request handler error:', err);
+        console.error('[EluvixOS Controller] Unhandled request handler error:', err);
         try {
           if (!res.headersSent) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -4106,7 +4106,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
         } catch {}
       });
     } catch (err) {
-      console.error('[Axonwall Controller] Unhandled request handler error:', err);
+      console.error('[EluvixOS Controller] Unhandled request handler error:', err);
       try {
         if (!res.headersSent) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -4119,7 +4119,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
   };
 
   if (tlsConfig) {
-    console.log(`[Axonwall Controller] Starting in SECURE mTLS mode (HTTP auto-upgrade enabled on port ${port})`);
+    console.log(`[EluvixOS Controller] Starting in SECURE mTLS mode (HTTP auto-upgrade enabled on port ${port})`);
     const httpsServer = https.createServer({
       cert: tlsConfig.cert,
       key: tlsConfig.key,
@@ -4151,7 +4151,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
     mainServer = httpsServer;
     server = tcpMultiplexer;
   } else {
-    console.warn('[Axonwall Controller] WARNING: Starting in INSECURE HTTP mode (Plaintext HTTP enabled)');
+    console.warn('[EluvixOS Controller] WARNING: Starting in INSECURE HTTP mode (Plaintext HTTP enabled)');
     mainServer = http.createServer(requestHandler);
     server = mainServer;
   }
@@ -5421,7 +5421,7 @@ p { color: #94a3b8; font-size: 0.95rem; line-height: 1.5; margin: 0 0 1.5rem 0; 
       server.removeListener('error', onErr);
       const addr = server.address();
       const boundPort = addr && typeof addr === 'object' ? addr.port : port;
-      console.log(`[Axonwall Controller] Fleet Manager listening on ${listenHost}:${boundPort}`);
+      console.log(`[EluvixOS Controller] Fleet Manager listening on ${listenHost}:${boundPort}`);
       resolve();
     };
     server.once('error', onErr);
@@ -5509,7 +5509,7 @@ const isDirectExecution = () => {
 
 if (isDirectExecution()) {
   main().catch((err) => {
-    console.error('[Axonwall Controller] Fatal error:', err);
+    console.error('[EluvixOS Controller] Fatal error:', err);
     process.exit(1);
   });
 }

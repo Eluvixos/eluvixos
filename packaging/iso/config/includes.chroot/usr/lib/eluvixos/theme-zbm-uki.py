@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Axonwall ZFSBootMenu Unified Kernel Image (UKI) Themer & Assembler
+EluvixOS ZFSBootMenu Unified Kernel Image (UKI) Themer & Assembler
 ==================================================================
 Embeds branded 24-bit uncompressed BMP splash screen, custom kernel
 command line parameters, and early-boot visual theme + watchdog hooks
@@ -25,7 +25,7 @@ CPIO_SIGNATURE = b"07070141584f4e"
 
 DEFAULT_THEME_HOOK = r"""#!/bin/bash
 # ==============================================================================
-# Axonwall ZFSBootMenu Visual Theme & Console Styling Hook
+# EluvixOS ZFSBootMenu Visual Theme & Console Styling Hook
 # Runs in early-setup.d AFTER 20-dracut-console-init.sh & 30-console-autosize.sh
 # ==============================================================================
 
@@ -61,7 +61,7 @@ exit 0
 
 DEFAULT_INIT_STAGE_45 = r"""#!/bin/bash
 # ==============================================================================
-# Axonwall ZFSBootMenu Init Stage 45: Branded Countdown & Console Palette
+# EluvixOS ZFSBootMenu Init Stage 45: Branded Countdown & Console Palette
 # Sourced directly by /libexec/zfsbootmenu-init after 40-early-hooks
 # ==============================================================================
 
@@ -73,7 +73,7 @@ elif [ -x /libexec/hooks/early-setup.d/90-axonwall-theme.sh ]; then
   sh /libexec/hooks/early-setup.d/90-axonwall-theme.sh 2>/dev/null || true
 fi
 
-# Inject Axonwall Cyber-Emerald ASCII banner into timed_prompt countdown screen
+# Inject EluvixOS Cyber-Emerald ASCII banner into timed_prompt countdown screen
 if declare -f timed_prompt >/dev/null 2>&1 && [ -z "${_AXONWALL_TIMED_PROMPT_WRAPPED:-}" ]; then
   readonly _AXONWALL_TIMED_PROMPT_WRAPPED=1
   eval "_orig_$(declare -f timed_prompt)"
@@ -108,7 +108,7 @@ fi
 
 DEFAULT_INIT_STAGE_60 = r"""#!/bin/bash
 # ==============================================================================
-# Axonwall ZFSBootMenu Init Stage 60: Pre-Boot Autonomous Watchdog
+# EluvixOS ZFSBootMenu Init Stage 60: Pre-Boot Autonomous Watchdog
 # Sourced by /libexec/zfsbootmenu-init after 50-import-pools on every boot
 # ==============================================================================
 
@@ -130,7 +130,7 @@ fi
 """
 
 DEFAULT_WATCHDOG_HOOK = r"""#!/bin/sh
-# ZFSBootMenu v3.1.x Pre-Boot Autonomous Watchdog Hook for Axonwall Root-on-ZFS
+# ZFSBootMenu v3.1.x Pre-Boot Autonomous Watchdog Hook for EluvixOS Root-on-ZFS
 # Located at /etc/zfsbootmenu/hooks/setup.d/20-axonwall-watchdog.sh
 
 POOL="zroot"
@@ -268,7 +268,7 @@ def build_hooks_cpio(theme_hook_bytes: bytes, watchdog_hook_bytes: bytes) -> byt
 
 
 def inject_hooks_into_initrd(initrd_path: str, hooks_dir: str | None = None) -> None:
-    """Idempotently strip any previous Axonwall cpio overlay and append fresh hooks cpio."""
+    """Idempotently strip any previous EluvixOS cpio overlay and append fresh hooks cpio."""
     with open(initrd_path, "rb") as f:
         data = f.read()
 
@@ -512,7 +512,7 @@ def theme_zbm_uki(
                     with open(linux_path, "wb") as f:
                         f.write(linux_data[:max_raw_end])
 
-        # 2. Inject Axonwall theme and watchdog hooks directly into initramfs
+        # 2. Inject EluvixOS theme and watchdog hooks directly into initramfs
         inject_hooks_into_initrd(initrd_path, hooks_dir=hooks_dir)
 
         # 3. Determine command-line to embed

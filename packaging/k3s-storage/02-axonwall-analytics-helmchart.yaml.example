@@ -1,4 +1,4 @@
-# Example K3s HelmChart CRD manifest for Axonwall Centralized Analytics Stack.
+# Example K3s HelmChart CRD manifest for EluvixOS Centralized Analytics Stack.
 # Copy to /var/lib/rancher/k3s/server/manifests/02-axonwall-analytics.yaml
 # (or set ANALYTICS_INGEST_ENABLED=1 with /etc/eluvixos/analytics-values.yaml on K3s Storage firstboot).
 apiVersion: helm.cattle.io/v1

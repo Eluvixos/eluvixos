@@ -187,7 +187,7 @@ func RenderReportCSV(rep *NetFlowReportResponse) string {
 
 func RenderReportMarkdown(rep *NetFlowReportResponse) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# Axonwall NetFlow 95th-Percentile Bandwidth Report\n\n"))
+	b.WriteString(fmt.Sprintf("# EluvixOS NetFlow 95th-Percentile Bandwidth Report\n\n"))
 	b.WriteString(fmt.Sprintf("- **Generated:** %s\n", rep.GeneratedAt))
 	b.WriteString(fmt.Sprintf("- **Window:** Last %d day(s) (5-minute buckets)\n", rep.RangeDays))
 	b.WriteString(fmt.Sprintf("- **Grouped By:** `%s`\n\n", rep.GroupBy))

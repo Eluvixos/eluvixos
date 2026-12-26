@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hunt S6-15: cosign/SBOM/provenance were produced in CI but never
 # verified anywhere in-repo. This script verifies the keyless cosign
-# signature of each published Axonwall image and Helm chart against
+# signature of each published EluvixOS image and Helm chart against
 # the containers.yml workflow identity, then prints digest-pinned
 # references to use in Helm values / raw manifests.
 #

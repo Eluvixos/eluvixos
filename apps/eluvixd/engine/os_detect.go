@@ -17,7 +17,7 @@ const (
 )
 
 // RuntimeMode controls how aggressively axonwalld takes over host subsystems.
-//   - appliance: dedicated Axonwall OS appliance (full firewall/DNS/DHCP/directory takeover)
+//   - appliance: dedicated EluvixOS appliance (full firewall/DNS/DHCP/directory takeover)
 //   - host: existing Arch/Debian workstation or server (non-destructive host management)
 //   - dev: sandboxed local development (never mutates system /etc, boot, or firewall state)
 type RuntimeMode string
@@ -137,7 +137,7 @@ func containsAnyToken(spaceSeparated string, needles ...string) bool {
 
 // ClassifyOSFamily classifies a distro ID / ID_LIKE pair and distro marker files
 // into an OSFamily and reports whether the OS is a derivative (e.g. Omarchy on
-// Arch, Ubuntu or Axonwall on Debian).
+// Arch, Ubuntu or EluvixOS on Debian).
 func ClassifyOSFamily(id, idLike string, hasArchRelease, hasDebianVersion, hasAlpineRelease bool) (OSFamily, bool) {
 	normID := strings.ToLower(strings.TrimSpace(id))
 	normLike := strings.ToLower(strings.TrimSpace(idLike))
@@ -216,7 +216,7 @@ func DetectOSFamily() string {
 	return string(DetectOSInfo("/").Family)
 }
 
-// HasAxonwallMarker returns true when rootDir shows dedicated Axonwall
+// HasAxonwallMarker returns true when rootDir shows dedicated EluvixOS
 // appliance identity markers (as opposed to an upstream Arch/Debian host).
 func HasAxonwallMarker(rootDir string) bool {
 	if strings.TrimSpace(rootDir) == "" {

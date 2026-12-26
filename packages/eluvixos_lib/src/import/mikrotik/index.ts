@@ -148,7 +148,7 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
       const rosAction = (kv.action || 'accept').toLowerCase();
       if (['fasttrack-connection', 'log', 'passthrough', 'jump', 'return'].includes(rosAction)) {
         warnings.push(
-          `Skipped RouterOS filter rule with action="${rosAction}"${kv.comment ? ` ("${kv.comment}")` : ''}: non-terminal or RouterOS-specific flow control is not translated into an Axonwall block/pass rule.`,
+          `Skipped RouterOS filter rule with action="${rosAction}"${kv.comment ? ` ("${kv.comment}")` : ''}: non-terminal or RouterOS-specific flow control is not translated into an EluvixOS block/pass rule.`,
         );
         continue;
       }
@@ -160,7 +160,7 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
           .filter(Boolean);
         if (states.length > 0 && !states.includes('new') && !states.includes('invalid')) {
           warnings.push(
-            `Skipped RouterOS stateful connection-state="${kv['connection-state']}" rule${kv.comment ? ` ("${kv.comment}")` : ''}: Axonwall automatically emits ct state established,related accept.`,
+            `Skipped RouterOS stateful connection-state="${kv['connection-state']}" rule${kv.comment ? ` ("${kv.comment}")` : ''}: EluvixOS automatically emits ct state established,related accept.`,
           );
           continue;
         }
@@ -403,7 +403,7 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
     }
   }
 
-  // Convert rawInterfaces to Axonwall Interface list
+  // Convert rawInterfaces to EluvixOS Interface list
   const interfaces: Interface[] = [];
   if (Object.keys(rawInterfaces).length === 0) {
     // Default fallback if none detected

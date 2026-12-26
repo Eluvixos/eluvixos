@@ -1,4 +1,4 @@
-# Systemd tmpfiles configuration for Axonwall Vault Edition
+# Systemd tmpfiles configuration for EluvixOS Vault Edition
 # Type Path Mode User Group Age Argument
 d /var/lib/eluvixos/vault 0750 axonwall-vault axonwall-vault - -
 z /etc/eluvixos 0750 root axonwall-vault - -

@@ -511,16 +511,16 @@ export function validateAgentTokenStat(
   trustedGids: Set<number>,
 ): boolean {
   if (st.uid !== 0 && st.uid !== controllerUid) {
-    console.warn(`[Axonwall Controller] Refusing agent token file ${candidate}: owned by uid ${st.uid}, not root or the controller uid (${controllerUid})`);
+    console.warn(`[EluvixOS Controller] Refusing agent token file ${candidate}: owned by uid ${st.uid}, not root or the controller uid (${controllerUid})`);
     return false;
   }
   // Allow up to 0640 (owner rw, trusted-group r, no exec, no group-write, no world bits).
   if ((st.mode & 0o137) !== 0) {
-    console.warn(`[Axonwall Controller] Refusing agent token file ${candidate}: permissions 0${(st.mode & 0o777).toString(8)} are more permissive than 0640`);
+    console.warn(`[EluvixOS Controller] Refusing agent token file ${candidate}: permissions 0${(st.mode & 0o777).toString(8)} are more permissive than 0640`);
     return false;
   }
   if ((st.mode & 0o040) !== 0 && !trustedGids.has(st.gid)) {
-    console.warn(`[Axonwall Controller] Refusing group-readable agent token file ${candidate}: group gid ${st.gid} is not a trusted Axonwall API group`);
+    console.warn(`[EluvixOS Controller] Refusing group-readable agent token file ${candidate}: group gid ${st.gid} is not a trusted EluvixOS API group`);
     return false;
   }
   return true;
@@ -537,7 +537,7 @@ export function readAgentToken(dirs: ControllerDirs = resolveControllerDirs()): 
     try {
       const lstat = fs.lstatSync(candidate);
       if (lstat.isSymbolicLink()) {
-        console.warn(`[Axonwall Controller] Refusing symlinked agent token file: ${candidate}`);
+        console.warn(`[EluvixOS Controller] Refusing symlinked agent token file: ${candidate}`);
         continue;
       }
       if (!lstat.isFile()) continue;

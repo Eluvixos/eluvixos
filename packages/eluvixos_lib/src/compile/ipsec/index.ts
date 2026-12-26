@@ -96,7 +96,7 @@ ${childAttrs}
     }
   }
 
-  const swanctlConf = `# Axonwall strongSwan swanctl.conf (auto-generated)
+  const swanctlConf = `# EluvixOS strongSwan swanctl.conf (auto-generated)
 connections {
 ${connectionBlocks.join('\n\n')}
 }

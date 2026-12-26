@@ -75,7 +75,7 @@ function ResetPasswordForm() {
           <div>
             <h1 className="text-lg font-bold text-white">One-Time Password Reset</h1>
             <p className="text-xs text-slate-400">
-              {username ? `Account: ${username}` : 'Axonwall / DeckNexus Identity Reset'}
+              {username ? `Account: ${username}` : 'EluvixOS / DeckNexus Identity Reset'}
             </p>
           </div>
         </div>

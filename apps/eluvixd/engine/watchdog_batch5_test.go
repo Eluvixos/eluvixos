@@ -43,7 +43,7 @@ func TestBatch5GetStatusKeepsStagedSlotVersion(t *testing.T) {
 	if status.SlotAVersion != "1.0.0" {
 		t.Errorf("running slot A version wrong: got %q, want %q", status.SlotAVersion, "1.0.0")
 	}
-	if status.OsVersion != "Axonwall OS v1.0.0" {
+	if status.OsVersion != "EluvixOS v1.0.0" {
 		t.Errorf("OsVersion should track the running slot A: got %q", status.OsVersion)
 	}
 }

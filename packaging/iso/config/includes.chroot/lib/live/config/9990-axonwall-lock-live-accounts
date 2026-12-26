@@ -1,5 +1,5 @@
 #!/bin/sh
-# Axonwall (audit C9): lock the live session's OS accounts.
+# EluvixOS (audit C9): lock the live session's OS accounts.
 #
 # The live image previously baked publicly-known passwords for the live
 # user and root into the kernel boot parameters. Nothing in the live

@@ -9,7 +9,7 @@ const LOGIN_ERROR_ALLOWLIST: Record<string, string> = {
   sso_unreachable: 'SSO provider unreachable.',
   sso_invalid_callback: 'Invalid SSO callback.',
   sso_invalid_state: 'Invalid SSO state.',
-  sso_unauthorized: 'Your SSO account is not authorized for any Axonwall role.',
+  sso_unauthorized: 'Your SSO account is not authorized for any EluvixOS role.',
   sso_email_unverified: 'Your SSO email address must be verified before signing in.',
   sso_failed: 'SSO sign-in failed.',
   session_expired: 'Your session has expired. Please sign in again.',
@@ -21,7 +21,9 @@ const LOGIN_ERROR_ALLOWLIST: Record<string, string> = {
   'Invalid SSO callback': 'Invalid SSO callback.',
   'Invalid SSO state': 'Invalid SSO state.',
   'Your SSO account is not authorized for any Axonwall role':
-    'Your SSO account is not authorized for any Axonwall role.',
+    'Your SSO account is not authorized for any EluvixOS role.',
+  'Your SSO account is not authorized for any EluvixOS role':
+    'Your SSO account is not authorized for any EluvixOS role.',
   'SSO sign-in failed': 'SSO sign-in failed.',
 };
 

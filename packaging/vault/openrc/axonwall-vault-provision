@@ -10,7 +10,7 @@
 # next boot — the same gate the Debian service uses.
 
 name="axonwall-vault-provision"
-description="Axonwall Vault Bucket Provisioning and Posture Verification"
+description="EluvixOS Vault Bucket Provisioning and Posture Verification"
 
 export VAULT_S3_ENDPOINT="https://127.0.0.1:8333"
 
@@ -21,7 +21,7 @@ depend() {
 
 start() {
     if [ -f /etc/eluvixos/.vault-firstboot ]; then
-        ebegin "Provisioning Axonwall Vault bucket"
+        ebegin "Provisioning EluvixOS Vault bucket"
         if [ -f /etc/eluvixos/vault.env ]; then
             set -a
             # shellcheck disable=SC1091

@@ -538,7 +538,7 @@ const AUDIT_RULES: AuditRuleSpec[] = [
       ok: (cfg.CONFIG_NF_TABLES === 'y' || cfg.CONFIG_NF_TABLES === 'm') && (cfg.CONFIG_NFT_FLOW_OFFLOAD === 'y' || cfg.CONFIG_NFT_FLOW_OFFLOAD === 'm'),
       actual: `NF_TABLES=${cfg.CONFIG_NF_TABLES || '?'} FLOW_OFFLOAD=${cfg.CONFIG_NFT_FLOW_OFFLOAD || '?'}`,
     }),
-    rationale: 'Powers Axonwall firewall rulesets, NAT, and line-rate hardware/software flowtable offload.',
+    rationale: 'Powers EluvixOS firewall rulesets, NAT, and line-rate hardware/software flowtable offload.',
   },
   {
     id: 'net-wireguard',
@@ -574,7 +574,7 @@ const AUDIT_RULES: AuditRuleSpec[] = [
     expected: 'y',
     severityOnFail: 'FAIL',
     check: (cfg) => ({ ok: cfg.CONFIG_DEBUG_INFO_BTF === 'y', actual: cfg.CONFIG_DEBUG_INFO_BTF || 'unset' }),
-    rationale: 'Exposes /sys/kernel/btf/vmlinux required by Axonwall XDP, BPF-LSM, Cilium, and Tetragon.',
+    rationale: 'Exposes /sys/kernel/btf/vmlinux required by EluvixOS XDP, BPF-LSM, Cilium, and Tetragon.',
   },
   {
     id: 'ebpf-bpf-lsm',
@@ -619,7 +619,7 @@ const AUDIT_RULES: AuditRuleSpec[] = [
         actual: missing.length === 0 ? 'y' : `missing: ${missing.join(', ')}`,
       };
     },
-    rationale: 'Required by Axonwall Blackbox (ebpf-threat-harvester) for TCX multi-plane wire capture, tracepoints, and optional TLS uprobes.',
+    rationale: 'Required by EluvixOS Blackbox (ebpf-threat-harvester) for TCX multi-plane wire capture, tracepoints, and optional TLS uprobes.',
   },
 ];
 
@@ -981,7 +981,7 @@ export function compileCustomKernelArtifacts(
   // 4. Safety & Compatibility Guardrails
   if (spec.lockdownTier === 'confidentiality' && caps.has('ebpf')) {
     warnings.push(
-      'Lockdown mode "confidentiality" blocks bpf_probe_read_kernel() & CO-RE BTF trampolines required by Cilium, Falco, and Axonwall eBPF observability. Recommended: "integrity".'
+      'Lockdown mode "confidentiality" blocks bpf_probe_read_kernel() & CO-RE BTF trampolines required by Cilium, Falco, and EluvixOS eBPF observability. Recommended: "integrity".'
     );
   }
   if (caps.has('k3s') && !spec.enableRootlessUserNs) {
@@ -1012,7 +1012,7 @@ export function compileCustomKernelArtifacts(
   // 5. Render Kconfig Fragment
   const headerLines = [
     `# ==============================================================================`,
-    `# Axonwall Custom Kernel Configuration Fragment`,
+    `# EluvixOS Custom Kernel Configuration Fragment`,
     `# Mode: ${spec.mode} | Linux: ${spec.kernelVersion} | Arch: ${spec.arch} | march: ${spec.marchTarget}`,
     `# Capabilities: ${spec.capabilities.join(',')}`,
     `# Lockdown: ${spec.lockdownTier} | UserNS: ${spec.enableRootlessUserNs ? 'enabled' : 'disabled'}`,
@@ -1029,7 +1029,7 @@ export function compileCustomKernelArtifacts(
 
   // 6. Render Sysctl Profile
   const sysctlConfig = [
-    '# Axonwall Hardened Kernel Runtime Sysctl Profile',
+    '# EluvixOS Hardened Kernel Runtime Sysctl Profile',
     `-kernel.unprivileged_userns_clone = ${spec.enableRootlessUserNs ? 1 : 0}`,
     'kernel.kptr_restrict = 2',
     'kernel.dmesg_restrict = 1',

@@ -50,7 +50,7 @@ func renderPluginBindingJSON(binding *PluginLDAPBinding) []byte {
 func renderPluginBindingEnv(binding *PluginLDAPBinding, envPrefix string) string {
 	roleGroups := binding.RoleGroups
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# Managed by Axonwall Identity Engine for %s\n", binding.PluginID))
+	b.WriteString(fmt.Sprintf("# Managed by EluvixOS Identity Engine for %s\n", binding.PluginID))
 	b.WriteString(fmt.Sprintf("%sENABLED=true\n", envPrefix))
 	b.WriteString(fmt.Sprintf("%sURL=%s\n", envPrefix, binding.URL))
 	b.WriteString(fmt.Sprintf("%sBASE_DN=%s\n", envPrefix, binding.BaseDN))

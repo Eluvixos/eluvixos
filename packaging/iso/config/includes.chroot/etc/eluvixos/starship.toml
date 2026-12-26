@@ -1,5 +1,5 @@
 # ==============================================================================
-# Axonwall Appliance — Starship Cross-Shell Prompt Configuration
+# EluvixOS Appliance — Starship Cross-Shell Prompt Configuration
 # Guide: https://starship.rs/guide/ | Location: /etc/eluvixos/starship.toml
 # ==============================================================================
 
@@ -90,7 +90,7 @@ success_symbol = "[❯](bold #10b981)"
 error_symbol = "[❯](bold #ef4444)"
 vimcmd_symbol = "[❮](bold #38bdf8)"
 
-# Custom Axonwall module: warns when a Commit-Confirm rollback timer is active
+# Custom EluvixOS module: warns when a Commit-Confirm rollback timer is active
 [custom.axonwall_commit]
 when = "test -f /run/eluvixos/commit-confirm.pending"
 command = "cat /run/eluvixos/commit-confirm.pending 2>/dev/null || echo 'COMMIT-CONFIRM ACTIVE'"
@@ -98,7 +98,7 @@ style = "bold #f59e0b"
 format = '[⚠ $output — run `confirm` ]($style)'
 shell = ["/bin/sh", "-c"]
 
-# Custom Axonwall module: displays active default network interface in right prompt
+# Custom EluvixOS module: displays active default network interface in right prompt
 [custom.axonwall_if]
 when = "true"
 command = "ip route show default 2>/dev/null | awk '{print $5; exit}'"

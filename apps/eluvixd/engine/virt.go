@@ -4112,7 +4112,7 @@ func (m *VirtManager) validateMigrationTargetIP(targetPeerIP string) (netip.Addr
 	return addr, nil
 }
 
-// LiveMigrateVM orchestrates QMP RAM live migration to a peer Axonwall hypervisor node.
+// LiveMigrateVM orchestrates QMP RAM live migration to a peer EluvixOS hypervisor node.
 func (m *VirtManager) LiveMigrateVM(vmid int, targetPeerIP string, user string) (string, error) {
 	addr, err := m.validateMigrationTargetIP(targetPeerIP)
 	if err != nil {

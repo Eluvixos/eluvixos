@@ -103,7 +103,7 @@ export function compileFreeIpaExposure(
   ];
   const exposedPorts: number[] = [];
   const haproxyLines: string[] = [
-    '# FreeIPA TCP fronting (Axonwall capability program 4.6).',
+    '# FreeIPA TCP fronting (EluvixOS capability program 4.6).',
     '# Dogtag internal ports 7389/8443/9443 are never exposed.',
   ];
   for (const svc of services) {

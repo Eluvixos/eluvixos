@@ -10,7 +10,7 @@ export const GIT_BASE_ARGS = [
   '-c',
   `safe.directory=${GITOPS_DIR}`,
   '-c',
-  'user.name=Axonwall System',
+  'user.name=EluvixOS System',
   '-c',
   'user.email=gitops@axonwall.internal',
 ];
@@ -26,7 +26,7 @@ export function ensureGitOpsRepo(): void {
         cwd: GITOPS_DIR,
         stdio: 'ignore',
       });
-      execFileSync('git', [...GIT_BASE_ARGS, 'config', 'user.name', 'Axonwall System'], {
+      execFileSync('git', [...GIT_BASE_ARGS, 'config', 'user.name', 'EluvixOS System'], {
         cwd: GITOPS_DIR,
         stdio: 'ignore',
       });

@@ -141,7 +141,7 @@ func TestResolveHaTopologyInvalidFailsClosed(t *testing.T) {
 
 func TestChronyHaPeerConf(t *testing.T) {
 	legacy := ChronyHaPeerConf([]string{"10.0.0.2"})
-	want := "# Managed by Axonwall HA Engine\npeer 10.0.0.2 iburst\nallow 10.0.0.2\n"
+	want := "# Managed by EluvixOS HA Engine\npeer 10.0.0.2 iburst\nallow 10.0.0.2\n"
 	if legacy != want {
 		t.Errorf("legacy chrony conf %q, want byte-identical %q", legacy, want)
 	}

@@ -46,7 +46,7 @@ type KexecStageResult struct {
 	Cmdline     string `json:"cmdline"`
 }
 
-// KexecManager orchestrates pure-Go signed kexec_file_load(2) staging for full Axonwall appliances.
+// KexecManager orchestrates pure-Go signed kexec_file_load(2) staging for full EluvixOS appliances.
 type KexecManager struct {
 	watchdog           *WatchdogEngine
 	kexecFileLoad      func(kernelFd, initrdFd int, cmdline string, flags uintptr) error

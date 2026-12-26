@@ -1,10 +1,10 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall ISO Bootloader Branding Hook (GRUB2 UEFI & ISOLINUX BIOS)
+# EluvixOS ISO Bootloader Branding Hook (GRUB2 UEFI & ISOLINUX BIOS)
 # ==============================================================================
 set -e
 
-echo "[Binary Hook] Applying Axonwall Next-Gen Bootloader Branding (GRUB2 & ISOLINUX)..."
+echo "[Binary Hook] Applying EluvixOS Next-Gen Bootloader Branding (GRUB2 & ISOLINUX)..."
 
 # live-build's binary_hooks runs 'cd binary' before invoking '../config/hooks/.../*.binary'.
 # Support both pwd=binary (BIN_DIR=".") and pwd=build (BIN_DIR="binary").
@@ -103,7 +103,7 @@ terminal-font: "Unifont Regular 16"
 	font = "Unifont Regular 16"
 }
 
-# Branded Axonwall Boot Menu inside viewport frame
+# Branded EluvixOS Boot Menu inside viewport frame
 + boot_menu {
 	left = 9%
 	width = 82%
@@ -407,4 +407,4 @@ ISOLINUX_MENU_EOF
   echo "[Binary Hook] Updated ISOLINUX config in ${BIN_DIR}/isolinux/menu.cfg"
 fi
 
-echo "[Binary Hook] Axonwall Bootloader Branding applied successfully."
+echo "[Binary Hook] EluvixOS Bootloader Branding applied successfully."

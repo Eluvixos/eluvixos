@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # migrate-axonwall-to-eluvixos.sh
-# Reusable, idempotent, non-rebooting bridge script to migrate legacy Axonwall
+# Reusable, idempotent, non-rebooting bridge script to migrate legacy EluvixOS
 # appliances (/etc/axonwall, /var/lib/axonwall, github.com/axonwall/axonwall)
 # to EluvixOS (/etc/eluvixos, /var/lib/eluvixos, github.com/Eluvixos/eluvixos).
 

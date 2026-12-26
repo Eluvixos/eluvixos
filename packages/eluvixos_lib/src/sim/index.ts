@@ -32,7 +32,7 @@ export interface SimulationResult {
 }
 
 /**
- * Simulates a packet traversing the Axonwall firewall pipeline (Enhancement E5).
+ * Simulates a packet traversing the EluvixOS firewall pipeline (Enhancement E5).
  * Evaluates interface ingress, DNAT, firewall filter rules, policy routing, and outbound NAT.
  */
 export function simulatePacket(query: PacketTracerQuery, state: DesiredState): SimulationResult {
@@ -46,7 +46,7 @@ export function simulatePacket(query: PacketTracerQuery, state: DesiredState): S
   const inIface = state.interfaces.find((i) => i.name === query.inInterface || i.device === query.inInterface);
   // Hunt #2 S5-1: model the container-bridge trust opt-in. When (and only
   // when) containerBridgeTrust.enabled is set, the nft compiler accepts
-  // docker0/br-* input+forward before user rules (minus Axonwall-managed
+  // docker0/br-* input+forward before user rules (minus EluvixOS-managed
   // bridges); the tracer must say so instead of reporting DROP.
   if (
     state.containerBridgeTrust?.enabled === true &&

@@ -1,10 +1,10 @@
 apiVersion: v2
 name: axonwall-analytics
-description: Axonwall Centralized Network & Security Analytics Stack (ClickHouse + VictoriaMetrics + VictoriaLogs + Collector/UI) on OpenEBS ZFS-LocalPV
+description: EluvixOS Centralized Network & Security Analytics Stack (ClickHouse + VictoriaMetrics + VictoriaLogs + Collector/UI) on OpenEBS ZFS-LocalPV
 type: application
 version: 0.31.0
 appVersion: "0.31.0"
-home: https://axonwall.com
+home: https://eluvix.com
 keywords:
   - axonwall
   - netflow

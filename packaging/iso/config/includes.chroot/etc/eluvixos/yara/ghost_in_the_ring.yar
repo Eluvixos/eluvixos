@@ -1,11 +1,11 @@
 // =============================================================================
-// Axonwall Ghost-in-the-Ring YARA Rule Pack
+// EluvixOS Ghost-in-the-Ring YARA Rule Pack
 // Targets: TripleCross, Boopkit, Symbiote, BPFDoor, Curing, RingReaper
 // =============================================================================
 
 rule Linux_eBPF_Rootkit_TripleCross_Boopkit {
     meta:
-        author = "Axonwall Security Engineering"
+        author = "EluvixOS Security Engineering"
         severity = "CRITICAL"
         description = "Detects offensive eBPF rootkits abusing bpf_probe_write_user (#36) and getdents64/sys_bpf hooks"
     strings:
@@ -21,7 +21,7 @@ rule Linux_eBPF_Rootkit_TripleCross_Boopkit {
 
 rule Linux_IoUring_Implant_Curing_RingReaper {
     meta:
-        author = "Axonwall Security Engineering"
+        author = "EluvixOS Security Engineering"
         severity = "CRITICAL"
         description = "Detects syscall-less io_uring implants (Curing / RingReaper) utilizing SQPOLL and FIXED_FILE"
     strings:
@@ -36,7 +36,7 @@ rule Linux_IoUring_Implant_Curing_RingReaper {
 
 rule Linux_Stealth_Backdoor_BPFDoor_Symbiote {
     meta:
-        author = "Axonwall Security Engineering"
+        author = "EluvixOS Security Engineering"
         severity = "CRITICAL"
         description = "Detects BPFDoor classic/eBPF magic packet filters and Symbiote LD_PRELOAD/BPF hooks"
     strings:

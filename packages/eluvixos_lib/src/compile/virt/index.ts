@@ -789,7 +789,7 @@ export function compileCloudInit(vm: VirtualMachine): CompiledCloudInit | null {
   const user = sanitizeCloudInitScalar(vm.cloudInit.user || 'axonadmin');
 
   const metaDataYaml = [
-    '# Axonwall Cloud-Init Meta-Data',
+    '# EluvixOS Cloud-Init Meta-Data',
     `instance-id: vm-${vm.vmid}`,
     `local-hostname: ${sanitizeCloudInitScalar(hostname)}`,
     '',
@@ -869,7 +869,7 @@ export function compileLxcContainer(ct: LxcContainer, opts?: VirtCompileOptions)
 
   const lines: string[] = [
     `# =============================================================================`,
-    `# Axonwall Auto-Generated LXC Container Configuration`,
+    `# EluvixOS Auto-Generated LXC Container Configuration`,
     `# Container ID: ${ct.ctid} (${safeCtHostComment})`,
     `# =============================================================================`,
     `lxc.uts.name = ${sanitizeIdentifier(ct.hostname)}`,
@@ -1028,18 +1028,18 @@ export function compileVfio(devices: PciPassthroughDevice[]): CompiledVfio {
   ).join(',');
 
   const modprobeConf = [
-    '# Axonwall Auto-Generated VFIO Configuration',
+    '# EluvixOS Auto-Generated VFIO Configuration',
     ids ? `options vfio-pci ids=${ids}` : '# No static PCI vendor:device IDs specified',
     '',
   ].join('\n');
 
   const udevRules = [
-    '# Axonwall Auto-Generated VFIO Udev Rules',
+    '# EluvixOS Auto-Generated VFIO Udev Rules',
     'SUBSYSTEM=="vfio", OWNER="root", GROUP="kvm", MODE="0660"',
     '',
   ].join('\n');
 
-  const sriovLines: string[] = ['#!/bin/bash', 'set -e', '# Axonwall SR-IOV Initialization'];
+  const sriovLines: string[] = ['#!/bin/bash', 'set -e', '# EluvixOS SR-IOV Initialization'];
   devices.forEach((d) => {
     if (!SAFE_PCI_BDF_REGEX.test(d.bdf)) {
       throw new Error(`Invalid PCI BDF address: ${d.bdf}`);
@@ -1520,7 +1520,7 @@ export function compileHostedEdge(
 
   const userData = userDataLines.join('\n');
   const metaData = [
-    '# Axonwall Hosted Edge NGFW Cloud-Init Meta-Data',
+    '# EluvixOS Hosted Edge NGFW Cloud-Init Meta-Data',
     `instance-id: ${sanitizeCloudInitScalar(edgeId)}`,
     `local-hostname: ${sanitizeCloudInitScalar(edgeId)}`,
     '',

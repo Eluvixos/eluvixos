@@ -2017,7 +2017,7 @@ func serviceNameForPort(port uint16, proto uint8) string {
 	case 2379, 2380:
 		return "etcd"
 	case 2966:
-		return "Axonwall UI"
+		return "EluvixOS UI"
 	case 3306:
 		return "MySQL"
 	case 3389:
