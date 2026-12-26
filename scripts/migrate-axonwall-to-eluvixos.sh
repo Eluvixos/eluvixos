@@ -2,14 +2,38 @@
 set -euo pipefail
 
 # migrate-axonwall-to-eluvixos.sh
-# Reusable, idempotent, non-rebooting bridge script to migrate legacy EluvixOS
+# Reusable, idempotent, non-rebooting bridge script to migrate legacy Axonwall
 # appliances (/etc/axonwall, /var/lib/axonwall, github.com/axonwall/axonwall)
 # to EluvixOS (/etc/eluvixos, /var/lib/eluvixos, github.com/Eluvixos/eluvixos).
+#
+# On ZFSBootMenu (ZBM) hosts where zroot/data/axonwall is mounted on
+# /var/lib/axonwall, this script temporarily bind-mounts /var/lib/axonwall onto
+# /var/lib/eluvixos during the update so axonwall-update writes LDAP backups and
+# slot_versions.json to zroot/data/axonwall rather than the root BE, then updates
+# /etc/fstab ONLY inside the newly staged BE so the old BE remains untouched
+# for instant rollback.
 
 TARGET_VER="0.30.0"
 PUBKEY_SRC=""
 UPDATER_SRC=""
 DRY_RUN=0
+DID_BIND_VAR=0
+
+cleanup() {
+  local rc=$?
+  if [ "$DID_BIND_VAR" -eq 1 ]; then
+    umount /var/lib/eluvixos 2>/dev/null || true
+  fi
+  if [ -n "${TMPDIR_CHK:-}" ] && [ -d "${TMPDIR_CHK:-}" ]; then
+    rm -rf "$TMPDIR_CHK"
+  fi
+  if [ -d /tmp/mnt-eluvixos-be ]; then
+    umount /tmp/mnt-eluvixos-be 2>/dev/null || true
+    rmdir /tmp/mnt-eluvixos-be 2>/dev/null || true
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 
 usage() {
   cat <<'EOF'
@@ -139,7 +163,24 @@ fi
 install -m 0644 -o root -g root "$PUBKEY_SRC" /etc/eluvixos/release-signing.pub
 echo "[+] Installed EluvixOS release signing pubkey -> /etc/eluvixos/release-signing.pub"
 
-if [ -d /var/lib/axonwall ]; then
+# Detect separate ZFS dataset mounted on /var/lib/axonwall
+HAS_SEPARATE_VAR_DS=0
+if [ "$ROOT_FSTYPE" = "zfs" ] && findmnt -no SOURCE /var/lib/axonwall >/dev/null 2>&1; then
+  VAR_SRC="$(findmnt -no SOURCE /var/lib/axonwall)"
+  if [ "$VAR_SRC" != "$ROOT_SOURCE" ]; then
+    HAS_SEPARATE_VAR_DS=1
+    echo "[*] Detected separate /var/lib/axonwall dataset: ${VAR_SRC}"
+  fi
+fi
+
+if [ "$HAS_SEPARATE_VAR_DS" -eq 1 ]; then
+  mkdir -p /var/lib/eluvixos
+  if ! findmnt /var/lib/eluvixos >/dev/null 2>&1; then
+    mount --bind /var/lib/axonwall /var/lib/eluvixos
+    DID_BIND_VAR=1
+    echo "[+] Temporarily bind-mounted /var/lib/axonwall -> /var/lib/eluvixos"
+  fi
+elif [ -d /var/lib/axonwall ]; then
   if [ ! -d /var/lib/eluvixos ] || [ -z "$(ls -A /var/lib/eluvixos 2>/dev/null || true)" ]; then
     mkdir -p /var/lib/eluvixos
     cp -a /var/lib/axonwall/. /var/lib/eluvixos/
@@ -185,7 +226,6 @@ echo "[+] Installed EluvixOS updater -> /usr/local/bin/axonwall-update"
 
 # 5. Cryptographic Pre-Check against Eluvixos/eluvixos release metadata
 TMPDIR_CHK="$(mktemp -d /tmp/eluvixos-sigcheck.XXXXXX)"
-trap 'rm -rf "$TMPDIR_CHK"' EXIT
 
 BASE_URL="https://github.com/Eluvixos/eluvixos/releases/download/v${TARGET_VER}"
 SHA_FILE="${TMPDIR_CHK}/eluvixos_${TARGET_VER}_amd64.deb.sha256"
@@ -208,4 +248,50 @@ fi
 
 echo "[*] Running /usr/local/bin/axonwall-update --version ${TARGET_VER} (no automatic reboot)..."
 /usr/local/bin/axonwall-update --version "${TARGET_VER}"
-echo "[+] Staging complete for EluvixOS v${TARGET_VER}. Verify host state BEFORE rebooting."
+
+# 7. ZBM Post-Stage Fixup: unmount temporary bind-mount on live host, then
+#    patch /etc/fstab + empty /var/lib/eluvixos mountpoint ONLY inside the new BE.
+if [ "$DID_BIND_VAR" -eq 1 ]; then
+  umount /var/lib/eluvixos
+  DID_BIND_VAR=0
+  echo "[+] Unmounted temporary /var/lib/eluvixos bind-mount on live root"
+fi
+
+if [ "$ROOT_FSTYPE" = "zfs" ] && [ "$HAS_SEPARATE_VAR_DS" -eq 1 ]; then
+  TARGET_BE="$(zpool get -H -o value bootfs zroot)"
+  echo "[*] Verifying and patching staged Boot Environment: ${TARGET_BE}"
+  mkdir -p /tmp/mnt-eluvixos-be
+  mount -t zfs -o zfsutil "$TARGET_BE" /tmp/mnt-eluvixos-be
+
+  # Ensure /var/lib/eluvixos in the new BE is an EMPTY mountpoint directory
+  rm -rf /tmp/mnt-eluvixos-be/var/lib/eluvixos
+  mkdir -p /tmp/mnt-eluvixos-be/var/lib/eluvixos
+  chmod 1775 /tmp/mnt-eluvixos-be/var/lib/eluvixos
+  mkdir -p /tmp/mnt-eluvixos-be/var/lib/axonwall
+
+  # Update /etc/fstab ONLY inside the staged BE (old BE untouched for rollback)
+  sed -i 's|zroot/data/axonwall /var/lib/axonwall|zroot/data/axonwall /var/lib/eluvixos|g; s|/var/lib/axonwall/home /home|/var/lib/eluvixos/home /home|g' /tmp/mnt-eluvixos-be/etc/fstab
+  if ! grep -q '/var/lib/eluvixos /var/lib/axonwall ' /tmp/mnt-eluvixos-be/etc/fstab; then
+    printf '/var/lib/eluvixos /var/lib/axonwall none bind,nofail 0 0\n' >> /tmp/mnt-eluvixos-be/etc/fstab
+  fi
+  if [ -f /tmp/mnt-eluvixos-be/etc/rancher/k3s/config.yaml ]; then
+    sed -i 's|/var/lib/axonwall/|/var/lib/eluvixos/|g' /tmp/mnt-eluvixos-be/etc/rancher/k3s/config.yaml
+  fi
+
+  # Hard verification gates inside the staged BE before declaring success
+  [ -f /tmp/mnt-eluvixos-be/usr/share/eluvixos/lockdown.nft ] || { echo "[-] FAIL: missing lockdown.nft in staged BE" >&2; exit 1; }
+  nft -c -f /tmp/mnt-eluvixos-be/usr/share/eluvixos/lockdown.nft || { echo "[-] FAIL: lockdown.nft syntax check failed" >&2; exit 1; }
+  [ "$(tr -d ' \t\r\n' < /tmp/mnt-eluvixos-be/etc/eluvixos/version)" = "$TARGET_VER" ] || { echo "[-] FAIL: staged version mismatch" >&2; exit 1; }
+  [ -f /tmp/mnt-eluvixos-be/etc/eluvixos/firewall.yaml ] || { echo "[-] FAIL: missing firewall.yaml in staged BE" >&2; exit 1; }
+  [ -f /tmp/mnt-eluvixos-be/etc/eluvixos/interfaces.yaml ] || { echo "[-] FAIL: missing interfaces.yaml in staged BE" >&2; exit 1; }
+  grep -q '/var/lib/eluvixos' /tmp/mnt-eluvixos-be/etc/fstab || { echo "[-] FAIL: /etc/fstab not updated in staged BE" >&2; exit 1; }
+  [ -z "$(ls -A /tmp/mnt-eluvixos-be/var/lib/eluvixos)" ] || { echo "[-] FAIL: /var/lib/eluvixos is not empty in staged BE" >&2; exit 1; }
+
+  echo "[+] Staged BE verification PASSED:"
+  grep -E 'axonwall|eluvixos|/home' /tmp/mnt-eluvixos-be/etc/fstab
+  umount /tmp/mnt-eluvixos-be
+  rmdir /tmp/mnt-eluvixos-be
+  echo "[+] Confirmed bootfs=$(zpool get -H -o value bootfs zroot)"
+fi
+
+echo "[+] Staging complete for EluvixOS v${TARGET_VER}. Ready for verified reboot."

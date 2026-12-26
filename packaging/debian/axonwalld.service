@@ -24,10 +24,10 @@ LimitCORE=0
 # Privilege Separation & Sandboxing
 User=root
 Group=axonwall-api
-RuntimeDirectory=axonwall
+RuntimeDirectory=eluvixos
 RuntimeDirectoryMode=0770
 RuntimeDirectoryPreserve=yes
-LogsDirectory=axonwall
+LogsDirectory=eluvixos
 
 # Sandboxing
 # Note: axonwalld manages /etc, /boot, /home (user homes), /mnt (ZFS/VM ISOs),

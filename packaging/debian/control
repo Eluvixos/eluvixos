@@ -70,7 +70,8 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
  bind9-host,
  nmap,
  kubectl,
- mkcert
+ mkcert,
+ nfs-common
 Recommends:
  starship,
  zoxide,
