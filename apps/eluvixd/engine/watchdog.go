@@ -783,7 +783,7 @@ func (we *WatchdogEngine) detectInitialState() {
 }
 
 func readInstalledVersion() string {
-	appVer := "0.34.0"
+	appVer := "0.34.2"
 	for _, vpath := range []string{"/etc/eluvixos/version", "/opt/eluvixos/apps/eluvixos/package.json", "/opt/eluvixos/package.json", "./package.json", "../package.json"} {
 		if data, err := os.ReadFile(vpath); err == nil {
 			trimmed := strings.TrimSpace(string(data))
