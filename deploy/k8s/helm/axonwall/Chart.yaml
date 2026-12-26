@@ -2,8 +2,8 @@ apiVersion: v2
 name: axonwall
 description: Modern Linux Router & Next-Gen Firewall on Kubernetes
 type: application
-version: 0.31.1
-appVersion: 0.31.1
+version: 0.32.0
+appVersion: 0.32.0
 keywords:
   - firewall
   - router
