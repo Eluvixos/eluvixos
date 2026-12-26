@@ -49,7 +49,7 @@ interface SatelliteNodeView {
   id: string;
   name: string;
   role: 'satellite' | 'edge-ngfw';
-  skuProfile?: 'sku-x86-intel-n100-i226' | 'sku-x86-enterprise-10g-25g' | 'sku-vm-virtio' | 'sku-arm64-router' | 'generic-edge';
+  skuProfile?: 'sku-x86-intel-n100-i226' | 'sku-x86-mini-pc' | 'sku-x86-enterprise-10g-25g' | 'sku-vm-virtio' | 'sku-arm64-router' | 'generic-edge';
   fastpathOffload?: boolean;
   wanInterface?: string;
   lanInterface?: string;
@@ -101,7 +101,7 @@ function FleetPageContent() {
   const [newNodeId, setNewNodeId] = useState('');
   const [newNodeName, setNewNodeName] = useState('');
   const [newNodeRole, setNewNodeRole] = useState<'edge-ngfw' | 'satellite'>('edge-ngfw');
-  const [newNodeSku, setNewNodeSku] = useState<'sku-vm-virtio' | 'sku-x86-intel-n100-i226' | 'sku-x86-enterprise-10g-25g' | 'sku-arm64-router'>('sku-vm-virtio');
+  const [newNodeSku, setNewNodeSku] = useState<'sku-vm-virtio' | 'sku-x86-intel-n100-i226' | 'sku-x86-mini-pc' | 'sku-x86-enterprise-10g-25g' | 'sku-arm64-router'>('sku-vm-virtio');
   const [newNodeArch, setNewNodeArch] = useState<'amd64' | 'arm64' | 'mipsle' | 'armv7'>('amd64');
   const [newNodeWan, setNewNodeWan] = useState('eth0');
   const [newNodeLan, setNewNodeLan] = useState('eth1');
@@ -1166,6 +1166,7 @@ function FleetPageContent() {
                         setNewNodeSku(
                           e.target.value as
                             | 'sku-x86-intel-n100-i226'
+                            | 'sku-x86-mini-pc'
                             | 'sku-x86-enterprise-10g-25g'
                             | 'sku-vm-virtio'
                             | 'sku-arm64-router'
@@ -1178,6 +1179,9 @@ function FleetPageContent() {
                       </option>
                       <option value="sku-x86-intel-n100-i226">
                         sku-x86-intel-n100-i226 (Intel N100/N305 + i225/i226 2.5GbE, GOAMD64=v3)
+                      </option>
+                      <option value="sku-x86-mini-pc">
+                        sku-x86-mini-pc (Intel N5105/N100 + Realtek/Intel 1G/2.5GbE, GOAMD64=v2)
                       </option>
                       <option value="sku-x86-enterprise-10g-25g">
                         sku-x86-enterprise-10g-25g (1U Xeon/EPYC + X520/X710/E810/ConnectX-6, GOAMD64=v3)

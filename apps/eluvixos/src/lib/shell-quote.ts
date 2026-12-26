@@ -15,6 +15,7 @@ const SHELL_UNSAFE_URL_RE = /[\u0000-\u001f\u007f\s'"`$;|&<>\\()]/;
 export const ALLOWED_FLEET_SKUS = [
   'sku-vm-virtio',
   'sku-x86-intel-n100-i226',
+  'sku-x86-mini-pc',
   'sku-x86-enterprise-10g-25g',
   'sku-arm64-router',
   'generic-edge',
