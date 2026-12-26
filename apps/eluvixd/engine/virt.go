@@ -471,6 +471,7 @@ func isAllowedQemuFwCfgPath(rawPath string) bool {
 		"/run/eluvixos/cloudinit/",
 		"/var/lib/eluvixos/cloudinit/",
 		"/var/lib/eluvixos/edge/",
+		"/var/lib/eluvixos/hosted-edge-100/",
 	} {
 		if pathMatchesResolvedPrefix(resolved, prefix) {
 			return true
@@ -573,6 +574,7 @@ func isAllowedQemuKernelOrBiosPath(rawPath string) bool {
 		"/var/lib/eluvixos/vms/",
 		"/var/lib/eluvixos/isos/",
 		"/var/lib/eluvixos/edge/",
+		"/var/lib/eluvixos/hosted-edge-100/",
 		"/var/lib/eluvixos/nvram/",
 		"/var/lib/vz/",
 		"/mnt/",
@@ -1091,6 +1093,7 @@ func validateSafeQemuArgsForVM(args []string, vmid int) error {
 }
 
 func validateAndNormalizeVMSpec(spec CompiledVmSpec) (CompiledVmSpec, error) {
+	spec = normalizeLegacyVMSpecPaths(spec)
 	switch spec.Binary {
 	case "", "qemu-system-x86_64", "/usr/bin/qemu-system-x86_64":
 		spec.Binary = "/usr/bin/qemu-system-x86_64"
@@ -1168,6 +1171,7 @@ func resolveVMNicBridge(vmID, idx int, nic CompiledVmNicSpec, bridges map[string
 }
 
 func validateAndNormalizeCTSpec(ct CompiledCtSpec) (CompiledCtSpec, error) {
+	ct = normalizeLegacyCTSpecPaths(ct)
 	if ct.CTID < 1 || ct.CTID > 999999999 {
 		return CompiledCtSpec{}, fmt.Errorf("CT %d spec rejected: CTID must be between 1 and 999999999", ct.CTID)
 	}
@@ -1286,7 +1290,8 @@ func (m *VirtManager) ApplyVirtBundleJSON(rawJSON []byte) error {
 		_ = writeFwCfgFiles(edgeSpec.FwCfg)
 	}
 	if payload.Enabled && hasEdgeSpec && edgeSpec.Autostart && edgeSpec.KernelPath != "" && !m.isStartingVM(100) {
-		if _, statErr := os.Stat(edgeSpec.KernelPath); statErr == nil && !isVmAlreadyRunning(100, edgeSpec.Runtime) {
+		resolvedKernel := resolveHostedEdgeKernelPath(edgeSpec.KernelPath)
+		if _, statErr := os.Stat(resolvedKernel); statErr == nil && !isVmAlreadyRunning(100, edgeSpec.Runtime) {
 			log.Printf("[Virt] Auto-starting Hosted Edge VM 100 (%s, runtime=%s) after bundle apply", edgeSpec.Name, edgeSpec.Runtime)
 			startUpid, startErr := m.StartVM(100, "system@hosted-edge-apply")
 			if startErr != nil {
@@ -3534,22 +3539,23 @@ func ensureUniqueDelegatedBridgeMemberMac(bridgeName, tapDev, vmMac string, logg
 	if vmMac == "" {
 		return
 	}
-	brifDir := filepath.Join("/sys/class/net", bridgeName, "brif")
+	brifDir := filepath.Join(SysfsNetRoot, bridgeName, "brif")
 	entries, err := os.ReadDir(brifDir)
 	if err != nil {
 		return
 	}
+	lastMemberAltMac := ""
 	for _, entry := range entries {
 		member := entry.Name()
 		if member == tapDev || strings.HasPrefix(member, "tap") || strings.HasPrefix(member, "vnet") || strings.HasPrefix(member, "tun") {
 			continue
 		}
-		addrBytes, err := os.ReadFile(filepath.Join("/sys/class/net", member, "address"))
+		addrBytes, err := os.ReadFile(filepath.Join(SysfsNetRoot, member, "address"))
 		if err != nil {
 			continue
 		}
 		curMac := strings.ToLower(strings.TrimSpace(string(addrBytes)))
-		if curMac != vmMac {
+		if !macCollidesWithGuestOrLibvirtTap(curMac, tapDev, vmMac) {
 			continue
 		}
 		altMac, ok := alternateLocallyAdministeredMac(curMac)
@@ -3568,8 +3574,23 @@ func ensureUniqueDelegatedBridgeMemberMac(bridgeName, tapDev, vmMac string, logg
 				continue
 			}
 		}
+		lastMemberAltMac = altMac
 		if logger != nil {
 			logger("Reassigned delegated bridge member %s MAC %s -> %s so bridge %s forwards %s to %s.", member, curMac, altMac, bridgeName, vmMac, tapDev)
+		}
+	}
+	if brAddrBytes, err := os.ReadFile(filepath.Join(SysfsNetRoot, bridgeName, "address")); err == nil {
+		curBrMac := strings.ToLower(strings.TrimSpace(string(brAddrBytes)))
+		if macCollidesWithGuestOrLibvirtTap(curBrMac, tapDev, vmMac) {
+			if brAltMac, ok := distinctLocallyAdministeredBridgeMac(curBrMac, lastMemberAltMac); ok {
+				if out, setErr := exec.Command("ip", "link", "set", "dev", bridgeName, "address", brAltMac).CombinedOutput(); setErr != nil {
+					if logger != nil {
+						logger("Warning: failed to reassign bridge %s MAC %s -> %s (%s): %v", bridgeName, curBrMac, brAltMac, strings.TrimSpace(string(out)), setErr)
+					}
+				} else if logger != nil {
+					logger("Reassigned bridge %s MAC %s -> %s to prevent L2 source-MAC collision with %s (%s).", bridgeName, curBrMac, brAltMac, tapDev, vmMac)
+				}
+			}
 		}
 	}
 }

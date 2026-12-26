@@ -146,12 +146,34 @@ if [ "$ROOT_FSTYPE" = "zfs" ] && command -v zfs >/dev/null 2>&1 && [ -n "$ROOT_S
 fi
 
 # 3. Migrate config & state directories (non-destructive copy)
+# Quiesce background auto-updater on the live legacy host FIRST so it cannot
+# stage a competing Boot Environment or overwrite zpool bootfs mid-migration.
+printf '{"enabled":false,"rebootPolicy":"stage-only"}\n' > /etc/axonwall/auto-update.json
+chmod 0644 /etc/axonwall/auto-update.json
+
 if [ ! -f /etc/eluvixos/firewall.yaml ]; then
   mkdir -p /etc/eluvixos
   cp -a /etc/axonwall/. /etc/eluvixos/
   echo "[+] Copied /etc/axonwall/. -> /etc/eluvixos/"
 else
   echo "[*] /etc/eluvixos/firewall.yaml already present; preserving existing /etc/eluvixos"
+fi
+
+printf '{"enabled":false,"rebootPolicy":"stage-only"}\n' > /etc/eluvixos/auto-update.json
+chmod 0644 /etc/eluvixos/auto-update.json
+echo "[+] Quiesced auto-update on /etc/axonwall and /etc/eluvixos (stage-only, enabled=false)"
+
+# Preserve any legacy /usr/lib/axonwall/edge UKI images and live /run/libvirt/qemu/axonwall-edge-100 assets
+if [ -d /usr/lib/axonwall/edge ]; then
+  mkdir -p /usr/lib/eluvixos/edge
+  cp -rn /usr/lib/axonwall/edge/. /usr/lib/eluvixos/edge/ 2>/dev/null || true
+  echo "[+] Preserved /usr/lib/axonwall/edge -> /usr/lib/eluvixos/edge"
+fi
+if [ -d /run/libvirt/qemu/axonwall-edge-100 ] && [ -n "$(ls -A /run/libvirt/qemu/axonwall-edge-100 2>/dev/null || true)" ]; then
+  mkdir -p /var/lib/axonwall/hosted-edge-100
+  cp -af /run/libvirt/qemu/axonwall-edge-100/. /var/lib/axonwall/hosted-edge-100/
+  chmod 0700 /var/lib/axonwall/hosted-edge-100 2>/dev/null || true
+  echo "[+] Persisted live Hosted Edge VM 100 boot assets -> /var/lib/axonwall/hosted-edge-100"
 fi
 
 mkdir -p /etc/eluvixos/release-signing.d
@@ -278,6 +300,158 @@ if [ "$ROOT_FSTYPE" = "zfs" ] && [ "$HAS_SEPARATE_VAR_DS" -eq 1 ]; then
     sed -i 's|/var/lib/axonwall/|/var/lib/eluvixos/|g' /tmp/mnt-eluvixos-be/etc/rancher/k3s/config.yaml
   fi
 
+  # Quiesce auto-update inside staged BE and arm kernel/hardware + userspace deadman rollback watchdogs
+  printf '{"enabled":false,"rebootPolicy":"stage-only"}\n' > /tmp/mnt-eluvixos-be/etc/eluvixos/auto-update.json
+  chmod 0644 /tmp/mnt-eluvixos-be/etc/eluvixos/auto-update.json
+
+  mkdir -p /tmp/mnt-eluvixos-be/etc/sysctl.d
+  printf 'kernel.panic = 10\n' > /tmp/mnt-eluvixos-be/etc/sysctl.d/99-eluvixos-panic-reboot.conf
+  chmod 0644 /tmp/mnt-eluvixos-be/etc/sysctl.d/99-eluvixos-panic-reboot.conf
+
+  if [ -e /dev/watchdog0 ]; then
+    mkdir -p /tmp/mnt-eluvixos-be/etc/systemd/system.conf.d
+    cat > /tmp/mnt-eluvixos-be/etc/systemd/system.conf.d/99-eluvixos-hw-watchdog.conf <<'HWEOF'
+[Manager]
+RuntimeWatchdogSec=60s
+RebootWatchdogSec=2min
+HWEOF
+    chmod 0644 /tmp/mnt-eluvixos-be/etc/systemd/system.conf.d/99-eluvixos-hw-watchdog.conf
+  fi
+
+  mkdir -p /tmp/mnt-eluvixos-be/usr/local/sbin
+  cat > /tmp/mnt-eluvixos-be/usr/local/sbin/eluvixos-upgrade-deadman <<DEADMAN_EOF
+#!/usr/bin/env bash
+set -u
+
+TARGET_BE="${TARGET_BE}"
+FALLBACK_BE="${ROOT_SOURCE}"
+LOG_DIR="/var/log/eluvixos"
+LOG_FILE="\${LOG_DIR}/deadman-rollback.log"
+
+CUR_ROOT="\$(findmnt -no SOURCE / 2>/dev/null || echo "")"
+if [ "\$CUR_ROOT" != "\$TARGET_BE" ]; then
+  exit 0
+fi
+
+mkdir -p "\$LOG_DIR" 2>/dev/null || true
+echo "[\$(date -Is)] Starting post-upgrade deadman check on \${CUR_ROOT} (deadline=150s, fallback=\${FALLBACK_BE})" | tee -a "\$LOG_FILE"
+
+HE_ENABLED="false"
+WAN_IFACE=""
+WAN_BR="br-wan"
+VM_WAN_MAC=""
+LAN_BR="br-lan"
+EDGE_CIDR=""
+if [ -f /etc/eluvixos/virt.yaml ]; then
+  eval "\$(awk '
+    /^hostedEdge:/ { in_he=1; subsec=""; next }
+    in_he && /^[^[:space:]#]/ { in_he=0 }
+    in_he && /^[[:space:]]{2}[a-zA-Z0-9_]+:/ {
+      line=\$0; sub(/^[[:space:]]+/, "", line)
+      key=line; sub(/:.*/, "", key)
+      val=line; sub(/^[^:]+:[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?\$/, "", val)
+      gsub(/^["\047]|["\047]\$/, "", val)
+      if (key == "enabled") print "HE_ENABLED=\\"" val "\\""
+      subsec=key; next
+    }
+    in_he && /^[[:space:]]{4}[a-zA-Z0-9_]+:/ {
+      line=\$0; sub(/^[[:space:]]+/, "", line)
+      key=line; sub(/:.*/, "", key)
+      val=line; sub(/^[^:]+:[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?\$/, "", val)
+      gsub(/^["\047]|["\047]\$/, "", val)
+      if (subsec == "wan" && key == "hostDevice") print "WAN_IFACE=\\"" val "\\""
+      if (subsec == "wan" && key == "bridgeName") print "WAN_BR=\\"" val "\\""
+      if (subsec == "wan" && key == "macAddress") print "VM_WAN_MAC=\\"" tolower(val) "\\""
+      if (subsec == "lan" && key == "bridgeName") print "LAN_BR=\\"" val "\\""
+      if (subsec == "lan" && key == "edgeAddress") print "EDGE_CIDR=\\"" val "\\""
+    }
+  ' /etc/eluvixos/virt.yaml 2>/dev/null)"
+fi
+EDGE_GW="\${EDGE_CIDR%%/*}"
+
+PASS_STREAK=0
+for attempt in \$(seq 1 30); do
+  SSH_OK=0
+  HE_OK=1
+  systemctl is-active --quiet ssh && SSH_OK=1
+
+  if [ "\$HE_ENABLED" = "true" ]; then
+    HE_OK=0
+    if [ -n "\$VM_WAN_MAC" ] && [ "\${#VM_WAN_MAC}" -eq 17 ]; then
+      b0="\${VM_WAN_MAC%%:*}"; rest="\${VM_WAN_MAC#*:}"
+      nic_laa="\$(printf '%02x:%s' \$(( ( (16#\${b0} ^ 0x02) | 0x02 ) & 0xfe )) "\$rest")"
+      br_laa="\$(printf '%02x:%s' \$(( ( (16#\${b0} ^ 0x06) | 0x02 ) & 0xfe )) "\$rest")"
+      [ -n "\$WAN_IFACE" ] && [ "\$(cat "/sys/class/net/\${WAN_IFACE}/address" 2>/dev/null || true)" = "\$VM_WAN_MAC" ] && ip link set "\$WAN_IFACE" address "\$nic_laa" 2>/dev/null || true
+      [ "\$(cat "/sys/class/net/\${WAN_BR}/address" 2>/dev/null || true)" = "\$VM_WAN_MAC" ] && ip link set "\$WAN_BR" address "\$br_laa" 2>/dev/null || true
+    fi
+    [ -d /sys/class/net/vnet0 ] && [ ! -e "/sys/class/net/\${WAN_BR}/brif/vnet0" ] && { ip link set vnet0 master "\$WAN_BR" 2>/dev/null || true; ip link set vnet0 up 2>/dev/null || true; }
+    [ -n "\$EDGE_GW" ] && ip route replace default via "\$EDGE_GW" dev "\$LAN_BR" 2>/dev/null || true
+
+    if [ "\$(virsh -c qemu:///system domstate axonwall-vm-100 2>/dev/null | tr -d '[:space:]')" = "running" ]; then
+      if { [ -z "\$EDGE_GW" ] || ping -c 1 -W 2 "\$EDGE_GW" >/dev/null 2>&1; } && \\
+         { ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1 || ping -c 1 -W 2 9.9.9.9 >/dev/null 2>&1; }; then
+        HE_OK=1
+      fi
+    fi
+  fi
+
+  if [ "\$SSH_OK" -eq 1 ] && [ "\$HE_OK" -eq 1 ]; then
+    PASS_STREAK=\$(( PASS_STREAK + 1 ))
+    echo "[\$(date -Is)] Health check PASS (\${PASS_STREAK}/3) at attempt \${attempt}/30" | tee -a "\$LOG_FILE"
+    if [ "\$PASS_STREAK" -ge 3 ]; then
+      zfs set org.axonwall:bootcount=0 zroot/ROOT 2>/dev/null || true
+      echo "[\$(date -Is)] SUCCESS: Sustained post-upgrade connectivity verified (3/3). Disarming deadman rollback." | tee -a "\$LOG_FILE"
+      exit 0
+    fi
+  else
+    PASS_STREAK=0
+    echo "[\$(date -Is)] Attempt \${attempt}/30 incomplete: SSH=\${SSH_OK} HOSTED_EDGE=\${HE_OK}" | tee -a "\$LOG_FILE"
+  fi
+  sleep 5
+done
+
+{
+  echo "================================================================================"
+  echo "[\$(date -Is)] CRITICAL: Deadman timeout (150s) exceeded! Rolling back -> \${FALLBACK_BE}"
+  ip -br link 2>&1 || true
+  ip -br addr 2>&1 || true
+  ip route 2>&1 || true
+  virsh -c qemu:///system list --all 2>&1 || true
+  dmesg | tail -n 50 2>&1 || true
+  echo "================================================================================"
+} >> "\$LOG_FILE" 2>&1
+
+zpool set bootfs="\${FALLBACK_BE}" zroot || true
+zfs set org.axonwall:active_be="\${FALLBACK_BE}" zroot/ROOT || true
+zfs set org.axonwall:bootcount=0 zroot/ROOT || true
+sync
+systemctl --no-block reboot >/dev/null 2>&1 || true
+sleep 6
+reboot -f
+DEADMAN_EOF
+  chmod 0755 /tmp/mnt-eluvixos-be/usr/local/sbin/eluvixos-upgrade-deadman
+
+  cat > /tmp/mnt-eluvixos-be/etc/systemd/system/eluvixos-upgrade-deadman.service <<'UNIT_EOF'
+[Unit]
+Description=Autonomous Post-Upgrade Self-Healing & Deadman ZFS Rollback Watchdog
+DefaultDependencies=no
+After=systemd-remount-fs.service
+
+[Service]
+Type=simple
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart=/usr/local/sbin/eluvixos-upgrade-deadman
+
+[Install]
+WantedBy=multi-user.target emergency.target rescue.target
+UNIT_EOF
+  chmod 0644 /tmp/mnt-eluvixos-be/etc/systemd/system/eluvixos-upgrade-deadman.service
+  for _tgt in multi-user.target.wants emergency.target.wants rescue.target.wants; do
+    mkdir -p "/tmp/mnt-eluvixos-be/etc/systemd/system/${_tgt}"
+    ln -sf /etc/systemd/system/eluvixos-upgrade-deadman.service "/tmp/mnt-eluvixos-be/etc/systemd/system/${_tgt}/eluvixos-upgrade-deadman.service"
+  done
+  bash -n /tmp/mnt-eluvixos-be/usr/local/sbin/eluvixos-upgrade-deadman
+
   # Hard verification gates inside the staged BE before declaring success
   [ -f /tmp/mnt-eluvixos-be/usr/share/eluvixos/lockdown.nft ] || { echo "[-] FAIL: missing lockdown.nft in staged BE" >&2; exit 1; }
   nft -c -f /tmp/mnt-eluvixos-be/usr/share/eluvixos/lockdown.nft || { echo "[-] FAIL: lockdown.nft syntax check failed" >&2; exit 1; }
@@ -291,7 +465,16 @@ if [ "$ROOT_FSTYPE" = "zfs" ] && [ "$HAS_SEPARATE_VAR_DS" -eq 1 ]; then
   grep -E 'axonwall|eluvixos|/home' /tmp/mnt-eluvixos-be/etc/fstab
   umount /tmp/mnt-eluvixos-be
   rmdir /tmp/mnt-eluvixos-be
-  echo "[+] Confirmed bootfs=$(zpool get -H -o value bootfs zroot)"
+
+  # Synchronize both zpool bootfs and ZBM watchdog properties right at exit
+  zpool set bootfs="${TARGET_BE}" zroot
+  zfs set org.axonwall:active_be="${TARGET_BE}" zroot/ROOT
+  zfs set org.axonwall:fallback_be="${ROOT_SOURCE}" zroot/ROOT
+  zfs set org.axonwall:bootlimit=2 zroot/ROOT
+  zfs set org.axonwall:bootcount=1 zroot/ROOT
+  [ "$(zpool get -H -o value bootfs zroot)" = "$TARGET_BE" ] || { echo "[-] FAIL: bootfs mismatch after arming" >&2; exit 1; }
+  [ "$(zfs get -H -o value org.axonwall:active_be zroot/ROOT)" = "$TARGET_BE" ] || { echo "[-] FAIL: org.axonwall:active_be mismatch after arming" >&2; exit 1; }
+  echo "[+] Confirmed bootfs=${TARGET_BE} active_be=${TARGET_BE} fallback_be=${ROOT_SOURCE} (deadman watchdog armed)"
 fi
 
 echo "[+] Staging complete for EluvixOS v${TARGET_VER}. Ready for verified reboot."

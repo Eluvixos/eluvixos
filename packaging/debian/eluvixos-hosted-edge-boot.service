@@ -1,0 +1,12 @@
+[Unit]
+Description=Ensure Hosted Edge UKI VM 100 is Staged and Running After Libvirt Boot
+After=network.target libvirtd.service axonwalld.service
+ConditionPathExists=/etc/eluvixos/virt.yaml
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/eluvixos-ensure-hosted-edge
+
+[Install]
+WantedBy=multi-user.target

@@ -46,6 +46,15 @@ Before promoting any EluvixOS Host to run a Hosted Edge UKI (`hostedEdge.enabled
 4. **Run preflight & validate**: Run `axonwallctl edge preflight` and `axonwallctl validate` (resolve any unknown-key warnings). `axonwallctl apply` runs preflight automatically on `false -> true` transitions unless `--skip-preflight` is passed.
 5. **Verify post-cutover state**: Confirm `virsh list --all` shows the Edge UKI running, confirm `ha.nodeRole` remains `master`, and confirm `[SubordinateSync]` reports `>= 1` connected Hosted Edge UKI subordinate (not `0`).
 
+### Mandatory Hosted Edge UKI Upgrade & Migration Gates
+
+Before upgrading, migrating, or rebooting **any** Hosted Edge UKI appliance (`cosmo`, `ichabod`, or any `hostedEdge.enabled: true` host), you **MUST** read and follow [`docs/hosted-edge-upgrade-postmortem.md`](docs/hosted-edge-upgrade-postmortem.md). Specifically:
+
+- **Disable `autoUpdate` first** on the running host so an old `axonwalld` cannot stage a competing BE and overwrite `zpool bootfs` during your staging window.
+- **Prevent `br-wan` / WAN NIC MAC collisions**: `hostedEdge.wan.macAddress` is used inside the guest UKI while libvirt gives host-side `vnet0` an `fe:` prefix; ensure the physical WAN NIC and `br-wan` have distinct MACs so the Linux bridge does not drop frames with `received packet on vnet0 with own address as source address`.
+- **Verify persistent `/var/lib/eluvixos/hosted-edge-100/` files** and `/etc/fstab` (`zroot/data/axonwall` -> `/var/lib/eluvixos`, empty mountpoint) inside the staged BE before reboot.
+- **Never declare success without `ping 1.1.1.1` AND `ROOT=<target_be>`**: Pinging the Edge UKI's LAN IP only proves LAN reachability, not WAN routing. If a boot fails and rolls back, mount the failed BE and inspect `journalctl -D <mnt>/var/log/journal` before touching anything else.
+
 <!-- repospec:start -->
 ## RepoSpec Immutable Specification Rules (axonwall)
 

@@ -653,6 +653,9 @@ func stageLibvirtBootAssets(spec CompiledVmSpec, logger func(format string, args
 	}
 	chownPathLibvirtQemu(stageDir)
 
+	if kernel != "" && spec.VMID == 100 {
+		kernel = resolveHostedEdgeKernelPath(kernel)
+	}
 	if kernel != "" {
 		if err := copyFileAtomicPrivate(kernel, stagedLibvirtBootPath(spec.VMID, kernel), 0444, true); err != nil {
 			return fmt.Errorf("failed staging kernel %s: %w", kernel, err)
@@ -668,7 +671,35 @@ func stageLibvirtBootAssets(spec CompiledVmSpec, logger func(format string, args
 			return fmt.Errorf("failed staging fw_cfg %s (%s): %w", entry.Name, entry.File, err)
 		}
 	}
+	if spec.VMID == 100 && hostedEdgePersistDir != "" {
+		persistHostedEdgeStageBackup(kernel, initrd, fwEntries)
+	}
 	return nil
+}
+
+func persistHostedEdgeStageBackup(kernel, initrd string, fwEntries []fwCfgPair) {
+	if err := os.MkdirAll(hostedEdgePersistDir, 0700); err != nil {
+		return
+	}
+	chownPathLibvirtQemu(hostedEdgePersistDir)
+	if kernel != "" {
+		dst := filepath.Join(hostedEdgePersistDir, filepath.Base(kernel))
+		if filepath.Clean(kernel) != filepath.Clean(dst) {
+			_ = copyFileAtomicPrivate(kernel, dst, 0444, true)
+		}
+	}
+	if initrd != "" {
+		dst := filepath.Join(hostedEdgePersistDir, filepath.Base(initrd))
+		if filepath.Clean(initrd) != filepath.Clean(dst) {
+			_ = copyFileAtomicPrivate(initrd, dst, 0444, true)
+		}
+	}
+	for _, entry := range fwEntries {
+		dst := filepath.Join(hostedEdgePersistDir, filepath.Base(entry.File))
+		if filepath.Clean(entry.File) != filepath.Clean(dst) {
+			_ = copyFileAtomicPrivate(entry.File, dst, 0400, true)
+		}
+	}
 }
 
 // BuildLibvirtDomainXML renders an escaped libvirt <domain type='kvm'> XML definition

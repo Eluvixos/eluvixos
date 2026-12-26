@@ -54,7 +54,7 @@ func sanitizeTelemetryQueueName(name string) string {
 }
 
 func confineTelemetrySpoolDir(dir string) (string, error) {
-	trimmed := strings.TrimSpace(dir)
+	trimmed := rewriteLegacyAxonwallHostPath(strings.TrimSpace(dir))
 	if trimmed == "" {
 		return defaultTelemetrySpoolDir, nil
 	}

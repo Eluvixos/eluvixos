@@ -1,0 +1,13 @@
+[Unit]
+Description=Propagate Physical WAN Carrier Changes and Self-Heal Bridge MACs for Hosted Edge UKI VM 100
+After=network.target libvirtd.service axonwalld.service eluvixos-hosted-edge-boot.service
+ConditionPathExists=/etc/eluvixos/virt.yaml
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/eluvixos-wan-carrier-sync
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

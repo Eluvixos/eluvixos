@@ -793,6 +793,18 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == 
   chmod 0644 "${WORK_DIR}/lib/systemd/system/eluvixos-zbm-etcd-sync.service"
 fi
 
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
+  mkdir -p "${WORK_DIR}/usr/local/sbin"
+  cp "${CHROOT_SRC}/usr/local/sbin/eluvixos-ensure-hosted-edge" "${WORK_DIR}/usr/local/sbin/eluvixos-ensure-hosted-edge"
+  chmod 0755 "${WORK_DIR}/usr/local/sbin/eluvixos-ensure-hosted-edge"
+  cp "${CHROOT_SRC}/usr/local/sbin/eluvixos-wan-carrier-sync" "${WORK_DIR}/usr/local/sbin/eluvixos-wan-carrier-sync"
+  chmod 0755 "${WORK_DIR}/usr/local/sbin/eluvixos-wan-carrier-sync"
+  cp "${SCRIPT_DIR}/eluvixos-hosted-edge-boot.service" "${WORK_DIR}/lib/systemd/system/eluvixos-hosted-edge-boot.service"
+  chmod 0644 "${WORK_DIR}/lib/systemd/system/eluvixos-hosted-edge-boot.service"
+  cp "${SCRIPT_DIR}/eluvixos-wan-carrier-sync.service" "${WORK_DIR}/lib/systemd/system/eluvixos-wan-carrier-sync.service"
+  chmod 0644 "${WORK_DIR}/lib/systemd/system/eluvixos-wan-carrier-sync.service"
+fi
+
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   if [[ -f "${CHROOT_SRC}/usr/lib/sysusers.d/axonwall.conf" ]]; then
     if [[ "${EDITION}" == "minimal" ]]; then

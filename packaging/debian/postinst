@@ -713,8 +713,19 @@ ENV_EOF
             minimal) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service" ;;
             vault) UNITS="axonwall-console.service seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service" ;;
             k3s-storage) UNITS="axonwall-console.service k3s.service k3s-agent.service axonwall-k3s-firstboot.service axonwall-k3s-verify.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service" ;;
-            *) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service headscale.service k3s.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service" ;;
+            *) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service headscale.service k3s.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service eluvixos-hosted-edge-boot.service eluvixos-wan-carrier-sync.service" ;;
         esac
+
+        # Preserve any legacy /usr/lib/axonwall/edge UKI images and live /run/libvirt/qemu/axonwall-edge-100 stage files across upgrades
+        if [ -d /usr/lib/axonwall/edge ]; then
+            mkdir -p /usr/lib/eluvixos/edge
+            cp -rn /usr/lib/axonwall/edge/. /usr/lib/eluvixos/edge/ 2>/dev/null || true
+        fi
+        if [ -d /run/libvirt/qemu/axonwall-edge-100 ] && [ -n "$(ls -A /run/libvirt/qemu/axonwall-edge-100 2>/dev/null || true)" ]; then
+            mkdir -p /var/lib/eluvixos/hosted-edge-100
+            cp -af /run/libvirt/qemu/axonwall-edge-100/. /var/lib/eluvixos/hosted-edge-100/ 2>/dev/null || true
+            chmod 0700 /var/lib/eluvixos/hosted-edge-100 2>/dev/null || true
+        fi
         for unit in ${UNITS}; do
             if [ -f "/etc/systemd/system/${unit}" ] && [ ! -L "/etc/systemd/system/${unit}" ] && [ -f "/lib/systemd/system/${unit}" ]; then
                 cp "/lib/systemd/system/${unit}" "/etc/systemd/system/${unit}" 2>/dev/null || true
@@ -836,7 +847,7 @@ ENV_EOF
                     fi
                     ;;
             esac
-            for _opt_unit in eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service; do
+            for _opt_unit in eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service eluvixos-hosted-edge-boot.service eluvixos-wan-carrier-sync.service; do
                 if [ -f "/lib/systemd/system/${_opt_unit}" ] || [ -f "/etc/systemd/system/${_opt_unit}" ]; then
                     systemctl enable "${_opt_unit}" >/dev/null 2>&1 || true
                 fi

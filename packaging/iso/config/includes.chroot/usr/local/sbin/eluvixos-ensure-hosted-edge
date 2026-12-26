@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set -u
+
+VIRT_YAML="/etc/eluvixos/virt.yaml"
+[ -f "$VIRT_YAML" ] || exit 0
+
+# Parse hostedEdge block from /etc/eluvixos/virt.yaml without external dependencies
+eval "$(awk '
+  /^hostedEdge:/ { in_he=1; subsec=""; next }
+  in_he && /^[^[:space:]#]/ { in_he=0 }
+  in_he && /^[[:space:]]{2}[a-zA-Z0-9_]+:/ {
+    line=$0; sub(/^[[:space:]]+/, "", line)
+    key=line; sub(/:.*/, "", key)
+    val=line; sub(/^[^:]+:[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?$/, "", val)
+    gsub(/^["\047]|["\047]$/, "", val)
+    if (key == "enabled") print "HE_ENABLED=\"" val "\""
+    subsec=key
+    next
+  }
+  in_he && /^[[:space:]]{4}[a-zA-Z0-9_]+:/ {
+    line=$0; sub(/^[[:space:]]+/, "", line)
+    key=line; sub(/:.*/, "", key)
+    val=line; sub(/^[^:]+:[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?$/, "", val)
+    gsub(/^["\047]|["\047]$/, "", val)
+    if (subsec == "wan" && key == "hostDevice") print "WAN_IFACE=\"" val "\""
+    if (subsec == "wan" && key == "bridgeName") print "WAN_BR=\"" val "\""
+    if (subsec == "wan" && key == "macAddress") print "VM_WAN_MAC=\"" tolower(val) "\""
+    if (subsec == "lan" && key == "bridgeName") print "LAN_BR=\"" val "\""
+    if (subsec == "lan" && key == "edgeAddress") print "EDGE_CIDR=\"" val "\""
+    if (subsec == "lan" && key == "edgeMgmtAddress") print "EDGE_MGMT_CIDR=\"" val "\""
+  }
+' "$VIRT_YAML" 2>/dev/null)"
+
+[ "${HE_ENABLED:-false}" = "true" ] || exit 0
+
+WAN_BR="${WAN_BR:-br-wan}"
+LAN_BR="${LAN_BR:-br-lan}"
+EDGE_GW="${EDGE_CIDR%%/*}"
+EDGE_MGMT="${EDGE_MGMT_CIDR%%/*}"
+PING_TARGET="${EDGE_GW:-${EDGE_MGMT:-}}"
+VM="axonwall-vm-100"
+
+derive_laa_mac() {
+  local mac="$1" xor_mask="$2"
+  local b0="${mac%%:*}" rest="${mac#*:}"
+  [ "${#mac}" -eq 17 ] || return 1
+  local v=$(( ( (16#${b0} ^ xor_mask) | 0x02 ) & 0xfe ))
+  printf '%02x:%s\n' "$v" "$rest"
+}
+
+STAGE_SRC="/var/lib/eluvixos/hosted-edge-100"
+STAGE_DST="/run/libvirt/qemu/axonwall-edge-100"
+if [ -d "$STAGE_SRC" ] && [ -n "$(ls -A "$STAGE_SRC" 2>/dev/null || true)" ]; then
+  mkdir -p "$STAGE_DST"
+  cp -af "$STAGE_SRC/." "$STAGE_DST/"
+  chown -R libvirt-qemu:kvm "$STAGE_DST" 2>/dev/null || true
+  chmod 0755 "$STAGE_DST" 2>/dev/null || true
+fi
+
+for _ in $(seq 1 45); do
+  if [ -S /run/eluvixos/agent-api.sock ] && virsh -c qemu:///system version >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+WAN_NIC_MAC=""
+WAN_BR_MAC=""
+if [ -n "${VM_WAN_MAC:-}" ]; then
+  WAN_NIC_MAC="$(derive_laa_mac "$VM_WAN_MAC" 0x02 || true)"
+  WAN_BR_MAC="$(derive_laa_mac "$VM_WAN_MAC" 0x06 || true)"
+fi
+
+if [ -n "${WAN_IFACE:-}" ] && [ -d "/sys/class/net/${WAN_IFACE}" ]; then
+  if [ -n "$WAN_NIC_MAC" ] && [ "$(cat "/sys/class/net/${WAN_IFACE}/address" 2>/dev/null || true)" = "$VM_WAN_MAC" ]; then
+    ip link set "$WAN_IFACE" address "$WAN_NIC_MAC" 2>/dev/null || {
+      ip link set "$WAN_IFACE" down 2>/dev/null || true
+      ip link set "$WAN_IFACE" address "$WAN_NIC_MAC" 2>/dev/null || true
+      ip link set "$WAN_IFACE" up 2>/dev/null || true
+    }
+  fi
+  if [ -d "/sys/class/net/${WAN_BR}" ]; then
+    [ -n "$WAN_BR_MAC" ] && ip link set "$WAN_BR" address "$WAN_BR_MAC" 2>/dev/null || true
+    ip link set "$WAN_IFACE" master "$WAN_BR" 2>/dev/null || true
+    ip link set "$WAN_IFACE" up 2>/dev/null || true
+    ip link set "$WAN_BR" up 2>/dev/null || true
+  fi
+fi
+
+DOM_STATE="$(virsh -c qemu:///system domstate "$VM" 2>/dev/null | tr -d '[:space:]' || echo "missing")"
+if [ "$DOM_STATE" != "running" ]; then
+  echo "[eluvixos-ensure-hosted-edge] ${VM} state=${DOM_STATE}; starting"
+  /usr/local/bin/axonwallctl vm start 100 >/dev/null 2>&1 || virsh -c qemu:///system start "$VM" || true
+  for _ in $(seq 1 25); do
+    DOM_STATE="$(virsh -c qemu:///system domstate "$VM" 2>/dev/null | tr -d '[:space:]' || echo "missing")"
+    if [ "$DOM_STATE" = "running" ]; then
+      if [ -z "$PING_TARGET" ] || ping -c 1 -W 1 "$PING_TARGET" >/dev/null 2>&1; then
+        break
+      fi
+    fi
+    sleep 1
+  done
+fi
+
+# Re-assert non-colliding bridge MAC & vnet0 attachment after domain start
+if [ -d "/sys/class/net/${WAN_BR}" ]; then
+  if [ -n "$WAN_BR_MAC" ] && [ "$(cat "/sys/class/net/${WAN_BR}/address" 2>/dev/null || true)" = "${VM_WAN_MAC:-}" ]; then
+    ip link set "$WAN_BR" address "$WAN_BR_MAC" 2>/dev/null || true
+  fi
+  if [ -d /sys/class/net/vnet0 ] && [ ! -e "/sys/class/net/${WAN_BR}/brif/vnet0" ]; then
+    ip link set vnet0 master "$WAN_BR" 2>/dev/null || true
+    ip link set vnet0 up 2>/dev/null || true
+  fi
+fi
+
+if [ -n "$EDGE_GW" ] && [ -d "/sys/class/net/${LAN_BR}" ]; then
+  ip route replace default via "$EDGE_GW" dev "$LAN_BR" 2>/dev/null || true
+fi
+
+if [ -n "${VM_WAN_MAC:-}" ] && ! ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then
+  echo "[eluvixos-ensure-hosted-edge] 1.1.1.1 unreachable; bouncing ${VM_WAN_MAC} on ${VM}"
+  virsh -c qemu:///system domif-setlink "$VM" "$VM_WAN_MAC" down >/dev/null 2>&1 || true
+  sleep 2
+  virsh -c qemu:///system domif-setlink "$VM" "$VM_WAN_MAC" up >/dev/null 2>&1 || true
+  for _ in $(seq 1 15); do
+    ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 && break
+    sleep 1
+  done
+fi
+
+if [ -z "$PING_TARGET" ] || ping -c 1 -W 2 "$PING_TARGET" >/dev/null 2>&1; then
+  if [ -f /etc/eluvixos/certs/ui-client.crt ] && [ -f /etc/eluvixos/certs/ui-client.key ]; then
+    curl -sk --max-time 5 \
+      --cert /etc/eluvixos/certs/ui-client.crt \
+      --key /etc/eluvixos/certs/ui-client.key \
+      -X POST https://127.0.0.1:2966/api/v1/fleet/sync >/dev/null 2>&1 || true
+  fi
+  systemctl restart unbound >/dev/null 2>&1 || true
+fi
+echo "[eluvixos-ensure-hosted-edge] done (${VM}=${DOM_STATE})"

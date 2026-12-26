@@ -593,7 +593,7 @@ func resolveEvalSymlinksWithTail(target string) (string, error) {
 }
 
 func validateHarvesterSpoolDir(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := rewriteLegacyAxonwallHostPath(strings.TrimSpace(raw))
 	if trimmed == "" {
 		trimmed = defaultHarvesterSpoolDir
 	}

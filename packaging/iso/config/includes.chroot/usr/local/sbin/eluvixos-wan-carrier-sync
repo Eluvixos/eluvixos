@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -u
+
+VIRT_YAML="/etc/eluvixos/virt.yaml"
+if [ ! -f "$VIRT_YAML" ]; then
+  exec sleep infinity
+fi
+
+eval "$(awk '
+  /^hostedEdge:/ { in_he=1; subsec=""; next }
+  in_he && /^[^[:space:]#]/ { in_he=0 }
+  in_he && /^[[:space:]]{2}[a-zA-Z0-9_]+:/ {
+    line=$0; sub(/^[[:space:]]+/, "", line)
+    key=line; sub(/:.*/, "", key)
+    val=line; sub(/^[^:]+:[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?$/, "", val)
+    gsub(/^["\047]|["\047]$/, "", val)
+    if (key == "enabled") print "HE_ENABLED=\"" val "\""
+    subsec=key
+    next
+  }
+  in_he && /^[[:space:]]{4}[a-zA-Z0-9_]+:/ {
+    line=$0; sub(/^[[:space:]]+/, "", line)
+    key=line; sub(/:.*/, "", key)
+    val=line; sub(/^[^:]+:[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?$/, "", val)
+    gsub(/^["\047]|["\047]$/, "", val)
+    if (subsec == "wan" && key == "hostDevice") print "IFACE=\"" val "\""
+    if (subsec == "wan" && key == "bridgeName") print "WAN_BR=\"" val "\""
+    if (subsec == "wan" && key == "macAddress") print "MAC=\"" tolower(val) "\""
+  }
+' "$VIRT_YAML" 2>/dev/null)"
+
+if [ "${HE_ENABLED:-false}" != "true" ] || [ -z "${IFACE:-}" ] || [ -z "${MAC:-}" ]; then
+  exec sleep infinity
+fi
+
+WAN_BR="${WAN_BR:-br-wan}"
+VM="axonwall-vm-100"
+
+derive_laa_mac() {
+  local mac="$1" xor_mask="$2"
+  local b0="${mac%%:*}" rest="${mac#*:}"
+  [ "${#mac}" -eq 17 ] || return 1
+  local v=$(( ( (16#${b0} ^ xor_mask) | 0x02 ) & 0xfe ))
+  printf '%02x:%s\n' "$v" "$rest"
+}
+
+WAN_NIC_MAC="$(derive_laa_mac "$MAC" 0x02 || true)"
+WAN_BR_MAC="$(derive_laa_mac "$MAC" 0x06 || true)"
+
+prev="$(cat "/sys/class/net/${IFACE}/carrier" 2>/dev/null || echo 1)"
+saw_down=0
+while true; do
+  if [ -n "$WAN_NIC_MAC" ] && [ "$(cat "/sys/class/net/${IFACE}/address" 2>/dev/null || true)" = "$MAC" ]; then
+    logger -t eluvixos-wan-carrier-sync "Self-healing ${IFACE} MAC collision (${MAC} -> ${WAN_NIC_MAC})"
+    ip link set "$IFACE" address "$WAN_NIC_MAC" 2>/dev/null || true
+  fi
+  if [ -n "$WAN_BR_MAC" ] && [ "$(cat "/sys/class/net/${WAN_BR}/address" 2>/dev/null || true)" = "$MAC" ]; then
+    logger -t eluvixos-wan-carrier-sync "Self-healing ${WAN_BR} MAC collision (${MAC} -> ${WAN_BR_MAC})"
+    ip link set "$WAN_BR" address "$WAN_BR_MAC" 2>/dev/null || true
+  fi
+  if [ -d /sys/class/net/vnet0 ] && [ -d "/sys/class/net/${WAN_BR}" ] && [ ! -e "/sys/class/net/${WAN_BR}/brif/vnet0" ]; then
+    logger -t eluvixos-wan-carrier-sync "Self-healing detached vnet0 -> master ${WAN_BR}"
+    ip link set vnet0 master "$WAN_BR" 2>/dev/null || true
+    ip link set vnet0 up 2>/dev/null || true
+  fi
+
+  cur="$(cat "/sys/class/net/${IFACE}/carrier" 2>/dev/null || echo 0)"
+  if [ "$cur" = "0" ] && [ "$prev" = "1" ]; then
+    logger -t eluvixos-wan-carrier-sync "${IFACE} carrier dropped (1->0); marking virtual link down on ${VM}"
+    saw_down=1
+    virsh domif-setlink "$VM" "$MAC" down >/dev/null 2>&1 || true
+  elif [ "$cur" = "1" ] && { [ "$prev" = "0" ] || [ "$saw_down" = "1" ]; }; then
+    logger -t eluvixos-wan-carrier-sync "${IFACE} carrier restored (0->1); bouncing virtual link on ${VM} for fresh WAN DHCP"
+    saw_down=0
+    virsh domif-setlink "$VM" "$MAC" down >/dev/null 2>&1 || true
+    sleep 2
+    virsh domif-setlink "$VM" "$MAC" up >/dev/null 2>&1 || true
+    sleep 12
+    if ! ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 && ! ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
+      logger -t eluvixos-wan-carrier-sync "Upstream still unreachable 12s after ${IFACE} carrier restore; restarting ${VM} for clean WAN DHCP lease"
+      virsh destroy "$VM" >/dev/null 2>&1 || true
+      sleep 2
+      /usr/local/sbin/eluvixos-ensure-hosted-edge >/dev/null 2>&1 || virsh start "$VM" >/dev/null 2>&1 || true
+    fi
+  fi
+  prev="$cur"
+  sleep 2
+done
