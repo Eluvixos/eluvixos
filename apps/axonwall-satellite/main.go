@@ -522,6 +522,20 @@ func main() {
 	kexecEngine := engine.NewKexecEngine(tlsConfig)
 	var kexecInProgress atomic.Bool
 
+	var edgeVault *engine.EdgeVaultEngine
+	if vaultDev := engine.DiscoverEdgeVaultDevice(""); vaultDev != "" {
+		if ve, err := engine.OpenEdgeVault(vaultDev, true); err != nil {
+			slog.Warn("Edge Vault partition detected but failed to open", "device", vaultDev, "error", err)
+		} else {
+			ve.SetVrrpRoleProvider(func() string {
+				st, _ := vrrpEngine.Status()
+				return st
+			})
+			edgeVault = ve
+			defer func() { _ = edgeVault.Close() }()
+		}
+	}
+
 	ukiAPI := engine.NewUkiAPIServer(engine.UkiAPIDeps{
 		NodeID:     *satID,
 		Version:    "0.27.0",
@@ -538,6 +552,7 @@ func main() {
 		Companions: companionSup,
 		Harvester:  harvesterSensor,
 		Flows:      flowStreamer,
+		Vault:      edgeVault,
 		OnKexecExecute: func() {
 			companionSup.Stop()
 		},

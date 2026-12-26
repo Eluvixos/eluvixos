@@ -2291,6 +2291,23 @@ export const SatelliteNodeSchema = z.object({
     })).optional(),
   }).optional(),
   activePolicyVersion: z.number().int().default(1),
+  edgeVault: z.object({
+    enabled: z.boolean().default(true),
+    maxDiskUsagePercent: z.number().int().min(10).max(98).default(85),
+    maxTotalGB: z.number().nonnegative().optional(),
+    backupRateLimitMBps: z.number().int().min(1).max(2000).default(32),
+    masterRateLimitMBps: z.number().int().min(1).max(2000).default(4),
+    pauseBulkOnMaster: z.boolean().default(true),
+    requireEncrypted: z.boolean().default(true),
+    hubVerifyPubKeyHex: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+    tiers: z.object({
+      'control-plane': z.object({ enabled: z.boolean().default(true), maxGB: z.number().nonnegative().optional(), maxObjects: z.number().int().min(0).default(0), retentionHours: z.number().int().min(0).default(0), allowAutoPrune: z.boolean().default(true) }).optional(),
+      'audit-ledger': z.object({ enabled: z.boolean().default(true), maxGB: z.number().nonnegative().optional(), maxObjects: z.number().int().min(0).default(0), retentionHours: z.number().int().min(0).default(0), allowAutoPrune: z.boolean().default(true) }).optional(),
+      'golden-artifacts': z.object({ enabled: z.boolean().default(true), maxGB: z.number().nonnegative().optional(), maxObjects: z.number().int().min(0).default(0), retentionHours: z.number().int().min(0).default(0), allowAutoPrune: z.boolean().default(true) }).optional(),
+      'vm-deltas': z.object({ enabled: z.boolean().default(true), maxGB: z.number().nonnegative().optional(), maxObjects: z.number().int().min(0).default(0), retentionHours: z.number().int().min(0).default(0), allowAutoPrune: z.boolean().default(true) }).optional(),
+      'ha-witness': z.object({ enabled: z.boolean().default(true), maxGB: z.number().nonnegative().optional(), maxObjects: z.number().int().min(0).default(0), retentionHours: z.number().int().min(0).default(0), allowAutoPrune: z.boolean().default(false) }).optional(),
+    }).strict().optional(),
+  }).optional(),
 });
 export type SatelliteNode = z.infer<typeof SatelliteNodeSchema>;
 

@@ -50,6 +50,16 @@ func BuildUkiOpenAPISpec(version string) map[string]any {
 			"/api/v1/kexec":            map[string]any{"post": map[string]any{"summary": "Stage (dryRun) or execute signed kexec_file_load UKI swap", "responses": okResp("Kexec accepted")}},
 			"/api/v1/slot/commit":      map[string]any{"post": map[string]any{"summary": "Commit pending A/B UKI ESP boot slot", "responses": okResp("Slot committed")}},
 			"/api/v1/flows":            map[string]any{"get": map[string]any{"summary": "Harvest active conntrack flows and firewall log buffer", "responses": okResp("Flow batch")}},
+			"/api/v1/vault/status":          map[string]any{"get": map[string]any{"summary": "Get raw Edge Vault capacity, per-tier usage, QoS rate, and witness state", "responses": okResp("Vault status")}},
+			"/api/v1/vault/policy":          map[string]any{"get": map[string]any{"summary": "Read Edge Vault policy", "responses": okResp("Policy")}, "put": map[string]any{"summary": "Update per-node and per-tier Edge Vault quotas and retention", "responses": okResp("Updated policy")}},
+			"/api/v1/vault/objects":         map[string]any{"get": map[string]any{"summary": "List Edge Vault objects", "responses": okResp("Object list")}, "put": map[string]any{"summary": "Store a single small encrypted Edge Vault object", "responses": okResp("Stored object")}, "delete": map[string]any{"summary": "Delete an Edge Vault object and reclaim its extent", "responses": okResp("Deleted")}},
+			"/api/v1/vault/objects/chunk":   map[string]any{"get": map[string]any{"summary": "Read a base64-encoded range chunk of an Edge Vault object", "responses": okResp("Chunk")}},
+			"/api/v1/vault/upload/init":     map[string]any{"post": map[string]any{"summary": "Initialize a chunked streaming Edge Vault upload", "responses": okResp("Upload session")}},
+			"/api/v1/vault/upload/chunk":    map[string]any{"put": map[string]any{"summary": "Write a sequential chunk via the idle-I/O QoS worker", "responses": okResp("Chunk written")}},
+			"/api/v1/vault/upload/complete": map[string]any{"post": map[string]any{"summary": "Verify SHA-256/Ed25519 and atomically commit upload", "responses": okResp("Committed object")}},
+			"/api/v1/vault/upload/abort":    map[string]any{"post": map[string]any{"summary": "Abort an in-flight upload and release reserved extent", "responses": okResp("Aborted")}},
+			"/api/v1/vault/prune":           map[string]any{"post": map[string]any{"summary": "Run retention and quota pruning now", "responses": okResp("Prune result")}},
+			"/api/v1/vault/witness":         map[string]any{"get": map[string]any{"summary": "Read Tier 5 HA witness lease", "responses": okResp("Witness record")}, "post": map[string]any{"summary": "Atomic compare-and-swap Tier 5 HA witness lease update", "responses": okResp("Updated witness")}},
 		},
 	}
 }

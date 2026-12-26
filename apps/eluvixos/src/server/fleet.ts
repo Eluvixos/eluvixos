@@ -171,7 +171,7 @@ function loadFleetMtlsOptions(): { cert?: Buffer; key?: Buffer; ca?: Buffer } {
 async function requestControllerJson<T>(
   baseUrl: string,
   token: string,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT',
   reqPath: string,
   body?: unknown,
   timeoutMs = 4000
@@ -742,4 +742,51 @@ export async function translateCurrentStateToUkiConfigAction(satelliteId?: strin
     satelliteId: satelliteId || undefined,
     confirmTimeoutSec: 60,
   });
+}
+
+export async function getEdgeVaultAction(satelliteId: string): Promise<FleetApiEnvelope<Record<string, unknown>>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'operator');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<Record<string, unknown>>(
+    baseUrl,
+    token,
+    'GET',
+    `/api/v1/fleet/edge-vault?satelliteId=${encodeURIComponent(satelliteId)}`,
+  );
+}
+
+export async function updateEdgeVaultPolicyAction(payload: {
+  satelliteId: string;
+  policy: Record<string, unknown>;
+}): Promise<FleetApiEnvelope<Record<string, unknown>>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<Record<string, unknown>>(
+    baseUrl,
+    token,
+    'PUT',
+    '/api/v1/fleet/edge-vault/policy',
+    payload,
+  );
+}
+
+export async function invokeEdgeVaultAction(
+  action: 'push' | 'pull' | 'witness',
+  payload: Record<string, unknown>,
+): Promise<FleetApiEnvelope<Record<string, unknown>>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<Record<string, unknown>>(
+    baseUrl,
+    token,
+    'POST',
+    `/api/v1/fleet/edge-vault/${action}`,
+    payload,
+  );
 }

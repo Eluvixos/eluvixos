@@ -72,6 +72,7 @@ type UkiDesiredConfig struct {
 	Vrrp              *EdgeVrrpSpec       `json:"vrrp,omitempty"`
 	Companions        *UkiCompanionsToggle `json:"companions,omitempty"`
 	Harvester         *HarvesterConfig    `json:"harvester,omitempty"`
+	EdgeVault         *EdgeVaultPolicy    `json:"edgeVault,omitempty"`
 	RawNftOverride    string              `json:"rawNftOverride,omitempty"`
 	ConfirmTimeoutSec int                 `json:"confirmTimeoutSec,omitempty"`
 }
@@ -174,6 +175,11 @@ func ValidateUkiDesiredConfig(cfg UkiDesiredConfig) error {
 			return err
 		}
 		if _, err := validateComment(v6.Comment); err != nil {
+			return err
+		}
+	}
+	if cfg.EdgeVault != nil {
+		if err := ValidateEdgeVaultPolicy(*cfg.EdgeVault); err != nil {
 			return err
 		}
 	}

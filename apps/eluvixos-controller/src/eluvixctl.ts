@@ -5312,6 +5312,61 @@ async function cmdUki(args: string[]): Promise<void> {
     const idx = args.indexOf(flag);
     return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined;
   };
+  if (sub === 'vault') {
+    const action = (args[1] || 'status').toLowerCase();
+    const satId = getFlag('--satellite');
+    if (!satId) {
+      console.error(`${cRed}Usage: eluvixctl uki vault <status|policy|push|pull|witness> --satellite <id> [--file <path>] [--tier <tier>] [--id <objId>] [--out <path>]${cReset}`);
+      process.exit(1);
+    }
+    const adminToken = process.env.AXONWALL_FLEET_ADMIN_TOKEN || '';
+    const hdrs: Record<string, string> = { 'Content-Type': 'application/json', ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}) };
+    const base = 'https://127.0.0.1:2966';
+    const post = async (m: string, p: string, b?: unknown) => {
+      const r = await fetch(`${base}${p}`, { method: m, headers: hdrs, ...(b !== undefined ? { body: JSON.stringify(b) } : {}) });
+      const j = await r.json();
+      console.log(JSON.stringify(j, null, 2));
+      if (!r.ok) process.exit(1);
+    };
+    if (action === 'status') {
+      await post('GET', `/api/v1/fleet/edge-vault?satelliteId=${encodeURIComponent(satId)}`);
+    } else if (action === 'policy') {
+      const fp = getFlag('--file');
+      const policy = fp ? JSON.parse(fs.readFileSync(fp, 'utf-8')) : {};
+      await post('PUT', '/api/v1/fleet/edge-vault/policy', { satelliteId: satId, policy });
+    } else if (action === 'push') {
+      const fp = getFlag('--file');
+      const dataBase64 = fp ? fs.readFileSync(fp).toString('base64') : undefined;
+      await post('POST', '/api/v1/fleet/edge-vault/push', {
+        satelliteId: satId,
+        tier: getFlag('--tier') || 'control-plane',
+        id: getFlag('--id'),
+        ...(dataBase64 ? { dataBase64 } : { kind: 'control-plane-state' }),
+      });
+    } else if (action === 'pull') {
+      const id = getFlag('--id');
+      if (!id) throw new Error('--id is required for uki vault pull');
+      const r = await fetch(`${base}/api/v1/fleet/edge-vault/pull`, {
+        method: 'POST', headers: hdrs, body: JSON.stringify({ satelliteId: satId, id }),
+      });
+      const j: any = await r.json();
+      if (!r.ok) { console.error(JSON.stringify(j, null, 2)); process.exit(1); }
+      const outPath = getFlag('--out');
+      if (outPath && j.dataBase64) fs.writeFileSync(outPath, Buffer.from(j.dataBase64, 'base64'), { mode: 0o600 });
+      console.log(JSON.stringify({ success: true, manifest: j.manifest, sizeBytes: j.sizeBytes, out: outPath || null }, null, 2));
+    } else if (action === 'witness') {
+      await post('POST', '/api/v1/fleet/edge-vault/witness', {
+        satelliteId: satId,
+        expectedEpoch: Number(getFlag('--expected-epoch') || 0),
+        epoch: Number(getFlag('--epoch') || 1),
+        holder: getFlag('--holder') || 'eluvixos-hub',
+      });
+    } else {
+      console.error(`${cRed}Unknown uki vault action '${action}'${cReset}`);
+      process.exit(1);
+    }
+    return;
+  }
   const directUrl = getFlag('--url');
   const satelliteId = getFlag('--satellite');
   const token = getFlag('--token') || process.env.AXONWALL_API_TOKEN;

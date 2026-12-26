@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Play, RefreshCw, ShieldCheck, Square } from 'lucide-react';
+import { EdgeVaultPanel } from './EdgeVaultPanel';
 
 interface CompanionEntry {
   id: string;
@@ -294,6 +295,8 @@ export function UkiApiConfigurator() {
           </div>
         </div>
       </div>
+
+      {targetMode === 'tunnel' && satelliteId && <EdgeVaultPanel satelliteId={satelliteId} />}
     </div>
   );
 }

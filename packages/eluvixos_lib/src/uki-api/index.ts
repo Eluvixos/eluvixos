@@ -84,6 +84,28 @@ export const UkiDesiredConfigSchema = z.object({
       flushIntervalSec: z.number().int().min(1).max(300).optional(),
     })
     .optional(),
+  edgeVault: z
+    .object({
+      enabled: z.boolean(),
+      maxDiskUsagePercent: z.number().int().min(10).max(98).optional(),
+      maxTotalBytes: z.number().int().nonnegative().optional(),
+      backupRateLimitMBps: z.number().int().min(1).max(2000).optional(),
+      masterRateLimitMBps: z.number().int().min(1).max(2000).optional(),
+      pauseBulkOnMaster: z.boolean().optional(),
+      requireEncrypted: z.boolean().optional(),
+      hubVerifyPubKeyHex: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+      tiers: z
+        .object({
+          'control-plane': z.object({ enabled: z.boolean(), maxBytes: z.number().int().nonnegative().optional(), maxObjects: z.number().int().min(0).optional(), retentionHours: z.number().int().min(0).optional(), allowAutoPrune: z.boolean().optional() }).optional(),
+          'audit-ledger': z.object({ enabled: z.boolean(), maxBytes: z.number().int().nonnegative().optional(), maxObjects: z.number().int().min(0).optional(), retentionHours: z.number().int().min(0).optional(), allowAutoPrune: z.boolean().optional() }).optional(),
+          'golden-artifacts': z.object({ enabled: z.boolean(), maxBytes: z.number().int().nonnegative().optional(), maxObjects: z.number().int().min(0).optional(), retentionHours: z.number().int().min(0).optional(), allowAutoPrune: z.boolean().optional() }).optional(),
+          'vm-deltas': z.object({ enabled: z.boolean(), maxBytes: z.number().int().nonnegative().optional(), maxObjects: z.number().int().min(0).optional(), retentionHours: z.number().int().min(0).optional(), allowAutoPrune: z.boolean().optional() }).optional(),
+          'ha-witness': z.object({ enabled: z.boolean(), maxBytes: z.number().int().nonnegative().optional(), maxObjects: z.number().int().min(0).optional(), retentionHours: z.number().int().min(0).optional(), allowAutoPrune: z.boolean().optional() }).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .optional(),
   rawNftOverride: z.string().optional(),
   confirmTimeoutSec: z.number().int().min(0).max(600).optional(),
 });
@@ -183,6 +205,36 @@ export function translateDesiredStateToUkiConfig(
     (state as any)?.threatHarvester?.enabled === true ||
     Boolean(hostedEdge?.plugins?.includes?.('ebpf-threat-harvester'));
 
+  const rawVault = (fleetNode as any)?.edgeVault;
+  const edgeVault = rawVault
+    ? {
+        enabled: rawVault.enabled !== false,
+        ...(rawVault.maxDiskUsagePercent ? { maxDiskUsagePercent: Number(rawVault.maxDiskUsagePercent) } : {}),
+        ...(rawVault.maxTotalGB ? { maxTotalBytes: Math.round(Number(rawVault.maxTotalGB) * 1024 * 1024 * 1024) } : {}),
+        ...(rawVault.backupRateLimitMBps ? { backupRateLimitMBps: Number(rawVault.backupRateLimitMBps) } : {}),
+        ...(rawVault.masterRateLimitMBps ? { masterRateLimitMBps: Number(rawVault.masterRateLimitMBps) } : {}),
+        pauseBulkOnMaster: rawVault.pauseBulkOnMaster !== false,
+        requireEncrypted: rawVault.requireEncrypted !== false,
+        ...(rawVault.hubVerifyPubKeyHex ? { hubVerifyPubKeyHex: String(rawVault.hubVerifyPubKeyHex) } : {}),
+        ...(rawVault.tiers
+          ? {
+              tiers: Object.fromEntries(
+                Object.entries(rawVault.tiers).map(([k, v]: [string, any]) => [
+                  k,
+                  {
+                    enabled: v?.enabled !== false,
+                    ...(v?.maxGB ? { maxBytes: Math.round(Number(v.maxGB) * 1024 * 1024 * 1024) } : {}),
+                    ...(v?.maxObjects !== undefined ? { maxObjects: Number(v.maxObjects) } : {}),
+                    ...(v?.retentionHours !== undefined ? { retentionHours: Number(v.retentionHours) } : {}),
+                    allowAutoPrune: v?.allowAutoPrune !== false,
+                  },
+                ]),
+              ),
+            }
+          : {}),
+      }
+    : undefined;
+
   return UkiDesiredConfigSchema.parse({
     wanInterface,
     lanInterface,
@@ -198,6 +250,7 @@ export function translateDesiredStateToUkiConfig(
       enabled: harvesterEnabled,
       maxBufferedEvents: 4096,
     },
+    ...(edgeVault ? { edgeVault } : {}),
     ...(options.confirmTimeoutSec !== undefined ? { confirmTimeoutSec: options.confirmTimeoutSec } : {}),
   });
 }

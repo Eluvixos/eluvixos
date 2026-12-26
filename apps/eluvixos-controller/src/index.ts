@@ -5,6 +5,21 @@ import { lintRuleset } from '@eluvixos/lib/lint';
 import { DesiredStateSchema, type DesiredState } from '@eluvixos/lib/schemas';
 import { UkiTunnelRequestSchema } from '@eluvixos/lib/uki-api';
 import { requestDirectUkiApi } from './uki-client.js';
+import {
+  casWitnessOnVault,
+  ensureHubVaultKeyring,
+  normalizeVaultPolicyForNode,
+  pullDecryptedBundleFromVault,
+  pushEncryptedBundleToVault,
+} from './edge-vault-hub.js';
+export {
+  casWitnessOnVault,
+  ensureHubVaultKeyring,
+  normalizeVaultPolicyForNode,
+  pullDecryptedBundleFromVault,
+  pushEncryptedBundleToVault,
+};
+import type { EdgeVaultTier, VaultTransportFn } from '@eluvixos/lib/edge-vault';
 import * as crypto from 'node:crypto';
 
 export interface CompiledBundle {
@@ -3395,6 +3410,140 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           res.end(JSON.stringify({ success: ok, satelliteId: certSatId, accepted: Math.min(events.length, 256) }));
         });
       });
+      return;
+    }
+
+    if (pathname.startsWith('/api/v1/fleet/edge-vault')) {
+      if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
+      const sendJSON = (status: number, payload: unknown) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+      };
+      const readBodyJSON = (): Promise<any> => new Promise((resolve, reject) => {
+        let raw = '';
+        req.on('data', (chunk: any) => {
+          raw += chunk.toString();
+          if (Buffer.byteLength(raw, 'utf8') > 8 * 1024 * 1024) {
+            req.destroy();
+            reject(new Error('Payload too large'));
+          }
+        });
+        req.on('end', () => {
+          try { resolve(JSON.parse(raw || '{}')); } catch { reject(new Error('Invalid JSON')); }
+        });
+        req.on('error', reject);
+      });
+      const makeTransport = (satelliteId: string): VaultTransportFn | null => {
+        const target = findSubordinateEdgeSatellite(satelliteId);
+        if (!target || !target.ws || target.ws.readyState !== WebSocket.OPEN) return null;
+        return async (method, apiPath, body) => {
+          const ack = await sendAndAwaitSatelliteAck(
+            target,
+            'UKI_API_REQUEST',
+            { method, path: apiPath, ...(body !== undefined ? { body } : {}) },
+            20000,
+          );
+          if (!ack.success || !ack.data || typeof ack.data !== 'object') {
+            return { status: 502, body: { error: ack.error || 'UKI tunnel request failed' } };
+          }
+          const tResp = ack.data as { status?: number; body?: unknown };
+          return { status: tResp.status ?? 200, body: tResp.body ?? null };
+        };
+      };
+      const dirs = resolveControllerDirs();
+      void (async () => {
+        try {
+          const keyring = ensureHubVaultKeyring(dirs.varDir);
+          if (pathname === '/api/v1/fleet/edge-vault' && req.method === 'GET') {
+            const satId = new URL(req.url || '/', 'http://localhost').searchParams.get('satelliteId') || '';
+            if (!satId) return sendJSON(400, { success: false, error: 'satelliteId query param required' });
+            const transport = makeTransport(satId);
+            if (!transport) return sendJSON(404, { success: false, error: `Satellite "${satId}" is not connected` });
+            const [st, objs] = await Promise.all([
+              transport('GET', '/api/v1/vault/status'),
+              transport('GET', '/api/v1/vault/objects'),
+            ]);
+            return sendJSON(200, {
+              success: st.status >= 200 && st.status < 300,
+              satelliteId: satId,
+              hubVerifyPubKeyHex: keyring.verifyPubKeyHex,
+              status: st.body,
+              objects: objs.body?.objects ?? [],
+            });
+          }
+          const body = await readBodyJSON();
+          const satId = String(body?.satelliteId || '').trim();
+          if (!satId) return sendJSON(400, { success: false, error: 'satelliteId is required' });
+          const transport = makeTransport(satId);
+          if (!transport) return sendJSON(404, { success: false, error: `Satellite "${satId}" is not connected` });
+
+          if (pathname === '/api/v1/fleet/edge-vault/policy' && req.method === 'PUT') {
+            if (!auditFleetAdminAction(req, res, 'fleet:edge-vault-policy', { satelliteId: satId })) return;
+            const policy = normalizeVaultPolicyForNode(body?.policy || {}, keyring.verifyPubKeyHex);
+            const r = await transport('PUT', '/api/v1/vault/policy', policy);
+            return sendJSON(r.status >= 200 && r.status < 300 ? 200 : r.status, {
+              success: r.status >= 200 && r.status < 300,
+              satelliteId: satId,
+              policy,
+              result: r.body,
+            });
+          }
+          if (pathname === '/api/v1/fleet/edge-vault/push' && req.method === 'POST') {
+            if (!auditFleetAdminAction(req, res, 'fleet:edge-vault-push', { satelliteId: satId, tier: body?.tier, id: body?.id })) return;
+            const tier = String(body?.tier || 'control-plane') as EdgeVaultTier;
+            const id = String(body?.id || `${tier}-${Date.now()}`);
+            let plaintext: Buffer;
+            if (typeof body?.dataBase64 === 'string') {
+              plaintext = Buffer.from(body.dataBase64, 'base64');
+            } else if (body?.kind === 'control-plane-state' && fs.existsSync(dirs.stateFile)) {
+              plaintext = fs.readFileSync(dirs.stateFile);
+            } else {
+              return sendJSON(400, { success: false, error: 'Provide dataBase64 or kind=control-plane-state' });
+            }
+            const pushed = await pushEncryptedBundleToVault(transport, keyring, {
+              id,
+              tier,
+              streamKey: body?.streamKey ? String(body.streamKey) : 'eluvixos-hub',
+              generation: body?.generation ? Number(body.generation) : undefined,
+              plaintext,
+              contentType: body?.contentType ? String(body.contentType) : 'application/json',
+              pinned: Boolean(body?.pinned),
+            });
+            return sendJSON(200, { success: true, satelliteId: satId, manifest: pushed.manifest, result: pushed.committed });
+          }
+          if (pathname === '/api/v1/fleet/edge-vault/pull' && req.method === 'POST') {
+            if (!auditFleetAdminAction(req, res, 'fleet:edge-vault-pull', { satelliteId: satId, id: body?.id })) return;
+            const id = String(body?.id || '').trim();
+            if (!id) return sendJSON(400, { success: false, error: 'id is required' });
+            const pulled = await pullDecryptedBundleFromVault(transport, keyring, id);
+            return sendJSON(200, {
+              success: true,
+              satelliteId: satId,
+              manifest: pulled.manifest,
+              dataBase64: pulled.plaintext.toString('base64'),
+              sizeBytes: pulled.plaintext.length,
+            });
+          }
+          if (pathname === '/api/v1/fleet/edge-vault/witness' && req.method === 'POST') {
+            if (!auditFleetAdminAction(req, res, 'fleet:edge-vault-witness', { satelliteId: satId, holder: body?.holder })) return;
+            const wr = await casWitnessOnVault(transport, keyring, {
+              expectedEpoch: Number(body?.expectedEpoch ?? 0),
+              epoch: Number(body?.epoch ?? 1),
+              holder: String(body?.holder || 'eluvixos-hub'),
+              termUnix: body?.termUnix ? Number(body.termUnix) : undefined,
+              payload: body?.payload ? String(body.payload) : undefined,
+            });
+            return sendJSON(wr.status >= 200 && wr.status < 300 ? 200 : wr.status, {
+              success: wr.status >= 200 && wr.status < 300,
+              satelliteId: satId,
+              result: wr.body,
+            });
+          }
+          return sendJSON(404, { success: false, error: 'Unknown edge-vault endpoint' });
+        } catch (err: any) {
+          return sendJSON(500, { success: false, error: err?.message || String(err) });
+        }
+      })();
       return;
     }
 

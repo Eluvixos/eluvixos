@@ -310,6 +310,10 @@
     "./compile/beaver": {
       "types": "./dist/compile/beaver/index.d.ts",
       "default": "./dist/compile/beaver/index.js"
+    },
+    "./edge-vault": {
+      "types": "./dist/edge-vault/index.d.ts",
+      "default": "./dist/edge-vault/index.js"
     }
   },
   "scripts": {

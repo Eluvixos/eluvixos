@@ -50,6 +50,7 @@ type UkiAPIDeps struct {
 	Companions        *CompanionSupervisor
 	Harvester         HarvesterSensor
 	Flows             *EdgeFlowStreamer
+	Vault             *EdgeVaultEngine
 	OnKexecExecute    func()
 }
 
@@ -127,6 +128,7 @@ func NewUkiAPIServer(deps UkiAPIDeps) *UkiAPIServer {
 	mux.HandleFunc("/api/v1/kexec", s.handleKexec)
 	mux.HandleFunc("/api/v1/slot/commit", s.handleSlotCommit)
 	mux.HandleFunc("/api/v1/flows", s.handleFlows)
+	s.registerVaultRoutes(mux)
 	s.handler = s.authMiddleware(mux)
 	return s
 }
@@ -366,6 +368,7 @@ func (s *UkiAPIServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"harvester":        hStatus,
 		"companions":       s.deps.Companions.StatusList(),
 		"embeddedPlugins":  s.deps.Companions.EmbeddedPlugins(),
+		"edgeVault":        s.deps.Vault.Status(),
 		"metrics":          CollectMetrics(),
 	}
 	if pendingConfirm && !deadline.IsZero() {
@@ -469,6 +472,11 @@ func (s *UkiAPIServer) applyDesiredConfig(cfg UkiDesiredConfig, nftScript string
 	}
 	if cfg.Harvester != nil && s.deps.Harvester != nil {
 		_ = s.deps.Harvester.ApplyConfig(*cfg.Harvester)
+	}
+	if cfg.EdgeVault != nil && s.deps.Vault != nil {
+		if err := s.deps.Vault.ApplyPolicy(*cfg.EdgeVault); err != nil {
+			return err
+		}
 	}
 	s.armConfirmTimer(&cfg)
 	return nil
