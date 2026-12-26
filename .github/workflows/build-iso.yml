@@ -1,4 +1,4 @@
-name: Build Eluvix Appliance ISOs
+name: Build EluvixOS Appliance ISOs
 
 on:
   push:

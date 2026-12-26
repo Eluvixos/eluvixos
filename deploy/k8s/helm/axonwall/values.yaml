@@ -5,13 +5,13 @@ replicaCount: 1
 # immutable sha256 digest in production. Rendering fails when a digest is
 # empty unless allowUnpinnedImages is set to true (CI smoke tests and
 # local dev only — never production). The v0.20.1 digests could not be
-# resolved at audit time (ghcr.io/axonwall images are not publicly
+# resolved at audit time (ghcr.io/eluvixos images are not publicly
 # readable without authentication), so values.yaml stays tag-based until
 # CI publishes the digests; fill in `digest` for each image below.
 allowUnpinnedImages: false
 
 image:
-  repository: ghcr.io/axonwall/axonwall-ui
+  repository: ghcr.io/eluvixos/axonwall-ui
   pullPolicy: IfNotPresent
   tag: "v0.32.0"
   # Pin immutable sha256:... digest in production deployments
@@ -40,7 +40,7 @@ nodeFirewall:
       cpu: 500m
       memory: 256Mi
   image:
-    repository: ghcr.io/axonwall/axonwalld
+    repository: ghcr.io/eluvixos/axonwalld
     tag: "v0.32.0"
     # Pin immutable sha256:... digest in production deployments
     digest: ""

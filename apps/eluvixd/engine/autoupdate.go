@@ -50,7 +50,7 @@ const (
 	autoUpdateDefaultIntervalHours = 4
 	autoUpdateMaxIntervalHours     = 12 // +1h jitter stays well under 24h
 	autoUpdateMaxFailuresPerVer    = 3
-	autoUpdateReleasesURL          = "https://api.github.com/repos/axonwall/axonwall/releases?per_page=20"
+	autoUpdateReleasesURL          = "https://api.github.com/repos/Eluvixos/eluvixos/releases?per_page=20"
 )
 
 // AutoUpdateConfig is persisted at /etc/eluvixos/auto-update.json.

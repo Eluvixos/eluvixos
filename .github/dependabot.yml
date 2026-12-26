@@ -5,42 +5,122 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      npm:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "gomod"
     directory: "/apps/eluvixd"
     schedule:
       interval: "weekly"
+    groups:
+      gomod-apps-eluvixd:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "gomod"
     directory: "/apps/eluvixos-console"
     schedule:
       interval: "weekly"
+    groups:
+      gomod-apps-eluvixos-console:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "gomod"
     directory: "/apps/axonwall-satellite"
     schedule:
       interval: "weekly"
+    groups:
+      gomod-apps-axonwall-satellite:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "gomod"
     directory: "/apps/terraform-provider-axonwall"
     schedule:
       interval: "weekly"
+    groups:
+      gomod-apps-terraform-provider-axonwall:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      docker-compose:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "docker-compose"
     directory: "/deploy/docker"
     schedule:
       interval: "weekly"
+    groups:
+      docker-compose-deploy-docker:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "docker"
     directory: "/deploy/docker"
     schedule:
       interval: "weekly"
+    groups:
+      docker-deploy-docker:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "docker"
     directory: "/packaging/iso"
     schedule:
       interval: "weekly"
+    groups:
+      docker-packaging-iso:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   # Audit D18: Dependabot coverage for the Alpine builder image. The
   # builder pin lives in packaging/alpine/Dockerfile (moved out of
   # build-alpine-iso.sh, which Dependabot's docker ecosystem does NOT
@@ -53,6 +133,14 @@ updates:
     directory: "/packaging/alpine"
     schedule:
       interval: "weekly"
+    groups:
+      docker-packaging-alpine:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   # Hunt S6-7: Helm chart image pins (ClickHouse, VictoriaMetrics/
   # Logs, LibreNMS, MariaDB, and the Axonwall images) previously had
   # NO automated update path and aged silently (chart ClickHouse was
@@ -65,15 +153,39 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      helm-deploy-k8s-helm-axonwall:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "helm"
     directory: "/deploy/k8s/helm/axonwall-analytics"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      helm-deploy-k8s-helm-axonwall-analytics:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "helm"
     directory: "/deploy/k8s/helm/decknexus"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      helm-deploy-k8s-helm-decknexus:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
