@@ -204,7 +204,7 @@ export function ConsoleHeader({
             />
             <span className="font-semibold text-sm text-slate-200">eluvixos-appliance</span>
             <span className="text-xs bg-slate-800 text-slate-400 px-2 py-0.5 rounded border border-slate-700">
-              v0.31.0
+              v0.31.1
             </span>
             {daemonDown && (
               <span
