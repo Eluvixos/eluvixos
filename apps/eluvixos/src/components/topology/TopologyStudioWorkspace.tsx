@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  applyNodeChanges,
   Background,
   BackgroundVariant,
   Controls,
@@ -10,9 +9,9 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
-  useStore,
+  useViewportStore,
   type Connection,
-  type NodeChange,
+  type NodeChangeset,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
@@ -300,13 +299,13 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     saveCustomBookmarks(next);
   }, [customBookmarks]);
 
-  const zoomBucket = useStore((s) => {
+  const zoomBucket = useViewportStore((s) => {
     const z = s.transform[2];
     if (z < 0.58) return 'far';
     if (z < 0.95) return 'mid';
     return 'near';
   });
-  const quantizedZoom = useStore((s) =>
+  const quantizedZoom = useViewportStore((s) =>
     s.transform[2] < 0.78 ? Math.max(0.35, Math.round(s.transform[2] * 20) / 20) : 1,
   );
   const effectiveLodTier: EffectiveLodTier = useMemo(() => {
@@ -935,8 +934,8 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
     [visibleCableModels, health.cableHealth],
   );
 
-  const handleNodesChange = useCallback((changes: NodeChange<AnyTopologyFlowNode>[]) => {
-    setRfNodes((prev) => applyNodeChanges(changes, prev));
+  const handleNodesChange = useCallback((changes: NodeChangeset<AnyTopologyFlowNode>) => {
+    setRfNodes((prev) => changes.applyTo(prev));
   }, []);
 
   const handleNodeDragStop = useCallback(
@@ -2029,7 +2028,6 @@ function TopologyStudioCanvas({ focusQuery }: { focusQuery?: string }) {
             }}
             minZoom={0.2}
             maxZoom={2.2}
-            colorMode="dark"
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#1e293b" />
             <Controls className="!bg-slate-900 !border-slate-800 !text-slate-200" />
