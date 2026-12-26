@@ -13,7 +13,7 @@ import { assertMcpAuditWritable, recordMcpAuditEntry } from './mcp/audit.js';
 function checkMcpPluginEnabledForStdio(): { enabled: boolean; reason?: string } {
   const status = getMcpServerStatus();
   if (!status.enabled) {
-    return { enabled: false, reason: status.disabledReason || 'Axonwall MCP server is disabled by policy' };
+    return { enabled: false, reason: status.disabledReason || 'EluvixOS MCP server is disabled by policy' };
   }
   const envEnabled = process.env.AXONWALL_MCP_ENABLED?.toLowerCase();
   if (envEnabled === 'true' || envEnabled === '1') {
@@ -61,7 +61,7 @@ function startBoundedStdinLineReader(
 
   const enqueueLine = (line: string) => {
     chain = chain.then(() => onLine(line)).catch((err) => {
-      process.stderr.write(`[Axonwall MCP] Stdin line processing error: ${err?.message || err}\n`);
+      process.stderr.write(`[EluvixOS MCP] Stdin line processing error: ${err?.message || err}\n`);
     });
   };
 
@@ -144,7 +144,7 @@ async function runStdioMcpServer() {
       typeof err?.message === 'string' && err.message.includes('not owned by the controller UID')
         ? ' Run stdio MCP as the axonwall-controller service user (e.g. `sudo -u axonwall-controller`).'
         : '';
-    process.stderr.write(`[Axonwall MCP] Audit preflight error: ${err?.message || err}.${uidHint}\n`);
+    process.stderr.write(`[EluvixOS MCP] Audit preflight error: ${err?.message || err}.${uidHint}\n`);
   }
   const clientIp = process.env.SSH_CLIENT?.split(' ')[0] || '127.0.0.1';
   const pluginCheck = checkMcpPluginEnabledForStdio();
@@ -160,7 +160,7 @@ async function runStdioMcpServer() {
       denialReason: pluginCheck.reason || 'MCP plugin disabled',
       paramsSummary: { transport: 'stdio' },
     });
-    process.stderr.write(`[Axonwall MCP] ${pluginCheck.reason}\n`);
+    process.stderr.write(`[EluvixOS MCP] ${pluginCheck.reason}\n`);
     process.exit(1);
   }
 
@@ -179,7 +179,7 @@ async function runStdioMcpServer() {
       denialReason: reason,
       paramsSummary: { transport: 'stdio' },
     });
-    process.stderr.write(`[Axonwall MCP] ${reason}\n`);
+    process.stderr.write(`[EluvixOS MCP] ${reason}\n`);
     process.exit(1);
   }
 
@@ -201,7 +201,7 @@ async function runStdioMcpServer() {
         denialReason: auth.errorMessage || 'Stdio MCP authentication failed',
         paramsSummary: { transport: 'stdio' },
       });
-      process.stderr.write(`[Axonwall MCP] Authentication failed: ${auth.errorMessage}\n`);
+      process.stderr.write(`[EluvixOS MCP] Authentication failed: ${auth.errorMessage}\n`);
       process.exit(1);
     }
     rawToken = candidateToken;
@@ -220,7 +220,7 @@ async function runStdioMcpServer() {
       const trimmed = line.trim();
       if (awaitingTokenLine) {
         if (Buffer.byteLength(line, 'utf8') > MAX_STDIN_TOKEN_BYTES) {
-          process.stderr.write('[Axonwall MCP] Authentication failed: stdin token line exceeds maximum size\n');
+          process.stderr.write('[EluvixOS MCP] Authentication failed: stdin token line exceeds maximum size\n');
           process.exit(1);
         }
         awaitingTokenLine = false;
@@ -278,7 +278,7 @@ async function runStdioMcpServer() {
     },
     () => {
       if (awaitingTokenLine) {
-        process.stderr.write('[Axonwall MCP] Authentication failed: stdin token line exceeds maximum size\n');
+        process.stderr.write('[EluvixOS MCP] Authentication failed: stdin token line exceeds maximum size\n');
         process.exit(1);
       }
       process.stdout.write(
@@ -301,6 +301,6 @@ async function runStdioMcpServer() {
 }
 
 runStdioMcpServer().catch((err) => {
-  process.stderr.write(`[Axonwall MCP] Fatal error: ${err?.message || err}\n`);
+  process.stderr.write(`[EluvixOS MCP] Fatal error: ${err?.message || err}\n`);
   process.exit(1);
 });

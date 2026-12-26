@@ -1208,17 +1208,38 @@ func applyScalarConfigKVWithOpts(cfg *EdgeBootConfig, rawKey, val string, fromIM
 		}
 		cfg.ZtpToken = val
 	case "sku", "sku_profile", "skuprofile":
+		if fromIMDS {
+			slog.Warn("Ignoring IMDS attempt to set SkuProfile")
+			return
+		}
 		cfg.SkuProfile = val
 	case "slot", "uki_slot", "ukislot":
+		if fromIMDS {
+			slog.Warn("Ignoring IMDS attempt to set UkiSlot")
+			return
+		}
 		cfg.UkiSlot = val
 	case "companions", "enabled_companions":
+		if fromIMDS {
+			slog.Warn("Ignoring IMDS attempt to set EnabledCompanions")
+			return
+		}
 		for _, item := range strings.Split(val, ",") {
 			if clean := strings.TrimSpace(item); clean != "" {
 				cfg.EnabledCompanions = append(cfg.EnabledCompanions, clean)
 			}
 		}
 	case "watchdog", "watchdog_sec", "watchdogsec":
-		if sec, err := strconv.Atoi(val); err == nil && sec > 0 {
+		if fromIMDS {
+			slog.Warn("Ignoring IMDS attempt to set WatchdogSec")
+			return
+		}
+		if sec, err := strconv.Atoi(val); err == nil {
+			if sec < 10 {
+				sec = 10
+			} else if sec > 3600 {
+				sec = 3600
+			}
 			cfg.WatchdogSec = sec
 		}
 	case "insecure_bootstrap", "insecurebootstrap":

@@ -93,7 +93,7 @@ $_canon_hash"
     rm -f "$_resp_body_tmp"
 }
 
-echo "== Axonwall Vault status =="
+echo "== EluvixOS Vault status =="
 echo "time (UTC):   $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 if [ -f "$STAMP" ]; then echo "provisioned:  $(cat "$STAMP")"; else echo "provisioned:  (no stamp -- run axonwall-vault-provision --ensure)"; fi
 

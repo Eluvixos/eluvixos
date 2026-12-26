@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="k3s"
-description="Lightweight Kubernetes Server (Axonwall K3s + OpenZFS Storage Host)"
+description="Lightweight Kubernetes Server (EluvixOS K3s + OpenZFS Storage Host)"
 supervisor="supervise-daemon"
 command="/var/lib/eluvixos/core-k3s/bin/k3s"
 command_args="server --config /etc/rancher/k3s/config.yaml"

@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
       );
     }
     return NextResponse.json(
-      { success: false, message: 'Axonwall daemon unavailable' },
+      { success: false, message: 'EluvixOS daemon unavailable' },
       { status: 503 },
     );
   } catch (err: unknown) {

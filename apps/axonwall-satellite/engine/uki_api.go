@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ type UkiAPIDeps struct {
 	SkuProfile        string
 	Pid1Mode          bool
 	APIToken          string
+	AllowedClientCNs  []string
 	RequireClientCert bool
 	APIListenPort     int
 	Net               *EdgeNetworkEngine
@@ -146,8 +148,35 @@ func (s *UkiAPIServer) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+func (s *UkiAPIServer) isAllowedClientCert(cert *x509.Certificate) bool {
+	if cert == nil {
+		return false
+	}
+	if len(s.deps.AllowedClientCNs) == 0 {
+		// Default deny sibling satellite certs signed by the shared fleet CA unless CN matches hub identity.
+		cn := strings.ToLower(strings.TrimSpace(cert.Subject.CommonName))
+		if cn == "axonwall-hub" || cn == "eluvix-hub" || strings.HasPrefix(cn, "hub-") {
+			return true
+		}
+		for _, uri := range cert.URIs {
+			if strings.EqualFold(uri.String(), "urn:axonwall:hub") || strings.EqualFold(uri.String(), "urn:eluvix:hub") {
+				return true
+			}
+		}
+		return false
+	}
+	cn := strings.TrimSpace(cert.Subject.CommonName)
+	for _, allowed := range s.deps.AllowedClientCNs {
+		a := strings.TrimSpace(allowed)
+		if a != "" && strings.EqualFold(cn, a) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *UkiAPIServer) isRequestAuthorized(r *http.Request) bool {
-	if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
+	if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && s.isAllowedClientCert(r.TLS.VerifiedChains[0][0]) {
 		return true
 	}
 	expected := strings.TrimSpace(s.deps.APIToken)
@@ -238,15 +267,33 @@ func (s *UkiAPIServer) DispatchTunnelRequest(req UkiTunnelRequest) UkiTunnelResp
 	if method == "" {
 		method = http.MethodGet
 	}
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete:
+	default:
+		return UkiTunnelResponse{Status: http.StatusBadRequest, Body: json.RawMessage(`{"error":"invalid UKI API method"}`)}
+	}
 	target := strings.TrimSpace(req.Path)
-	if target != "/openapi.json" && !strings.HasPrefix(target, "/api/v1/") {
+	if strings.ContainsAny(target, " \t\r\n\x00\\#") || strings.Contains(target, "..") {
+		return UkiTunnelResponse{Status: http.StatusBadRequest, Body: json.RawMessage(`{"error":"invalid UKI API path"}`)}
+	}
+	lowerTarget := strings.ToLower(target)
+	if strings.Contains(lowerTarget, "%2e") || strings.Contains(lowerTarget, "%2f") || strings.Contains(lowerTarget, "%5c") {
+		return UkiTunnelResponse{Status: http.StatusBadRequest, Body: json.RawMessage(`{"error":"invalid UKI API path"}`)}
+	}
+	parsedTarget, err := url.ParseRequestURI(target)
+	if err != nil || parsedTarget.Scheme != "" || parsedTarget.Host != "" ||
+		(parsedTarget.Path != "/openapi.json" && !strings.HasPrefix(parsedTarget.Path, "/api/v1/")) {
 		return UkiTunnelResponse{Status: http.StatusBadRequest, Body: json.RawMessage(`{"error":"invalid UKI API path"}`)}
 	}
 	var bodyReader io.Reader
 	if len(req.Body) > 0 {
 		bodyReader = bytes.NewReader(req.Body)
 	}
-	httpReq := httptest.NewRequest(method, target, bodyReader)
+	httpReq, err := http.NewRequest(method, target, bodyReader)
+	if err != nil {
+		return UkiTunnelResponse{Status: http.StatusBadRequest, Body: json.RawMessage(`{"error":"invalid UKI API request"}`)}
+	}
+	httpReq.RequestURI = target
 	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), trustedTunnelCtxKey{}, true))
 	httpReq.Header.Set("Content-Type", "application/json")
 	for k, v := range req.Headers {

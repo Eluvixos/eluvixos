@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Vault bucket provisioning and posture verification
+Description=EluvixOS Vault bucket provisioning and posture verification
 After=seaweedfs.service network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/eluvixos/.vault-firstboot

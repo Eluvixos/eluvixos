@@ -167,7 +167,7 @@ export const CloudInitAuthSchema = z.object({
 export type CloudInitAuth = z.infer<typeof CloudInitAuthSchema>;
 
 // ==============================================================================
-// 3. Top-Level Axonwall Cloud-Config Namespace
+// 3. Top-Level EluvixOS Cloud-Config Namespace
 // ==============================================================================
 
 export const ApplianceEditionSchema = z.enum(['axonwall', 'minimal', 'vault', 'k3s-storage', 'beaver']).default('axonwall');
@@ -209,7 +209,10 @@ export const CloudInitK3sStorageBootstrapSchema = z.object({
   pair_tls_sha256: k3sPairTlsSha256Field,
   datastore: z.enum(['sqlite', 'etcd']).default('sqlite'),
   zfs_arc_max_mb: z.number().int().min(0).default(0),
-});
+}).refine(
+  (v) => !v.pair_code || Boolean(v.pair_tls_sha256 && v.pair_tls_sha256.trim()),
+  { message: 'pair_tls_sha256 is required whenever pair_code is set', path: ['pair_tls_sha256'] },
+);
 export type CloudInitK3sStorageBootstrap = z.infer<typeof CloudInitK3sStorageBootstrapSchema>;
 
 export const CloudInitK3sPairConfigSchema = z.object({
@@ -224,7 +227,10 @@ export const CloudInitK3sPairConfigSchema = z.object({
   pair_tls_sha256: k3sPairTlsSha256Field,
   datastore: z.enum(['sqlite', 'etcd']).optional(),
   zfs_arc_max_mb: z.number().int().min(0).optional(),
-});
+}).refine(
+  (v) => !v.pair_code || Boolean(v.pair_tls_sha256 && v.pair_tls_sha256.trim()),
+  { message: 'pair_tls_sha256 is required whenever pair_code is set', path: ['pair_tls_sha256'] },
+);
 export type CloudInitK3sPairConfig = z.infer<typeof CloudInitK3sPairConfigSchema>;
 
 export const AxonwallCloudConfigSchema = z.object({
@@ -344,7 +350,7 @@ export interface InstallerChoices {
 
 /**
  * Converts a validated CloudInitStorage configuration into the key-value pairs
- * expected by the Axonwall ISO installer (/var/lib/partman/axonwall-choices).
+ * expected by the EluvixOS ISO installer (/var/lib/partman/axonwall-choices).
  */
 export function cloudInitStorageToInstallerChoices(
   storage: CloudInitStorage,
@@ -498,7 +504,7 @@ export function formatInstallerChoicesEnv(choices: InstallerChoices): string {
 
   return [
     `# ==============================================================================`,
-    `# Axonwall Installer Automated Choices (generated from cloud-config)`,
+    `# EluvixOS Installer Automated Choices (generated from cloud-config)`,
     `# ==============================================================================`,
     `TARGET_DISK=${escapeShellSingleQuotes(choices.TARGET_DISK)}`,
     `SYSTEM_RAID_MODE=${escapeShellSingleQuotes(choices.SYSTEM_RAID_MODE)}`,
@@ -679,7 +685,7 @@ function normalizeCidrAddress(addr: string, netmask?: string): string {
 
 /**
  * Parses Cloud-Init `network-config` YAML (both Proxmox/ENI v1 and Netplan v2)
- * into Axonwall interface definitions and DNS settings.
+ * into EluvixOS interface definitions and DNS settings.
  */
 export function parseCloudInitNetworkConfig(
   networkYaml: string,
@@ -1005,7 +1011,7 @@ function bytesToMb(bytes: number | string | undefined, minMb: number, maxMb: num
 
 /**
  * Parses `lsblk -J -b -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,PKNAME` output
- * from a running Axonwall host into a validated CloudInitStorage configuration.
+ * from a running EluvixOS host into a validated CloudInitStorage configuration.
  */
 export function parseStorageFromLsblk(
   lsblkInput: string | { blockdevices?: LsblkBlockDevice[] },
@@ -1747,7 +1753,7 @@ export function inferCloudInitPackages(state: DesiredState, extraPackages: strin
 }
 
 /**
- * Builds a complete, schema-validated FullCloudInit object from a live Axonwall system's
+ * Builds a complete, schema-validated FullCloudInit object from a live EluvixOS system's
  * introspected state, storage layout, users, and authentication settings.
  */
 export function buildCloudInitFromSystem(
@@ -1862,7 +1868,7 @@ export function buildCloudInitFromSystem(
 }
 
 /**
- * Generates an annotated #cloud-config YAML document from a running Axonwall system.
+ * Generates an annotated #cloud-config YAML document from a running EluvixOS system.
  */
 export function exportCloudInitYaml(
   data: HostIntrospectionData,
@@ -1876,7 +1882,7 @@ export function exportCloudInitYaml(
   return [
     `#cloud-config`,
     `# ==============================================================================`,
-    `# Axonwall Cloud-Init Appliance Replicator Specification`,
+    `# EluvixOS Cloud-Init Appliance Replicator Specification`,
     `# Mode:    ${modeLabel}`,
     `# Secrets: ${redactLabel}`,
     `# Usage:`,

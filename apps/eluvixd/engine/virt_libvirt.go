@@ -1045,6 +1045,7 @@ func libvirtDefineAndStart(spec CompiledVmSpec, defaultPool string, logger func(
 	if out, err := virshRunner("define", tmpPath); err != nil {
 		return fmt.Errorf("virsh define failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
+	_, _ = virshRunner("autostart", "--disable", libvirtDomainName(spec.VMID))
 	for idx, nic := range spec.Nics {
 		bridge := resolveVMNicBridge(spec.VMID, idx, nic, spec.Bridges)
 		tap := strings.TrimSpace(nic.TapName)

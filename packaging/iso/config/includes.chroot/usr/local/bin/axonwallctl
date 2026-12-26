@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# axonwallctl — Axonwall Declarative YAML CLI (/etc/eluvixos/*.yaml)
+# axonwallctl — EluvixOS Declarative YAML CLI (/etc/eluvixos/*.yaml)
 # ==============================================================================
 set -eu
 

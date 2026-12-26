@@ -1,6 +1,6 @@
 # Beaver Log Server
 
-Beaver eats logs. It is the centralized log destination for an Axonwall
+Beaver eats logs. It is the centralized log destination for an EluvixOS
 network: syslog consumption (rsyslog or syslog-ng, TLS-first) into
 Grafana Loki alongside monitoring, with an immutable S3 archive
 (object lock) as the final destination.
@@ -11,10 +11,10 @@ Beaver ships two ways, same capability:
 
 1. **Installer variant** — choose **Beaver** in the installer edition
    selector (or `AXONWALL_FLAVOR=beaver` ISO, `edition: beaver`
-   cloud-init, `axonwall_edition=beaver` cmdline). The full Axonwall
+   cloud-init, `axonwall_edition=beaver` cmdline). The full EluvixOS
    stack installs and the `beaver-log-server` starter pack is seeded.
    Hostname defaults to `axonwall-beaver`.
-2. **Mix-and-match plugins** — on any full Axonwall, enable the
+2. **Mix-and-match plugins** — on any full EluvixOS host, enable the
    `beaver-log-server` starter pack, or the plugins individually:
    `beaver-log-ingest` (host daemon, no k3s needed) and `beaver-loki`
    (Loki in k3s + archive posture). A home network can run ingest-only;
@@ -124,7 +124,7 @@ never takes central (HA-master) LDAP logins.
 
 ## Flashing a test drive
 
-Build the beaver ISO flavor and flash it like any Axonwall image:
+Build the beaver ISO flavor and flash it like any EluvixOS image:
 
 ```sh
 AXONWALL_FLAVOR=beaver packaging/iso/build-iso.sh

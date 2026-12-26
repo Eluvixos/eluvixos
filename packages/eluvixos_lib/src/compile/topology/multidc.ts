@@ -591,7 +591,7 @@ export function partitionCanvasByNetBoxSource(
           role,
           primaryIp: typeof n.metadata?.primaryIp === 'string' ? n.metadata.primaryIp : undefined,
           status: 'active',
-          comments: `Synced from Axonwall Multi-DC Topology Studio (${src.datacenter})${commentSuffix}`,
+          comments: `Synced from EluvixOS Multi-DC Topology Studio (${src.datacenter})${commentSuffix}`,
         };
       });
       const dcCables = cables

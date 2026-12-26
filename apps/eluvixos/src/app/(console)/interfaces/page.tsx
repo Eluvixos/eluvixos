@@ -621,7 +621,7 @@ export default function InterfacesPage() {
                         Authoritative Network (Kea DHCPv4 Server Active)
                       </span>
                       <span>
-                        Axonwall is the gateway and authoritative DHCP/DNS server on this network
+                        EluvixOS is the gateway and authoritative DHCP/DNS server on this network
                         {iface.dhcpPoolStart && iface.dhcpPoolEnd
                           ? ` (Pool: ${iface.dhcpPoolStart} – ${iface.dhcpPoolEnd}).`
                           : '.'}
@@ -638,7 +638,7 @@ export default function InterfacesPage() {
                         Joined Existing Network (Non-Authoritative)
                       </span>
                       <span>
-                        Another router/server is authoritative on this network. Axonwall joins via{' '}
+                        Another router/server is authoritative on this network. EluvixOS joins via{' '}
                         {iface.type === 'dhcp' ? 'DHCP Client' : 'Static IPv4'} and disables Kea DHCP server on this port.
                       </span>
                     </div>
@@ -936,14 +936,14 @@ export default function InterfacesPage() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-emerald-300">
-                          1. Authoritative Network (Axonwall is Gateway &amp; DHCP Server)
+                          1. Authoritative Network (EluvixOS is Gateway &amp; DHCP Server)
                         </span>
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
                           Kea DHCP ON
                         </span>
                       </div>
                       <span className="text-[11px] text-slate-400 block mt-1">
-                        Assign a static gateway IP to Axonwall and serve dynamic DHCPv4 leases to clients on this port.
+                        Assign a static gateway IP to EluvixOS and serve dynamic DHCPv4 leases to clients on this port.
                       </span>
                     </button>
 
@@ -972,7 +972,7 @@ export default function InterfacesPage() {
                         </span>
                       </div>
                       <span className="text-[11px] text-slate-400 block mt-1">
-                        Another router/server is authoritative on this network. Axonwall obtains an IP lease via DHCP client and never offers DHCP leases.
+                        Another router/server is authoritative on this network. EluvixOS obtains an IP lease via DHCP client and never offers DHCP leases.
                       </span>
                     </button>
 
@@ -1001,7 +1001,7 @@ export default function InterfacesPage() {
                         </span>
                       </div>
                       <span className="text-[11px] text-slate-400 block mt-1">
-                        Another router/server is authoritative (or static subnet). Axonwall uses a fixed IPv4 address without running a DHCP server.
+                        Another router/server is authoritative (or static subnet). EluvixOS uses a fixed IPv4 address without running a DHCP server.
                       </span>
                     </button>
                   </div>

@@ -42,7 +42,7 @@ export function compileUnbound(
   const lines: string[] = [];
   const warnings: string[] = [];
 
-  lines.push('# Axonwall Unbound DNS Configuration');
+  lines.push('# EluvixOS Unbound DNS Configuration');
   lines.push('# Generated automatically by @eluvixos/lib');
   lines.push('');
   lines.push('server:');

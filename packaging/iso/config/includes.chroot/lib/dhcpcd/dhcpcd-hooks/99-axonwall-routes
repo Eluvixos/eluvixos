@@ -1,5 +1,5 @@
 #!/bin/sh
-# Axonwall hook: reconcile static routes whenever dhcpcd acquires or renews a lease
+# EluvixOS hook: reconcile static routes whenever dhcpcd acquires or renews a lease
 case "$reason" in
   BOUND|INFORM|REBIND|REBOOT|RENEW)
     if [ ! -f /etc/eluvixos/.firstboot ]; then

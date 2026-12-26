@@ -22,24 +22,24 @@ export function compileNutUps(config: NutUpsConfig): NutUpsCompilationOutput {
     generateRandomNutMonitorPassword();
 
   const upsLines: string[] = [];
-  upsLines.push('# /etc/nut/ups.conf - Managed by Axonwall UPS');
+  upsLines.push('# /etc/nut/ups.conf - Managed by EluvixOS UPS');
   upsLines.push('maxretry = 3');
   upsLines.push('');
   upsLines.push(`[${safeName}]`);
   upsLines.push(`    driver = ${safeDriver}`);
   upsLines.push(`    port = ${safePort}`);
-  upsLines.push('    desc = "Axonwall Protected Battery Backup"');
+  upsLines.push('    desc = "EluvixOS Protected Battery Backup"');
   upsLines.push(`    override.battery.charge.low = ${safeShutdownBatteryPct}`);
   upsLines.push(`    override.battery.runtime.low = ${safeLowBatteryRuntimeSec}`);
   upsLines.push('');
 
   const nutLines: string[] = [];
-  nutLines.push('# /etc/nut/nut.conf - Managed by Axonwall UPS');
+  nutLines.push('# /etc/nut/nut.conf - Managed by EluvixOS UPS');
   nutLines.push('MODE=standalone');
   nutLines.push('');
 
   const usersLines: string[] = [
-    '# /etc/nut/upsd.users - Managed by Axonwall UPS',
+    '# /etc/nut/upsd.users - Managed by EluvixOS UPS',
     '[upsmon]',
     `    password = ${monPass}`,
     '    upsmon master',
@@ -47,7 +47,7 @@ export function compileNutUps(config: NutUpsConfig): NutUpsCompilationOutput {
   ];
 
   const upsmonLines: string[] = [
-    '# /etc/nut/upsmon.conf - Managed by Axonwall UPS',
+    '# /etc/nut/upsmon.conf - Managed by EluvixOS UPS',
     `MONITOR ${safeName}@localhost 1 upsmon ${monPass} master`,
     'MINSUPPLIES 1',
     'SHUTDOWNCMD "/sbin/shutdown -h +0"',

@@ -1,5 +1,5 @@
 [Unit]
-Description=Renew the Axonwall hub TLS certificate from the appliance CA when it nears expiry (B-14)
+Description=Renew the EluvixOS hub TLS certificate from the appliance CA when it nears expiry (B-14)
 After=network.target
 
 [Service]

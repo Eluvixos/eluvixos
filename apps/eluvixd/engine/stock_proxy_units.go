@@ -16,7 +16,7 @@ import (
 // binding :80/:443 — decknexus enable failed and, on .100, the
 // reverse-proxy-waf stock nginx default site held :80 and drove
 // an apply/rollback loop. The daemon caddy is the only caddy that
-// may run; nginx may run only with Axonwall's conf.d, never the
+// may run; nginx may run only with EluvixOS's conf.d, never the
 // distro default site.
 
 var (

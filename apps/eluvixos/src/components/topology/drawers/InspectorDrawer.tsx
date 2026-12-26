@@ -787,7 +787,7 @@ export function InspectorDrawer({
         {matchedPeer && (
           <div className="space-y-2.5 pb-3 border-b border-slate-800/80">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-              Peer Axonwall Host Connection
+              Peer EluvixOS Host Connection
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
@@ -913,7 +913,7 @@ export function InspectorDrawer({
                 }
                 className="accent-sky-500"
               />
-              <span className="text-slate-200">Use Axonwall HA mTLS Identity</span>
+              <span className="text-slate-200">Use EluvixOS HA mTLS Identity</span>
             </label>
 
             <div className="pt-2 flex items-center gap-2">

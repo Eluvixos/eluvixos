@@ -382,7 +382,7 @@ export default function BackupPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-1">
-                Introspects live disk partitioning (A/B slots, RAID, LUKS, ZFS), OS users &amp; SSH keys, enabled plugin packages, and full firewall DesiredState to build another Axonwall appliance just like this one.
+                Introspects live disk partitioning (A/B slots, RAID, LUKS, ZFS), OS users &amp; SSH keys, enabled plugin packages, and full firewall DesiredState to build another EluvixOS appliance just like this one.
               </p>
             </div>
           </div>

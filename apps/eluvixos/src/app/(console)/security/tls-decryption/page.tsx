@@ -226,7 +226,7 @@ function TlsDecryptionPageContent() {
         <div className="flex items-center justify-between p-4 bg-slate-950 border border-slate-800 rounded-lg gap-4">
           <div>
             <div className="font-mono text-sm text-emerald-400">
-              {matchedCa?.commonName || matchedCa?.name || 'Axonwall Inspection Root CA (Internal)'}
+              {matchedCa?.commonName || matchedCa?.name || 'EluvixOS Inspection Root CA (Internal)'}
             </div>
             <div className="text-xs text-slate-500 mt-1">
               {hasDownloadableCa

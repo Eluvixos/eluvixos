@@ -742,7 +742,7 @@ export default function VmHardwareEditorPage() {
                     }
                     className={inputCls}
                   >
-                    <option value="native">native (Axonwall QEMU)</option>
+                    <option value="native">native (EluvixOS QEMU)</option>
                     <option value="libvirt">libvirt (virtqemud / virsh)</option>
                   </select>
                   {draft.vmid === 100 ? (

@@ -77,7 +77,7 @@ export function compileHaProxy(config: HaProxyPluginConfig): string {
 
   const safeConfigMode = safeIdentifier(config.mode);
 
-  lines.push('# /etc/haproxy/haproxy.cfg - Managed by Axonwall HAProxy Plugin');
+  lines.push('# /etc/haproxy/haproxy.cfg - Managed by EluvixOS HAProxy Plugin');
   lines.push('');
   lines.push('global');
   lines.push('    log /dev/log local0');

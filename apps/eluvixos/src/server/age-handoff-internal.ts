@@ -368,7 +368,7 @@ export interface CredentialSheetInput {
 export function buildCredentialSheet(input: CredentialSheetInput): string {
   const issuedAt = (input.issuedAt ?? new Date()).toISOString();
   return [
-    'Axonwall account credentials',
+    'EluvixOS account credentials',
     '============================',
     '',
     `Username: ${input.username}`,

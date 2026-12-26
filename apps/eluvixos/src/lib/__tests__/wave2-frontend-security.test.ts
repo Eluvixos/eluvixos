@@ -446,7 +446,7 @@ describe('SEC-M18 & SEC-L21: Invite preview POST and login error allowlist', () 
     expect(resolveLoginQueryError('Invalid SSO callback')).toBe('Invalid SSO callback.');
     expect(resolveLoginQueryError('Invalid SSO state')).toBe('Invalid SSO state.');
     expect(resolveLoginQueryError('Your SSO account is not authorized for any Axonwall role')).toBe(
-      'Your SSO account is not authorized for any Axonwall role.'
+      'Your SSO account is not authorized for any EluvixOS role.'
     );
     expect(resolveLoginQueryError('SSO sign-in failed')).toBe('SSO sign-in failed.');
     expect(resolveLoginQueryError('sso_email_unverified')).toBe(

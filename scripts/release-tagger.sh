@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Release & Version Tagger
+# EluvixOS Release & Version Tagger
 # ==============================================================================
 # Usage:
 #   ./scripts/release-tagger.sh patch      # e.g. 0.1.8 -> 0.1.9 (no confirm)
@@ -131,7 +131,7 @@ fi
 TAG_NAME="v${NEW_VERSION}"
 
 echo "============================================================"
-echo " Axonwall Release Tagger"
+echo " EluvixOS Release Tagger"
 echo " Current Version: ${CURRENT_VERSION}"
 echo " New Version:     ${NEW_VERSION} (${TAG_NAME}) [${RELEASE_TYPE}]"
 echo "============================================================"
@@ -366,7 +366,7 @@ if [ "${PUSH_FLAG}" = true ]; then
   echo ">> Pushing HEAD and tag to origin..."
   git push origin HEAD
   git push origin "${TAG_NAME}"
-  echo ">> Pushed! GitHub Actions workflow \"Build Axonwall Appliance ISO\" will now trigger on tag ${TAG_NAME}."
+  echo ">> Pushed! GitHub Actions workflow \"Build Eluvix Appliance ISOs\" will now trigger on tag ${TAG_NAME}."
 else
   echo ""
   echo "To trigger GitHub Actions build for this release, push branch and tag:"

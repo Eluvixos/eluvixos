@@ -87,7 +87,7 @@ with unit_of_work() as session:
             username=bg_username,
             email=bg_email,
             password_hash=password_hash.hash(bg_password),
-            full_name="Axonwall Break-Glass Admin",
+            full_name="EluvixOS Break-Glass Admin",
             role_id="role-admin",
             is_active=True,
             is_verified=True,
@@ -481,7 +481,7 @@ export function buildDexManifests({
       {
         type: 'ldap',
         id: connectorId,
-        name: 'Axonwall OpenLDAP',
+        name: 'EluvixOS OpenLDAP',
         config: ldapConnectorConfig
       }
     ]
@@ -950,14 +950,27 @@ const ensureGroupSet = (rawCn) => {
   if (!groupMap.has(canonical)) groupMap.set(canonical, new Set());
   return { canonical, set: groupMap.get(canonical) };
 };
+const normDn = (raw) => String(raw || '').trim().replace(/\s*,\s*/g, ',').toLowerCase();
+const isUnderBase = (dn, base) => {
+  const n = normDn(dn);
+  const b = normDn(base);
+  return Boolean(n && b && n.includes('=') && (n === b || n.endsWith(',' + b)));
+};
+const firstRdnCn = (dn) => {
+  const s = String(dn || '').trim();
+  const m = /^cn=((?:\\.|[^,])+)/i.exec(s);
+  return m ? m[1].replace(/\\(.)/g, '$1').trim() : '';
+};
 for (const ge of groups) {
-  const cn = ge.attrs.cn?.[0]?.trim();
+  if (ge.dn && !isUnderBase(ge.dn, GROUP_BASE)) continue;
+  const cn = ge.dn ? firstRdnCn(ge.dn) : ge.attrs.cn?.[0]?.trim();
   if (!cn) continue;
   const { set } = ensureGroupSet(cn);
   for (const m of ge.attrs.memberuid || []) if (m.trim()) set.add(m.trim());
   for (const d of [...(ge.attrs.member || []), ...(ge.attrs.uniquemember || [])]) {
-    const m = /^(?:uid|cn)=([^,]+)/i.exec(d.trim());
-    if (m) set.add(m[1].trim());
+    if (!isUnderBase(d, USER_BASE)) continue;
+    const m = /^(?:uid|cn)=((?:\\.|[^,])+)/i.exec(d.trim());
+    if (m) set.add(m[1].replace(/\\(.)/g, '$1').trim());
   }
 }
 
@@ -966,12 +979,13 @@ const desired = new Map();
 const desiredByUid = new Map();
 const vigilGroupLower = VIGIL_GROUP.toLowerCase();
 for (const ue of users) {
+  if (ue.dn && !isUnderBase(ue.dn, USER_BASE)) continue;
   const uid = ue.attrs.uid?.[0]?.trim();
   if (!uid || (ue.attrs.pwdaccountlockedtime || []).length > 0) continue;
   const userGroups = new Set();
   for (const mo of ue.attrs.memberof || []) {
-    const m = /^cn=([^,]+)/i.exec(mo.trim());
-    const cn = m ? m[1].trim() : mo.trim();
+    if (!isUnderBase(mo, GROUP_BASE)) continue;
+    const cn = firstRdnCn(mo);
     if (cn) {
       const { canonical, set } = ensureGroupSet(cn);
       userGroups.add(canonical);
@@ -1812,7 +1826,7 @@ async function persistSyncConfigs({
 
   await writePrivateJsonFile(localPath, stateDoc);
 
-  // Also mirror into Axonwall daemon state path if directory exists or parent is writable
+  // Also mirror into EluvixOS daemon state path if directory exists or parent is writable
   try {
     const axonDir = path.dirname(DEFAULT_AXONWALL_SCIM_CONFIG_PATH);
     if (fsSync.existsSync(axonDir) || fsSync.existsSync('/var/lib/eluvixos')) {
@@ -1832,7 +1846,7 @@ async function persistSyncConfigs({
       await writePrivateJsonFile(DEFAULT_AXONWALL_SCIM_CONFIG_PATH, axonDoc);
     }
   } catch {
-    // Non-Axonwall host or non-root user: keep user config dir copy only
+    // Non-EluvixOS host or non-root user: keep user config dir copy only
   }
 
   return localPath;

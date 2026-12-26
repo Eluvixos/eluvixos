@@ -201,7 +201,7 @@ export default function WorkloadConsolePage() {
       <div className="flex-1 bg-black relative flex flex-col min-h-0 overflow-hidden">
         <div className="flex-1 flex flex-col min-h-0 p-4 font-mono text-xs text-emerald-400 bg-black">
           <div className="text-slate-500">
-            # Axonwall VT100 Serial Virtual Terminal - {workloadKind === 'lxc' ? `Container ${vmid}` : `VM ${vmid}`}
+            # EluvixOS VT100 Serial Virtual Terminal - {workloadKind === 'lxc' ? `Container ${vmid}` : `VM ${vmid}`}
           </div>
           <div className="text-slate-500">
             # Connected to {socketPath}

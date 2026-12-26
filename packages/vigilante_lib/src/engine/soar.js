@@ -683,7 +683,7 @@ export async function blockIp(arg1, arg2 = {}) {
     enforcedInKernel: false
   };
 
-  // If running on an Axonwall appliance, enforce in the kernel via axonwalld /v1/mcp/blackhole
+  // If running on an EluvixOS appliance, enforce in the kernel via axonwalld /v1/mcp/blackhole
   try {
     const daemonResp = await postToAxonwalldAgentSocket('/v1/mcp/blackhole', {
       target: ipAddress,

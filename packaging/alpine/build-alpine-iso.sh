@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Alpine Linux Appliance ISO Builder
+# EluvixOS Alpine Linux Appliance ISO Builder
 # Supports:
 #   --profile virt   Ultra-compact Virtual/Cloud Appliance (~135 MB)
 #   --profile lts    Bare-Metal & Hardware Appliance with NIC firmware (~165 MB)
@@ -203,20 +203,20 @@ chmod 0700 "${WORK_DIR}"
 trap 'rm -rf "${WORK_DIR}"' EXIT INT TERM
 OUTPUT_DIR="${REPO_ROOT}/packaging/alpine/output"
 if [[ "${EDITION}" == "vault" ]]; then
-  ISO_NAME="axonwall-vault-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-vault-alpine-${PROFILE}-amd64.iso"
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
-  ISO_NAME="axonwall-k3s-storage-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-k3s-storage-alpine-${PROFILE}-amd64.iso"
 elif [[ "${EDITION}" == "edge" ]]; then
   ISO_NAME="axonwall-edge-alpine-${PROFILE}-amd64.iso"
 elif [[ "${EDITION}" == "minimal" ]]; then
-  ISO_NAME="axonwall-minimal-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-minimal-alpine-${PROFILE}-amd64.iso"
 elif [[ "$MINIMAL" -eq 1 ]]; then
-  ISO_NAME="axonwall-alpine-${PROFILE}-minimal-amd64.iso"
+  ISO_NAME="eluvixos-alpine-${PROFILE}-minimal-amd64.iso"
 else
-  ISO_NAME="axonwall-alpine-${PROFILE}-amd64.iso"
+  ISO_NAME="eluvixos-alpine-${PROFILE}-amd64.iso"
 fi
 
-echo "=== Axonwall Alpine Linux ISO Builder (Edition: ${EDITION}, Profile: ${PROFILE}, Minimal: ${MINIMAL}) ==="
+echo "=== EluvixOS Alpine Linux ISO Builder (Edition: ${EDITION}, Profile: ${PROFILE}, Minimal: ${MINIMAL}) ==="
 
 # 1. Install ISO build tools inside Alpine
 apk update
@@ -283,7 +283,7 @@ xorriso -osirrox on -indev "${WORK_DIR}/base.iso" -extract / "${WORK_DIR}/iso" 2
 chmod -R u+w "${WORK_DIR}/iso"
 rm -f "${WORK_DIR}/base.iso"
 
-# 3. Populate offline APK repository with Axonwall runtime & networking packages
+# 3. Populate offline APK repository with EluvixOS runtime & networking packages
 # Minimal mode strips all extra shells/editors/CLI diagnostics (zsh, vim, starship,
 # tmux, btop, htop, iftop, sysstat, nmap, git, etckeeper, etc.) to keep the ISO
 # as small as possible while retaining 100% OpenLDAP + SSO + HA compatibility.
@@ -561,7 +561,7 @@ apk fetch --recursive --output "${WORK_DIR}/iso/apks/x86_64" "${PINNED_CORE_PKGS
 # Publisher identity across releases belongs to the release-signing
 # key; whether a persistent APK key is also warranted will be decided
 # together with the release-signing enablement, not here.
-echo "[+] Generating Axonwall signing key and indexing APK repository..."
+echo "[+] Generating EluvixOS signing key and indexing APK repository..."
 mkdir -p /root/.abuild "${WORK_DIR}/ovl/etc/apk/keys"
 # Audit L-19: by default the APK signing key stays ephemeral per build
 # (the documented trust decision below — intra-image integrity only;
@@ -595,7 +595,7 @@ PUBKEY_NAME="$(basename "${SIGN_KEY_PUB}")"
 apk index \
   --output "${WORK_DIR}/iso/apks/x86_64/APKINDEX.tar.gz" \
   --rewrite-arch x86_64 \
-  --description "Axonwall Appliance Offline Repository" \
+  --description "EluvixOS Appliance Offline Repository" \
   "${WORK_DIR}/iso/apks/x86_64/"*.apk
 
 abuild-sign -k "${SIGN_KEY_PRIV}" -p "${PUBKEY_NAME}" "${WORK_DIR}/iso/apks/x86_64/APKINDEX.tar.gz"
@@ -603,7 +603,7 @@ abuild-sign -k "${SIGN_KEY_PRIV}" -p "${PUBKEY_NAME}" "${WORK_DIR}/iso/apks/x86_
 # Ensure .boot_repository exists so initramfs find_boot_repositories locates it
 touch "${WORK_DIR}/iso/apks/.boot_repository"
 
-# Copy official Alpine and Axonwall signing public keys into overlay
+# Copy official Alpine and EluvixOS signing public keys into overlay
 cp -a /etc/apk/keys/* "${WORK_DIR}/ovl/etc/apk/keys/" 2>/dev/null || true
 cp -a "${SIGN_KEY_PUB}" "${WORK_DIR}/ovl/etc/apk/keys/"
 
@@ -635,7 +635,7 @@ for initrd in "${WORK_DIR}/iso/boot"/initramfs-*; do
   fi
 done
 
-# 4. Construct Axonwall APKOVL (Appliance Overlay)
+# 4. Construct EluvixOS APKOVL (Appliance Overlay)
 echo "[+] Building axonwall.apkovl.tar.gz overlay..."
 OVL="${WORK_DIR}/ovl"
 
@@ -1067,6 +1067,21 @@ else
 fi
 fi # EDITION != edge: edge ships no satellite binary
 
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
+MYELIN_VERSION="0.1.0"
+MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+mkdir -p "${OVL}/usr/sbin" "${OVL}/etc/eluvixos/myelin"
+if [[ ! -f "${OVL}/usr/sbin/myelin" ]]; then
+  echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${OVL}/usr/sbin/myelin" "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
+  echo "${MYELIN_SHA256}  ${OVL}/usr/sbin/myelin" | sha256sum -c -
+  chmod 755 "${OVL}/usr/sbin/myelin"
+fi
+if [[ -d "${REPO_ROOT}/packaging/myelin" ]]; then
+  cp "${REPO_ROOT}/packaging/myelin/"*.manifest.yaml "${OVL}/etc/eluvixos/myelin/" 2>/dev/null || true
+  chmod 0644 "${OVL}/etc/eluvixos/myelin/"*.manifest.yaml 2>/dev/null || true
+fi
+
 # write_core_k3s_bundled_json writes the bundled.json verification
 # record next to the pre-staged plugin binaries, in exactly the
 # format axonwalld's installBundledBinaries writes (relative path +
@@ -1434,18 +1449,18 @@ fi
 # Pack axonwall.apkovl.tar.gz into ISO root with maximum compression
 (cd "${OVL}" && tar -cf - . | gzip -9 > "${WORK_DIR}/iso/axonwall.apkovl.tar.gz")
 
-# 5. Update bootloader configs (SYSLINUX & GRUB EFI) with Axonwall branding, Next-Gen TUI Installer & Live modes
+# 5. Update bootloader configs (SYSLINUX & GRUB EFI) with EluvixOS branding, Next-Gen TUI Installer & Live modes
 STORAGE_MODULES="loop,squashfs,sd-mod,usb-storage,sr_mod,cdrom,isofs,virtio_blk,virtio_scsi,virtio_pci,nvme,ata_piix,ahci"
 
 if [[ "${EDITION}" == "k3s-storage" ]]; then
-  BOOT_MENU_TITLE="Axonwall K3s + OpenZFS Storage Host Boot Menu (Alpine Linux)"
-  BOOT_INSTALL_LABEL="^Install Axonwall K3s + ZFS Storage Host — TUI Installer (Recommended)"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall K3s + ZFS Storage Host — TUI Installer (Recommended)"
+  BOOT_MENU_TITLE="EluvixOS K3s + OpenZFS Storage Host Boot Menu (Alpine Linux)"
+  BOOT_INSTALL_LABEL="^Install EluvixOS K3s + ZFS Storage Host — TUI Installer (Recommended)"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS K3s + ZFS Storage Host — TUI Installer (Recommended)"
   BOOT_LIVE_LABEL="^Live Storage Host Mode (Evaluate K3s + OpenZFS)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall K3s Storage Host Live Mode"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS K3s Storage Host Live Mode"
   EDITION_KARG="axonwall.edition=k3s-storage "
-  ISO_VOL_ID="AXONWALL_K3S_ALP"
-  ISO_APP_ID="Axonwall Alpine K3s + ZFS Storage Host"
+  ISO_VOL_ID="ELUVIXOS_K3S_ALP"
+  ISO_APP_ID="EluvixOS Alpine K3s + ZFS Storage Host"
 elif [[ "${EDITION}" == "edge" ]]; then
   # Edge has no console TUI: the install entry is the unattended /
   # cloud-init path, not a TUI installer — the label says so.
@@ -1458,23 +1473,23 @@ elif [[ "${EDITION}" == "edge" ]]; then
   ISO_VOL_ID="AXONWALL_EDGE"
   ISO_APP_ID="Axonwall Alpine Edge Appliance"
 elif [[ "${EDITION}" == "minimal" ]]; then
-  BOOT_MENU_TITLE="Axonwall Minimal Edition Boot Menu (Alpine Linux)"
-  BOOT_INSTALL_LABEL="^Install Axonwall Minimal Edition (Reduced Attack Surface)"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall Minimal Edition (Reduced Attack Surface)"
+  BOOT_MENU_TITLE="EluvixOS Minimal Edition Boot Menu (Alpine Linux)"
+  BOOT_INSTALL_LABEL="^Install EluvixOS Minimal Edition (Reduced Attack Surface)"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS Minimal Edition (Reduced Attack Surface)"
   BOOT_LIVE_LABEL="^Live Minimal Mode (Web UI on 192.168.1.1:2966)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall Minimal Live Mode (Reduced Attack Surface)"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS Minimal Live Mode (Reduced Attack Surface)"
   EDITION_KARG="axonwall.edition=minimal "
-  ISO_VOL_ID="AXONWALL_MIN_ALP"
-  ISO_APP_ID="Axonwall Alpine Minimal Appliance (Reduced Attack Surface)"
+  ISO_VOL_ID="ELUVIXOS_MIN_ALP"
+  ISO_APP_ID="EluvixOS Alpine Minimal Appliance (Reduced Attack Surface)"
 else
-  BOOT_MENU_TITLE="Axonwall Next-Gen Appliance Boot Menu (Alpine Linux)"
-  BOOT_INSTALL_LABEL="^Install Axonwall OS — Next-Gen Branded TUI Installer (Recommended)"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall OS — Next-Gen Branded TUI Installer (Recommended)"
+  BOOT_MENU_TITLE="EluvixOS Next-Gen Appliance Boot Menu (Alpine Linux)"
+  BOOT_INSTALL_LABEL="^Install EluvixOS — Next-Gen Branded TUI Installer (Recommended)"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS — Next-Gen Branded TUI Installer (Recommended)"
   BOOT_LIVE_LABEL="^Live Appliance Mode (Evaluate & Web UI on 192.168.1.1:2966)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall Live Appliance Mode (Evaluate & Web UI)"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS Live Appliance Mode (Evaluate & Web UI)"
   EDITION_KARG=""
-  ISO_VOL_ID="AXONWALL_ALPINE"
-  ISO_APP_ID="Axonwall Alpine Firewall & Router Appliance"
+  ISO_VOL_ID="ELUVIXOS_ALPINE"
+  ISO_APP_ID="EluvixOS Alpine Firewall & Router Appliance"
 fi
 
 mkdir -p "${WORK_DIR}/iso/boot/syslinux" "${WORK_DIR}/iso/boot/grub/themes/axonwall"
@@ -1502,10 +1517,10 @@ if [[ "${EDITION}" == "vault" ]]; then
   # EDITION block above): its menu entries name the vault, not the
   # firewall appliance. EDITION_KARG is left as set — the vault is an
   # axonwall edition, so it is empty here.
-  BOOT_INSTALL_LABEL="Install Axonwall Vault to Storage Disk"
-  BOOT_GRUB_INSTALL_LABEL="Install Axonwall Vault to Storage Disk"
-  BOOT_LIVE_LABEL="Axonwall Vault (Live Mode)"
-  BOOT_GRUB_LIVE_LABEL="Axonwall Vault (Live Mode)"
+  BOOT_INSTALL_LABEL="Install EluvixOS Vault to Storage Disk"
+  BOOT_GRUB_INSTALL_LABEL="Install EluvixOS Vault to Storage Disk"
+  BOOT_LIVE_LABEL="EluvixOS Vault (Live Mode)"
+  BOOT_GRUB_LIVE_LABEL="EluvixOS Vault (Live Mode)"
 fi
 
 cat << SYSLINUX_EOF > "${WORK_DIR}/iso/boot/syslinux/syslinux.cfg"
@@ -1535,7 +1550,7 @@ if [[ "${EDITION}" == "axonwall" ]]; then
   cat << 'SYSLINUX_MINIMAL_EOF' >> "${WORK_DIR}/iso/boot/syslinux/syslinux.cfg"
 
 LABEL install-minimal
-  MENU LABEL Install Axonwall ^Minimal Edition (Reduced Attack Surface)
+  MENU LABEL Install EluvixOS ^Minimal Edition (Reduced Attack Surface)
   KERNEL /boot/vmlinuz-virt
   INITRD /boot/initramfs-virt
   APPEND modules=loop,squashfs,sd-mod,usb-storage,sr_mod,cdrom,isofs,virtio_blk,virtio_scsi,virtio_pci,nvme,ata_piix,ahci axonwall_edition=minimal axonwall_install=1 quiet console=tty0 console=ttyS0,9600
@@ -1551,7 +1566,7 @@ SYSLINUX_MINIMAL_EOF
     cat << 'SYSLINUX_K3S_EOF' >> "${WORK_DIR}/iso/boot/syslinux/syslinux.cfg"
 
 LABEL install-k3s-storage
-  MENU LABEL Install Axonwall ^K3s + ZFS Storage Host (Minimal)
+  MENU LABEL Install EluvixOS ^K3s + ZFS Storage Host (Minimal)
   KERNEL /boot/vmlinuz-virt
   INITRD /boot/initramfs-virt
   APPEND modules=loop,squashfs,sd-mod,usb-storage,sr_mod,cdrom,isofs,virtio_blk,virtio_scsi,virtio_pci,nvme,ata_piix,ahci axonwall_edition=k3s-storage axonwall_install=1 quiet console=tty0 console=ttyS0,9600
@@ -1611,7 +1626,7 @@ GRUB_EOF
 if [[ "${EDITION}" == "axonwall" ]]; then
   cat << GRUB_MINIMAL_EOF >> "${WORK_DIR}/iso/boot/grub/grub.cfg"
 
-menuentry "Install Axonwall Minimal Edition (Reduced Attack Surface)" {
+menuentry "Install EluvixOS Minimal Edition (Reduced Attack Surface)" {
   linux /boot/vmlinuz-${ALPINE_KERNEL_FLAVOR} modules=${STORAGE_MODULES} axonwall_edition=minimal axonwall_install=1 quiet console=tty0 console=ttyS0,9600
   initrd /boot/initramfs-${ALPINE_KERNEL_FLAVOR}
 }
@@ -1622,7 +1637,7 @@ GRUB_MINIMAL_EOF
   if [[ -x "${OVL}/var/lib/eluvixos/core-k3s/bin/k3s" ]]; then
     cat << GRUB_K3S_EOF >> "${WORK_DIR}/iso/boot/grub/grub.cfg"
 
-menuentry "Install Axonwall K3s + ZFS Storage Host (Minimal)" {
+menuentry "Install EluvixOS K3s + ZFS Storage Host (Minimal)" {
   linux /boot/vmlinuz-${ALPINE_KERNEL_FLAVOR} modules=${STORAGE_MODULES} axonwall_edition=k3s-storage axonwall_install=1 quiet console=tty0 console=ttyS0,9600
   initrd /boot/initramfs-${ALPINE_KERNEL_FLAVOR}
 }
@@ -1650,14 +1665,14 @@ if [[ "${EDITION}" == "vault" ]]; then
   # Override the edition-derived volume/app IDs (set in the EDITION
   # block above) so the vault ISO identifies itself as the vault.
   ISO_VOL_ID="AXONWALL_VAULT"
-  ISO_APP_ID="Axonwall Alpine Vault Appliance"
+  ISO_APP_ID="EluvixOS Alpine Vault Appliance"
 fi
 XORRISO_ARGS=(
   -as mkisofs
   -o "${OUTPUT_DIR}/${ISO_NAME}"
   -V "${ISO_VOL_ID}"
   -A "${ISO_APP_ID}"
-  -p "Axonwall Core Team"
+  -p "EluvixOS Core Team"
   -J -R -l
 )
 
@@ -1692,7 +1707,7 @@ xorriso "${XORRISO_ARGS[@]}"
 ISO_SIZE="$(du -sh "${OUTPUT_DIR}/${ISO_NAME}" | awk '{print $1}')"
 
 echo "================================================================================"
-echo "[✓] Successfully built Axonwall Alpine Appliance ISO!"
+echo "[✓] Successfully built EluvixOS Alpine Appliance ISO!"
 echo "    Path : ${OUTPUT_DIR}/${ISO_NAME}"
 echo "    Size : ${ISO_SIZE}"
 echo "    SHA256: $(cat "${OUTPUT_DIR}/${ISO_NAME}.sha256")"

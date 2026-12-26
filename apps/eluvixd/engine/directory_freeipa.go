@@ -625,7 +625,7 @@ func (p *freeIPAProvider) EnsureServiceBinding(pluginID string, spec PluginLDAPS
 	// cn=sysaccounts,cn=etc. The ACI granting it search access is
 	// install-time provisioning (spike-gated); a failed add/modify
 	// here is loud, never a silently unbound consumer.
-	addLdif := fmt.Sprintf("dn: %s\nobjectClass: top\nobjectClass: account\nobjectClass: simpleSecurityObject\ncn: %s\ndescription: Axonwall Dedicated LDAP Service Account for %s\nuserPassword%s\n",
+	addLdif := fmt.Sprintf("dn: %s\nobjectClass: top\nobjectClass: account\nobjectClass: simpleSecurityObject\ncn: %s\ndescription: EluvixOS Dedicated LDAP Service Account for %s\nuserPassword%s\n",
 		svcDN, svcCN, pluginID, ldifValue(secret))
 	if err := p.exec.Add(addLdif); err != nil {
 		if !strings.Contains(err.Error(), "Already exists") && !strings.Contains(err.Error(), "already exists") {

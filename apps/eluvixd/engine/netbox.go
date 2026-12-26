@@ -531,6 +531,17 @@ func (m *NetBoxManager) ApplyConfig(rawJSON []byte) error {
 		return err
 	}
 	ldapBindPass := m.readLDAPBindPassword()
+	ldapCaPEM := ""
+	for _, caCandidate := range []string{
+		"/var/lib/eluvixos/ldap/tls/ca.crt",
+		"/var/lib/eluvixos/secrets/ha-pki/ca.crt",
+		"/etc/eluvixos/freeipa/ca.crt",
+	} {
+		if data, rerr := os.ReadFile(caCandidate); rerr == nil && len(data) > 0 {
+			ldapCaPEM = string(data)
+			break
+		}
+	}
 
 	replacer := strings.NewReplacer(
 		`"__AXONWALL_NETBOX_DB_PASSWORD__"`, strconv.Quote(secrets.DBPassword),
@@ -539,6 +550,7 @@ func (m *NetBoxManager) ApplyConfig(rawJSON []byte) error {
 		`"__AXONWALL_NETBOX_SUPERUSER_PASSWORD__"`, strconv.Quote(secrets.SuperuserPassword),
 		`"__AXONWALL_NETBOX_API_TOKEN__"`, strconv.Quote(secrets.APIToken),
 		`"__AXONWALL_NETBOX_LDAP_BIND_PASSWORD__"`, strconv.Quote(ldapBindPass),
+		`"__AXONWALL_NETBOX_LDAP_CA_PEM__"`, strconv.Quote(ldapCaPEM),
 	)
 	renderedManifest := replacer.Replace(bundle.K3sManifestsYaml)
 
@@ -672,7 +684,7 @@ func (m *NetBoxManager) GetStatus(ctx context.Context) NetBoxStatus {
 		Domain:             "netbox.axonwall.local",
 		EndpointURL:        "https://netbox.axonwall.local",
 		InternalServiceURL: "http://netbox.netbox.svc.cluster.local:8080",
-		SiteName:           "Axonwall Appliance",
+		SiteName:           "EluvixOS Appliance",
 		SiteSlug:           "axonwall-appliance",
 		Pods:               []NetBoxPodStatus{},
 	}
@@ -1114,7 +1126,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 	// 1. Site
 	siteName := plan.Site.Name
 	if siteName == "" {
-		siteName = "Axonwall Appliance"
+		siteName = "EluvixOS Appliance"
 	}
 	siteSlug := plan.Site.Slug
 	if siteSlug == "" {
@@ -1133,7 +1145,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 
 	// 2. Manufacturer, Device Roles, Device Type
 	mfgID, err := client.ensureObject(ctx, "/api/dcim/manufacturers/", "slug", "axonwall", map[string]any{
-		"name": "Axonwall",
+		"name": "EluvixOS",
 		"slug": "axonwall",
 	}, nil)
 	if err != nil {
@@ -1160,7 +1172,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 	}, nil)
 	devTypeID, err := client.ensureObject(ctx, "/api/dcim/device-types/", "slug", "axonwall-appliance", map[string]any{
 		"manufacturer": mfgID,
-		"model":        "Axonwall Appliance",
+		"model":        "EluvixOS Appliance",
 		"slug":         "axonwall-appliance",
 	}, nil)
 	if err != nil {
@@ -1419,7 +1431,7 @@ func (m *NetBoxManager) SyncInventory(ctx context.Context, req *NetBoxSyncReques
 	// 8. Virtualization Cluster & VMs/LXCs
 	if len(plan.VirtualMachines) > 0 {
 		ctID, ctErr := client.ensureObject(ctx, "/api/virtualization/cluster-types/", "slug", "axonwall-hypervisor", map[string]any{
-			"name": "Axonwall Hypervisor",
+			"name": "EluvixOS Hypervisor",
 			"slug": "axonwall-hypervisor",
 		}, nil)
 		if ctErr != nil {
@@ -1880,7 +1892,7 @@ func (m *NetBoxManager) UpsertCablesAndDevices(ctx context.Context, req *NetBoxC
 
 	siteName := bundle.SyncPlan.Site.Name
 	if siteName == "" {
-		siteName = "Axonwall Appliance"
+		siteName = "EluvixOS Appliance"
 	}
 	siteSlug := bundle.SyncPlan.Site.Slug
 	if siteSlug == "" {
@@ -1898,7 +1910,7 @@ func (m *NetBoxManager) UpsertCablesAndDevices(ctx context.Context, req *NetBoxC
 	}
 
 	defaultMfgID, err := client.ensureObject(ctx, "/api/dcim/manufacturers/", "slug", "axonwall-discovered", map[string]any{
-		"name": "Axonwall Discovered",
+		"name": "EluvixOS Discovered",
 		"slug": "axonwall-discovered",
 	}, nil)
 	if err != nil {

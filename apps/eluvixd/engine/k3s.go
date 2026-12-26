@@ -477,8 +477,11 @@ func (m *K3sManager) ApplyConfig(rawJSON []byte) error {
 	// Ensure IP forwarding and loose reverse-path filtering (rp_filter=2) are active for K3s CNI overlay pod traffic
 	_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1", "net.ipv4.conf.all.rp_filter=2", "net.ipv4.conf.default.rp_filter=2").Run()
 
-	if err := os.MkdirAll(k3sEtcDir, 0755); err != nil {
+	if err := os.MkdirAll(k3sEtcDir, 0700); err != nil {
 		return fmt.Errorf("failed to create k3s config dir %q: %w", k3sEtcDir, err)
+	}
+	if err := os.Chmod(k3sEtcDir, 0700); err != nil {
+		return fmt.Errorf("failed to restrict k3s config dir %q: %w", k3sEtcDir, err)
 	}
 	if err := os.MkdirAll(k3sServerManifestDir, 0755); err != nil {
 		return fmt.Errorf("failed to create k3s manifest dir %q: %w", k3sServerManifestDir, err)
@@ -769,8 +772,8 @@ func maybeHealSingleNodeEtcdPeerIpDrift(k3sUnit string) error {
 func ensureKubeconfigPermissions() {
 	kubeconfigPath := filepath.Join(k3sEtcDir, "k3s.yaml")
 	if _, err := os.Stat(kubeconfigPath); err == nil {
-		_ = exec.Command("chown", ":axonwall-api", kubeconfigPath).Run()
-		_ = os.Chmod(kubeconfigPath, 0640)
+		_ = exec.Command("chown", "0:0", kubeconfigPath).Run()
+		_ = os.Chmod(kubeconfigPath, 0600)
 	}
 }
 
@@ -1227,7 +1230,7 @@ func (m *K3sManager) RestoreEtcdSnapshot(snapshotName string) error {
 // resolution uses — never a second hardcoded copy of the path.
 func defaultK3sServiceUnit() string {
 	return `[Unit]
-Description=Lightweight Kubernetes (Axonwall In-House K3s Engine)
+Description=Lightweight Kubernetes (EluvixOS In-House K3s Engine)
 Documentation=https://k3s.io
 Wants=network-online.target
 After=network-online.target
@@ -1333,7 +1336,7 @@ func ensureK3sLimitsDropIn() {
 
 func ensureK3sBpfSysctl() {
 	const confPath = "/etc/sysctl.d/90-axonwall-k3s-bpf.conf"
-	content := "# Axonwall K3s eBPF JIT budget & cgroupv2 BPF compatibility\n-net.core.bpf_jit_limit = 528482304\n-kernel.unprivileged_bpf_disabled = 1\n"
+	content := "# EluvixOS K3s eBPF JIT budget & cgroupv2 BPF compatibility\n-net.core.bpf_jit_limit = 528482304\n-kernel.unprivileged_bpf_disabled = 1\n"
 	if existing, err := os.ReadFile(confPath); err != nil || string(existing) != content {
 		_ = os.MkdirAll(filepath.Dir(confPath), 0755)
 		_ = os.WriteFile(confPath, []byte(content), 0644)

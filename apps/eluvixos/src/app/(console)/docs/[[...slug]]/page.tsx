@@ -203,7 +203,7 @@ export default function DocsPortalPage() {
 
         <iframe
           src={iframeSrc}
-          title="Axonwall Offline Documentation"
+          title="EluvixOS Offline Documentation"
           sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           className="w-full flex-1 border-0 bg-[#080c14]"
         />
@@ -242,9 +242,9 @@ export default function DocsPortalPage() {
         </div>
 
         <p className="text-sm text-slate-300 leading-relaxed">
-          Axonwall strips the 26 static documentation guides out of base images and `.deb` packages
+          EluvixOS strips the 26 static documentation guides out of base images and `.deb` packages
           to keep the console footprint lean. Read always-current documentation online at{' '}
-          <span className="font-mono text-emerald-400">axonwall.com/docs</span>, or install the
+          <span className="font-mono text-emerald-400">eluvix.com/docs</span>, or install the
           verified offline documentation bundle (~1.2 MB compressed) on demand for air-gapped
           environments.
         </p>
@@ -274,7 +274,7 @@ export default function DocsPortalPage() {
             className="px-4 py-2.5 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-950/40 transition inline-flex items-center gap-2"
           >
             <ExternalLink className="w-4 h-4" />
-            Read Online at axonwall.com/docs
+            Read Online at eluvix.com/docs
           </a>
 
           {status.installed ? (
@@ -330,8 +330,8 @@ export default function DocsPortalPage() {
           <div className="font-semibold text-slate-200">Air-Gapped Drop-In Option</div>
           <p>
             Stage{' '}
-            <code className="font-mono text-emerald-400">axonwall-docs-latest.tar.gz</code> +{' '}
-            <code className="font-mono text-emerald-400">axonwall-docs-latest.tar.gz.sha256</code>{' '}
+            <code className="font-mono text-emerald-400">eluvixos-docs-latest.tar.gz</code> +{' '}
+            <code className="font-mono text-emerald-400">eluvixos-docs-latest.tar.gz.sha256</code>{' '}
             under <code className="font-mono text-slate-200">/var/lib/eluvixos/downloads/</code>{' '}
             (or set <code className="font-mono text-slate-200">AXONWALL_DOCS_BUNDLE_PATH</code>),
             then click <strong>Install Offline Docs Plugin</strong>.

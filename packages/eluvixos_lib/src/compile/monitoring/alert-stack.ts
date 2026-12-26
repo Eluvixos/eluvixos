@@ -191,7 +191,7 @@ export function compileAlertStackBundle(
       `[ -n "$PODS" ] && MSG="$MSG Pods: $PODS"`,
       `[ -n "$CERTS" ] && MSG="$MSG UnreadyCerts: $CERTS"`,
       `if [ -n "$MSG" ]; then`,
-      `  wget -qO- --post-data="$MSG" --header="Title: K3s Cluster Alert" --header="Priority: high" ${ntfyTarget} >/dev/null 2>&1 || true`,
+      `  wget -qO- --post-data="$MSG" --header="Title: K3s Cluster Alert" --header="Priority: high" -- "$NTFY_TARGET_URL" >/dev/null 2>&1 || true`,
       `fi`,
     ].join('\n');
 
@@ -239,6 +239,9 @@ export function compileAlertStackBundle(
         `            - name: watcher`,
         `              image: alpine:3.21`,
         `              command: ["/bin/sh", "/scripts/watch.sh"]`,
+        `              env:`,
+        `                - name: NTFY_TARGET_URL`,
+        `                  value: ${yamlStr(ntfyTarget)}`,
         `              volumeMounts:\n                - name: script\n                  mountPath: /scripts`,
         `          volumes:\n            - name: script\n              configMap:\n                name: k8s-event-watcher-script\n                defaultMode: 0755`,
       ].join('\n'),

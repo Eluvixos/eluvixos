@@ -1,5 +1,5 @@
 #!/bin/sh
-# ZFSBootMenu v3.1.x Pre-Boot Autonomous Watchdog Hook for Axonwall Root-on-ZFS
+# ZFSBootMenu v3.1.x Pre-Boot Autonomous Watchdog Hook for EluvixOS Root-on-ZFS
 # Located at /etc/zfsbootmenu/hooks/setup.d/20-axonwall-watchdog.sh
 
 POOL="zroot"

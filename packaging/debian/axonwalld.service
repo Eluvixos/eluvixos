@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Privileged Firewall & Networking Daemon
+Description=EluvixOS Privileged Firewall & Networking Daemon
 Documentation=https://github.com/Eluvixos/eluvixos
 After=local-fs.target network-pre.target systemd-sysctl.service
 Requires=local-fs.target

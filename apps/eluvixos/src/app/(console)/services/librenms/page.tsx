@@ -579,7 +579,7 @@ export default function LibreNmsStudioPage() {
 
           <div className="p-5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">Axonwall Auto-Enrollment Plan</h2>
+              <h2 className="text-sm font-semibold text-white">EluvixOS Auto-Enrollment Plan</h2>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -1004,7 +1004,7 @@ export default function LibreNmsStudioPage() {
                       <tr>
                         <th className="p-2.5">Cable Pair</th>
                         <th className="p-2.5">Field</th>
-                        <th className="p-2.5">Axonwall / LibreNMS</th>
+                        <th className="p-2.5">EluvixOS / LibreNMS</th>
                         <th className="p-2.5">NetBox Existing</th>
                         <th className="p-2.5">Resolution</th>
                       </tr>

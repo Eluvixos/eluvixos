@@ -45,7 +45,7 @@ die() { echo "vault-firstboot: ERROR: $*" >&2; exit 1; }
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
 
 if command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null; then
-    plymouth display-message --text="Provisioning Axonwall Vault Appliance..." 2>/dev/null || true
+    plymouth display-message --text="Provisioning EluvixOS Vault Appliance..." 2>/dev/null || true
 fi
 
 # --- 0. Appliance credentials verification ---

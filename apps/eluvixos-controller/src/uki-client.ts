@@ -63,10 +63,26 @@ export function requestDirectUkiApi(opts: DirectUkiApiOptions): Promise<DirectUk
       timeout: opts.timeoutMs ?? 15_000,
     };
 
-    if (opts.caCertPath && fs.existsSync(opts.caCertPath)) {
-      tlsOpts.ca = fs.readFileSync(opts.caCertPath);
-      tlsOpts.rejectUnauthorized = true;
+    if (!opts.caCertPath || !fs.existsSync(opts.caCertPath)) {
+      reject(new Error('Refusing direct UKI API call without an explicit fleet CA certificate'));
+      return;
     }
+    const hostLower = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      hostLower === '169.254.169.254' ||
+      hostLower.startsWith('169.254.') ||
+      hostLower.startsWith('fe80:') ||
+      hostLower.startsWith('::ffff:169.254.') ||
+      hostLower.startsWith('::ffff:0.') ||
+      hostLower === 'metadata.google.internal' ||
+      hostLower === '0.0.0.0' ||
+      hostLower === '::'
+    ) {
+      reject(new Error(`Refusing disallowed targetUrl host for UKI API: ${parsedUrl.hostname}`));
+      return;
+    }
+    tlsOpts.ca = fs.readFileSync(opts.caCertPath);
+    tlsOpts.rejectUnauthorized = true;
     if (opts.clientCertPath && opts.clientKeyPath && fs.existsSync(opts.clientCertPath) && fs.existsSync(opts.clientKeyPath)) {
       tlsOpts.cert = fs.readFileSync(opts.clientCertPath);
       tlsOpts.key = fs.readFileSync(opts.clientKeyPath);

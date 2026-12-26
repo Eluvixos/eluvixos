@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Axonwall Cloud VIP Failover Hook for Virtual Machines
+# EluvixOS Cloud VIP Failover Hook for Virtual Machines
 # Triggered by keepalived notify_master / notify_backup scripts or HA supervisor
 
 PROVIDER="${1:-aws}" # aws | azure | gcp

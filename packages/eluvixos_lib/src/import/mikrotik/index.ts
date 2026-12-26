@@ -13,13 +13,41 @@ import type { ImportReport, ImportReviewItem } from '../types.js';
 
 function parseLineKeyValue(line: string): Record<string, string> {
   const result: Record<string, string> = {};
-  const regex = /(\S+?)=(?:"([^"]*)"|(\S+))/g;
-  let match: RegExpExecArray | null;
+  const len = line.length;
+  let i = 0;
 
-  while ((match = regex.exec(line)) !== null) {
-    const key = match[1];
-    const val = match[2] !== undefined ? match[2] : match[3];
-    result[key] = val;
+  while (i < len) {
+    while (i < len && /\s/.test(line[i])) i++;
+    const keyStart = i;
+    while (i < len && !/\s/.test(line[i]) && line[i] !== '=') i++;
+
+    if (i < len && line[i] === '=' && i > keyStart) {
+      const key = line.slice(keyStart, i);
+      i++; // skip '='
+      let val = '';
+      if (i < len && line[i] === '"') {
+        const qEnd = line.indexOf('"', i + 1);
+        if (qEnd !== -1) {
+          val = line.slice(i + 1, qEnd);
+          i = qEnd + 1;
+        } else {
+          const valStart = i;
+          while (i < len && !/\s/.test(line[i])) i++;
+          val = line.slice(valStart, i);
+        }
+      } else {
+        const valStart = i;
+        while (i < len && !/\s/.test(line[i])) i++;
+        if (i > valStart) val = line.slice(valStart, i);
+        else {
+          i++;
+          continue;
+        }
+      }
+      result[key] = val;
+    } else {
+      while (i < len && !/\s/.test(line[i])) i++;
+    }
   }
 
   // Check standalone flags like disabled=yes or action=...
@@ -120,7 +148,7 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
       const rosAction = (kv.action || 'accept').toLowerCase();
       if (['fasttrack-connection', 'log', 'passthrough', 'jump', 'return'].includes(rosAction)) {
         warnings.push(
-          `Skipped RouterOS filter rule with action="${rosAction}"${kv.comment ? ` ("${kv.comment}")` : ''}: non-terminal or RouterOS-specific flow control is not translated into an Axonwall block/pass rule.`,
+          `Skipped RouterOS filter rule with action="${rosAction}"${kv.comment ? ` ("${kv.comment}")` : ''}: non-terminal or RouterOS-specific flow control is not translated into an EluvixOS block/pass rule.`,
         );
         continue;
       }
@@ -132,32 +160,40 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
           .filter(Boolean);
         if (states.length > 0 && !states.includes('new') && !states.includes('invalid')) {
           warnings.push(
-            `Skipped RouterOS stateful connection-state="${kv['connection-state']}" rule${kv.comment ? ` ("${kv.comment}")` : ''}: Axonwall automatically emits ct state established,related accept.`,
+            `Skipped RouterOS stateful connection-state="${kv['connection-state']}" rule${kv.comment ? ` ("${kv.comment}")` : ''}: EluvixOS automatically emits ct state established,related accept.`,
           );
           continue;
         }
       }
 
       const action = rosAction === 'accept' ? 'pass' : rosAction === 'reject' ? 'reject' : 'block';
+      const rawProto = (kv.protocol || '').trim();
+      const negatedProto = rawProto.startsWith('!');
+      const normProto = (negatedProto ? rawProto.slice(1) : rawProto).toLowerCase();
       let proto: 'any' | 'tcp' | 'udp' | 'tcp_udp' | 'icmp' = 'any';
-      if (kv.protocol === 'tcp') proto = 'tcp';
-      else if (kv.protocol === 'udp') proto = 'udp';
-      else if (kv.protocol === 'icmp') proto = 'icmp';
+      if (normProto === 'tcp') proto = 'tcp';
+      else if (normProto === 'udp') proto = 'udp';
+      else if (normProto === 'icmp') proto = 'icmp';
 
       const isOutputChain = (kv.chain || '').toLowerCase() === 'output';
       const direction: 'in' | 'out' = isOutputChain ? 'out' : 'in';
 
+      const rawIface = isOutputChain
+        ? (kv['out-interface'] || kv['in-interface'])
+        : kv['in-interface'];
+      const negatedIface = Boolean(rawIface && rawIface.trim().startsWith('!'));
       const mapMikrotikIface = (rawName?: string): string => {
         if (!rawName) return 'any';
-        const lower = rawName.toLowerCase();
+        const cleaned = rawName.trim().startsWith('!') ? rawName.trim().slice(1) : rawName.trim();
+        const lower = cleaned.toLowerCase();
         if (lower.includes('wan') || lower.includes('ether1')) return 'wan';
         if (lower.includes('lan') || lower.includes('ether2') || lower.includes('bridge')) return 'lan';
         return lower;
       };
 
-      const iface = isOutputChain
-        ? mapMikrotikIface(kv['out-interface'] || kv['in-interface'])
-        : mapMikrotikIface(kv['in-interface']);
+      const iface = mapMikrotikIface(rawIface);
+      const negatedSrcPort = Boolean(kv['src-port'] && kv['src-port'].trim().startsWith('!'));
+      const negatedDstPort = Boolean(kv['dst-port'] && kv['dst-port'].trim().startsWith('!'));
 
       let rawSrc = kv['src-address'] || (kv['src-address-list'] ? (kv['src-address-list'].startsWith('!') ? `!$${kv['src-address-list'].slice(1).replace(/[^a-zA-Z0-9_]/g, '_')}` : `$${kv['src-address-list'].replace(/[^a-zA-Z0-9_]/g, '_')}`) : 'any');
       let negatedSrc = false;
@@ -173,7 +209,13 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
         rawDst = rawDst.slice(1) || 'any';
       }
 
-      const hasNegation = (negatedSrc && rawSrc !== 'any') || (negatedDst && rawDst !== 'any');
+      const hasNegation =
+        (negatedSrc && rawSrc !== 'any') ||
+        (negatedDst && rawDst !== 'any') ||
+        negatedProto ||
+        negatedIface ||
+        negatedSrcPort ||
+        negatedDstPort;
       const ruleIndex = rules.length;
       const baseDesc = kv.comment || `RouterOS Rule (${kv.chain || 'filter'})`;
       const finalDesc = hasNegation ? `[REVIEW: Negated match] ${baseDesc}` : baseDesc;
@@ -361,7 +403,7 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
     }
   }
 
-  // Convert rawInterfaces to Axonwall Interface list
+  // Convert rawInterfaces to EluvixOS Interface list
   const interfaces: Interface[] = [];
   if (Object.keys(rawInterfaces).length === 0) {
     // Default fallback if none detected
@@ -401,19 +443,53 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
     });
   }
 
-  // Assemble DHCP Subnets
+  // Assemble DHCP Subnets (capped, IP-in-CIDR matched per subnet to prevent O(S*L) amplification)
+  const MAX_IMPORTED_SUBNETS = 128;
+  const MAX_IMPORTED_LEASES = 4096;
+  const ipv4ToInt = (ip: string): number | null => {
+    const parts = ip.trim().split('.');
+    if (parts.length !== 4) return null;
+    let out = 0;
+    for (const p of parts) {
+      if (!/^\d{1,3}$/.test(p)) return null;
+      const n = Number(p);
+      if (n < 0 || n > 255) return null;
+      out = ((out << 8) | n) >>> 0;
+    }
+    return out;
+  };
+  const ipInCidr = (ip: string, cidr: string): boolean => {
+    const [base, prefixStr] = cidr.split('/');
+    const ipInt = ipv4ToInt(ip);
+    const baseInt = ipv4ToInt(base || '');
+    const prefix = Number(prefixStr);
+    if (ipInt === null || baseInt === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+    return ((ipInt & mask) >>> 0) === ((baseInt & mask) >>> 0);
+  };
   const subnets: DhcpSubnet[] = [];
   const primaryPool = Object.values(pools)[0] || { start: '192.168.88.100', end: '192.168.88.200' };
-  const allStaticLeases = Object.values(dhcpLeases).flat().map((l) => ({
+  const allStaticLeases = Object.values(dhcpLeases).flat().slice(0, MAX_IMPORTED_LEASES).map((l) => ({
     mac: l.mac,
     ip: l.ip,
     hostname: l.comment ? l.comment.toLowerCase().replace(/[^a-z0-9-]/g, '') : '',
     description: l.comment || '',
   }));
 
-  const netEntries = Object.entries(dhcpNetworks);
+  const netEntries = Object.entries(dhcpNetworks).slice(0, MAX_IMPORTED_SUBNETS);
+  let remainingLeaseBudget = MAX_IMPORTED_LEASES;
   if (netEntries.length > 0) {
     for (const [netCidr, netInfo] of netEntries) {
+      const seenLeaseIps = new Set<string>();
+      const matchedLeases = allStaticLeases.filter((l) => {
+        if (remainingLeaseBudget <= 0) return false;
+        if (!ipInCidr(l.ip, netCidr)) return false;
+        const key = `${l.mac.toLowerCase()}|${l.ip}`;
+        if (seenLeaseIps.has(key)) return false;
+        seenLeaseIps.add(key);
+        remainingLeaseBudget--;
+        return true;
+      });
       subnets.push({
         interface: 'lan',
         subnet: netCidr,
@@ -421,7 +497,7 @@ export function importMikrotikConfig(rscContent: string): ImportReport {
         poolEnd: primaryPool.end,
         routers: netInfo.gateway ? [netInfo.gateway] : ['192.168.88.1'],
         dnsServers: netInfo.dns && netInfo.dns.length > 0 ? netInfo.dns : ['192.168.88.1'],
-        staticMappings: allStaticLeases,
+        staticMappings: matchedLeases,
         enabled: true,
       });
     }

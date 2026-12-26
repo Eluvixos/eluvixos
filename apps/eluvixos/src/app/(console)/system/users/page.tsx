@@ -1238,7 +1238,7 @@ export default function LocalUsersPage() {
                 Automatically disable Root SSH login once an Administrator exists in OpenLDAP
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                When enabled and at least one unlocked <code className="text-emerald-400 font-mono">axonwall-admin</code> user is enrolled, Axonwall sets <code className="text-cyan-300 font-mono">PermitRootLogin no</code> in <code className="font-mono">/etc/ssh/sshd_config.d/axonwall.conf</code>.
+                When enabled and at least one unlocked <code className="text-emerald-400 font-mono">axonwall-admin</code> user is enrolled, EluvixOS sets <code className="text-cyan-300 font-mono">PermitRootLogin no</code> in <code className="font-mono">/etc/ssh/sshd_config.d/axonwall.conf</code>.
               </p>
             </label>
           </div>
@@ -1578,7 +1578,7 @@ export default function LocalUsersPage() {
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500"
                 />
                 <p className="text-[11px] text-slate-500 mt-1">
-                  One OpenSSH public key per line. Axonwall enforces strict SSH key security permissions.
+                  One OpenSSH public key per line. EluvixOS enforces strict SSH key security permissions.
                 </p>
               </div>
 

@@ -86,7 +86,7 @@ type EtckeeperFileChange struct {
 }
 
 // EtckeeperConfig represents the parsed configuration from /etc/etckeeper/etckeeper.conf
-// and Axonwall's managed ignore list in /etc/.gitignore.
+// and EluvixOS's managed ignore list in /etc/.gitignore.
 type EtckeeperConfig struct {
 	VCS                      string   `json:"vcs"`
 	DailyAutocommit          bool     `json:"dailyAutocommit"`
@@ -188,7 +188,7 @@ func (m *EtckeeperManager) Init() error {
 
 	// If the real .git directory exists on disk, ensure git user.name/email and baseline ignore rules are set.
 	if info, err := os.Stat(filepath.Join(gitDir, "config")); err == nil && !info.IsDir() {
-		_ = m.gitCmd("config", "user.name", "Axonwall Etckeeper").Run()
+		_ = m.gitCmd("config", "user.name", "EluvixOS Etckeeper").Run()
 		_ = m.gitCmd("config", "user.email", "etckeeper@axonwall.local").Run()
 
 		cfg := m.readConfigLocked()
@@ -215,7 +215,7 @@ func (m *EtckeeperManager) commitLocked(message, author string) error {
 	cleanMsg := strings.ReplaceAll(message, "\n", " ")
 	cleanMsg = strings.TrimSpace(cleanMsg)
 	if cleanMsg == "" {
-		cleanMsg = "Automated commit of /etc changes via Axonwall"
+		cleanMsg = "Automated commit of /etc changes via EluvixOS"
 	}
 
 	safeAuthor := strings.TrimSpace(strings.ReplaceAll(author, `"`, ""))
@@ -350,7 +350,7 @@ func (m *EtckeeperManager) syncCustomIgnoreLocked(patterns []string) error {
 
 	outLines = append(outLines, "")
 	outLines = append(outLines, axonwallIgnoreBeginMarker)
-	outLines = append(outLines, "# Custom ignore patterns configured via Axonwall Web Console")
+	outLines = append(outLines, "# Custom ignore patterns configured via EluvixOS Web Console")
 	outLines = append(outLines, cleaned...)
 	outLines = append(outLines, axonwallIgnoreEndMarker)
 	outLines = append(outLines, "")
@@ -504,7 +504,7 @@ func (m *EtckeeperManager) UpdateConfig(input EtckeeperConfig) (EtckeeperConfig,
 	}
 
 	var b strings.Builder
-	b.WriteString("# /etc/etckeeper/etckeeper.conf -- Managed by Axonwall\n")
+	b.WriteString("# /etc/etckeeper/etckeeper.conf -- Managed by EluvixOS\n")
 	b.WriteString(fmt.Sprintf("VCS=\"%s\"\n\n", vcs))
 	b.WriteString("# Options passed to git commit when run by etckeeper.\n")
 	b.WriteString(fmt.Sprintf("GIT_COMMIT_OPTIONS=\"%s\"\n\n", gitOpts))
@@ -538,7 +538,7 @@ func (m *EtckeeperManager) UpdateConfig(input EtckeeperConfig) (EtckeeperConfig,
 	b.WriteString("# Remote repository to push each commit to.\n")
 	b.WriteString(fmt.Sprintf("PUSH_REMOTE=\"%s\"\n\n", pushRemote))
 
-	b.WriteString("# Axonwall automatic commit when applying configuration bundles.\n")
+	b.WriteString("# EluvixOS automatic commit when applying configuration bundles.\n")
 	if input.AutoCommitOnApply {
 		b.WriteString("AXONWALL_AUTOCOMMIT_ON_APPLY=1\n")
 	} else {
@@ -568,7 +568,7 @@ func (m *EtckeeperManager) UpdateConfig(input EtckeeperConfig) (EtckeeperConfig,
 
 	// Commit the configuration update itself if repository is initialized
 	if _, err := os.Stat(filepath.Join(m.etcDir, ".git")); err == nil {
-		_ = m.commitLocked("Updated etckeeper configuration via Axonwall Web Console", "admin")
+		_ = m.commitLocked("Updated etckeeper configuration via EluvixOS Web Console", "admin")
 	}
 
 	return m.readConfigLocked(), nil

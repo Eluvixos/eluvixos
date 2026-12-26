@@ -715,8 +715,11 @@ export async function invokeUkiApiAction(payload: {
   body?: unknown;
 }): Promise<FleetApiEnvelope<Record<string, unknown>>> {
   const session = await getSession();
+  const isDirectMode = Boolean(payload.targetUrl || payload.bearerToken);
   const isReadOrCompile =
-    payload.method === 'GET' || (payload.method === 'POST' && payload.path === '/api/v1/config/compile');
+    !isDirectMode &&
+    Boolean(payload.satelliteId) &&
+    (payload.method === 'GET' || (payload.method === 'POST' && payload.path === '/api/v1/config/compile'));
   assertActionPermitted(session, isReadOrCompile ? 'operator' : 'admin');
   await assertPluginEnabled('fleet-controller');
   const { baseUrl, token } = await resolveControllerConnection();

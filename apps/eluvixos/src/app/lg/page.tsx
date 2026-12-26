@@ -46,11 +46,11 @@ export default function PublicLookingGlassPage() {
             <ShieldAlert className="h-8 w-8 text-amber-400 mx-auto" />
             <h1 className="text-lg font-bold text-slate-100">Looking Glass Unavailable</h1>
             <p className="text-sm text-slate-400">
-              {disabledMessage || 'The public BGP Looking Glass endpoint is disabled on this Axonwall appliance.'}
+              {disabledMessage || 'The public BGP Looking Glass endpoint is disabled on this EluvixOS appliance.'}
             </p>
             <div className="pt-2 inline-flex items-center gap-1.5 text-xs font-mono text-slate-500">
               <Globe className="h-3.5 w-3.5" />
-              <span>Enable `bgp-looking-glass` and `lookingGlass.publicEnabled` in Axonwall to publish this portal.</span>
+              <span>Enable `bgp-looking-glass` and `lookingGlass.publicEnabled` in EluvixOS to publish this portal.</span>
             </div>
           </div>
         ) : (

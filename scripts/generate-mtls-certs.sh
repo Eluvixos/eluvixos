@@ -10,13 +10,13 @@ chmod 0700 "$CERTS_DIR"
 cd "$CERTS_DIR"
 umask 077
 
-echo "Generating Axonwall Root CA..."
+echo "Generating EluvixOS Root CA..."
 # Root CA Key
 openssl genrsa -out ca.key 4096
 
 # Root CA Certificate
 openssl req -x509 -new -nodes -key ca.key -sha256 -days 3650 -out ca.crt \
-    -subj "/C=US/ST=State/L=City/O=Axonwall/OU=Security/CN=Axonwall Root CA"
+    -subj "/C=US/ST=State/L=City/O=EluvixOS/OU=Security/CN=EluvixOS Root CA"
 
 echo "Generating Core Hub Server Certificate..."
 # Hub Key
@@ -24,7 +24,7 @@ openssl genrsa -out hub.key 2048
 
 # Hub CSR
 openssl req -new -key hub.key -out hub.csr \
-    -subj "/C=US/ST=State/L=City/O=Axonwall/OU=Core/CN=hub.axonwall.local"
+    -subj "/C=US/ST=State/L=City/O=EluvixOS/OU=Core/CN=hub.axonwall.local"
 
 # Hub Cert
 cat > hub_ext.cnf << EOF
@@ -49,7 +49,7 @@ openssl genrsa -out satellite.key 2048
 
 # Satellite CSR
 openssl req -new -key satellite.key -out satellite.csr \
-    -subj "/C=US/ST=State/L=City/O=Axonwall/OU=Satellite/CN=satellite.axonwall.local"
+    -subj "/C=US/ST=State/L=City/O=EluvixOS/OU=Satellite/CN=satellite.axonwall.local"
 
 # Satellite Cert
 cat > sat_ext.cnf << EOF

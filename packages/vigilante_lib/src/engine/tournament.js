@@ -921,6 +921,11 @@ export class TournamentEngine {
     const safeChallenges = Array.from(this.challenges.values()).map(({ defaultFlag, ...rest }) => rest);
     const safeAdState = {
       ...this.adState,
+      services: (this.adState.services || []).map(svc => {
+        if (!svc || typeof svc !== 'object') return svc;
+        const { defaultFlag, ...restSvc } = svc;
+        return restSvc;
+      }),
       tickHistory: (this.adState.tickHistory || []).map(tickRec => {
         if (!tickRec || !tickRec.services) return tickRec;
         const safeServices = {};

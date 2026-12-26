@@ -971,7 +971,7 @@ export function K9sExplorerWorkbench() {
               Native CLI <code className="font-mono text-white">k9s</code> (v0.51.0) Pre-Installed
             </div>
             <p className="text-slate-400">
-              SSH into any Axonwall node or use Web Shell — KUBECONFIG is auto-detected for{' '}
+              SSH into any EluvixOS node or use Web Shell — KUBECONFIG is auto-detected for{' '}
               <code className="font-mono text-slate-200">/etc/rancher/k3s/k3s.yaml</code> (or sync locally with{' '}
               <code className="font-mono text-emerald-300">axonwall-kubeconfig</code>).
             </p>

@@ -94,7 +94,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'High Availability (HA)', href: '/ha', icon: ArrowRightLeft, pluginId: 'high-availability' },
       { name: 'Backup & Recovery', href: '/system/backup', icon: HardDrive },
       { name: 'A/B System Updates', href: '/system/updates', icon: RefreshCw },
-      { name: 'Axonwall Studio (Kernel)', href: '/system/kernel', icon: Cpu, badge: 'KSPP', pluginId: 'custom-kernel-studio' },
+      { name: 'EluvixOS Studio (Kernel)', href: '/system/kernel', icon: Cpu, badge: 'KSPP', pluginId: 'custom-kernel-studio' },
       { name: 'Service Supervisor', href: '/system/services', icon: Server },
       { name: 'Plugin Store & Roles', href: '/system/plugins', icon: Boxes, badge: 'Core' },
       { name: 'MCP Security AI Control', href: '/system/mcp', icon: KeyRound, badge: 'AuthZ', pluginId: 'mcp-ai-control' },
@@ -627,7 +627,7 @@ export function ConsoleSidebar() {
 
       {/* Footer Info */}
       <div className="p-3 border-t border-slate-800 text-[11px] text-slate-500 flex items-center justify-between shrink-0">
-        <span className="font-mono">EluvixOS v0.28.2</span>
+        <span className="font-mono">EluvixOS v0.32.0</span>
         <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
           Active

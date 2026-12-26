@@ -18,7 +18,7 @@ age-keygen -o key.txt   # prints: Public key: age1...
 ```
 
 The private key (`AGE-SECRET-KEY-1...` in `key.txt`) never leaves the
-user's machine. Axonwall rejects a pasted private key outright.
+user's machine. EluvixOS rejects a pasted private key outright.
 
 Store the recipient either:
 

@@ -208,7 +208,7 @@ export function TriadSyncModal({
           <div>
             <h2 className="text-sm font-semibold text-white">NetBox &amp; LibreNMS Triad Synchronization</h2>
             <p className="text-xs text-slate-400">
-              Bi-directional sync between Axonwall Topology Studio, NetBox DCIM/Cables &amp; LibreNMS SNMP/LLDP
+              Bi-directional sync between EluvixOS Topology Studio, NetBox DCIM/Cables &amp; LibreNMS SNMP/LLDP
             </p>
           </div>
           <button

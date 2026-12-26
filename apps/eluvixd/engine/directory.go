@@ -405,7 +405,7 @@ func seedUserZshrc(homeDir string, uid, gid int) {
 	_ = os.Chown(homeDir, uid, gid)
 	zshrcPath := filepath.Join(homeDir, ".zshrc")
 	if _, err := os.Stat(zshrcPath); os.IsNotExist(err) {
-		content := "# Axonwall ZSH User Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n"
+		content := "# EluvixOS ZSH User Profile\n[ -f /etc/zsh/axonwall.zsh ] && source /etc/zsh/axonwall.zsh\n"
 		if skelData, err := os.ReadFile("/etc/skel/.zshrc"); err == nil && len(skelData) > 0 {
 			content = string(skelData)
 		}
@@ -557,7 +557,7 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 	for attempt := 0; attempt < 3; attempt++ {
 		err = d.CreateUser(CreateUserRequest{
 			Username:      "admin",
-			Comment:       "Axonwall Break-Glass Administrator",
+			Comment:       "EluvixOS Break-Glass Administrator",
 			Password:      adminPass,
 			ApplianceRole: "admin",
 			Shell:         adminShell,
@@ -608,9 +608,9 @@ func (d *DirectoryManager) readInitialAdminPasswordWithState() (string, bool) {
 	}
 	randBytes := make([]byte, 16)
 	if _, err := rand.Read(randBytes); err == nil {
-		return hex.EncodeToString(randBytes), sawScrypt
+		return "Axw-" + hex.EncodeToString(randBytes), sawScrypt
 	}
-	return fmt.Sprintf("axonwall-%d", time.Now().UnixNano()), sawScrypt
+	return fmt.Sprintf("Axonwall-%d", time.Now().UnixNano()), sawScrypt
 }
 
 func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
@@ -1273,12 +1273,13 @@ func (d *DirectoryManager) CreateUser(req CreateUserRequest) error {
 	}
 
 	d.mu.RLock()
-	minLen := d.policy.MinLength
 	baseDN := d.baseDN
 	d.mu.RUnlock()
 
-	if req.Password != "" && len(req.Password) < minLen {
-		return fmt.Errorf("password must be at least %d characters long (per appliance password policy)", minLen)
+	if req.Password != "" {
+		if err := ValidatePasswordWithPolicy(req.Password, d.GetPolicy()); err != nil {
+			return err
+		}
 	}
 
 	role := req.ApplianceRole
@@ -2494,7 +2495,7 @@ func (d *DirectoryManager) SyncRootSshPolicy() error {
 	}
 
 	sshdConf := fmt.Sprintf(`# ==============================================================================
-# Axonwall Hardened SSH Configuration (Keys Only + SSSD/OpenLDAP Integration)
+# EluvixOS Hardened SSH Configuration (Keys Only + SSSD/OpenLDAP Integration)
 # ==============================================================================
 PermitRootLogin %s
 PasswordAuthentication no
@@ -2864,7 +2865,7 @@ objectClass: top
 objectClass: simpleSecurityObject
 objectClass: organizationalRole
 cn: %s
-description: Axonwall Dedicated LDAP Service Account for %s
+description: EluvixOS Dedicated LDAP Service Account for %s
 userPassword: %s
 `, svcDN, svcCN, pluginID, sshaHash)
 	cmd, cmdErr := d.ldapCommand("ldapadd", "-c")

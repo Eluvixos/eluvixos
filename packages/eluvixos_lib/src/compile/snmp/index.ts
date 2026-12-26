@@ -53,7 +53,7 @@ export function compileSnmpd(config: SnmpPluginConfig, defaultBindAddresses?: st
       ? validBindAddrs.map((ip) => (ip.includes(':') ? `udp6:[${ip}]:${port}` : `udp:${ip}:${port}`)).join(',')
       : `udp:127.0.0.1:${port},udp6:[::1]:${port}`;
 
-  lines.push('# /etc/snmp/snmpd.conf - Managed by Axonwall SNMP Plugin');
+  lines.push('# /etc/snmp/snmpd.conf - Managed by EluvixOS SNMP Plugin');
   lines.push(`agentAddress ${agentAddrSpec}`);
   lines.push('');
   lines.push(`sysLocation ${safeLocation}`);
@@ -92,7 +92,7 @@ export function compileSnmpdPersistentUsers(config: SnmpPluginConfig): string {
   if (users.length === 0) return '';
 
   const lines: string[] = [
-    '# /var/lib/snmp/snmpd.conf - Managed by Axonwall SNMP Plugin (0600)',
+    '# /var/lib/snmp/snmpd.conf - Managed by EluvixOS SNMP Plugin (0600)',
   ];
   for (const u of users) {
     if (u.securityLevel === 'authNoPriv') {

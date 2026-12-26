@@ -337,7 +337,7 @@ async function proxyNetBox(request: NextRequest): Promise<NextResponse> {
   const target = await resolveNetBoxTarget();
   if (!target.enabled) {
     return serviceUnavailableResponse(
-      'NetBox is currently disabled in Axonwall services configuration. Enable the NetBox plugin to access the embedded UI.',
+      'NetBox is currently disabled in EluvixOS services configuration. Enable the NetBox plugin to access the embedded UI.',
     );
   }
 

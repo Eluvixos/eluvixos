@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Axonwall Unified Host Malware, Rootkit & Ghost-in-the-Ring Kernel Hunter
+# EluvixOS Unified Host Malware, Rootkit & Ghost-in-the-Ring Kernel Hunter
 # Executes classic scanners (rkhunter, chkrootkit, clamscan, aide, lynis, yara,
 # unhide, debsums) + Ring-0 io_uring & eBPF rootkit telemetry checks.
 # =============================================================================
@@ -56,4 +56,4 @@ if [[ -x /usr/local/bin/hunt-ebpf-rootkits.sh ]]; then
   /usr/local/bin/hunt-ebpf-rootkits.sh || true
 fi
 
-echo -e "\n[+] Axonwall Host Malware & Kernel Rootkit Hunt Completed."
+echo -e "\n[+] EluvixOS Host Malware & Kernel Rootkit Hunt Completed."

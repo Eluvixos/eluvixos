@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall HA State Transition Notification Hook
+# EluvixOS HA State Transition Notification Hook
 # Invoked by Keepalived on state transitions (MASTER / BACKUP / FAULT)
 # ==============================================================================
 set -eu

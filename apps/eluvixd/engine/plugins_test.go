@@ -473,7 +473,7 @@ func TestDocsPortalPluginLifecycleAndVerification(t *testing.T) {
 		"manifest.json":                `{"id":"docs-portal","version":"0.15.1","guides":2}`,
 	})
 	tarSum := sha256.Sum256(tarBytes)
-	shaContent := []byte(fmt.Sprintf("%s  axonwall-docs-latest.tar.gz\n", hex.EncodeToString(tarSum[:])))
+	shaContent := []byte(fmt.Sprintf("%s  eluvixos-docs-latest.tar.gz\n", hex.EncodeToString(tarSum[:])))
 	shaDigest := sha256.Sum256(shaContent)
 	sigBytes, err := rsa.SignPKCS1v15(rand.Reader, privKey, crypto.SHA256, shaDigest[:])
 	if err != nil {
@@ -482,11 +482,11 @@ func TestDocsPortalPluginLifecycleAndVerification(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/axonwall-docs-latest.tar.gz":
+		case "/eluvixos-docs-latest.tar.gz":
 			_, _ = w.Write(tarBytes)
-		case "/axonwall-docs-latest.tar.gz.sha256":
+		case "/eluvixos-docs-latest.tar.gz.sha256":
 			_, _ = w.Write(shaContent)
-		case "/axonwall-docs-latest.tar.gz.sha256.sig":
+		case "/eluvixos-docs-latest.tar.gz.sha256.sig":
 			_, _ = w.Write(sigBytes)
 		default:
 			http.NotFound(w, r)
@@ -579,17 +579,17 @@ func TestDocsPortalRejectsTamperedHashSignatureAndTarSlip(t *testing.T) {
 	})
 
 	t.Run("tampered_sha256", func(t *testing.T) {
-		badSHA := []byte("0000000000000000000000000000000000000000000000000000000000000000  axonwall-docs-latest.tar.gz\n")
+		badSHA := []byte("0000000000000000000000000000000000000000000000000000000000000000  eluvixos-docs-latest.tar.gz\n")
 		d := sha256.Sum256(badSHA)
 		sig, _ := rsa.SignPKCS1v15(rand.Reader, privKey, crypto.SHA256, d[:])
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/axonwall-docs-latest.tar.gz":
+			case "/eluvixos-docs-latest.tar.gz":
 				_, _ = w.Write(validTar)
-			case "/axonwall-docs-latest.tar.gz.sha256":
+			case "/eluvixos-docs-latest.tar.gz.sha256":
 				_, _ = w.Write(badSHA)
-			case "/axonwall-docs-latest.tar.gz.sha256.sig":
+			case "/eluvixos-docs-latest.tar.gz.sha256.sig":
 				_, _ = w.Write(sig)
 			default:
 				http.NotFound(w, r)
@@ -615,17 +615,17 @@ func TestDocsPortalRejectsTamperedHashSignatureAndTarSlip(t *testing.T) {
 
 	t.Run("untrusted_signature", func(t *testing.T) {
 		sum := sha256.Sum256(validTar)
-		shaBytes := []byte(fmt.Sprintf("%s  axonwall-docs-latest.tar.gz\n", hex.EncodeToString(sum[:])))
+		shaBytes := []byte(fmt.Sprintf("%s  eluvixos-docs-latest.tar.gz\n", hex.EncodeToString(sum[:])))
 		d := sha256.Sum256(shaBytes)
 		badSig, _ := rsa.SignPKCS1v15(rand.Reader, otherKey, crypto.SHA256, d[:])
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/axonwall-docs-latest.tar.gz":
+			case "/eluvixos-docs-latest.tar.gz":
 				_, _ = w.Write(validTar)
-			case "/axonwall-docs-latest.tar.gz.sha256":
+			case "/eluvixos-docs-latest.tar.gz.sha256":
 				_, _ = w.Write(shaBytes)
-			case "/axonwall-docs-latest.tar.gz.sha256.sig":
+			case "/eluvixos-docs-latest.tar.gz.sha256.sig":
 				_, _ = w.Write(badSig)
 			default:
 				http.NotFound(w, r)
@@ -655,17 +655,17 @@ func TestDocsPortalRejectsTamperedHashSignatureAndTarSlip(t *testing.T) {
 			"../escape.html":  "pwned",
 		})
 		sum := sha256.Sum256(slipTar)
-		shaBytes := []byte(fmt.Sprintf("%s  axonwall-docs-latest.tar.gz\n", hex.EncodeToString(sum[:])))
+		shaBytes := []byte(fmt.Sprintf("%s  eluvixos-docs-latest.tar.gz\n", hex.EncodeToString(sum[:])))
 		d := sha256.Sum256(shaBytes)
 		sig, _ := rsa.SignPKCS1v15(rand.Reader, privKey, crypto.SHA256, d[:])
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/axonwall-docs-latest.tar.gz":
+			case "/eluvixos-docs-latest.tar.gz":
 				_, _ = w.Write(slipTar)
-			case "/axonwall-docs-latest.tar.gz.sha256":
+			case "/eluvixos-docs-latest.tar.gz.sha256":
 				_, _ = w.Write(shaBytes)
-			case "/axonwall-docs-latest.tar.gz.sha256.sig":
+			case "/eluvixos-docs-latest.tar.gz.sha256.sig":
 				_, _ = w.Write(sig)
 			default:
 				http.NotFound(w, r)
@@ -691,17 +691,17 @@ func TestDocsPortalRejectsTamperedHashSignatureAndTarSlip(t *testing.T) {
 
 	t.Run("rejects_mismatched_sha256_filename", func(t *testing.T) {
 		sum := sha256.Sum256(validTar)
-		wrongNameSHA := []byte(fmt.Sprintf("%s  axonwall-docs-0.0.1-evil.tar.gz\n", hex.EncodeToString(sum[:])))
+		wrongNameSHA := []byte(fmt.Sprintf("%s  eluvixos-docs-0.0.1-evil.tar.gz\n", hex.EncodeToString(sum[:])))
 		d := sha256.Sum256(wrongNameSHA)
 		sig, _ := rsa.SignPKCS1v15(rand.Reader, privKey, crypto.SHA256, d[:])
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/axonwall-docs-latest.tar.gz":
+			case "/eluvixos-docs-latest.tar.gz":
 				_, _ = w.Write(validTar)
-			case "/axonwall-docs-latest.tar.gz.sha256":
+			case "/eluvixos-docs-latest.tar.gz.sha256":
 				_, _ = w.Write(wrongNameSHA)
-			case "/axonwall-docs-latest.tar.gz.sha256.sig":
+			case "/eluvixos-docs-latest.tar.gz.sha256.sig":
 				_, _ = w.Write(sig)
 			default:
 				http.NotFound(w, r)
@@ -726,13 +726,13 @@ func TestDocsPortalRejectsTamperedHashSignatureAndTarSlip(t *testing.T) {
 
 	t.Run("local_path_with_sha256_env_and_shipped_key_succeeds", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		bundlePath := filepath.Join(tmpDir, "axonwall-docs-latest.tar.gz")
+		bundlePath := filepath.Join(tmpDir, "eluvixos-docs-latest.tar.gz")
 		if err := os.WriteFile(bundlePath, validTar, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256(validTar)
 		sumHex := hex.EncodeToString(sum[:])
-		shaBytes := []byte(fmt.Sprintf("%s  axonwall-docs-latest.tar.gz\n", sumHex))
+		shaBytes := []byte(fmt.Sprintf("%s  eluvixos-docs-latest.tar.gz\n", sumHex))
 		if err := os.WriteFile(bundlePath+".sha256", shaBytes, 0o644); err != nil {
 			t.Fatal(err)
 		}

@@ -138,7 +138,7 @@ export default function PowerManagementPage() {
           probeTimerRef.current = null;
           setIsReconnecting(false);
           setIsExecuting(false);
-          alert('Axonwall Appliance is back online! Reloading system state...');
+          alert('EluvixOS Appliance is back online! Reloading system state...');
           window.location.reload();
         }
       } catch {
@@ -238,7 +238,7 @@ export default function PowerManagementPage() {
           <div>
             <h3 className="text-lg font-semibold text-foreground">Reboot in Progress</h3>
             <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
-              Axonwall is cycling network services and booting into the requested partition slot. Probing control plane
+              EluvixOS is cycling network services and booting into the requested partition slot. Probing control plane
               socket... (Attempt {pingAttempts})
             </p>
           </div>
@@ -475,7 +475,7 @@ export default function PowerManagementPage() {
             <div className="text-xs text-muted-foreground space-y-2 leading-relaxed bg-muted/30 p-3 rounded-lg border border-border/40">
               {modalAction === 'reboot_current' && (
                 <p>
-                  Are you sure you want to reboot Axonwall into{' '}
+                  Are you sure you want to reboot EluvixOS into{' '}
                   <strong className="text-foreground">Slot {activeSlot?.slot} (v{activeSlot?.version || 'Unknown'})</strong>?
                   All active firewall connections will be momentarily interrupted while services reload.
                 </p>

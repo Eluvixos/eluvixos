@@ -1,9 +1,9 @@
 
 ================================================================================
-  Axonwall Appliance (Alpine Linux Live ISO)
+  EluvixOS Appliance (Alpine Linux Live ISO)
 ================================================================================
   • Console TUI Menu:                  Switch to tty1 (Alt+F1)
-  • Install Axonwall to permanent disk: Run 'axonwall-install'
+  • Install EluvixOS to permanent disk: Run 'axonwall-install'
   • Default Web & Console Credentials: admin / axonwall
   • Default Root Login:                root / axonwall
 ================================================================================

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Debian Package (.deb) Builder
+# EluvixOS Debian Package (.deb) Builder
 # ==============================================================================
 set -euo pipefail
 
@@ -10,7 +10,7 @@ WORK_DIR="${SCRIPT_DIR}/build"
 OUTPUT_DIR="${SCRIPT_DIR}/output"
 
 # Extract version from package.json
-VERSION=$(node -p "require('${ROOT_DIR}/package.json').version" 2>/dev/null || echo "0.28.2")
+VERSION=$(node -p "require('${ROOT_DIR}/package.json').version" 2>/dev/null || echo "0.32.0")
 ARCH="amd64"
 
 # D-M9 (round-3): flavor-specific packages. The updater used to fetch the
@@ -54,15 +54,15 @@ case "${EDITION}" in
     ;;
 esac
 if [ "${EDITION}" = "axonwall" ]; then
-  PKG_NAME="axonwall_${VERSION}_${ARCH}"
-  PKG_DEB_NAME="axonwall"
+  PKG_NAME="eluvixos_${VERSION}_${ARCH}"
+  PKG_DEB_NAME="eluvixos"
 else
-  PKG_NAME="axonwall-${EDITION}_${VERSION}_${ARCH}"
-  PKG_DEB_NAME="axonwall-${EDITION}"
+  PKG_NAME="eluvixos-${EDITION}_${VERSION}_${ARCH}"
+  PKG_DEB_NAME="eluvixos-${EDITION}"
 fi
 
 echo "================================================================================"
-echo "Axonwall Debian Package Builder"
+echo "EluvixOS Debian Package Builder"
 echo "  Package: ${PKG_NAME}.deb"
 echo "  Edition: ${EDITION}"
 echo "  Version: ${VERSION}"
@@ -86,39 +86,39 @@ case "${EDITION}" in
   vault)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="Axonwall Vault Edition — Immutable S3 Backup Vault"
+    PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
+    PKG_DESC="EluvixOS Vault Edition — Immutable S3 Backup Vault"
     PKG_DESC_LONG=$' SeaweedFS-backed immutable backup vault with S3 Object Lock.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   k3s-storage)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, iptables, bridge-utils, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault, axonwall-beaver"
-    PKG_DESC="Axonwall K3s-Storage Edition — Barebones K3s + OpenZFS Storage Host"
+    PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-vault, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
+    PKG_DESC="EluvixOS K3s-Storage Edition — Barebones K3s + OpenZFS Storage Host"
     PKG_DESC_LONG=$' Lean K3s + OpenZFS + OpenEBS storage host.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   minimal)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="Axonwall Minimal Edition — Zero-Role Control Plane Appliance"
-    PKG_DESC_LONG=$' Hardened zero-role Axonwall host containing only the core control\n plane, Web UI, local POSIX auth, and base OS tooling.\n Roles and plugins can be installed on demand after deployment.'
+    PKG_CONFLICTS="eluvixos, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
+    PKG_DESC="EluvixOS Minimal Edition — Zero-Role Control Plane Appliance"
+    PKG_DESC_LONG=$' Hardened zero-role EluvixOS host containing only the core control\n plane, Web UI, local POSIX auth, and base OS tooling.\n Roles and plugins can be installed on demand after deployment.'
     ;;
   beaver)
-    # Beaver = full Axonwall payload + rsyslog ingest; variant preset,
+    # Beaver = full EluvixOS payload + rsyslog ingest; variant preset,
     # not a stripped edition.
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, rsyslog, rsyslog-gnutls, rsyslog-omhttp"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage"
-    PKG_DESC="Axonwall Beaver Edition \u2014 Centralized Log Server"
-    PKG_DESC_LONG=$' Full Axonwall plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
+    PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
+    PKG_DESC="EluvixOS Beaver Edition \u2014 Centralized Log Server"
+    PKG_DESC_LONG=$' Full EluvixOS plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
     ;;
   *)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
-    PKG_CONFLICTS="axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="Modern Linux Router & Lean Next-Gen Firewall"
-    PKG_DESC_LONG=$' Axonwall Lean Router/NGFW Core built on Linux nftables, Kea DHCP,\n Unbound DNS, WireGuard, Next.js Web Console, and a privileged Go\n daemon with commit-confirm transaction safety and on-demand plugins.'
+    PKG_CONFLICTS="eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
+    PKG_DESC="EluvixOS — Modern Linux Router, Storage & Lean Next-Gen Appliance"
+    PKG_DESC_LONG=$' EluvixOS Lean Router/NGFW Core built on Linux nftables, Kea DHCP,\n Unbound DNS, WireGuard, Next.js Web Console, and a privileged Go\n daemon with commit-confirm transaction safety and on-demand plugins.'
     ;;
 esac
 cat << EOF > "${WORK_DIR}/DEBIAN/control"
@@ -127,10 +127,11 @@ Version: ${VERSION}
 Section: net
 Priority: optional
 Architecture: ${ARCH}
-Maintainer: Axonwall Core Team <ops@axonwall.io>
+Maintainer: EluvixOS Core Team <ops@eluvix.com>
 Depends: ${PKG_DEPENDS}
 Recommends: ${PKG_RECOMMENDS}
 Conflicts: ${PKG_CONFLICTS}
+Replaces: axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver
 Homepage: https://eluvix.com
 Description: ${PKG_DESC}
 ${PKG_DESC_LONG}
@@ -215,6 +216,16 @@ fi
 cp "${SCRIPT_DIR}/axonwall-rotate-hub-cert" "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 chmod 755 "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
+MYELIN_VERSION="0.1.0"
+MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+if [[ ! -f "${WORK_DIR}/usr/sbin/myelin" ]]; then
+  echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/usr/sbin/myelin" "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
+  echo "${MYELIN_SHA256}  ${WORK_DIR}/usr/sbin/myelin" | sha256sum -c -
+  chmod 755 "${WORK_DIR}/usr/sbin/myelin"
+fi
+
 # D-M9: the satellites bin dir and the edge UKI are NGFW payload
 # (build-iso.sh ships them for the axonwall flavor only; the Alpine
 # builder removes the satellites dir for k3s-storage).
@@ -224,6 +235,12 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   fi
 
   if [[ -f "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
+    if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
+      sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi"
+    elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
+      echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
+      exit 1
+    fi
     mkdir -p "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A"
     cp "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
     chmod 0644 "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
@@ -524,6 +541,11 @@ if [[ "${EDITION}" != "minimal" ]] && [[ -d "${CHROOT_SRC}/etc/eluvixos/yara" ]]
   mkdir -p "${WORK_DIR}/etc/eluvixos/yara"
   cp -a "${CHROOT_SRC}/etc/eluvixos/yara/." "${WORK_DIR}/etc/eluvixos/yara/"
   chmod -R a+rX "${WORK_DIR}/etc/eluvixos/yara"
+fi
+if [[ -d "${ROOT_DIR}/packaging/myelin" ]]; then
+  mkdir -p "${WORK_DIR}/etc/eluvixos/myelin"
+  cp "${ROOT_DIR}/packaging/myelin/"*.manifest.yaml "${WORK_DIR}/etc/eluvixos/myelin/" 2>/dev/null || true
+  chmod 0644 "${WORK_DIR}/etc/eluvixos/myelin/"*.manifest.yaml 2>/dev/null || true
 fi
 if [[ -d "${CHROOT_SRC}/etc/eluvixos/branding" ]]; then
   mkdir -p "${WORK_DIR}/etc/eluvixos/branding"
@@ -982,7 +1004,7 @@ fi
 
 (cd "${OUTPUT_DIR}" && sha256sum "${PKG_NAME}.deb" > "${PKG_NAME}.deb.sha256")
 echo "================================================================================"
-echo "[✓] Successfully built Axonwall Debian Package:"
+echo "[✓] Successfully built EluvixOS Debian Package:"
 echo "    ${OUTPUT_DIR}/${PKG_NAME}.deb"
 echo "    ${OUTPUT_DIR}/${PKG_NAME}.deb.sha256"
 echo "================================================================================"

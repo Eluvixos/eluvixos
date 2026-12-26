@@ -408,7 +408,7 @@ export function importIptablesConfig(rulesContent: string): ImportReport {
         }
 
         if (hasUnsupportedNegation) {
-          const explanation = `iptables rule "${baseDesc}" (${line}) uses an inverted (!) interface, protocol, or port match that Axonwall cannot represent natively. Imported with enabled: false.`;
+          const explanation = `iptables rule "${baseDesc}" (${line}) uses an inverted (!) interface, protocol, or port match that EluvixOS cannot represent natively. Imported with enabled: false.`;
           const suggestedResolution = `Rewrite the inverted interface/protocol/port rule using explicit positive match rules before enabling.`;
           warnings.push(explanation + ' ' + suggestedResolution);
           reviewItems.push({

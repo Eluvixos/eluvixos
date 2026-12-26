@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# update-kubeconfig.sh — Axonwall K3s Credentials & ~/.kube/config Synchronizer
+# update-kubeconfig.sh — EluvixOS K3s Credentials & ~/.kube/config Synchronizer
 #
-# Retrieves administrative credentials from an Axonwall K3s cluster and
+# Retrieves administrative credentials from an EluvixOS K3s cluster and
 # merges/writes them into the current user's ~/.kube/config file.
 #
 # Supports:
-#   • Local execution directly on an Axonwall host (/etc/rancher/k3s/k3s.yaml)
+#   • Local execution directly on an EluvixOS host (/etc/rancher/k3s/k3s.yaml)
 #   • Remote execution over SSH from an administrator's workstation/laptop
 #   • Automatic failover VIP resolution (from /etc/eluvixos/ha.yaml or --server)
 #   • Non-destructive merging into existing ~/.kube/config with automated backup
@@ -49,7 +49,7 @@ Options:
   -h, --help                Show this help message.
 
 Examples:
-  # On an Axonwall appliance:
+  # On an EluvixOS appliance:
   ${SCRIPT_NAME}                      # Sets up ~/.kube/config for the current user
   ${SCRIPT_NAME} --vip                # Points ~/.kube/config to the HA Virtual IP from /etc/eluvixos/ha.yaml
 

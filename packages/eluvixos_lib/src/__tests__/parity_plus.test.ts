@@ -365,7 +365,7 @@ describe('Axonwall Parity-Plus Architecture Suite (@eluvixos/lib)', () => {
     const frrFile = bundle.files.find((f) => f.path === '/etc/frr/frr.conf');
     expect(frrFile?.content).toContain('network 10.10.0.240/29');
     expect(frrFile?.content).toContain('neighbor 127.0.0.1 remote-as 65010');
-    expect(frrFile?.content).toContain('Axonwall K3s Cilium BGP Speaker');
+    expect(frrFile?.content).toContain('EluvixOS K3s Cilium BGP Speaker');
   });
 
   it('auto-detects, imports, and merges Proxmox VE 8.x and TrueNAS SCALE configurations', () => {

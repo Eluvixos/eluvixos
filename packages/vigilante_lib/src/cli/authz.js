@@ -41,7 +41,7 @@ Commands:
     --cluster <name>              Target cluster
     --source loopback|any         Caller source (default: any)
     --auth-method <method>        session | token | oidc | ldap | any (default: token)
-  ldap-status                     Inspect Axonwall OpenLDAP integration & reachability
+  ldap-status                     Inspect EluvixOS OpenLDAP integration & reachability
   ldap-test <username> <password> Test OpenLDAP user bind and CASL role resolution
 `;
 

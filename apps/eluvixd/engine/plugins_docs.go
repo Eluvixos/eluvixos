@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	defaultDocsDownloadBase = "https://github.com/Eluvixos/eluvixos/releases/download"
-	localDocsDropinPath     = "/var/lib/eluvixos/downloads/axonwall-docs-latest.tar.gz"
+	defaultDocsDownloadBase   = "https://github.com/Eluvixos/eluvixos/releases/download"
+	localDocsDropinPath       = "/var/lib/eluvixos/downloads/eluvixos-docs-latest.tar.gz"
+	legacyLocalDocsDropinPath = "/var/lib/eluvixos/downloads/axonwall-docs-latest.tar.gz"
 )
 
 var semverPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.]+)?$`)
@@ -275,16 +276,16 @@ func (pm *PluginManager) buildDocsCandidateURLs(version string) []string {
 	if overrideBase != "" {
 		var urls []string
 		if version != "" {
-			urls = append(urls, fmt.Sprintf("%s/axonwall-docs-%s.tar.gz", overrideBase, version))
+			urls = append(urls, fmt.Sprintf("%s/eluvixos-docs-%s.tar.gz", overrideBase, version))
 		}
-		urls = append(urls, fmt.Sprintf("%s/axonwall-docs-latest.tar.gz", overrideBase))
+		urls = append(urls, fmt.Sprintf("%s/eluvixos-docs-latest.tar.gz", overrideBase))
 		return urls
 	}
 	var urls []string
 	if version != "" {
-		urls = append(urls, fmt.Sprintf("%s/v%s/axonwall-docs-%s.tar.gz", defaultDocsDownloadBase, version, version))
+		urls = append(urls, fmt.Sprintf("%s/v%s/eluvixos-docs-%s.tar.gz", defaultDocsDownloadBase, version, version))
 	}
-	urls = append(urls, fmt.Sprintf("%s/rolling-latest/axonwall-docs-latest.tar.gz", defaultDocsDownloadBase))
+	urls = append(urls, fmt.Sprintf("%s/rolling-latest/eluvixos-docs-latest.tar.gz", defaultDocsDownloadBase))
 	return urls
 }
 
@@ -305,12 +306,19 @@ func (pm *PluginManager) acquireVerifiedDocsArchive(tmpDir string, logOut *strin
 	}
 	requiredLocalSHA := true
 	if localPath == "" {
-		cacheDocsPath := filepath.Join(pluginCacheDir(), "docs-portal", "axonwall-docs-latest.tar.gz")
+		cacheDocsPath := filepath.Join(pluginCacheDir(), "docs-portal", "eluvixos-docs-latest.tar.gz")
+		legacyCacheDocsPath := filepath.Join(pluginCacheDir(), "docs-portal", "axonwall-docs-latest.tar.gz")
 		if info, err := os.Stat(cacheDocsPath); err == nil && info.Mode().IsRegular() {
 			localPath = cacheDocsPath
 			requiredLocalSHA = true
+		} else if info, err := os.Stat(legacyCacheDocsPath); err == nil && info.Mode().IsRegular() {
+			localPath = legacyCacheDocsPath
+			requiredLocalSHA = true
 		} else if info, err := os.Stat(localDocsDropinPath); err == nil && info.Mode().IsRegular() {
 			localPath = localDocsDropinPath
+			requiredLocalSHA = true
+		} else if info, err := os.Stat(legacyLocalDocsDropinPath); err == nil && info.Mode().IsRegular() {
+			localPath = legacyLocalDocsDropinPath
 			requiredLocalSHA = true
 		}
 	}
@@ -442,7 +450,7 @@ func (pm *PluginManager) installDocsPortal() PluginActionResponse {
 		}
 	}
 
-	tmpDir, err := os.MkdirTemp("", "axonwall-docs-install-*")
+	tmpDir, err := os.MkdirTemp("", "eluvixos-docs-install-*")
 	if err != nil {
 		return PluginActionResponse{Success: false, Message: fmt.Sprintf("Failed to allocate temp dir: %v", err)}
 	}
@@ -577,6 +585,6 @@ func (pm *PluginManager) uninstallDocsPortal() PluginActionResponse {
 
 	return PluginActionResponse{
 		Success: true,
-		Message: "Uninstalled Offline Documentation Portal and freed local bundle storage (online docs remain available at https://axonwall.com/docs).",
+		Message: "Uninstalled Offline Documentation Portal and freed local bundle storage (online docs remain available at https://eluvix.com/docs).",
 	}
 }

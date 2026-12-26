@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"math/big"
@@ -22,8 +23,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -160,6 +163,7 @@ type k3sPairingSession struct {
 	redeemedByHostname      string
 	redeemedByIp            string
 	redeemedAt              time.Time
+	existingNodesAtRedeem   map[string]bool
 	joinedNodeName          string
 	joinedAt                time.Time
 	binaryTicket            string
@@ -202,7 +206,6 @@ func defaultK3sPairingHooks(m *K3sManager) k3sPairingHooks {
 		},
 		sshAuthKeyGlobs: []string{
 			"/root/.ssh/authorized_keys",
-			"/home/*/.ssh/authorized_keys",
 		},
 		loopbackDialFn:         dialLocalhostTLSFingerprints,
 		localAddrsFn:           net.InterfaceAddrs,
@@ -569,10 +572,17 @@ func (m *K3sManager) RedeemPairingSession(req K3sPairRedeemRequest, clientIP str
 	}
 
 	hostname := sanitizePairingHostname(req.Hostname)
+	// Always bind reconciliation IP to the observed peer IP, never unverified req.NodeIp.
 	effectiveNodeIP := normIP
-	if parsedNodeIP, normNodeIP, okNodeIP := parsePairingIP(req.NodeIp); okNodeIP {
-		if matched.allowRemoteSource || isPrivateOrLocalPairingIP(parsedNodeIP) {
-			effectiveNodeIP = normNodeIP
+	var existingNodes map[string]bool
+	if hooks.probeNodesFn != nil {
+		if curNodes, err := hooks.probeNodesFn(context.Background()); err == nil {
+			existingNodes = make(map[string]bool, len(curNodes))
+			for _, n := range curNodes {
+				if n.Name != "" {
+					existingNodes[n.Name] = true
+				}
+			}
 		}
 	}
 
@@ -597,6 +607,7 @@ func (m *K3sManager) RedeemPairingSession(req K3sPairRedeemRequest, clientIP str
 	matched.redeemedByHostname = hostname
 	matched.redeemedByIp = effectiveNodeIP
 	matched.redeemedAt = now
+	matched.existingNodesAtRedeem = existingNodes
 	matched.serverUrl = serverURL
 	matched.binaryTicket = ticket
 	matched.binaryTicketBoundIP = normIP
@@ -766,7 +777,7 @@ func (m *K3sManager) ReconcilePairedNodesOnce(ctx context.Context) bool {
 	}
 
 	for _, t := range targets {
-		matchedNode, ok := matchK3sNodeForSession(nodes, t.sess.redeemedByIp, t.sess.redeemedByHostname)
+		matchedNode, ok := matchK3sNodeForSessionExcluding(nodes, t.sess.redeemedByIp, t.sess.redeemedByHostname, t.sess.existingNodesAtRedeem)
 		if !ok {
 			continue
 		}
@@ -1463,26 +1474,119 @@ func sanitizeSSHAuthorizedKeyLine(raw string) (string, bool) {
 	return keyType + " " + b64 + " " + comment, true
 }
 
+type verifiedSSHKeySource struct {
+	path        string
+	expectedUID uint32
+	checkUID    bool
+}
+
+func resolvePrivilegedAdminSSHKeySources() []verifiedSSHKeySource {
+	adminUsers := map[string]bool{"root": true}
+	if grpData, err := os.ReadFile("/etc/group"); err == nil {
+		scanner := bufio.NewScanner(bytes.NewReader(grpData))
+		for scanner.Scan() {
+			parts := strings.Split(strings.TrimSpace(scanner.Text()), ":")
+			if len(parts) < 4 {
+				continue
+			}
+			switch parts[0] {
+			case "axonwall-admin", "sudo", "wheel":
+				for _, m := range strings.Split(parts[3], ",") {
+					if u := strings.TrimSpace(m); u != "" {
+						adminUsers[u] = true
+					}
+				}
+			}
+		}
+	}
+	var sources []verifiedSSHKeySource
+	if pwData, err := os.ReadFile("/etc/passwd"); err == nil {
+		scanner := bufio.NewScanner(bytes.NewReader(pwData))
+		for scanner.Scan() {
+			parts := strings.Split(strings.TrimSpace(scanner.Text()), ":")
+			if len(parts) < 6 || !adminUsers[parts[0]] {
+				continue
+			}
+			uid, err := strconv.ParseUint(parts[2], 10, 32)
+			if err != nil {
+				continue
+			}
+			home := strings.TrimSpace(parts[5])
+			if home == "" || !filepath.IsAbs(home) {
+				continue
+			}
+			sources = append(sources, verifiedSSHKeySource{
+				path:        filepath.Join(home, ".ssh", "authorized_keys"),
+				expectedUID: uint32(uid),
+				checkUID:    true,
+			})
+		}
+	}
+	return sources
+}
+
+func readSafeAuthorizedKeysFile(src verifiedSSHKeySource) ([]byte, bool) {
+	sshDir := filepath.Dir(src.path)
+	homeDir := filepath.Dir(sshDir)
+	for _, d := range []string{homeDir, sshDir} {
+		di, err := os.Lstat(d)
+		if err != nil || di.Mode()&os.ModeSymlink != 0 || !di.IsDir() {
+			return nil, false
+		}
+	}
+	f, err := os.OpenFile(src.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
+		return nil, false
+	}
+	if src.checkUID {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != src.expectedUID {
+			return nil, false
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
 func collectSanitizedAdminSSHKeys(globs []string) []string {
 	seen := make(map[string]bool)
 	var out []string
-	var paths []string
+	var sources []verifiedSSHKeySource
+	seenPath := make(map[string]bool)
+	addSrc := func(s verifiedSSHKeySource) {
+		if s.path != "" && !seenPath[s.path] {
+			seenPath[s.path] = true
+			sources = append(sources, s)
+		}
+	}
+	isDefaultOnly := len(globs) == 1 && globs[0] == "/root/.ssh/authorized_keys"
+	if isDefaultOnly || len(globs) == 0 {
+		for _, s := range resolvePrivilegedAdminSSHKeySources() {
+			addSrc(s)
+		}
+	}
 	for _, g := range globs {
-		if g == "" {
+		if g == "" || strings.Contains(g, "/home/*/") {
 			continue
 		}
 		if matches, err := filepath.Glob(g); err == nil {
 			sort.Strings(matches)
-			paths = append(paths, matches...)
+			for _, m := range matches {
+				checkUID := m == "/root/.ssh/authorized_keys"
+				addSrc(verifiedSSHKeySource{path: m, expectedUID: 0, checkUID: checkUID})
+			}
 		}
 	}
-	for _, p := range paths {
-		info, err := os.Lstat(p)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			continue
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
+	for _, src := range sources {
+		data, ok := readSafeAuthorizedKeysFile(src)
+		if !ok {
 			continue
 		}
 		scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -1522,8 +1626,15 @@ func shortHostname(s string) string {
 }
 
 func matchK3sNodeForSession(nodes []K3sNodeInfo, redeemedIP, redeemedHostname string) (K3sNodeInfo, bool) {
+	return matchK3sNodeForSessionExcluding(nodes, redeemedIP, redeemedHostname, nil)
+}
+
+func matchK3sNodeForSessionExcluding(nodes []K3sNodeInfo, redeemedIP, redeemedHostname string, exclude map[string]bool) (K3sNodeInfo, bool) {
 	if redeemedIP != "" {
 		for _, n := range nodes {
+			if exclude != nil && exclude[n.Name] {
+				continue
+			}
 			if n.InternalIp == redeemedIP || n.IpAddress == redeemedIP {
 				return n, true
 			}
@@ -1531,8 +1642,10 @@ func matchK3sNodeForSession(nodes []K3sNodeInfo, redeemedIP, redeemedHostname st
 	}
 	if redeemedHostname != "" {
 		for _, n := range nodes {
-			if strings.EqualFold(n.Name, redeemedHostname) ||
-				(shortHostname(n.Name) != "" && shortHostname(n.Name) == shortHostname(redeemedHostname)) {
+			if exclude != nil && exclude[n.Name] {
+				continue
+			}
+			if strings.EqualFold(n.Name, redeemedHostname) {
 				return n, true
 			}
 		}

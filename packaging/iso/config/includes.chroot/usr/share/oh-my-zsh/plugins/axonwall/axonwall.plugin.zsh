@@ -1,6 +1,6 @@
 # ==============================================================================
 # Oh My Zsh — axonwall plugin
-# Comprehensive ZSH Tab Completions & Aliases for the Entire Axonwall Stack:
+# Comprehensive ZSH Tab Completions & Aliases for the Entire EluvixOS Stack:
 #   - axonwallctl / ctl, axonwall-tui / tui, axonwall-update, axonwall-import
 #   - OpenZFS (zpool, zfs) with live pool/dataset/snapshot completion
 #   - Linux nftables (nft) & iproute2 (ip, ethtool, tcpdump) with live NICs
@@ -26,7 +26,7 @@ _axonwallctl_completion() {
     'rollback:Immediately revert to Last-Known-Good (LKG) configuration'
     'zbm:Manage ZFSBootMenu Boot Environments & arbitrary ZFS root snapshots'
     'be:Alias for zbm — manage ZFS Boot Environments'
-    'update:Update Axonwall packages in-place (ZBM / Rolling) or flash standby slot (A/B)'
+    'update:Update EluvixOS packages in-place (ZBM / Rolling) or flash standby slot (A/B)'
     'upgrade:Alias for update'
     'plugin:Manage core appliance roles & extension plugins'
     'plugins:Alias for plugin'
@@ -67,10 +67,10 @@ _axonwallctl_completion() {
     'reconfigure:Alias for re-sync'
   )
   plugin_ids=(
-    'core-firewall:Axonwall Enterprise NGFW & Router Engine'
-    'core-nas:Axonwall Enterprise Grade OpenZFS Storage & Shares'
+    'core-firewall:EluvixOS Enterprise NGFW & Router Engine'
+    'core-nas:EluvixOS Enterprise Grade OpenZFS Storage & Shares'
     'core-k3s:Kubernetes (K3s) & OpenEBS Distributed Storage'
-    'core-virt:Axonwall Hypervisor (KVM/QEMU & LXC Containers)'
+    'core-virt:EluvixOS Hypervisor (KVM/QEMU & LXC Containers)'
     'core-vigilante:Vigilante Cyber Defense, SOAR & Autonomous SOC'
     'cli-workstation:Modern Operator Shell & Editor (ZSH, Oh My Zsh, Starship & VIM)'
     'cli-diagnostics-nastymap:NastyMap & Live CLI Telemetry Suite'

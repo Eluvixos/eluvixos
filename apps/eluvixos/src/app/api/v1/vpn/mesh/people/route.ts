@@ -269,7 +269,7 @@ export async function POST(req: NextRequest) {
           : undefined;
 
       const welcomeLines = [
-        `You have been invited to the Axonwall Mesh VPN (${network.magicDnsDomain}).`,
+        `You have been invited to the EluvixOS Mesh VPN (${network.magicDnsDomain}).`,
       ];
       let stepNum = 1;
       if (knockCommands) {
@@ -407,7 +407,7 @@ export async function POST(req: NextRequest) {
       const portalSignInUrl = `${network.portalUrl}/login?username=${encodeURIComponent(username)}`;
       const quickConnectCommand = buildQuickConnectCommand(network.serverUrl, starterKey?.key);
       const welcomeLines = [
-        `Axonwall Mesh VPN Account Ready (${network.magicDnsDomain})`,
+        `EluvixOS Mesh VPN Account Ready (${network.magicDnsDomain})`,
         `Self-Service Portal: ${portalSignInUrl}`,
         `Username: ${username}`,
         `Temporary Password: ${password}`,

@@ -1137,6 +1137,14 @@ func validateAndNormalizeVMSpec(spec CompiledVmSpec) (CompiledVmSpec, error) {
 	if strings.TrimSpace(spec.InitrdPath) != "" && !isAllowedQemuKernelOrBiosPath(strings.TrimSpace(spec.InitrdPath)) {
 		return CompiledVmSpec{}, fmt.Errorf("initrdPath %q is outside permitted directories", spec.InitrdPath)
 	}
+	if spec.VMID == 100 && spec.Autostart {
+		if policy := strings.ToLower(strings.TrimSpace(spec.HaRestartPolicy)); policy == "" || policy == "none" {
+			spec.HaRestartPolicy = "always"
+		}
+		if spec.HaMaxRestarts < 20 {
+			spec.HaMaxRestarts = 20
+		}
+	}
 	return spec, nil
 }
 
@@ -4104,7 +4112,7 @@ func (m *VirtManager) validateMigrationTargetIP(targetPeerIP string) (netip.Addr
 	return addr, nil
 }
 
-// LiveMigrateVM orchestrates QMP RAM live migration to a peer Axonwall hypervisor node.
+// LiveMigrateVM orchestrates QMP RAM live migration to a peer EluvixOS hypervisor node.
 func (m *VirtManager) LiveMigrateVM(vmid int, targetPeerIP string, user string) (string, error) {
 	addr, err := m.validateMigrationTargetIP(targetPeerIP)
 	if err != nil {

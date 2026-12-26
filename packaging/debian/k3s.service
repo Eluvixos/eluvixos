@@ -1,5 +1,5 @@
 [Unit]
-Description=Lightweight Kubernetes (Axonwall In-House K3s Engine)
+Description=Lightweight Kubernetes (EluvixOS In-House K3s Engine)
 Documentation=https://k3s.io
 Wants=network-online.target
 After=network-online.target
@@ -27,6 +27,7 @@ LimitMEMLOCK=infinity
 LimitCORE=0
 TasksMax=infinity
 TimeoutStartSec=0
+TimeoutStopSec=45s
 Restart=always
 RestartSec=5s
 ExecStartPre=-/usr/sbin/modprobe br_netfilter

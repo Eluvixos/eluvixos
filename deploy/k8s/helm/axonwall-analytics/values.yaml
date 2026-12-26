@@ -25,7 +25,7 @@ clickhouse:
     # existing installs: upgrading a ClickHouse PVC across majors
     # should be staged/verified, not jumped blindly. Dependabot's
     # helm ecosystem now keeps this current.
-    tag: "26.7-alpine"
+    tag: "26.9-alpine"
     digest: "sha256:6bbe0bff74fb1456b8113c30371aea860c5a8c7a84116b5b5508999ff838c474"
   database: "axonwall"
   username: "admin"
@@ -87,7 +87,7 @@ collector:
   axonwalld:
     image:
       repository: ghcr.io/eluvixos/axonwalld
-      tag: "v0.28.2"
+      tag: "v0.32.0"
       # Pin immutable sha256:... digest in production deployments
       digest: ""
     resources:
@@ -101,7 +101,7 @@ collector:
     enabled: true
     image:
       repository: ghcr.io/eluvixos/axonwall-ui
-      tag: "v0.28.2"
+      tag: "v0.32.0"
       # Pin immutable sha256:... digest in production deployments
       digest: ""
     resources:
@@ -125,7 +125,7 @@ controller:
   enabled: false
   image:
     repository: ghcr.io/eluvixos/axonwall-controller
-    tag: "v0.28.2"
+    tag: "v0.32.0"
     # Pin immutable sha256:... digest in production deployments
     digest: ""
   port: 2966
@@ -141,7 +141,7 @@ librenms:
   enabled: false
   image:
     repository: librenms/librenms
-    tag: "26.11.0"
+    tag: "26.12.0"
     digest: "sha256:4f33023b6006ddada75e9f610f09b1eb26a19df7d92c35011ad815959e6bd45e"
   timezone: "UTC"
   db:

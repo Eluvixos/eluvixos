@@ -45,7 +45,7 @@ export interface LookingGlassDaemonResponse {
 export function resolveLookingGlassMetadata(state: Partial<DesiredState>) {
   const lg = state.lookingGlass;
   return {
-    siteName: lg?.siteName?.trim() || state.system?.hostname?.trim() || 'Axonwall BGP Looking Glass',
+    siteName: lg?.siteName?.trim() || state.system?.hostname?.trim() || 'EluvixOS BGP Looking Glass',
     asn: lg?.asn ?? state.frr?.bgp?.asNumber ?? null,
     peeringDbUrl: lg?.peeringDbUrl?.trim() || null,
     publicEnabled: lg?.publicEnabled === true,
@@ -125,7 +125,7 @@ export async function forwardLookingGlassQuery(
     );
   }
   return NextResponse.json(
-    { ok: false, error: 'Axonwall daemon unavailable', output: '' },
+    { ok: false, error: 'EluvixOS daemon unavailable', output: '' },
     { status: 503 },
   );
 }

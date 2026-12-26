@@ -1198,7 +1198,7 @@ function deriveRfc2247BaseDn(domain?: string): string {
 }
 
 /**
- * Generates an ArgoCD Application CRD for a VOW catalog app on the Axonwall K3s cluster.
+ * Generates an ArgoCD Application CRD for a VOW catalog app on the EluvixOS K3s cluster.
  */
 export function compileVowArgoApplicationYaml(
   app: VowAppDefinition,
@@ -1454,7 +1454,7 @@ export function compileVowEnablerEnv(
   const lines: string[] = [
     '# =============================================================================',
     '# Vigilant Octo Waffle (VOW) — Auto-Generated Environment & Enabler Flags',
-    '# Managed by Axonwall Plugin: vigilant-octo-waffle (Requires: core-k3s)',
+    '# Managed by EluvixOS Plugin: vigilant-octo-waffle (Requires: core-k3s)',
     '# =============================================================================',
     `CD_RUNNER="${escapeEnvDoubleQuoted(config.cdRunner)}"`,
     `K8S_DISTRO="k3s"`,
@@ -1471,7 +1471,7 @@ export function compileVowEnablerEnv(
     `VOW_AUTHZ="${authzActive ? 'on' : 'off'}"`,
     `VOW_AUTHZ_ENABLED="${authzActive ? 'true' : 'false'}"`,
     '',
-    `# Axonwall directory integration (${resolvedShape.backend}, cn=svc-vow)`,
+    `# EluvixOS directory integration (${resolvedShape.backend}, cn=svc-vow)`,
     `VOW_LDAP_ENABLED="${ldap.enabled ? 'true' : 'false'}"`,
     `VOW_LDAP_BINDING_FILE="/etc/eluvixos/ldap-plugins/vigilant-octo-waffle.json"`,
     `VOW_LDAP_URL="${escapeEnvDoubleQuoted(ldapUrl)}"`,
@@ -1571,9 +1571,9 @@ export function compileVowAuthzYaml(
     principals: [
       {
         id: 'axonwall-admin',
-        name: 'Axonwall Appliance Administrator',
+        name: 'EluvixOS Appliance Administrator',
         kind: 'human',
-        displayName: 'Axonwall Appliance Administrator',
+        displayName: 'EluvixOS Appliance Administrator',
         role: 'owner',
         ldapUid: 'admin',
         ldapGroups: ['axonwall-admin', 'vow-admin'],
@@ -1600,7 +1600,7 @@ export interface CompiledVowBundle {
 }
 
 /**
- * Compiles the full Vigilant Octo Waffle deployment bundle for Axonwall K3s.
+ * Compiles the full Vigilant Octo Waffle deployment bundle for EluvixOS K3s.
  * Enforces the `core-k3s` plugin dependency before emitting Kubernetes manifests.
  */
 export function compileVowBundle(state: DesiredState): CompiledVowBundle {

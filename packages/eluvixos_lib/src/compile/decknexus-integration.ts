@@ -43,13 +43,24 @@ type DecknexusState = Record<string, unknown> &
     };
   };
 
-const DEFAULT_KNOCK_SEQUENCE: Array<{ port: number; proto: 'tcp' | 'udp' }> = [
-  { port: 17411, proto: 'tcp' },
-  { port: 28933, proto: 'udp' },
-  { port: 41209, proto: 'tcp' },
-];
-
-const CIDR_V4_RE = /^[0-9.]+(?:\/[0-9]{1,2})?$/;
+const isStrictIPv4OrCidr = (raw: string): boolean => {
+  const s = raw.trim();
+  const parts = s.split('/');
+  if (parts.length > 2) return false;
+  const octets = parts[0].split('.');
+  if (octets.length !== 4) return false;
+  for (const o of octets) {
+    if (!/^\d{1,3}$/.test(o)) return false;
+    const n = Number(o);
+    if (n < 0 || n > 255) return false;
+  }
+  if (parts.length === 2) {
+    if (!/^\d{1,2}$/.test(parts[1])) return false;
+    const p = Number(parts[1]);
+    if (p < 0 || p > 32) return false;
+  }
+  return true;
+};
 
 export function compileDecknexusPortKnockNft(cfg: DecknexusState['decknexus']): {
   sets: string[];
@@ -64,15 +75,21 @@ export function compileDecknexusPortKnockNft(cfg: DecknexusState['decknexus']): 
     };
   }
 
-  const rawSeq = Array.isArray(knock.sequence) && knock.sequence.length >= 2
-    ? knock.sequence
-    : DEFAULT_KNOCK_SEQUENCE;
-  const sequence = rawSeq
-    .slice(0, 5)
-    .map((s) => ({
-      port: Math.min(65535, Math.max(1024, Math.trunc(Number(s.port) || 17411))),
-      proto: s.proto === 'udp' ? ('udp' as const) : ('tcp' as const),
-    }));
+  // Fail closed when sequence is missing, outside 2-5 entries, or contains duplicates.
+  if (!Array.isArray(knock.sequence) || knock.sequence.length < 2 || knock.sequence.length > 5) {
+    return { sets: [], rules: [] };
+  }
+  const seenSteps = new Set<string>();
+  const sequence: Array<{ port: number; proto: 'tcp' | 'udp' }> = [];
+  for (const s of knock.sequence) {
+    const port = Math.trunc(Number(s.port));
+    const proto: 'tcp' | 'udp' = s.proto === 'udp' ? 'udp' : 'tcp';
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return { sets: [], rules: [] };
+    const key = `${proto}:${port}`;
+    if (seenSteps.has(key)) return { sets: [], rules: [] };
+    seenSteps.add(key);
+    sequence.push({ port, proto });
+  }
 
   const stageTimeout = Math.min(60, Math.max(3, Math.trunc(Number(knock.stageTimeoutSeconds) || 15)));
   const openDuration = Math.min(86400, Math.max(60, Math.trunc(Number(knock.openDurationSeconds) || 3600)));
@@ -80,33 +97,35 @@ export function compileDecknexusPortKnockNft(cfg: DecknexusState['decknexus']): 
   const sets: string[] = [];
   for (let i = 1; i < sequence.length; i++) {
     sets.push(
-      `set decknexus_knock_s${i} { type ipv4_addr; flags dynamic,timeout; timeout ${stageTimeout}s; }`,
+      `set decknexus_knock_s${i} { type ipv4_addr; flags dynamic,timeout; size 1024; timeout ${stageTimeout}s; }`,
     );
   }
   sets.push(
-    `set decknexus_knock_allowed { type ipv4_addr; flags dynamic,timeout; timeout ${openDuration}s; }`,
+    `set decknexus_knock_allowed { type ipv4_addr; flags dynamic,timeout; size 1024; timeout ${openDuration}s; }`,
   );
 
   const rules: string[] = [];
   for (let i = 0; i < sequence.length; i++) {
     const step = sequence[i];
     const stageNum = i + 1;
+    const synMatch = step.proto === 'tcp' ? 'tcp flags & (fin|syn|rst|ack) == syn ' : '';
+    const rateMatch = 'limit rate 30/minute burst 10 packets ';
     if (i === 0) {
       rules.push(
-        `${step.proto} dport ${step.port} add @decknexus_knock_s1 { ip saddr } drop comment "decknexus-knock-stage-1"`,
+        `${synMatch}${step.proto} dport ${step.port} ${rateMatch}add @decknexus_knock_s1 { ip saddr } drop comment "decknexus-knock-stage-1"`,
       );
     } else if (i === sequence.length - 1) {
       rules.push(
-        `${step.proto} dport ${step.port} ip saddr @decknexus_knock_s${i} add @decknexus_knock_allowed { ip saddr } drop comment "decknexus-knock-unlock"`,
+        `${synMatch}${step.proto} dport ${step.port} ip saddr @decknexus_knock_s${i} ${rateMatch}add @decknexus_knock_allowed { ip saddr } drop comment "decknexus-knock-unlock"`,
       );
     } else {
       rules.push(
-        `${step.proto} dport ${step.port} ip saddr @decknexus_knock_s${i} add @decknexus_knock_s${stageNum} { ip saddr } drop comment "decknexus-knock-stage-${stageNum}"`,
+        `${synMatch}${step.proto} dport ${step.port} ip saddr @decknexus_knock_s${i} ${rateMatch}add @decknexus_knock_s${stageNum} { ip saddr } drop comment "decknexus-knock-stage-${stageNum}"`,
       );
     }
   }
 
-  const bypassCidrs = (knock.allowCidrsBypass ?? []).filter((c) => CIDR_V4_RE.test(String(c).trim()));
+  const bypassCidrs = (knock.allowCidrsBypass ?? []).map((c) => String(c).trim()).filter(isStrictIPv4OrCidr);
   if (bypassCidrs.length > 0) {
     rules.push(
       `ip saddr { ${bypassCidrs.join(', ')} } tcp dport 443 accept comment "decknexus-portal-https-bypass"`,

@@ -103,7 +103,7 @@ export function compileDnsAuthority(
         ? config.listenPort
         : DNS_AUTHORITY_DEFAULT_PORT;
     const conf = [
-      '// /etc/bind/named.conf - managed by Axonwall dns-authority plugin. Do not edit.',
+      '// /etc/bind/named.conf - managed by EluvixOS dns-authority plugin. Do not edit.',
       '// FreeIPA integrated BIND is authoritative for the identity zone;',
       '// host BIND is its secondary plus the dhcp. dynamic primary (4.14).',
       'options {',

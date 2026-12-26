@@ -10,7 +10,7 @@ exec >>"$INSTALL_LOG" 2>&1
 swapoff -a 2>/dev/null || true
 
 echo "================================================================================"
-echo "[Axonwall Installer] Finalizing A/B Dual-Root, System RAID & ZFS Setup..."
+echo "[EluvixOS Installer] Finalizing A/B Dual-Root, System RAID & ZFS Setup..."
 echo "================================================================================"
 
 # Load installer choices recorded by 10initial_auto
@@ -457,7 +457,7 @@ if [ ! -s /target/etc/eluvixos/certs/hub.crt ] || [ ! -s /target/etc/eluvixos/ce
       -keyout /etc/eluvixos/certs/hub.key \
       -out /etc/eluvixos/certs/hub.crt \
       -days 3650 \
-      -subj "/O=Axonwall/OU=Appliance/CN=axonwall" \
+      -subj "/O=EluvixOS/OU=Appliance/CN=axonwall" \
       -addext "subjectAltName=DNS:axonwall.local,DNS:localhost,IP:127.0.0.1" 2>/dev/null; then
     echo "[+] Generated fallback self-signed appliance hub TLS certificate via openssl"
   fi
@@ -513,7 +513,7 @@ purge_debian_packages() {
 
 # 2a. Apply Vault Edition target staging & package isolation before Slot B sync
 if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
-  echo "[+] Configuring /target as Axonwall Vault Edition S3 Appliance..."
+  echo "[+] Configuring /target as EluvixOS Vault Edition S3 Appliance..."
   mkdir -p /target/etc/eluvixos \
            /target/etc/eluvixos/certs \
            /target/etc/systemd/network \
@@ -538,7 +538,7 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
   if ! in-target getent passwd axonwall-vault >/dev/null 2>&1; then
     in-target useradd --system --gid axonwall-vault --home-dir /var/lib/eluvixos/vault \
       --no-create-home --shell /usr/sbin/nologin \
-      --comment "Axonwall Vault Service User" axonwall-vault 2>/dev/null || true
+      --comment "EluvixOS Vault Service User" axonwall-vault 2>/dev/null || true
   fi
 
   if [ -d /target/usr/share/eluvixos/vault ]; then
@@ -628,7 +628,7 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
   fi
 # 2b. Apply K3s + ZFS Storage Host target staging & package purge before Slot B sync
 elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
-  echo "[+] Configuring /target as Axonwall K3s + ZFS Storage Host (role=${K3S_ROLE:-server})..."
+  echo "[+] Configuring /target as EluvixOS K3s + ZFS Storage Host (role=${K3S_ROLE:-server})..."
   mkdir -p /target/etc/eluvixos \
            /target/etc/modprobe.d \
            /target/etc/sysctl.d \
@@ -708,10 +708,14 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
       in-target /usr/local/bin/axonwall-k3s-pair --bundle /run/eluvixos-k3s-pair.bundle.json ${K3S_PAIR_SERVER:+--server "$K3S_PAIR_SERVER"} ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root / --stage-only --yes
       shred -u /target/run/eluvixos-k3s-pair.bundle.json 2>/dev/null || rm -f /target/run/eluvixos-k3s-pair.bundle.json
     elif [ -n "${K3S_PAIR_SERVER:-}" ] && [ -n "${K3S_PAIR_CODE:-}" ]; then
-      echo "[+] Pairing /target with Axonwall cluster (${K3S_PAIR_SERVER})..."
+      if [ -z "${K3S_PAIR_TLS_SHA256:-}" ] && [ "${K3S_PAIR_INSECURE_TOFU:-0}" != "1" ]; then
+        echo "[!] ERROR: K3S_PAIR_SERVER + pairing code requires K3S_PAIR_TLS_SHA256 (or explicit K3S_PAIR_INSECURE_TOFU=1)." >&2
+        exit 1
+      fi
+      echo "[+] Pairing /target with EluvixOS cluster (${K3S_PAIR_SERVER})..."
       mkdir -p /target/run
       ( umask 077 && printf '%s\n' "$K3S_PAIR_CODE" > /target/run/eluvixos-k3s-pair.code && chmod 0600 /target/run/eluvixos-k3s-pair.code )
-      in-target /usr/local/bin/axonwall-k3s-pair --server "$K3S_PAIR_SERVER" --code-file /run/eluvixos-k3s-pair.code ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} --target-root / --stage-only --yes
+      in-target /usr/local/bin/axonwall-k3s-pair --server "$K3S_PAIR_SERVER" --code-file /run/eluvixos-k3s-pair.code ${K3S_PAIR_TLS_SHA256:+--tls-sha256 "$K3S_PAIR_TLS_SHA256"} $([ "${K3S_PAIR_INSECURE_TOFU:-0}" = "1" ] && echo "--insecure-tofu") --target-root / --stage-only --yes
       shred -u /target/run/eluvixos-k3s-pair.code 2>/dev/null || rm -f /target/run/eluvixos-k3s-pair.code
     fi
   fi
@@ -802,7 +806,7 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   # the install instead of replicating a stale initramfs.
   in-target update-initramfs -u -k all >/dev/null 2>&1 || { echo "[-] ERROR: update-initramfs failed during K3s Storage staging; aborting the install rather than replicating a stale initramfs."; exit 1; }
 elif [ "${INSTALL_EDITION:-axonwall}" = "minimal" ]; then
-  echo "[+] Configuring /target as Axonwall Minimal Edition (reduced attack surface host)..."
+  echo "[+] Configuring /target as EluvixOS Minimal Edition (reduced attack surface host)..."
   mkdir -p /target/etc/eluvixos /target/var/lib/eluvixos /target/var/lib/eluvixos/etc-axonwall
   # R5-D-M3: the edition stamp is written only AFTER the purge below is
   # verified — stamping first meant a failed purge still produced a box
@@ -961,7 +965,7 @@ deb https://deb.debian.org/debian-security trixie-security main contrib non-free
 deb https://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
 APT_EOF
 
-# Ensure Axonwall Plymouth graphical boot theme is active in /target initramfs before Slot B / ZBM BE replication
+# Ensure EluvixOS Plymouth graphical boot theme is active in /target initramfs before Slot B / ZBM BE replication
 # R4-D-L3: the theme regen only warns loudly (a cosmetic theme miss must
 # not fail an otherwise good install), but a failed initramfs regen must
 # abort -- it runs right before Slot B / ZBM replication, and a swallowed
@@ -1467,7 +1471,7 @@ ZBM_SYSLINUX_EOF
       fi
       in-target sgdisk --attributes="${EFI_PART_NUM}:set:2" "$EFI_DISK" >/dev/null 2>&1 || true
       if [ -d /sys/firmware/efi/efivars ] && in-target sh -c 'command -v efibootmgr >/dev/null 2>&1'; then
-        in-target efibootmgr -c -d "$EFI_DISK" -p "$EFI_PART_NUM" -L "Axonwall ZFSBootMenu" -l '\EFI\ZBM\VMLINUZ.EFI' 2>/dev/null || true
+        in-target efibootmgr -c -d "$EFI_DISK" -p "$EFI_PART_NUM" -L "EluvixOS ZFSBootMenu" -l '\EFI\ZBM\VMLINUZ.EFI' 2>/dev/null || true
       fi
     fi
     if [ "$SYSTEM_RAID_MODE" = "mirror" ] && [ -n "$SYSTEM_RAID_DISKS" ]; then
@@ -1838,7 +1842,7 @@ THEME_EOF
   done
 
   cat << 'CFG_EOF' > /target/etc/default/grub.d/axonwall-theme.cfg
-# Axonwall Branded GRUB Theme & Visual Styling
+# EluvixOS Branded GRUB Theme & Visual Styling
 GRUB_THEME="/boot/grub/themes/axonwall/theme.txt"
 GRUB_BACKGROUND="/boot/grub/themes/axonwall/splash.png"
 GRUB_GFXMODE="640x480,800x600,1024x768,auto"
@@ -1875,7 +1879,7 @@ fi
 cleanup_secrets
 rm -f /var/lib/partman/axonwall-choices /tmp/axonwall-* /target/tmp/axonwall-* /target/run/eluvixos-* 2>/dev/null || true
 
-echo "[✓] Axonwall A/B Dual-Root, System RAID & ZFS Setup successfully finished."
+echo "[✓] EluvixOS A/B Dual-Root, System RAID & ZFS Setup successfully finished."
 if [ -f "$INSTALL_LOG" ] && [ -d /target/var/log ]; then
   cp -f "$INSTALL_LOG" /target/var/log/eluvixos-install.log 2>/dev/null || true
   chmod 0600 /target/var/log/eluvixos-install.log 2>/dev/null || true

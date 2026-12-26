@@ -147,7 +147,7 @@ jobs:
         run: |
           ./scripts/ci-preflight.sh --require-build
 
-      - name: Compile Axonwalld Core Daemon
+      - name: Compile Eluvixd Core Daemon
         run: |
           cd apps/eluvixd
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwalld .
@@ -301,14 +301,14 @@ jobs:
           ./packaging/debian/build-deb.sh --edition beaver
           ./packaging/debian/build-deb.sh --edition k3s-storage
 
-      - name: Build Offline Documentation Bundle (axonwall-docs)
+      - name: Build Offline Documentation Bundle (eluvixos-docs)
         run: |
           ./scripts/build-docs-bundle.sh
 
       - name: Upload Debian Package Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-debian-package
+          name: eluvixos-debian-package
           path: |
             packaging/debian/output/*.deb
             packaging/debian/output/*.deb.sha256
@@ -317,7 +317,7 @@ jobs:
       - name: Upload Offline Documentation Bundle Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-docs-bundle
+          name: eluvixos-docs-bundle
           path: |
             packaging/docs/output/*.tar.gz
             packaging/docs/output/*.tar.gz.sha256
@@ -424,8 +424,8 @@ jobs:
 
       - name: Compute Checksums
         run: |
-          sudo bash -c 'cd packaging/iso/output && sha256sum axonwall-debian13-amd64.iso > axonwall-debian13-amd64.iso.sha256 && chmod 644 axonwall-debian13-amd64.iso.sha256'
-          sudo bash -c 'if [ -d packaging/cloud-image/output ]; then cd packaging/cloud-image/output && sha256sum axonwall-debian13-amd64-cloud.qcow2 > axonwall-debian13-amd64-cloud.qcow2.sha256 && chmod 644 axonwall-debian13-amd64-cloud.qcow2.sha256; fi'
+          sudo bash -c 'cd packaging/iso/output && sha256sum eluvixos-debian13-amd64.iso > eluvixos-debian13-amd64.iso.sha256 && chmod 644 eluvixos-debian13-amd64.iso.sha256'
+          sudo bash -c 'if [ -d packaging/cloud-image/output ]; then cd packaging/cloud-image/output && sha256sum eluvixos-debian13-amd64-cloud.qcow2 > eluvixos-debian13-amd64-cloud.qcow2.sha256 && chmod 644 eluvixos-debian13-amd64-cloud.qcow2.sha256; fi'
           sudo bash -c 'if [ -d packaging/alpine/output ]; then cd packaging/alpine/output && for iso in *.iso; do if [ -f "$iso" ] && [ ! -s "${iso}.sha256" ]; then sha256sum "$iso" > "${iso}.sha256" && chmod 644 "${iso}.sha256"; fi; done; fi'
           sudo chown -R $USER:$USER packaging/iso/output packaging/debian/output packaging/cloud-image/output packaging/edge-uki/output packaging/alpine/output 2>/dev/null || true
 
@@ -443,24 +443,24 @@ jobs:
       - name: Upload ISO Checksum Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-debian13-amd64-checksum
-          path: packaging/iso/output/axonwall-debian13-amd64.iso.sha256
+          name: eluvixos-debian13-amd64-checksum
+          path: packaging/iso/output/eluvixos-debian13-amd64.iso.sha256
           retention-days: 1
 
       - name: Upload Debian ISO Artifact (release handoff)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-debian-iso
+          name: eluvixos-debian-iso
           path: |
-            packaging/iso/output/axonwall-debian13-amd64.iso
-            packaging/iso/output/axonwall-debian13-amd64.iso.sha256
+            packaging/iso/output/eluvixos-debian13-amd64.iso
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256
           retention-days: 1
 
       - name: Upload Alpine ISO Artifact (release handoff)
         if: env.BUILD_ALPINE_ISO == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-alpine-iso
+          name: eluvixos-alpine-iso
           path: |
             packaging/alpine/output/*.iso
             packaging/alpine/output/*.iso.sha256
@@ -469,7 +469,7 @@ jobs:
       - name: Upload Cloud Appliance QCOW2 Artifact (release handoff)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: axonwall-cloud-qcow2
+          name: eluvixos-cloud-qcow2
           path: |
             packaging/cloud-image/output/*.qcow2
             packaging/cloud-image/output/*.qcow2.sha256
@@ -539,6 +539,7 @@ jobs:
           chmod 600 "$uki_key"
           cd packaging/edge-uki/output
           test -s axonwall-edge-sku-vm-virtio.efi
+          sha256sum -c axonwall-edge-sku-vm-virtio.efi.sha256
           # The initramfs is not PE-signed; verify its build checksum
           # before it is re-published alongside the signed UKI.
           sha256sum -c axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256
@@ -579,13 +580,13 @@ jobs:
       - name: Download Debian Package Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-package
+          name: eluvixos-debian-package
           path: packaging/debian/output
 
       - name: Download Offline Documentation Bundle Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-docs-bundle
+          name: eluvixos-docs-bundle
           path: packaging/docs/output
 
       - name: Recompute Docs Bundle Checksums (docs-built artifact)
@@ -597,14 +598,14 @@ jobs:
           # attests the exact tarball checksum. Fails closed if missing.
           rm -f packaging/docs/output/*.tar.gz.sha256
           found=0
-          for tar in packaging/docs/output/axonwall-docs-*.tar.gz; do
+          for tar in packaging/docs/output/eluvixos-docs-*.tar.gz; do
             [ -s "$tar" ] || continue
             found=1
             (cd packaging/docs/output && sha256sum "$(basename "$tar")" > "$(basename "$tar").sha256" && sha256sum -c "$(basename "$tar").sha256")
             echo "Recomputed checksum for $tar"
           done
           if [ "$found" -eq 0 ]; then
-            echo "::error::No axonwall-docs-*.tar.gz in the axonwall-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
+            echo "::error::No eluvixos-docs-*.tar.gz in the eluvixos-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
             exit 1
           fi
 
@@ -618,20 +619,20 @@ jobs:
       - name: Download Debian ISO Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-iso
+          name: eluvixos-debian-iso
           path: packaging/iso/output
 
       - name: Download Alpine ISO Artifact
         if: env.BUILD_ALPINE_ISO == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-alpine-iso
+          name: eluvixos-alpine-iso
           path: packaging/alpine/output
 
       - name: Download Cloud Appliance QCOW2 Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-cloud-qcow2
+          name: eluvixos-cloud-qcow2
           path: packaging/cloud-image/output
 
       - name: Stage & Verify Mandatory Release Artifacts & Checksums
@@ -641,8 +642,8 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
           for req in \
-            packaging/iso/output/axonwall-debian13-amd64.iso \
-            packaging/iso/output/axonwall-debian13-amd64.iso.sha256 \
+            packaging/iso/output/eluvixos-debian13-amd64.iso \
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz \
@@ -700,6 +701,7 @@ jobs:
       - name: Sign Release Checksums & Verify Signatures
         env:
           AXONWALL_RELEASE_SIGNING_KEY: ${{ secrets.AXONWALL_RELEASE_SIGNING_KEY }}
+          ALLOWED_RELEASE_KEY_FPS: ${{ vars.ALLOWED_RELEASE_KEY_FPS }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -718,45 +720,239 @@ jobs:
 
           # Audit #199: verify the signing secret matches the release-signing
           # public key shipped inside the packaged .deb.
-          main_deb="$(find release-assets -maxdepth 1 -name 'axonwall_*.deb' | head -n 1)"
-          if [ -z "$main_deb" ]; then
-            echo "::error::Could not locate axonwall_*.deb in release-assets/ to verify shipped release-signing.pub."
+          deb_files=(release-assets/*.deb)
+          if [ "${#deb_files[@]}" -eq 0 ]; then
+            echo "::error::No *.deb packages found in release-assets/."
             exit 1
           fi
-          # Hunt S6-S2: do not extract build-supplied tar members in
-          # the job holding the release key (a crafted .deb could use
-          # symlink/hardlink members to write outside keyring_dir).
-          # List members, allowlist exact keyring paths, and stream
-          # each file's bytes to a path WE choose via tar -xO.
-          mkdir -p "$keyring_dir/etc/eluvixos/release-signing.d"
-          dpkg-deb --fsys-tarfile "$main_deb" | tar -tf - > "$keyring_dir/members.txt" || true
-          while IFS= read -r member; do
-            case "$member" in
-              ./etc/eluvixos/release-signing.pub)
-                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/eluvixos/release-signing.pub" || true
-                ;;
-              ./etc/eluvixos/release-signing.d/*.pub)
-                base="$(basename "$member")"
-                case "$base" in *[!A-Za-z0-9._-]*|'') continue ;; esac
-                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/eluvixos/release-signing.d/$base" || true
-                ;;
-            esac
-          done < "$keyring_dir/members.txt"
+          validator="$keyring_dir/verify-keyring.py"
+          cat > "$validator" <<'PY'
+          import hashlib
+          import os
+          import posixpath
+          import re
+          import subprocess
+          import sys
+          import tarfile
+
+          deb, secret_fp, matched_out = sys.argv[1], sys.argv[2], sys.argv[3]
+          raw_allow = os.environ.get("ALLOWED_RELEASE_KEY_FPS", "")
+
+          HEX64 = re.compile(r"^[0-9a-f]{64}$")
+          SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+          ANCHORS = {
+              "/etc/eluvixos/release-signing.pub",
+              "/usr/share/eluvixos/release-signing.pub",
+          }
+          KEYRING_DIRS = {
+              "/etc/eluvixos/release-signing.d",
+              "/usr/share/eluvixos/release-signing.d",
+          }
+          PROTECTED_ANCESTORS = {
+              "/", "/etc", "/etc/eluvixos", "/usr", "/usr/share", "/usr/share/eluvixos",
+          }
+          HOST_ALIASES = {
+              "/bin": "/usr/bin",
+              "/lib": "/usr/lib",
+              "/lib32": "/usr/lib32",
+              "/lib64": "/usr/lib64",
+              "/libx32": "/usr/libx32",
+              "/sbin": "/usr/sbin",
+              "/var/run": "/run",
+              "/var/lock": "/run/lock",
+              "/var/spool/mail": "/var/mail",
+          }
+          MAX_PUB_BYTES = 65536
+
+
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+
+          def norm_abs(path):
+              if "\x00" in path:
+                  fail(f"NUL byte in tar path {path!r} in {deb}")
+              out = posixpath.normpath("/" + path)
+              if out.startswith("//"):
+                  out = "/" + out.lstrip("/")
+              return out
+
+
+          def expand_host_alias(path):
+              for alias, real in HOST_ALIASES.items():
+                  if path == alias:
+                      return real
+                  if path.startswith(alias + "/"):
+                      return real + path[len(alias):]
+              return path
+
+
+          def has_dotdot(path):
+              return ".." in path.split("/")
+
+
+          def ancestors_of(path):
+              cur = posixpath.dirname(path)
+              while cur and cur != "/":
+                  yield cur
+                  nxt = posixpath.dirname(cur)
+                  if nxt == cur:
+                      break
+                  cur = nxt
+
+
+          def touches_protected(path):
+              p = expand_host_alias(path)
+              return (
+                  p in PROTECTED_ANCESTORS
+                  or p in ANCHORS
+                  or p in KEYRING_DIRS
+                  or any(p.startswith(d + "/") for d in KEYRING_DIRS)
+              )
+
+
+          def verify_pub(tf, ti, raw, norm, seen, allowed_fps):
+              if norm in seen:
+                  fail(f"Duplicate keyring entry {raw!r} in {deb}")
+              seen.add(norm)
+              fh = tf.extractfile(ti)
+              if fh is None:
+                  fail(f"Unable to read keyring file {raw!r} in {deb}")
+              pub_bytes = fh.read(MAX_PUB_BYTES + 1)
+              if not pub_bytes or len(pub_bytes) > MAX_PUB_BYTES:
+                  fail(f"Empty or oversized keyring file {raw!r} in {deb}")
+              der = subprocess.run(
+                  ["openssl", "pkey", "-pubin", "-outform", "DER"],
+                  input=pub_bytes,
+                  capture_output=True,
+              )
+              if der.returncode != 0 or not der.stdout:
+                  fail(f"Invalid public key {raw!r} in {deb}")
+              ship_fp = hashlib.sha256(der.stdout).hexdigest()
+              if ship_fp not in allowed_fps:
+                  fail(f"Unexpected release-signing key {raw!r} ({ship_fp}) in {deb}")
+              return pub_bytes if ship_fp == secret_fp else None
+
+
+          if not HEX64.fullmatch(secret_fp):
+              fail("Derived secret_fp is not a valid 64-hex SHA-256 fingerprint.")
+
+          if raw_allow == "":
+              allowed_fps = {secret_fp}
+          else:
+              tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
+              if not tokens or any(not HEX64.fullmatch(t) for t in tokens):
+                  fail("ALLOWED_RELEASE_KEY_FPS is empty or contains a non-SHA-256 entry.")
+              allowed_fps = set(tokens)
+
+          seen = set()
+          archive_symlinks = set()
+          all_norms = set()
+          matched_bytes = None
+
+          try:
+              with tarfile.open(
+                  fileobj=sys.stdin.buffer,
+                  mode="r|*",
+                  encoding="utf-8",
+                  errors="surrogateescape",
+              ) as tf:
+                  for ti in tf:
+                      raw = ti.name
+                      if "\x00" in raw:
+                          fail(f"NUL byte in tar path {raw!r} in {deb}")
+                      if has_dotdot(raw):
+                          fail(f"Parent-traversal component '..' in tar path {raw!r} in {deb}")
+                      norm = norm_abs(raw)
+                      all_norms.add(norm)
+                      all_norms.add(expand_host_alias(norm))
+
+                      if ti.issym() or ti.islnk():
+                          link = ti.linkname
+                          if not link or "\x00" in link:
+                              if touches_protected(norm):
+                                  fail(f"Invalid link entry {raw!r} touching keyring path in {deb}")
+                              continue
+                          if has_dotdot(link):
+                              fail(f"Parent-traversal component '..' in link target {raw!r} -> {link!r} in {deb}")
+                          if ti.issym() and not link.startswith("/"):
+                              target = norm_abs(posixpath.join(posixpath.dirname(norm), link))
+                          else:
+                              target = norm_abs(link)
+                          if touches_protected(norm) or touches_protected(target):
+                              fail(f"Link entry {raw!r} -> {link!r} touches keyring path in {deb}")
+                          if ti.issym():
+                              archive_symlinks.add(norm)
+                              archive_symlinks.add(expand_host_alias(norm))
+                          continue
+
+                      if norm in KEYRING_DIRS:
+                          if not ti.isdir() or raw not in ("." + norm, "." + norm + "/"):
+                              fail(f"Non-canonical or non-directory keyring dir {raw!r} in {deb}")
+                          continue
+
+                      if norm in ANCHORS:
+                          if raw != "." + norm:
+                              fail(f"Non-canonical keyring anchor path {raw!r} in {deb}")
+                          if ti.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                              fail(f"Non-regular keyring anchor {raw!r} in {deb}")
+                          hit = verify_pub(tf, ti, raw, norm, seen, allowed_fps)
+                          if hit is not None:
+                              matched_bytes = hit
+                          continue
+
+                      if any(norm.startswith(d + "/") for d in KEYRING_DIRS):
+                          parent = posixpath.dirname(norm)
+                          base = posixpath.basename(norm)
+                          if parent not in KEYRING_DIRS:
+                              fail(f"Nested keyring entry {raw!r} in {deb}")
+                          if raw != "." + norm:
+                              fail(f"Non-canonical keyring entry {raw!r} in {deb}")
+                          if ti.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                              fail(f"Non-regular keyring entry {raw!r} in {deb}")
+                          if not SAFE_NAME.fullmatch(base):
+                              fail(f"Unsafe keyring entry name {raw!r} in {deb}")
+                          if base.endswith(".pub"):
+                              hit = verify_pub(tf, ti, raw, norm, seen, allowed_fps)
+                              if hit is not None:
+                                  matched_bytes = hit
+                          continue
+
+                      if norm in PROTECTED_ANCESTORS and not ti.isdir():
+                          fail(f"Non-directory protected ancestor {raw!r} in {deb}")
+          except tarfile.TarError as exc:
+              fail(f"Failed to read tar stream from {deb}: {exc}")
+
+          if archive_symlinks:
+              for p in all_norms:
+                  for anc in ancestors_of(p):
+                      if anc in archive_symlinks:
+                          fail(f"Archive entry {p!r} traverses symlink ancestor {anc!r} in {deb}")
+
+          if matched_bytes is None:
+              fail(f"AXONWALL_RELEASE_SIGNING_KEY does not match any anchor shipped in {deb}")
+
+          with open(matched_out, "wb") as out:
+              out.write(matched_bytes)
+          PY
           matched_pub=""
-          for ship_pub in "$keyring_dir"/etc/eluvixos/release-signing.pub "$keyring_dir"/etc/eluvixos/release-signing.d/*.pub; do
-            [ -s "$ship_pub" ] || continue
-            ship_fp="$(openssl pkey -pubin -in "$ship_pub" -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
-            if [ "$ship_fp" = "$secret_fp" ]; then
-              matched_pub="$ship_pub"
-              break
+          for deb in "${deb_files[@]}"; do
+            if [ ! -f "$deb" ] || [ -L "$deb" ]; then
+              echo "::error::Non-regular package path $deb in release-assets/."
+              exit 1
+            fi
+            pkg_matched="$keyring_dir/pkg-matched.pub"
+            rm -f "$pkg_matched"
+            dpkg-deb --fsys-tarfile "$deb" | python3 "$validator" "$deb" "$secret_fp" "$pkg_matched"
+            test -s "$pkg_matched" || { echo "::error::No matched anchor written for $deb."; exit 1; }
+            if [ -z "$matched_pub" ]; then
+              mv "$pkg_matched" "$keyring_dir/matched.pub"
+              matched_pub="$keyring_dir/matched.pub"
+            else
+              rm -f "$pkg_matched"
             fi
           done
-          if [ -z "$matched_pub" ]; then
-            echo "::error::AXONWALL_RELEASE_SIGNING_KEY does not match /etc/eluvixos/release-signing.pub shipped in $main_deb; appliances would reject signatures fail-closed."
-            exit 1
-          fi
 
           signed_count=0
           for sha in \
@@ -779,8 +975,9 @@ jobs:
           fi
 
           for req_sig in \
-            release-assets/axonwall-debian13-amd64.iso.sha256.sig \
+            release-assets/eluvixos-debian13-amd64.iso.sha256.sig \
             release-assets/axonwall-edge-sku-vm-virtio.efi.sha256.sig \
+            release-assets/axonwall-edge-sku-vm-virtio.efi.sig \
             release-assets/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256.sig; do
             test -s "$req_sig" || { echo "::error::Missing required signature: $req_sig"; exit 1; }
           done
@@ -790,7 +987,7 @@ jobs:
             "release-assets/*.qcow2.sha256"
           )
           if [ "${BUILD_ALPINE_ISO:-false}" = "true" ]; then
-            glob_pats+=("release-assets/axonwall-alpine-*.iso.sha256")
+            glob_pats+=("release-assets/eluvixos-alpine-*.iso.sha256")
           fi
           for glob_pat in "${glob_pats[@]}"; do
             matched=0
@@ -813,9 +1010,20 @@ jobs:
             verified_count=$((verified_count + 1))
           done
           echo "Verified $verified_count release checksum signatures."
+          efi_verified=0
+          for efi in release-assets/*.efi; do
+            [ -f "$efi" ] || continue
+            test -s "${efi}.sig" || { echo "::error::Unsigned EFI in release-assets/: $efi"; exit 1; }
+            openssl dgst -sha256 -verify "$matched_pub" -signature "${efi}.sig" "$efi" || { echo "::error::Signature verification failed for $efi against shipped keyring $matched_pub"; exit 1; }
+            efi_verified=$((efi_verified + 1))
+          done
+          if [ "$efi_verified" -eq 0 ]; then
+            echo "::error::No .efi signatures were verified in release-assets/."
+            exit 1
+          fi
 
       - name: Release Distribution Artifacts (on tag)
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           fail_on_unmatched_files: true
           files: |
@@ -824,15 +1032,15 @@ jobs:
       - name: Trigger APT Repository Rebuild (Eluvixos/apt)
 
         env:
-          AXONWALL_APT_DISPATCH_TOKEN: ${{ secrets.AXONWALL_APT_DISPATCH_TOKEN }}
+          ELUVIXOS_APT_DISPATCH_TOKEN: ${{ secrets.ELUVIXOS_APT_DISPATCH_TOKEN }}
         run: |
-          if [ -z "${AXONWALL_APT_DISPATCH_TOKEN:-}" ]; then
-            echo "[i] AXONWALL_APT_DISPATCH_TOKEN not set; skipping immediate Eluvixos/apt dispatch (scheduled rebuild will pick it up)."
+          if [ -z "${ELUVIXOS_APT_DISPATCH_TOKEN:-}" ]; then
+            echo "[i] ELUVIXOS_APT_DISPATCH_TOKEN not set; skipping immediate Eluvixos/apt dispatch (scheduled rebuild will pick it up)."
             exit 0
           fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${AXONWALL_APT_DISPATCH_TOKEN}" \
+            -H "Authorization: Bearer ${ELUVIXOS_APT_DISPATCH_TOKEN}" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/repos/Eluvixos/apt/dispatches \
             -d '{"event_type":"eluvixos-release"}'
@@ -861,13 +1069,13 @@ jobs:
       - name: Download Debian Package Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-package
+          name: eluvixos-debian-package
           path: packaging/debian/output
 
       - name: Download Offline Documentation Bundle Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-docs-bundle
+          name: eluvixos-docs-bundle
           path: packaging/docs/output
 
       - name: Recompute Docs Bundle Checksums (docs-built artifact)
@@ -879,14 +1087,14 @@ jobs:
           # attests the exact tarball checksum. Fails closed if missing.
           rm -f packaging/docs/output/*.tar.gz.sha256
           found=0
-          for tar in packaging/docs/output/axonwall-docs-*.tar.gz; do
+          for tar in packaging/docs/output/eluvixos-docs-*.tar.gz; do
             [ -s "$tar" ] || continue
             found=1
             (cd packaging/docs/output && sha256sum "$(basename "$tar")" > "$(basename "$tar").sha256" && sha256sum -c "$(basename "$tar").sha256")
             echo "Recomputed checksum for $tar"
           done
           if [ "$found" -eq 0 ]; then
-            echo "::error::No axonwall-docs-*.tar.gz in the axonwall-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
+            echo "::error::No eluvixos-docs-*.tar.gz in the eluvixos-docs-bundle artifact; refusing to publish a release without a signed docs bundle."
             exit 1
           fi
 
@@ -900,20 +1108,20 @@ jobs:
       - name: Download Debian ISO Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-debian-iso
+          name: eluvixos-debian-iso
           path: packaging/iso/output
 
       - name: Download Alpine ISO Artifact
         if: env.BUILD_ALPINE_ISO == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-alpine-iso
+          name: eluvixos-alpine-iso
           path: packaging/alpine/output
 
       - name: Download Cloud Appliance QCOW2 Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: axonwall-cloud-qcow2
+          name: eluvixos-cloud-qcow2
           path: packaging/cloud-image/output
 
       - name: Stage & Verify Mandatory Release Artifacts
@@ -923,8 +1131,8 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
           for req in \
-            packaging/iso/output/axonwall-debian13-amd64.iso \
-            packaging/iso/output/axonwall-debian13-amd64.iso.sha256 \
+            packaging/iso/output/eluvixos-debian13-amd64.iso \
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256 \
             packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz \
@@ -985,6 +1193,7 @@ jobs:
       - name: Sign Rolling Checksums & Verify Signatures
         env:
           AXONWALL_RELEASE_SIGNING_KEY: ${{ secrets.AXONWALL_RELEASE_SIGNING_KEY }}
+          ALLOWED_RELEASE_KEY_FPS: ${{ vars.ALLOWED_RELEASE_KEY_FPS }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1001,45 +1210,239 @@ jobs:
           openssl pkey -in "$key_file" -pubout -out "$pub_file"
           secret_fp="$(openssl pkey -pubin -in "$pub_file" -outform DER | sha256sum | awk '{print $1}')"
 
-          main_deb="$(find release-assets -maxdepth 1 -name 'axonwall_*.deb' | head -n 1)"
-          if [ -z "$main_deb" ]; then
-            echo "::error::Could not locate axonwall_*.deb in release-assets/ to verify shipped release-signing.pub."
+          deb_files=(release-assets/*.deb)
+          if [ "${#deb_files[@]}" -eq 0 ]; then
+            echo "::error::No *.deb packages found in release-assets/."
             exit 1
           fi
-          # Hunt S6-S2: do not extract build-supplied tar members in
-          # the job holding the release key (a crafted .deb could use
-          # symlink/hardlink members to write outside keyring_dir).
-          # List members, allowlist exact keyring paths, and stream
-          # each file's bytes to a path WE choose via tar -xO.
-          mkdir -p "$keyring_dir/etc/eluvixos/release-signing.d"
-          dpkg-deb --fsys-tarfile "$main_deb" | tar -tf - > "$keyring_dir/members.txt" || true
-          while IFS= read -r member; do
-            case "$member" in
-              ./etc/eluvixos/release-signing.pub)
-                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/eluvixos/release-signing.pub" || true
-                ;;
-              ./etc/eluvixos/release-signing.d/*.pub)
-                base="$(basename "$member")"
-                case "$base" in *[!A-Za-z0-9._-]*|'') continue ;; esac
-                dpkg-deb --fsys-tarfile "$main_deb" | tar -xOf - "$member" \
-                  > "$keyring_dir/etc/eluvixos/release-signing.d/$base" || true
-                ;;
-            esac
-          done < "$keyring_dir/members.txt"
+          validator="$keyring_dir/verify-keyring.py"
+          cat > "$validator" <<'PY'
+          import hashlib
+          import os
+          import posixpath
+          import re
+          import subprocess
+          import sys
+          import tarfile
+
+          deb, secret_fp, matched_out = sys.argv[1], sys.argv[2], sys.argv[3]
+          raw_allow = os.environ.get("ALLOWED_RELEASE_KEY_FPS", "")
+
+          HEX64 = re.compile(r"^[0-9a-f]{64}$")
+          SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+          ANCHORS = {
+              "/etc/eluvixos/release-signing.pub",
+              "/usr/share/eluvixos/release-signing.pub",
+          }
+          KEYRING_DIRS = {
+              "/etc/eluvixos/release-signing.d",
+              "/usr/share/eluvixos/release-signing.d",
+          }
+          PROTECTED_ANCESTORS = {
+              "/", "/etc", "/etc/eluvixos", "/usr", "/usr/share", "/usr/share/eluvixos",
+          }
+          HOST_ALIASES = {
+              "/bin": "/usr/bin",
+              "/lib": "/usr/lib",
+              "/lib32": "/usr/lib32",
+              "/lib64": "/usr/lib64",
+              "/libx32": "/usr/libx32",
+              "/sbin": "/usr/sbin",
+              "/var/run": "/run",
+              "/var/lock": "/run/lock",
+              "/var/spool/mail": "/var/mail",
+          }
+          MAX_PUB_BYTES = 65536
+
+
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+
+          def norm_abs(path):
+              if "\x00" in path:
+                  fail(f"NUL byte in tar path {path!r} in {deb}")
+              out = posixpath.normpath("/" + path)
+              if out.startswith("//"):
+                  out = "/" + out.lstrip("/")
+              return out
+
+
+          def expand_host_alias(path):
+              for alias, real in HOST_ALIASES.items():
+                  if path == alias:
+                      return real
+                  if path.startswith(alias + "/"):
+                      return real + path[len(alias):]
+              return path
+
+
+          def has_dotdot(path):
+              return ".." in path.split("/")
+
+
+          def ancestors_of(path):
+              cur = posixpath.dirname(path)
+              while cur and cur != "/":
+                  yield cur
+                  nxt = posixpath.dirname(cur)
+                  if nxt == cur:
+                      break
+                  cur = nxt
+
+
+          def touches_protected(path):
+              p = expand_host_alias(path)
+              return (
+                  p in PROTECTED_ANCESTORS
+                  or p in ANCHORS
+                  or p in KEYRING_DIRS
+                  or any(p.startswith(d + "/") for d in KEYRING_DIRS)
+              )
+
+
+          def verify_pub(tf, ti, raw, norm, seen, allowed_fps):
+              if norm in seen:
+                  fail(f"Duplicate keyring entry {raw!r} in {deb}")
+              seen.add(norm)
+              fh = tf.extractfile(ti)
+              if fh is None:
+                  fail(f"Unable to read keyring file {raw!r} in {deb}")
+              pub_bytes = fh.read(MAX_PUB_BYTES + 1)
+              if not pub_bytes or len(pub_bytes) > MAX_PUB_BYTES:
+                  fail(f"Empty or oversized keyring file {raw!r} in {deb}")
+              der = subprocess.run(
+                  ["openssl", "pkey", "-pubin", "-outform", "DER"],
+                  input=pub_bytes,
+                  capture_output=True,
+              )
+              if der.returncode != 0 or not der.stdout:
+                  fail(f"Invalid public key {raw!r} in {deb}")
+              ship_fp = hashlib.sha256(der.stdout).hexdigest()
+              if ship_fp not in allowed_fps:
+                  fail(f"Unexpected release-signing key {raw!r} ({ship_fp}) in {deb}")
+              return pub_bytes if ship_fp == secret_fp else None
+
+
+          if not HEX64.fullmatch(secret_fp):
+              fail("Derived secret_fp is not a valid 64-hex SHA-256 fingerprint.")
+
+          if raw_allow == "":
+              allowed_fps = {secret_fp}
+          else:
+              tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
+              if not tokens or any(not HEX64.fullmatch(t) for t in tokens):
+                  fail("ALLOWED_RELEASE_KEY_FPS is empty or contains a non-SHA-256 entry.")
+              allowed_fps = set(tokens)
+
+          seen = set()
+          archive_symlinks = set()
+          all_norms = set()
+          matched_bytes = None
+
+          try:
+              with tarfile.open(
+                  fileobj=sys.stdin.buffer,
+                  mode="r|*",
+                  encoding="utf-8",
+                  errors="surrogateescape",
+              ) as tf:
+                  for ti in tf:
+                      raw = ti.name
+                      if "\x00" in raw:
+                          fail(f"NUL byte in tar path {raw!r} in {deb}")
+                      if has_dotdot(raw):
+                          fail(f"Parent-traversal component '..' in tar path {raw!r} in {deb}")
+                      norm = norm_abs(raw)
+                      all_norms.add(norm)
+                      all_norms.add(expand_host_alias(norm))
+
+                      if ti.issym() or ti.islnk():
+                          link = ti.linkname
+                          if not link or "\x00" in link:
+                              if touches_protected(norm):
+                                  fail(f"Invalid link entry {raw!r} touching keyring path in {deb}")
+                              continue
+                          if has_dotdot(link):
+                              fail(f"Parent-traversal component '..' in link target {raw!r} -> {link!r} in {deb}")
+                          if ti.issym() and not link.startswith("/"):
+                              target = norm_abs(posixpath.join(posixpath.dirname(norm), link))
+                          else:
+                              target = norm_abs(link)
+                          if touches_protected(norm) or touches_protected(target):
+                              fail(f"Link entry {raw!r} -> {link!r} touches keyring path in {deb}")
+                          if ti.issym():
+                              archive_symlinks.add(norm)
+                              archive_symlinks.add(expand_host_alias(norm))
+                          continue
+
+                      if norm in KEYRING_DIRS:
+                          if not ti.isdir() or raw not in ("." + norm, "." + norm + "/"):
+                              fail(f"Non-canonical or non-directory keyring dir {raw!r} in {deb}")
+                          continue
+
+                      if norm in ANCHORS:
+                          if raw != "." + norm:
+                              fail(f"Non-canonical keyring anchor path {raw!r} in {deb}")
+                          if ti.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                              fail(f"Non-regular keyring anchor {raw!r} in {deb}")
+                          hit = verify_pub(tf, ti, raw, norm, seen, allowed_fps)
+                          if hit is not None:
+                              matched_bytes = hit
+                          continue
+
+                      if any(norm.startswith(d + "/") for d in KEYRING_DIRS):
+                          parent = posixpath.dirname(norm)
+                          base = posixpath.basename(norm)
+                          if parent not in KEYRING_DIRS:
+                              fail(f"Nested keyring entry {raw!r} in {deb}")
+                          if raw != "." + norm:
+                              fail(f"Non-canonical keyring entry {raw!r} in {deb}")
+                          if ti.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                              fail(f"Non-regular keyring entry {raw!r} in {deb}")
+                          if not SAFE_NAME.fullmatch(base):
+                              fail(f"Unsafe keyring entry name {raw!r} in {deb}")
+                          if base.endswith(".pub"):
+                              hit = verify_pub(tf, ti, raw, norm, seen, allowed_fps)
+                              if hit is not None:
+                                  matched_bytes = hit
+                          continue
+
+                      if norm in PROTECTED_ANCESTORS and not ti.isdir():
+                          fail(f"Non-directory protected ancestor {raw!r} in {deb}")
+          except tarfile.TarError as exc:
+              fail(f"Failed to read tar stream from {deb}: {exc}")
+
+          if archive_symlinks:
+              for p in all_norms:
+                  for anc in ancestors_of(p):
+                      if anc in archive_symlinks:
+                          fail(f"Archive entry {p!r} traverses symlink ancestor {anc!r} in {deb}")
+
+          if matched_bytes is None:
+              fail(f"AXONWALL_RELEASE_SIGNING_KEY does not match any anchor shipped in {deb}")
+
+          with open(matched_out, "wb") as out:
+              out.write(matched_bytes)
+          PY
           matched_pub=""
-          for ship_pub in "$keyring_dir"/etc/eluvixos/release-signing.pub "$keyring_dir"/etc/eluvixos/release-signing.d/*.pub; do
-            [ -s "$ship_pub" ] || continue
-            ship_fp="$(openssl pkey -pubin -in "$ship_pub" -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
-            if [ "$ship_fp" = "$secret_fp" ]; then
-              matched_pub="$ship_pub"
-              break
+          for deb in "${deb_files[@]}"; do
+            if [ ! -f "$deb" ] || [ -L "$deb" ]; then
+              echo "::error::Non-regular package path $deb in release-assets/."
+              exit 1
+            fi
+            pkg_matched="$keyring_dir/pkg-matched.pub"
+            rm -f "$pkg_matched"
+            dpkg-deb --fsys-tarfile "$deb" | python3 "$validator" "$deb" "$secret_fp" "$pkg_matched"
+            test -s "$pkg_matched" || { echo "::error::No matched anchor written for $deb."; exit 1; }
+            if [ -z "$matched_pub" ]; then
+              mv "$pkg_matched" "$keyring_dir/matched.pub"
+              matched_pub="$keyring_dir/matched.pub"
+            else
+              rm -f "$pkg_matched"
             fi
           done
-          if [ -z "$matched_pub" ]; then
-            echo "::error::AXONWALL_RELEASE_SIGNING_KEY does not match /etc/eluvixos/release-signing.pub shipped in $main_deb; appliances would reject signatures fail-closed."
-            exit 1
-          fi
           signed_count=0
           for sha in release-assets/*.sha256; do
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
@@ -1055,17 +1458,29 @@ jobs:
           fi
           verified_count=0
           for sha in release-assets/*.sha256; do
+            test -s "${sha}.sig" || { echo "::error::Unsigned checksum file in release-assets/: $sha"; exit 1; }
             openssl dgst -sha256 -verify "$matched_pub" -signature "${sha}.sig" "$sha" || { echo "::error::Signature verification failed for $sha against shipped keyring $matched_pub"; exit 1; }
             verified_count=$((verified_count + 1))
           done
           echo "Signed and verified $verified_count rolling checksum signatures."
+          efi_verified=0
+          for efi in release-assets/*.efi; do
+            [ -f "$efi" ] || continue
+            test -s "${efi}.sig" || { echo "::error::Unsigned EFI in release-assets/: $efi"; exit 1; }
+            openssl dgst -sha256 -verify "$matched_pub" -signature "${efi}.sig" "$efi" || { echo "::error::Signature verification failed for $efi against shipped keyring $matched_pub"; exit 1; }
+            efi_verified=$((efi_verified + 1))
+          done
+          if [ "$efi_verified" -eq 0 ]; then
+            echo "::error::No .efi signatures were verified in release-assets/."
+            exit 1
+          fi
 
       - name: Publish Rolling Latest Pre-Release (on main)
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           fail_on_unmatched_files: true
           tag_name: rolling-latest
-          name: "Axonwall Appliance ISO, Cloud QCOW2, Edge UKI & Debian Package (Rolling Latest)"
+          name: "Eluvix Appliance ISO, Cloud QCOW2, Edge UKI & Debian Package (Rolling Latest)"
           body: |
             ### Automated Continuous Build
             - **Commit**: ${{ github.sha }}
@@ -1074,15 +1489,16 @@ jobs:
               - Debian 13 (Trixie) amd64 (Unified Hybrid ISO for NGFW, Minimal, Vault & K3s Storage Editions + Cloud QCOW2 + .deb Package)
               - Super-Slim Edge NGFW UEFI Unified Kernel Image (`sku-vm-virtio` default virtual appliance)
             - **Artifacts**:
-              - `axonwall-debian13-amd64.iso` (Unified Next-Gen Installer: Axonwall NGFW + Minimal + Vault S3 + K3s Storage Editions)
-              - `axonwall-debian13-amd64-cloud.qcow2`
+              - `eluvixos-debian13-amd64.iso` (Unified Next-Gen Installer: Axonwall NGFW + Minimal + Vault S3 + K3s Storage Editions)
+              - `eluvixos-debian13-amd64-cloud.qcow2`
               - `axonwall-edge-sku-vm-virtio.efi` (Single-File EFI UKI with embedded Go PID 1)
               - `axonwall-edge-sku-vm-virtio-initramfs.cpio.gz`
-              - `axonwall_*.deb` (NGFW edition)
-              - `axonwall-minimal_*.deb` (Minimal reduced-attack-surface edition)
-              - `axonwall-vault_*.deb` (Vault S3 Storage edition)
-              - `axonwall-k3s-storage_*.deb` (K3s-Storage edition)
-              - `axonwall-docs-*.tar.gz` (Optional on-demand offline Documentation Portal plugin bundle)
+              - `eluvixos_*.deb` (NGFW edition)
+              - `eluvixos-minimal_*.deb` (Minimal reduced-attack-surface edition)
+              - `eluvixos-vault_*.deb` (Vault S3 Storage edition)
+              - `eluvixos-beaver_*.deb` (Beaver log-server edition)
+              - `eluvixos-k3s-storage_*.deb` (K3s-Storage edition)
+              - `eluvixos-docs-*.tar.gz` (Optional on-demand offline Documentation Portal plugin bundle)
           prerelease: true
           files: |
             release-assets/*
@@ -1114,15 +1530,15 @@ jobs:
       - name: Trigger APT Repository Rebuild (Eluvixos/apt)
 
         env:
-          AXONWALL_APT_DISPATCH_TOKEN: ${{ secrets.AXONWALL_APT_DISPATCH_TOKEN }}
+          ELUVIXOS_APT_DISPATCH_TOKEN: ${{ secrets.ELUVIXOS_APT_DISPATCH_TOKEN }}
         run: |
-          if [ -z "${AXONWALL_APT_DISPATCH_TOKEN:-}" ]; then
-            echo "[i] AXONWALL_APT_DISPATCH_TOKEN not set; skipping immediate Eluvixos/apt dispatch (scheduled rebuild will pick it up)."
+          if [ -z "${ELUVIXOS_APT_DISPATCH_TOKEN:-}" ]; then
+            echo "[i] ELUVIXOS_APT_DISPATCH_TOKEN not set; skipping immediate Eluvixos/apt dispatch (scheduled rebuild will pick it up)."
             exit 0
           fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${AXONWALL_APT_DISPATCH_TOKEN}" \
+            -H "Authorization: Bearer ${ELUVIXOS_APT_DISPATCH_TOKEN}" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/repos/Eluvixos/apt/dispatches \
             -d '{"event_type":"eluvixos-release"}'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Debian 13 (Trixie) Appliance ISO Builder
+# EluvixOS Debian 13 (Trixie) Appliance ISO Builder
 # ==============================================================================
 set -euo pipefail
 
@@ -22,40 +22,40 @@ SNAPSHOT_SECURITY_BASE="${AXONWALL_DEBIAN_SECURITY_MIRROR:-https://snapshot.debi
 
 # Appliance flavor: "axonwall" (the firewall, default), "minimal"
 # (Reduced Attack Surface Host), "vault" (Vault Edition: SeaweedFS
-# immutable-backup appliance), "beaver" (Log Server: full Axonwall +
+# immutable-backup appliance), "beaver" (Log Server: full EluvixOS +
 # TLS syslog ingest/Loki/immutable archive pack seeded), or
 # "k3s-storage" (Barebones K3s + OpenZFS + OpenEBS Storage Host;
 # firewall/UI stack absent).
 FLAVOR="${AXONWALL_FLAVOR:-axonwall}"
 case "${FLAVOR}" in
   axonwall)
-    ISO_NAME="axonwall-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Firewall & Router Appliance"
-    ISO_VOLUME="AXONWALL_D13"
+    ISO_NAME="eluvixos-debian13-amd64.iso"
+    ISO_APPLICATION="EluvixOS Firewall & Router Appliance"
+    ISO_VOLUME="ELUVIXOS_D13"
     LIVE_HOSTNAME="axonwall"
     ;;
   minimal)
-    ISO_NAME="axonwall-minimal-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Minimal Appliance"
-    ISO_VOLUME="AXONWALL_MIN"
+    ISO_NAME="eluvixos-minimal-debian13-amd64.iso"
+    ISO_APPLICATION="EluvixOS Minimal Appliance"
+    ISO_VOLUME="ELUVIXOS_MIN"
     LIVE_HOSTNAME="axonwall-minimal"
     ;;
   vault)
-    ISO_NAME="axonwall-vault-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Vault Appliance"
-    ISO_VOLUME="AXONWALL_VAULT"
+    ISO_NAME="eluvixos-vault-debian13-amd64.iso"
+    ISO_APPLICATION="EluvixOS Vault Appliance"
+    ISO_VOLUME="ELUVIXOS_VAULT"
     LIVE_HOSTNAME="axonwall-vault"
     ;;
   beaver)
-    ISO_NAME="axonwall-beaver-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall Beaver Log Server"
-    ISO_VOLUME="AXONWALL_BEAVER"
+    ISO_NAME="eluvixos-beaver-debian13-amd64.iso"
+    ISO_APPLICATION="EluvixOS Beaver Log Server"
+    ISO_VOLUME="ELUVIXOS_BEAVER"
     LIVE_HOSTNAME="axonwall-beaver"
     ;;
   k3s-storage)
-    ISO_NAME="axonwall-k3s-storage-debian13-amd64.iso"
-    ISO_APPLICATION="Axonwall K3s + ZFS Storage Host"
-    ISO_VOLUME="AXONWALL_K3S"
+    ISO_NAME="eluvixos-k3s-storage-debian13-amd64.iso"
+    ISO_APPLICATION="EluvixOS K3s + ZFS Storage Host"
+    ISO_VOLUME="ELUVIXOS_K3S"
     LIVE_HOSTNAME="axonwall-storage"
     ;;
   *)
@@ -64,7 +64,7 @@ case "${FLAVOR}" in
     ;;
 esac
 
-echo "=== Axonwall Appliance ISO Builder ==="
+echo "=== EluvixOS Appliance ISO Builder ==="
 
 if [[ $EUID -ne 0 ]]; then
    echo "[!] This script must be run as root (or via sudo / in a root container) to build chroot/ISO."
@@ -157,7 +157,7 @@ lb config \
   --debian-installer-distribution trixie \
   --debian-installer-gui false \
   --iso-application "${ISO_APPLICATION}" \
-  --iso-publisher "Axonwall Core Team <ops@axonwall.io>" \
+  --iso-publisher "EluvixOS Core Team <ops@eluvix.com>" \
   --iso-volume "${ISO_VOLUME}" \
   --memtest none \
   --system live
@@ -171,7 +171,7 @@ mkdir -p config/apt
 printf 'Acquire::Check-Valid-Until "false";\n' > config/apt/apt.conf
 
 # 3. Copy customized overlays (sysctl, firstboot service, systemd units, hooks)
-echo "[+] Copying Axonwall system includes, overlays & chroot hooks..."
+echo "[+] Copying EluvixOS system includes, overlays & chroot hooks..."
 mkdir -p config/includes.chroot
 if [[ -d "${SCRIPT_DIR}/config/includes.chroot" ]]; then
   cp -r "${SCRIPT_DIR}/config/includes.chroot/"* config/includes.chroot/
@@ -270,7 +270,7 @@ if [[ "${FLAVOR}" == "vault" ]]; then
 elif [[ "${FLAVOR}" == "beaver" ]]; then
   echo "[+] Applying Beaver Log Server overlay (full stack + log pack seeded)..."
   # Beaver is a variant preset, not a stripped edition: the full
-  # Axonwall payload stays (mix-and-match after install); only the
+  # EluvixOS payload stays (mix-and-match after install); only the
   # marker, preseed, and seeded starter pack differ.
   mkdir -p config/includes.chroot/etc/eluvixos/ \
            config/includes.chroot/var/log/eluvixos-beaver \
@@ -531,7 +531,7 @@ if [[ ! -f "${ZBM_CACHE}" ]]; then
 fi
 echo "${ZBM_SHA256}  ${ZBM_CACHE}" | sha256sum -c -
 
-# Theme ZFSBootMenu UKI with Axonwall splash bitmap, embedded initramfs hooks, and console parameters
+# Theme ZFSBootMenu UKI with EluvixOS splash bitmap, embedded initramfs hooks, and console parameters
 if command -v python3 &>/dev/null && command -v objcopy &>/dev/null && [[ -f "${SCRIPT_DIR}/branding/theme-zbm-uki.py" && -f "${SPLASH_BMP}" ]]; then
   echo "[+] Theming ZFSBootMenu UKI (embedding branded .splash section and initramfs hooks)..."
   python3 "${SCRIPT_DIR}/branding/theme-zbm-uki.py" \
@@ -703,7 +703,7 @@ rm -rf config/includes.chroot/var/lib/eluvixos/core-k3s \
        config/includes.chroot/usr/local/bin/kubectl
 
 # Stage Vault Edition payload into /usr/share/eluvixos/vault/ so the unified
-# main ISO can install EITHER Axonwall NGFW OR Axonwall Vault Edition.
+# main ISO can install EITHER EluvixOS NGFW OR EluvixOS Vault Edition.
 mkdir -p config/includes.chroot/usr/share/eluvixos/vault
 WEED_VERSION="4.48"
 WEED_SHA256="4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
@@ -856,6 +856,12 @@ if [[ -d "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin" ]]; then
   cp -r "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/"* config/includes.chroot/usr/share/eluvixos/satellites/ 2>/dev/null || true
 fi
 if [[ -f "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
+  if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
+    sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi"
+  elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
+    echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
+    exit 1
+  fi
   mkdir -p config/includes.chroot/usr/lib/eluvixos/edge/slot-A
   cp "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
   chmod 0644 config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
@@ -872,8 +878,8 @@ done
 fi
 
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "minimal" || "${FLAVOR}" == "beaver" ]]; then
-# Bundle Axonwall Web Console (Next.js standalone) and Controller into /opt/eluvixos/
-echo "[+] Bundling Axonwall Web Console & Controller into /opt/eluvixos..."
+# Bundle EluvixOS Web Console (Next.js standalone) and Controller into /opt/eluvixos/
+echo "[+] Bundling EluvixOS Web Console & Controller into /opt/eluvixos..."
 mkdir -p config/includes.chroot/opt/eluvixos/apps/eluvixos
 mkdir -p config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist
 
@@ -912,6 +918,21 @@ fi
 if [[ -f config/includes.chroot/usr/local/bin/axonwall-tui ]]; then
   chmod +x config/includes.chroot/usr/local/bin/axonwall-tui
 fi
+fi
+
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
+MYELIN_VERSION="0.1.0"
+MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+mkdir -p config/includes.chroot/usr/sbin config/includes.chroot/etc/eluvixos/myelin
+if [[ ! -f config/includes.chroot/usr/sbin/myelin ]]; then
+  echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o config/includes.chroot/usr/sbin/myelin "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
+  echo "${MYELIN_SHA256}  config/includes.chroot/usr/sbin/myelin" | sha256sum -c -
+  chmod 755 config/includes.chroot/usr/sbin/myelin
+fi
+if [[ -d "${SCRIPT_DIR}/../myelin" ]]; then
+  cp "${SCRIPT_DIR}/../myelin/"*.manifest.yaml config/includes.chroot/etc/eluvixos/myelin/ 2>/dev/null || true
+  chmod 0644 config/includes.chroot/etc/eluvixos/myelin/*.manifest.yaml 2>/dev/null || true
 fi
 
 # NOTE: TLS certificates are intentionally NOT generated here. A key baked into the
@@ -1233,7 +1254,7 @@ linux-perf
 EOF
 elif [[ "${FLAVOR}" == "minimal" ]]; then
 # Minimal Edition package set: zero-role control plane + OpenZFS +
-# Axonwall control plane, Web UI, local POSIX auth, and base system tooling.
+# EluvixOS control plane, Web UI, local POSIX auth, and base system tooling.
 cat << 'EOF' > config/package-lists/axonwall.list.chroot
 linux-image-amd64
 live-boot
@@ -1412,14 +1433,14 @@ EOF
 fi
 
 if [[ "${FLAVOR}" == "beaver" ]]; then
-  # Beaver ingest daemon packages on top of the full Axonwall list.
+  # Beaver ingest daemon packages on top of the full EluvixOS list.
   printf '%s\n' rsyslog rsyslog-gnutls rsyslog-omhttp >> config/package-lists/axonwall.list.chroot
 fi
 
-# Stage Axonwall Custom Hardened Kernel Builder onto deployed hosts
+# Stage EluvixOS Custom Hardened Kernel Builder onto deployed hosts
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" || "${FLAVOR}" == "k3s-storage" ]]; then
   if [[ -d "${SCRIPT_DIR}/../kernel/fragments" && -f "${SCRIPT_DIR}/../kernel/build-kernel.sh" ]]; then
-    echo "[+] Staging Axonwall Hardened Kernel Builder (/usr/share/eluvixos/kernel-builder)..."
+    echo "[+] Staging EluvixOS Hardened Kernel Builder (/usr/share/eluvixos/kernel-builder)..."
     mkdir -p config/includes.chroot/usr/share/eluvixos/kernel-builder/fragments
     cp "${SCRIPT_DIR}/../kernel/build-kernel.sh" config/includes.chroot/usr/share/eluvixos/kernel-builder/build-kernel.sh
     cp "${SCRIPT_DIR}/../kernel/README.md" config/includes.chroot/usr/share/eluvixos/kernel-builder/README.md || true
@@ -1428,7 +1449,7 @@ if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" || "${FLAVOR}" == "k3
   fi
 fi
 
-# Include prebuilt Axonwall custom hardened kernel .deb packages when available
+# Include prebuilt EluvixOS custom hardened kernel .deb packages when available
 # R4-D-M3: refuse to stage a host-CPU-locked (--march native) kernel .deb.
 # build-kernel.sh refuses --march native outright; this is the second line
 # of defence for a .deb built by an older builder version, whose manifest
@@ -1438,7 +1459,7 @@ if [[ -f "${SCRIPT_DIR}/../kernel/output/build-manifest.json" ]] && grep -q '"ma
   exit 1
 fi
 if compgen -G "${SCRIPT_DIR}/../kernel/output/linux-image-*axonwall*.deb" >/dev/null; then
-  echo "[+] Installing prebuilt Axonwall custom hardened kernel .deb packages into chroot..."
+  echo "[+] Installing prebuilt EluvixOS custom hardened kernel .deb packages into chroot..."
   mkdir -p config/packages.chroot
   cp "${SCRIPT_DIR}/../kernel/output/linux-image-"*axonwall*.deb config/packages.chroot/
   if compgen -G "${SCRIPT_DIR}/../kernel/output/linux-headers-*axonwall*.deb" >/dev/null; then
@@ -1474,7 +1495,7 @@ if [[ -f live-image-amd64.hybrid.iso ]]; then
     echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   } > "${OUTPUT_DIR}/build-info.txt"
   echo "=================================================="
-  echo "[✓] Successfully built Axonwall Appliance ISO:"
+  echo "[✓] Successfully built EluvixOS Appliance ISO:"
   echo "    ${OUTPUT_DIR}/${ISO_NAME}"
   echo "    Debian snapshot: ${SNAPSHOT_TIMESTAMP}"
   echo "=================================================="

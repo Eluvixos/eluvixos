@@ -719,7 +719,7 @@ export interface McpValidationResult {
 }
 
 /**
- * Validates a target IP/CIDR against all 4 layers of Axonwall MCP safety & blast-radius invariants.
+ * Validates a target IP/CIDR against all 4 layers of EluvixOS MCP safety & blast-radius invariants.
  */
 export function validateMcpTarget(
   target: string,

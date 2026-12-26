@@ -164,7 +164,7 @@ Source: 198.51.100.25
 
   it('runs simulation for all providers and modes', async () => {
     const draft = await simulateAiResponse('antigravity', 'Block port 22', 'draft');
-    expect(draft).toContain('Axonwall Policy Recommendation');
+    expect(draft).toContain('EluvixOS Policy Recommendation');
     expect(draft).toContain('rules');
 
     const explain = await simulateAiResponse('claude-code', 'Explain CVE', 'explain');

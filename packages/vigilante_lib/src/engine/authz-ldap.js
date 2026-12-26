@@ -160,7 +160,7 @@ function extractCnFromFirstRdn(dnOrNormDn) {
 /**
  * Resolve Vigilante LDAP configuration from:
  * 1. Explicit overrides
- * 2. Axonwall plugin binding JSON (/etc/eluvixos/ldap-plugins/vigilante.json, /etc/eluvixos/vigilante/ldap.json, etc.)
+ * 2. EluvixOS plugin binding JSON (/etc/eluvixos/ldap-plugins/vigilante.json, /etc/eluvixos/vigilante/ldap.json, etc.)
  * 3. Vigilante config.yaml / authz.yaml (ldap section)
  * 4. VIGILANTE_LDAP_* environment variables
  *
@@ -1114,7 +1114,7 @@ function buildFilterFromTemplate(template, replacements) {
 }
 
 /**
- * Authenticate a user against Axonwall's local OpenLDAP directory (or configured LDAPv3 server)
+ * Authenticate a user against EluvixOS's local OpenLDAP directory (or configured LDAPv3 server)
  * and resolve their POSIX group memberships and Vigilante CASL role.
  *
  * @param {string} username
@@ -1525,6 +1525,8 @@ export async function listLdapGroupMembers(groupName = DEFAULT_VIGIL_GROUP, conf
 
     const members = new Set();
     for (const entry of groupRes.entries || []) {
+      const entryDn = entry.objectName ? String(entry.objectName).trim() : '';
+      if (entryDn && (!isLdapDn(entryDn) || !isDnUnderBase(entryDn, cfg.groupSearchBase))) continue;
       for (const member of extractMemberUsernamesFromGroupEntry(entry)) {
         members.add(member);
       }
@@ -1582,7 +1584,9 @@ export async function listLdapUsersForVigilSync(configOverrides = {}) {
     };
 
     for (const entry of groupRes.entries || []) {
-      const cn = entry.attributes?.cn?.[0] ? String(entry.attributes.cn[0]).trim() : '';
+      const entryDn = entry.objectName ? String(entry.objectName).trim() : '';
+      if (!entryDn || !isLdapDn(entryDn) || !isDnUnderBase(entryDn, cfg.groupSearchBase)) continue;
+      const cn = extractCnFromFirstRdn(entryDn);
       if (!cn) continue;
       const { set } = getOrCreateGroupSet(cn);
       for (const m of extractMemberUsernamesFromGroupEntry(entry)) {
@@ -1606,13 +1610,17 @@ export async function listLdapUsersForVigilSync(configOverrides = {}) {
 
     const users = [];
     for (const entry of userRes.entries || []) {
+      const userDn = entry.objectName ? String(entry.objectName).trim() : '';
+      if (userDn && (!isLdapDn(userDn) || !isDnUnderBase(userDn, cfg.userSearchBase))) continue;
       const attrs = entry.attributes || {};
       const uid = attrs.uid?.[0] ? String(attrs.uid[0]).trim() : '';
       if (!uid) continue;
 
       const userGroups = new Set();
       for (const mo of attrs.memberof || []) {
-        const cn = extractCnName(mo);
+        const moStr = String(mo || '').trim();
+        if (!isLdapDn(moStr) || !isDnUnderBase(moStr, cfg.groupSearchBase)) continue;
+        const cn = extractCnFromFirstRdn(moStr);
         if (cn) {
           const { canonical, set } = getOrCreateGroupSet(cn);
           userGroups.add(canonical);

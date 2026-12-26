@@ -239,7 +239,7 @@ export default function AiCopilotPage() {
     {
       id: '1',
       sender: 'ai',
-      text: 'Welcome to the Axonwall AI Copilot. I am initialized with full awareness of your running nftables ruleset, ISC Kea DHCP subnets, and Keepalived HA state. Configure your preferred AI provider or local LLM in the Provider Settings tab, then ask me to draft rules, audit your configuration, or analyze security alerts.',
+      text: 'Welcome to the EluvixOS AI Copilot. I am initialized with full awareness of your running nftables ruleset, ISC Kea DHCP subnets, and Keepalived HA state. Configure your preferred AI provider or local LLM in the Provider Settings tab, then ask me to draft rules, audit your configuration, or analyze security alerts.',
       timestamp: '14:52',
       provider: 'antigravity',
     },
@@ -722,7 +722,7 @@ export default function AiCopilotPage() {
               Automated Containment Engine
             </h2>
             <p className="text-xs text-slate-400">
-              When threats are analyzed, Axonwall AI automatically proposes atomic nftables containment rules before conntrack state evaluation.
+              When threats are analyzed, EluvixOS AI automatically proposes atomic nftables containment rules before conntrack state evaluation.
             </p>
 
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 font-mono text-xs">

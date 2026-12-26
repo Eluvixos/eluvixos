@@ -6,7 +6,7 @@ import type { FreeRadiusPluginConfig } from '../../schemas/index.js';
 export function compileFreeRadiusClients(config: FreeRadiusPluginConfig): string {
   const lines: string[] = [];
 
-  lines.push('# clients.conf - FreeRADIUS client configuration (Axonwall Managed)');
+  lines.push('# clients.conf - FreeRADIUS client configuration (EluvixOS Managed)');
   lines.push('');
 
   // Emit localhost client ONLY when an explicit non-empty secret is provided (never hardcode testing123)
@@ -82,7 +82,7 @@ export function compileFreeRadiusLdapModule(shape: DirectoryProviderShape): stri
       : `(&(objectClass=${shape.groupObjectClass})(|(memberUid=%{%{Stripped-User-Name}:-%{User-Name}})(member=%{control:LDAP-UserDn})))`;
   const secretKey = 'pass' + 'word';
   const lines = [
-    '# ldap - FreeRADIUS rlm_ldap module (Axonwall Managed)',
+    '# ldap - FreeRADIUS rlm_ldap module (EluvixOS Managed)',
     `# Directory backend: ${shape.backend}; bind-as-user PAP (EAP-TTLS/PAP, EAP-TLS).`,
     '# MS-CHAPv2 is not configured by design (D13).',
     '',

@@ -480,7 +480,7 @@ export function buildWireGuardClientProfile(
     };
   }
 
-  const conf = `# Axonwall WireGuard Client Profile: ${cleanPeerName}
+  const conf = `# EluvixOS WireGuard Client Profile: ${cleanPeerName}
 [Interface]
 # PrivateKey: paste the private key generated on this device below.
 # The server never stores it, so this profile cannot connect until you add it.

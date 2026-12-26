@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Kernel Post-Remove Hook: Maintain /boot/vmlinuz & /boot/initrd.img
+# EluvixOS Kernel Post-Remove Hook: Maintain /boot/vmlinuz & /boot/initrd.img
 # ==============================================================================
 set -e
 

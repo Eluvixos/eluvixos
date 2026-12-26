@@ -160,7 +160,7 @@ run_case() {
   local name="$1" etcdir="$2" cmdline="$3" mode="$4" args="${5:---version 0.11.68}" sbin="${6:-none}"
   local log="${OUTDIR}/log-${name}.txt" out="${OUTDIR}/out-${name}.txt"
   : > "$log"
-  rm -f /tmp/axonwall-*.deb /tmp/axonwall-*.deb.sha256 /tmp/axonwall-*.deb.sha256.sig
+  rm -f /tmp/axonwall-*.deb /tmp/axonwall-*.deb.sha256 /tmp/axonwall-*.deb.sha256.sig /tmp/eluvixos-*.deb /tmp/eluvixos-*.deb.sha256 /tmp/eluvixos-*.deb.sha256.sig
   SIM_LOG="$log" SIM_MODE="$mode" SIM_SIGNING_KEY="${OUTDIR}/signing.key" SIM_SIGNING_BAD_KEY="${OUTDIR}/signing-bad.key" unshare -rm sh -c '
     mount --bind "$1" /etc/eluvixos || { echo "ERROR: bind-mount of fake /etc/eluvixos failed" >&2; exit 1; }
     mount --bind "$2" /proc/cmdline || { echo "ERROR: bind-mount of fake /proc/cmdline failed" >&2; exit 1; }
@@ -181,7 +181,7 @@ run_case() {
     PATH="$3:$PATH" SIM_LOG="$4" SIM_MODE="$5" sh "$6" $7 > "$8" 2>&1
     echo "EXIT:$?" >> "$8"
   ' _ "$etcdir" "$cmdline" "$STUBBIN" "$log" "$mode" "$UPDATER" "$args" "$out" "$sbin"
-  rm -f /tmp/axonwall-*.deb /tmp/axonwall-*.deb.sha256 /tmp/axonwall-*.deb.sha256.sig
+  rm -f /tmp/axonwall-*.deb /tmp/axonwall-*.deb.sha256 /tmp/axonwall-*.deb.sha256.sig /tmp/eluvixos-*.deb /tmp/eluvixos-*.deb.sha256 /tmp/eluvixos-*.deb.sha256.sig
 }
 
 check() { # check <case> <description> <command...>
@@ -202,34 +202,34 @@ one_line() { [ "$(wc -l < "$1")" = "1" ]; }
 # --- cases ----------------------------------------------------------------
 # 1. Vault, marker detection: requests the flavor URL, never the NGFW one.
 run_case vault-marker "${OUTDIR}/etc-vault" "${OUTDIR}/cmdline-plain" ok
-check vault-marker "requests axonwall-vault_0.11.68_amd64.deb" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-vault-marker.txt"
-check vault-marker "never requests the NGFW axonwall_0.11.68 URL" hasnt 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-vault-marker.txt"
+check vault-marker "requests eluvixos-vault_0.11.68_amd64.deb" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-vault-marker.txt"
+check vault-marker "never requests the NGFW eluvixos_0.11.68 URL" hasnt 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-vault-marker.txt"
 check vault-marker "banner reports Edition vault" has 'Edition       : vault' "${OUTDIR}/out-vault-marker.txt"
 check vault-marker "download verified (SHA-256 + release signature, test key in fake root)" has 'Verified SHA-256 integrity hash and release signature:' "${OUTDIR}/out-vault-marker.txt"
 check vault-marker "stops at the sandbox extract step, not at download" has 'Failed to extract firmware archive' "${OUTDIR}/out-vault-marker.txt"
 
 # 2. K3s-storage, marker detection.
 run_case k3s-marker "${OUTDIR}/etc-k3s" "${OUTDIR}/cmdline-plain" ok
-check k3s-marker "requests axonwall-k3s-storage_0.11.68_amd64.deb" has 'releases/download/v0.11.68/axonwall-k3s-storage_0.11.68_amd64.deb' "${OUTDIR}/log-k3s-marker.txt"
-check k3s-marker "never requests the NGFW axonwall_0.11.68 URL" hasnt 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-k3s-marker.txt"
+check k3s-marker "requests eluvixos-k3s-storage_0.11.68_amd64.deb" has 'releases/download/v0.11.68/eluvixos-k3s-storage_0.11.68_amd64.deb' "${OUTDIR}/log-k3s-marker.txt"
+check k3s-marker "never requests the NGFW eluvixos_0.11.68 URL" hasnt 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-k3s-marker.txt"
 check k3s-marker "banner reports Edition k3s-storage" has 'Edition       : k3s-storage' "${OUTDIR}/out-k3s-marker.txt"
 check k3s-marker "download verified (SHA-256 + release signature, test key in fake root)" has 'Verified SHA-256 integrity hash and release signature:' "${OUTDIR}/out-k3s-marker.txt"
 
 # 3. Vault, cmdline-only detection (no marker; axonwall.edition= form).
 run_case vault-cmdline "${OUTDIR}/etc-ngfw" "${OUTDIR}/cmdline-vault" ok
-check vault-cmdline "cmdline axonwall.edition=vault requests the flavor URL" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-vault-cmdline.txt"
-check vault-cmdline "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-vault-cmdline.txt"
+check vault-cmdline "cmdline axonwall.edition=vault requests the flavor URL" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-vault-cmdline.txt"
+check vault-cmdline "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-vault-cmdline.txt"
 
 # 4. K3s-storage, cmdline-only detection (axonwall_edition= underscore form).
 run_case k3s-cmdline "${OUTDIR}/etc-ngfw" "${OUTDIR}/cmdline-k3s" ok
-check k3s-cmdline "cmdline axonwall_edition=k3s-storage requests the flavor URL" has 'releases/download/v0.11.68/axonwall-k3s-storage_0.11.68_amd64.deb' "${OUTDIR}/log-k3s-cmdline.txt"
+check k3s-cmdline "cmdline axonwall_edition=k3s-storage requests the flavor URL" has 'releases/download/v0.11.68/eluvixos-k3s-storage_0.11.68_amd64.deb' "${OUTDIR}/log-k3s-cmdline.txt"
 
 # 5. NGFW edition unchanged: historic URL, historic behaviour.
 # The fixture has no edition signal, so it takes the positive-evidence
 # path (sbin=with-axonwalld): a real NGFW box always has /usr/sbin/axonwalld.
 # The no-signal fail-closed side is covered by case 10h below.
 run_case ngfw "${OUTDIR}/etc-ngfw" "${OUTDIR}/cmdline-plain" ok "--version 0.11.68" with-axonwalld
-check ngfw "requests the historic axonwall_0.11.68_amd64.deb URL" has 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-ngfw.txt"
+check ngfw "requests the eluvixos_0.11.68_amd64.deb URL" has 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-ngfw.txt"
 check ngfw "banner reports Edition axonwall" has 'Edition       : axonwall' "${OUTDIR}/out-ngfw.txt"
 check ngfw "download verified (SHA-256 + release signature, test key in fake root)" has 'Verified SHA-256 integrity hash and release signature:' "${OUTDIR}/out-ngfw.txt"
 check ngfw "loud warning: no edition signal found" has 'no edition signal found' "${OUTDIR}/out-ngfw.txt"
@@ -237,8 +237,8 @@ check ngfw "loud warning: no edition signal found" has 'no edition signal found'
 # 6. Fail closed: flavor package unavailable -> E-M1 abort, no NGFW fallback.
 run_case vault-fail "${OUTDIR}/etc-vault" "${OUTDIR}/cmdline-plain" fail
 check vault-fail "exactly one fetch attempt (the flavor .deb, no .sha256 retry)" one_line "${OUTDIR}/log-vault-fail.txt"
-check vault-fail "the one attempt is the flavor URL" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-vault-fail.txt"
-check vault-fail "never attempts the NGFW URL" hasnt 'axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-vault-fail.txt"
+check vault-fail "the one attempt is the flavor URL" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-vault-fail.txt"
+check vault-fail "never attempts the NGFW URL" hasnt 'eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-vault-fail.txt"
 check vault-fail "E-M1 abort message" has 'Could not download or verify release package for v0.11.68' "${OUTDIR}/out-vault-fail.txt"
 check vault-fail "no download was verified" hasnt 'Verified SHA-256' "${OUTDIR}/out-vault-fail.txt"
 check vault-fail "exits 1" has 'EXIT:1' "${OUTDIR}/out-vault-fail.txt"
@@ -284,18 +284,18 @@ check help "--help prints usage" has 'Usage: axonwall-update' "${OUTDIR}/out-hel
 # 10. D-M9 marker extension: the canonical edition file is read first.
 # 10a. Vault box WITH the edition file (and its legacy marker agreeing).
 run_case marker-vault-file "${OUTDIR}/etc-vault-file" "${OUTDIR}/cmdline-plain" ok
-check marker-vault-file "requests the flavor package" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file.txt"
-check marker-vault-file "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file.txt"
+check marker-vault-file "requests the flavor package" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file.txt"
+check marker-vault-file "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file.txt"
 check marker-vault-file "banner reports Edition vault" has 'Edition       : vault' "${OUTDIR}/out-marker-vault-file.txt"
 
 # 10b. Edition file ALONE (no legacy marker) is enough for the flavor package.
 run_case marker-vault-file-only "${OUTDIR}/etc-vault-file-only" "${OUTDIR}/cmdline-plain" ok
-check marker-vault-file-only "requests the flavor package" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file-only.txt"
-check marker-vault-file-only "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file-only.txt"
+check marker-vault-file-only "requests the flavor package" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file-only.txt"
+check marker-vault-file-only "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-marker-vault-file-only.txt"
 
 # 10c. Edition file (vault) wins over a cmdline saying k3s-storage.
 run_case marker-file-wins "${OUTDIR}/etc-file-wins" "${OUTDIR}/cmdline-k3s" ok
-check marker-file-wins "requests the vault flavor package, not k3s-storage" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-file-wins.txt"
+check marker-file-wins "requests the vault flavor package, not k3s-storage" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-file-wins.txt"
 check marker-file-wins "no k3s-storage URL fetched" hasnt 'k3s-storage' "${OUTDIR}/log-marker-file-wins.txt"
 
 # 10d. Edition file vs legacy marker contradiction -> fail closed, no fetch.
@@ -312,14 +312,14 @@ check marker-garbage "exits 1" has 'EXIT:1' "${OUTDIR}/out-marker-garbage.txt"
 
 # 10f. Empty edition file falls through to the legacy marker (vault).
 run_case marker-empty-file "${OUTDIR}/etc-empty-file" "${OUTDIR}/cmdline-plain" ok
-check marker-empty-file "requests the flavor package via the legacy marker" has 'releases/download/v0.11.68/axonwall-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-empty-file.txt"
-check marker-empty-file "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-marker-empty-file.txt"
+check marker-empty-file "requests the flavor package via the legacy marker" has 'releases/download/v0.11.68/eluvixos-vault_0.11.68_amd64.deb' "${OUTDIR}/log-marker-empty-file.txt"
+check marker-empty-file "never requests the NGFW URL" hasnt 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-marker-empty-file.txt"
 
 # 10g. No signal at all, but positive NGFW evidence (fake /usr/sbin/axonwalld
 # over a tmpfs, so the host's /usr/sbin is untouched): the NGFW path is
 # taken LOUDLY, telling the operator to create the edition file.
 run_case nosignal-evidence "${OUTDIR}/etc-nosignal" "${OUTDIR}/cmdline-plain" ok "--version 0.11.68" with-axonwalld
-check nosignal-evidence "takes the NGFW URL on positive evidence" has 'releases/download/v0.11.68/axonwall_0.11.68_amd64.deb' "${OUTDIR}/log-nosignal-evidence.txt"
+check nosignal-evidence "takes the NGFW URL on positive evidence" has 'releases/download/v0.11.68/eluvixos_0.11.68_amd64.deb' "${OUTDIR}/log-nosignal-evidence.txt"
 check nosignal-evidence "loud warning: no edition signal found" has 'no edition signal found' "${OUTDIR}/out-nosignal-evidence.txt"
 check nosignal-evidence "warning tells the operator to create the edition file" has 'Create /etc/eluvixos/edition' "${OUTDIR}/out-nosignal-evidence.txt"
 check nosignal-evidence "download verified (SHA-256 + release signature, test key in fake root)" has 'Verified SHA-256 integrity hash and release signature:' "${OUTDIR}/out-nosignal-evidence.txt"

@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -651,9 +652,10 @@ func (m *FleetPairingManager) mintSatelliteClientCert(nodeID string) (caPem, caS
 			Organization: []string{"Axonwall Edge Fleet"},
 		},
 		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.Add(10 * 365 * 24 * time.Hour),
+		NotAfter:              now.Add(365 * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:                  []*url.URL{{Scheme: "urn", Opaque: "axonwall:satellite:" + nodeID}},
 		BasicConstraintsValid: true,
 	}
 	derBytes, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &leafKey.PublicKey, caSigner)
@@ -755,13 +757,55 @@ func (m *FleetPairingManager) RedeemPairingSession(req FleetPairRedeemRequest, c
 	if nodeID == "" {
 		nodeID = "edge-" + strings.ReplaceAll(normIP, ".", "-")
 	}
+	if len(nodeID) > 64 || !ukiBuildNameRe.MatchString(nodeID) {
+		return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusBadRequest, "invalid nodeId %q", nodeID)
+	}
+
+	// Atomically claim the pending session under m.mu before minting certs or reading ZTP token.
+	m.mu.Lock()
+	now = m.hooks.now().UTC()
+	if matched.status != k3sPairStatusPending || now.After(matched.expiresAt) {
+		if matched.status == k3sPairStatusPending {
+			matched.status = k3sPairStatusExpired
+		}
+		m.mu.Unlock()
+		return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusForbidden, "pairing session is no longer active (%s)", matched.status)
+	}
+	for _, s := range m.sessions {
+		if s.id != matched.id && strings.EqualFold(s.nodeID, nodeID) &&
+			(s.status == k3sPairStatusRedeemed || s.status == k3sPairStatusBinaryStreamed || s.status == k3sPairStatusJoined) {
+			m.mu.Unlock()
+			return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusConflict, "nodeId %q is already enrolled", nodeID)
+		}
+	}
+	matched.status = "redeeming"
+	m.mu.Unlock()
+
+	if matched.nodeID == "" && fleetNodeIDExistsInStateFiles(nodeID) {
+		m.mu.Lock()
+		if matched.status == "redeeming" {
+			matched.status = k3sPairStatusPending
+		}
+		m.mu.Unlock()
+		return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusConflict, "nodeId %q already exists in fleet state", nodeID)
+	}
+
+	rollbackPending := func() {
+		m.mu.Lock()
+		if matched.status == "redeeming" {
+			matched.status = k3sPairStatusPending
+		}
+		m.mu.Unlock()
+	}
 
 	ztpToken, err := m.readZtpToken()
 	if err != nil {
+		rollbackPending()
 		return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusServiceUnavailable, "fleet ZTP token unavailable: %v", err)
 	}
 	caPem, caSha, clientCertPem, clientKeyPem, err := m.mintSatelliteClientCert(nodeID)
 	if err != nil {
+		rollbackPending()
 		return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusServiceUnavailable, "failed minting mTLS identity: %v", err)
 	}
 
@@ -803,13 +847,14 @@ func (m *FleetPairingManager) RedeemPairingSession(req FleetPairRedeemRequest, c
 
 	m.mu.Lock()
 	now = m.hooks.now().UTC()
-	if matched.status != k3sPairStatusPending || now.After(matched.expiresAt) {
-		if matched.status == k3sPairStatusPending {
+	if matched.status != "redeeming" || now.After(matched.expiresAt) {
+		if matched.status == "redeeming" || matched.status == k3sPairStatusPending {
 			matched.status = k3sPairStatusExpired
 		}
 		m.mu.Unlock()
 		return FleetPairRedeemResponse{}, newFleetPairingError(http.StatusForbidden, "pairing session is no longer active (%s)", matched.status)
 	}
+	matched.nodeID = nodeID
 	matched.status = k3sPairStatusRedeemed
 	matched.redeemedByHostname = hostname
 	matched.redeemedByIp = effectiveNodeIP
@@ -1041,7 +1086,7 @@ func UpsertPairedSatelliteIntoStateFiles(statePaths []string, in FleetPairingUps
 		replaced := false
 		for i, nr := range nodesRaw {
 			if nm, ok := nr.(map[string]any); ok {
-				if idStr, _ := nm["id"].(string); idStr == in.NodeID {
+				if idStr, _ := nm["id"].(string); strings.EqualFold(idStr, in.NodeID) {
 					// Preserve any existing portForwards unless clone was requested
 					if clonedForwards == nil && nm["portForwards"] != nil {
 						nodeObj["portForwards"] = nm["portForwards"]
@@ -1078,4 +1123,32 @@ func UpsertPairedSatelliteIntoStateFiles(statePaths []string, in FleetPairingUps
 		}
 	}
 	return nil
+}
+
+func fleetNodeIDExistsInStateFiles(nodeID string) bool {
+	if strings.TrimSpace(nodeID) == "" {
+		return false
+	}
+	for _, sp := range []string{"/etc/eluvixos/state.json", "/var/lib/eluvixos/state.json"} {
+		raw, err := os.ReadFile(sp)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Fleet struct {
+				Nodes []struct {
+					ID string `json:"id"`
+				} `json:"nodes"`
+			} `json:"fleet"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			continue
+		}
+		for _, n := range doc.Fleet.Nodes {
+			if strings.EqualFold(strings.TrimSpace(n.ID), nodeID) {
+				return true
+			}
+		}
+	}
+	return false
 }

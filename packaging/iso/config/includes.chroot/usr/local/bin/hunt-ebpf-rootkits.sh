@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Axonwall Ghost-in-the-Ring: Live eBPF Rootkit & Hardware PMU LBR Triage
+# EluvixOS Ghost-in-the-Ring: Live eBPF Rootkit & Hardware PMU LBR Triage
 # =============================================================================
 set -euo pipefail
 

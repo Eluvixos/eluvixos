@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall K3s + ZFS Storage Host Firstboot Provisioner
+Description=EluvixOS K3s + ZFS Storage Host Firstboot Provisioner
 After=local-fs.target zfs-import.target zfs-mount.service network-online.target
 Wants=network-online.target zfs-import.target
 Before=k3s.service k3s-agent.service ssh.service sshd.service

@@ -509,7 +509,7 @@ function FleetPageContent() {
                   ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
                   : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
               }`}
-              title={controllerStatus.error || 'Axonwall Controller WebSocket & REST status'}
+              title={controllerStatus.error || 'EluvixOS Controller WebSocket & REST status'}
             >
               {controllerStatus.reachable
                 ? `Controller Live (${controllerStatus.liveCount} connected)`

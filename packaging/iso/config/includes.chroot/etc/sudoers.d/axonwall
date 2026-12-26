@@ -1,6 +1,6 @@
 # ==============================================================================
-# Axonwall Role-Based Sudoers Policy
-# Managed by Axonwall — maps LDAP/POSIX groups to appliance privileges
+# EluvixOS Role-Based Sudoers Policy
+# Managed by EluvixOS — maps LDAP/POSIX groups to appliance privileges
 # ==============================================================================
 Defaults env_reset
 Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

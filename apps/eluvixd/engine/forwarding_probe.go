@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -271,18 +272,23 @@ func RunBridgeClientForwardingProbe(ctx context.Context, opts ForwardingProbeOpt
 
 	nowNs := time.Now().UnixNano()
 	nsName, vethHost, vethNs := makeProbeInterfaceNames(nowNs)
+	netnsEtcDir := filepath.Join("/etc/netns", nsName)
 
 	cleanup := func() {
 		_ = exec.Command("ip", "link", "del", vethHost).Run()
 		_ = exec.Command("ip", "link", "del", vethNs).Run()
 		_ = exec.Command("ip", "netns", "del", nsName).Run()
 		_ = exec.Command("ip", "-4", "neigh", "del", probeIP.String(), "dev", bridge).Run()
+		_ = os.RemoveAll(netnsEtcDir)
 	}
 	defer cleanup()
 
 	if out, err := exec.CommandContext(ctx, "ip", "netns", "add", nsName).CombinedOutput(); err != nil {
 		report.Error = fmt.Sprintf("ip netns add failed: %s (%v)", strings.TrimSpace(string(out)), err)
 		return report, fmt.Errorf("%s", report.Error)
+	}
+	if err := os.MkdirAll(netnsEtcDir, 0755); err == nil {
+		_ = os.WriteFile(filepath.Join(netnsEtcDir, "resolv.conf"), []byte(fmt.Sprintf("nameserver %s\n", dnsServer)), 0644)
 	}
 	if out, err := exec.CommandContext(ctx, "ip", "link", "add", vethHost, "type", "veth", "peer", "name", vethNs).CombinedOutput(); err != nil {
 		report.Error = fmt.Sprintf("ip link add veth failed: %s (%v)", strings.TrimSpace(string(out)), err)

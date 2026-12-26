@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall Firstboot Appliance Provisioner
+Description=EluvixOS Firstboot Appliance Provisioner
 After=network.target cloud-init.service
 Before=axonwall-controller.service axonwall-ui.service headscale.service ssh.service sshd.service
 ConditionPathExists=/etc/eluvixos/.firstboot

@@ -166,7 +166,7 @@ export default function OpenEbsStoragePage() {
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Synchronous N-way block replication across primary and secondary HA Axonwall nodes for instant pod failover.
+            Synchronous N-way block replication across primary and secondary HA EluvixOS nodes for instant pod failover.
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div>

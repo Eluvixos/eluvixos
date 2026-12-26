@@ -89,7 +89,7 @@ export function App({
         setSelectedHost(null);
       }
     } else {
-      // When embedded in Axonwall TUI, [!]-[^] or [v] switches NastyMap sub-tabs so [1]-[7] stay global
+      // When embedded in EluvixOS TUI, [!]-[^] or [v] switches NastyMap sub-tabs so [1]-[7] stay global
       if (input === '!') {
         setActiveTab('topology');
         setSelectedHost(null);

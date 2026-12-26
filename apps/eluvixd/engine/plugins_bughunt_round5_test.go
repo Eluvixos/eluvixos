@@ -622,7 +622,7 @@ func TestR5AM7_LocalDocsBundleRequiresSignatureWhenKeysConfigured(t *testing.T) 
 		"docs/index.html": "<html><body>Ok</body></html>",
 	})
 	tarSum := sha256.Sum256(validTar)
-	shaBytes := []byte(fmt.Sprintf("%s  axonwall-docs-latest.tar.gz\n", hex.EncodeToString(tarSum[:])))
+	shaBytes := []byte(fmt.Sprintf("%s  eluvixos-docs-latest.tar.gz\n", hex.EncodeToString(tarSum[:])))
 	d := sha256.Sum256(shaBytes)
 	sig, err := rsa.SignPKCS1v15(rand.Reader, privKey, crypto.SHA256, d[:])
 	if err != nil {
@@ -632,7 +632,7 @@ func TestR5AM7_LocalDocsBundleRequiresSignatureWhenKeysConfigured(t *testing.T) 
 	setup := func(t *testing.T, withSig, withSHAFile bool, envSHA string) *PluginManager {
 		t.Helper()
 		tmpDir := t.TempDir()
-		bundlePath := filepath.Join(tmpDir, "axonwall-docs-latest.tar.gz")
+		bundlePath := filepath.Join(tmpDir, "eluvixos-docs-latest.tar.gz")
 		if err := os.WriteFile(bundlePath, validTar, 0644); err != nil {
 			t.Fatal(err)
 		}

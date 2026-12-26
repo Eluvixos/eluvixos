@@ -26,7 +26,7 @@ while [[ $# -gt 0 ]]; do
       cat <<'EOF'
 Usage: scripts/build-docs-bundle.sh [--version <X.Y.Z>] [--output-dir <dir>]
 
-Builds the offline Axonwall documentation bundle tarball (served by the console
+Builds the offline EluvixOS documentation bundle tarball (served by the console
 under /api/docs-bundle/) into packaging/docs/output/.
 EOF
       exit 0
@@ -100,7 +100,7 @@ export default function DocsBundleRootPage() {
   return (
     <main className="min-h-screen bg-[#080c14] text-slate-100 flex items-center justify-center p-8">
       <div className="max-w-md text-center space-y-4">
-        <h1 className="text-xl font-bold">Axonwall Offline Documentation</h1>
+        <h1 className="text-xl font-bold">EluvixOS Offline Documentation</h1>
         <p className="text-sm text-slate-400">Open the documentation portal to browse all guides.</p>
         <Link
           href="/docs/"
@@ -259,8 +259,8 @@ find "${WORK}/payload" -type d -exec chmod 0755 {} +
 find "${WORK}/payload" -type f -exec chmod 0644 {} +
 
 mkdir -p "${OUT_DIR}"
-TAR_NAME="axonwall-docs-${VERSION}.tar.gz"
-LATEST_NAME="axonwall-docs-latest.tar.gz"
+TAR_NAME="eluvixos-docs-${VERSION}.tar.gz"
+LATEST_NAME="eluvixos-docs-latest.tar.gz"
 
 rm -f \
   "${OUT_DIR}/${TAR_NAME}" "${OUT_DIR}/${TAR_NAME}.sha256" "${OUT_DIR}/${TAR_NAME}.sha256.sig" \

@@ -335,7 +335,7 @@ export default function VigilantOctoWafflePage() {
                 Plugin Dependency Required: Kubernetes (core-k3s)
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                Vigilant Octo Waffle deploys GitOps controllers and Helm workloads onto the embedded Axonwall K3s cluster. Enabling VOW will automatically enable <code className="text-amber-300 font-mono">core-k3s</code>.
+                Vigilant Octo Waffle deploys GitOps controllers and Helm workloads onto the embedded EluvixOS K3s cluster. Enabling VOW will automatically enable <code className="text-amber-300 font-mono">core-k3s</code>.
               </p>
             </div>
           </div>
@@ -857,7 +857,7 @@ export default function VigilantOctoWafflePage() {
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">
-                  Automatically binds Vigilant Octo Waffle to Axonwall&apos;s local OpenLDAP (`slapd`) directory via{' '}
+                  Automatically binds Vigilant Octo Waffle to EluvixOS&apos;s local OpenLDAP (`slapd`) directory via{' '}
                   <code className="font-mono text-emerald-300">
                     /etc/eluvixos/ldap-plugins/vigilant-octo-waffle.json
                   </code>{' '}

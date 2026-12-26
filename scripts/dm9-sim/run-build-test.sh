@@ -59,6 +59,7 @@ mkdir -p "$FIX" "$STUBBIN"
 printf '#!/bin/sh\necho fake-headscale\n' > "$FIX/fake-headscale"; chmod 755 "$FIX/fake-headscale"
 printf '#!/bin/sh\necho fake-kubectl\n' > "$FIX/fake-kubectl"; chmod 755 "$FIX/fake-kubectl"
 printf '#!/bin/sh\necho fake-k3s\n' > "$FIX/fake-k3s"; chmod 755 "$FIX/fake-k3s"
+printf '#!/bin/sh\necho fake-myelin\n' > "$FIX/fake-myelin"; chmod 755 "$FIX/fake-myelin"
 rm -rf "$FIX/lite-tmp" "$FIX/helm-tmp" "$FIX/weed-tmp"
 mkdir -p "$FIX/lite-tmp" "$FIX/helm-tmp/linux-amd64" "$FIX/weed-tmp"
 printf '#!/bin/sh\necho fake-litestream\n' > "$FIX/lite-tmp/litestream"; chmod 755 "$FIX/lite-tmp/litestream"
@@ -77,6 +78,7 @@ K_SHA="$(sha256sum "$FIX/fake-kubectl" | awk '{print $1}')"
 K3_SHA="$(sha256sum "$FIX/fake-k3s" | awk '{print $1}')"
 W_SHA="$(sha256sum "$FIX/fake-weed.tar.gz" | awk '{print $1}')"
 K9_SHA="$(sha256sum "$FIX/fake-k9s.tar.gz" | awk '{print $1}')"
+M_SHA="$(sha256sum "$FIX/fake-myelin" | awk '{print $1}')"
 
 cat > "$STUBBIN/curl" <<'STUB_EOF'
 #!/bin/sh
@@ -99,6 +101,7 @@ case "$url" in
   *k3s-io/k3s/releases/download*) cp "$fix/fake-k3s" "$out" ;;
   *seaweedfs*linux_amd64.tar.gz) cp "$fix/fake-weed.tar.gz" "$out" ;;
   *k9s_Linux_amd64.tar.gz) cp "$fix/fake-k9s.tar.gz" "$out" ;;
+  *axonwall/myelin/releases/download*) cp "$fix/fake-myelin" "$out" ;;
   *) echo "stub curl: unexpected URL $url" >&2; exit 22 ;;
 esac
 exit 0
@@ -114,6 +117,7 @@ sed -i -E "s/^(KUBECTL_SHA256=\")[^\"]*(\")/\1${K_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K3S_SHA256=\")[^\"]*(\")/\1${K3_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(WEED_SHA256=\")[^\"]*(\")/\1${W_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K9S_SHA256=\")[^\"]*(\")/\1${K9_SHA}\2/" "$SCRIPT"
+sed -i -E "s/^(MYELIN_SHA256=\")[^\"]*(\")/\1${M_SHA}\2/" "$SCRIPT"
 # Sandbox quirk: the workspace mount forbids chown (same family as the
 # pnpm EPERM note in TOOLS.md), so the ownership-preserving copies
 # (cp -a of the 0:65534 repo tree, tar -xzf) fail there. Point the
@@ -152,14 +156,14 @@ SIM_LOG="${OUTDIR}/build-log-vault.txt" FIXTURES="$FIX" \
   PATH="$STUBBIN:$PATH" SIM_LOG="${OUTDIR}/build-log-vault.txt" \
   bash -c 'umask 022; exec bash "$0" --edition vault' "$SCRIPT" > "${OUTDIR}/build-out-vault.txt" 2>&1
 echo "EXIT:$?" >> "${OUTDIR}/build-out-vault.txt"
-VAULT_DEB="${OUTDIR}/build-test-work/output/axonwall-vault_${VER}_amd64.deb"
+VAULT_DEB="${OUTDIR}/build-test-work/output/eluvixos-vault_${VER}_amd64.deb"
 
 SIM_LOG="${OUTDIR}/build-log-k3s.txt" FIXTURES="$FIX" \
   PATH="$STUBBIN:$PATH" SIM_LOG="${OUTDIR}/build-log-k3s.txt" \
   env AXONWALL_FLAVOR=k3s-storage \
   bash -c 'umask 022; exec bash "$0"' "$SCRIPT" > "${OUTDIR}/build-out-k3s.txt" 2>&1
 echo "EXIT:$?" >> "${OUTDIR}/build-out-k3s.txt"
-K3S_DEB="${OUTDIR}/build-test-work/output/axonwall-k3s-storage_${VER}_amd64.deb"
+K3S_DEB="${OUTDIR}/build-test-work/output/eluvixos-k3s-storage_${VER}_amd64.deb"
 
 SIM_LOG="${OUTDIR}/build-log-ngfw.txt" FIXTURES="$FIX" \
   PATH="$STUBBIN:$PATH" SIM_LOG="${OUTDIR}/build-log-ngfw.txt" \
@@ -170,7 +174,7 @@ echo "EXIT:$?" >> "${OUTDIR}/build-out-bogus.txt"
 bash "$SCRIPT" --help > "${OUTDIR}/build-out-help.txt" 2>&1
 echo "EXIT:$?" >> "${OUTDIR}/build-out-help.txt"
 
-NGFW_DEB="${OUTDIR}/build-test-work/output/axonwall_${VER}_amd64.deb"
+NGFW_DEB="${OUTDIR}/build-test-work/output/eluvixos_${VER}_amd64.deb"
 # The NGFW build has two acceptable outcomes, depending on the tree:
 # it SUCCEEDS when apps/eluvixos/.next/standalone exists (a next build
 # was run in this worktree), and it FAILS at the section-7 UI-bundle
@@ -204,8 +208,8 @@ if [ -f "$VAULT_DEB" ]; then
   dpkg-deb -I "$VAULT_DEB" > "${OUTDIR}/vault-control.txt" 2>&1
   dpkg-deb -c "$VAULT_DEB" > "${OUTDIR}/vault-contents.txt" 2>&1
   dpkg-deb -e "$VAULT_DEB" "${OUTDIR}/vault-control-dir" 2>&1
-  check vault-deb "control Package: axonwall-vault" has 'Package: axonwall-vault' "${OUTDIR}/vault-control.txt"
-  check vault-deb "control Conflicts lists axonwall + axonwall-minimal + axonwall-k3s-storage" has 'Conflicts: axonwall, axonwall-minimal, axonwall-k3s-storage' "${OUTDIR}/vault-control.txt"
+  check vault-deb "control Package: eluvixos-vault" has 'Package: eluvixos-vault' "${OUTDIR}/vault-control.txt"
+  check vault-deb "control Conflicts lists eluvixos + eluvixos-minimal + eluvixos-k3s-storage" has 'Conflicts: eluvixos, eluvixos-minimal, eluvixos-k3s-storage' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends has no nodejs (NGFW-only)" hasnt 'nodejs' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends has no slapd (NGFW-only)" hasnt 'slapd' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends keeps zfsutils-linux" has 'zfsutils-linux' "${OUTDIR}/vault-control.txt"
@@ -238,8 +242,8 @@ if [ -f "$K3S_DEB" ]; then
   dpkg-deb -I "$K3S_DEB" > "${OUTDIR}/k3s-control.txt" 2>&1
   dpkg-deb -c "$K3S_DEB" > "${OUTDIR}/k3s-contents.txt" 2>&1
   dpkg-deb -e "$K3S_DEB" "${OUTDIR}/k3s-control-dir" 2>&1
-  check k3s-deb "control Package: axonwall-k3s-storage" has 'Package: axonwall-k3s-storage' "${OUTDIR}/k3s-control.txt"
-  check k3s-deb "control Conflicts lists axonwall + axonwall-minimal + axonwall-vault" has 'Conflicts: axonwall, axonwall-minimal, axonwall-vault' "${OUTDIR}/k3s-control.txt"
+  check k3s-deb "control Package: eluvixos-k3s-storage" has 'Package: eluvixos-k3s-storage' "${OUTDIR}/k3s-control.txt"
+  check k3s-deb "control Conflicts lists eluvixos + eluvixos-minimal + eluvixos-vault" has 'Conflicts: eluvixos, eluvixos-minimal, eluvixos-vault' "${OUTDIR}/k3s-control.txt"
   check k3s-deb "control Depends keeps wireguard-tools + iptables" has 'wireguard-tools' "${OUTDIR}/k3s-control.txt"
   check k3s-deb "contains k3s binary in the core-k3s plugin dir (W7 move)" has './var/lib/eluvixos/core-k3s/bin/k3s' "${OUTDIR}/k3s-contents.txt"
   check k3s-deb "contains k9s binary in the core-k3s plugin dir (W7 move)" has './var/lib/eluvixos/core-k3s/bin/k9s' "${OUTDIR}/k3s-contents.txt"
@@ -275,7 +279,7 @@ if [ "$NGFW_OK" = "built" ]; then
   dpkg-deb -c "$NGFW_DEB" > "${OUTDIR}/ngfw-contents.txt" 2>&1
   rm -rf "${OUTDIR}/ngfw-payload"
   dpkg-deb -x "$NGFW_DEB" "${OUTDIR}/ngfw-payload" 2>&1
-  check ngfw-deb "control Package: axonwall" has 'Package: axonwall' "${OUTDIR}/ngfw-control.txt"
+  check ngfw-deb "control Package: eluvixos" has 'Package: eluvixos' "${OUTDIR}/ngfw-control.txt"
   check ngfw-deb "contains axonwalld" has './usr/sbin/axonwalld' "${OUTDIR}/ngfw-contents.txt"
   check ngfw-deb "contains /opt/eluvixos tree" has './opt/eluvixos/' "${OUTDIR}/ngfw-contents.txt"
   check ngfw-deb "contains the canonical edition file" has './etc/eluvixos/edition' "${OUTDIR}/ngfw-contents.txt"

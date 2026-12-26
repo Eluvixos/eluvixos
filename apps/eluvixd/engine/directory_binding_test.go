@@ -52,7 +52,7 @@ func TestOpenLDAPBindingGolden(t *testing.T) {
 		t.Fatalf("JSON golden drift:\n%s\nwant:\n%s", got, wantJSON)
 	}
 
-	wantEnv := "# Managed by Axonwall Identity Engine for freeradius\n" +
+	wantEnv := "# Managed by EluvixOS Identity Engine for freeradius\n" +
 		"FREERADIUS_LDAP_ENABLED=true\n" +
 		"FREERADIUS_LDAP_URL=ldap://127.0.0.1:389\n" +
 		"FREERADIUS_LDAP_BASE_DN=dc=example,dc=org\n" +

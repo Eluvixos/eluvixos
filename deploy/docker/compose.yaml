@@ -213,7 +213,7 @@ services:
       start_period: 30s
 
   supabase-db:
-    image: supabase/postgres:17.12.0.008@sha256:8a533c32c5387276d31945cc57e0dfb9687c42c8e94cf7106f26431444d688e8
+    image: supabase/postgres:17.12.0.012@sha256:407e2a430da86b95e9bd135dc2fab113265a6074d9c64b20e4f098829c98f626
     container_name: axonwall-supabase
     restart: unless-stopped
     security_opt:
@@ -234,7 +234,7 @@ services:
       start_period: 10s
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.7-alpine@sha256:6bbe0bff74fb1456b8113c30371aea860c5a8c7a84116b5b5508999ff838c474
+    image: clickhouse/clickhouse-server:26.9-alpine@sha256:c1bc487ef2fbadd014ab3e35457538aafc2816522c1b8a501c2a8fc41e34d588
     container_name: axonwall-clickhouse
     restart: unless-stopped
     security_opt:
@@ -257,7 +257,7 @@ services:
       start_period: 15s
 
   victoriametrics:
-    image: victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
+    image: victoriametrics/victoria-metrics:v1.159.0@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14
     container_name: axonwall-vm
     restart: unless-stopped
     cap_drop:

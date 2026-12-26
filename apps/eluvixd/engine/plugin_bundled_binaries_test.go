@@ -1862,27 +1862,27 @@ func TestDebianPoolURL(t *testing.T) {
 	}{
 		{
 			PluginBundledBinary{Name: "emacs-nox", Package: "emacs-nox", Source: "emacs", Version: "1:30.1+1-6+deb13u1", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/e/emacs/emacs-nox_30.1+1-6+deb13u1_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/e/emacs/emacs-nox_30.1+1-6+deb13u1_amd64.deb",
 		},
 		{
 			PluginBundledBinary{Name: "libgccjit0", Package: "libgccjit0", Source: "gcc-14", Version: "14.2.0-19", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/g/gcc-14/libgccjit0_14.2.0-19_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/g/gcc-14/libgccjit0_14.2.0-19_amd64.deb",
 		},
 		{
 			PluginBundledBinary{Name: "libisl23", Package: "libisl23", Source: "isl", Version: "0.27-1", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/i/isl/libisl23_0.27-1_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/i/isl/libisl23_0.27-1_amd64.deb",
 		},
 		{
 			// lib* sources use the "libX" pool directory.
 			PluginBundledBinary{Name: "libasound2t64", Package: "libasound2t64", Source: "alsa-lib", Version: "1.2.14-1+deb13u1", Arch: "amd64"},
-			"http://deb.debian.org/debian/pool/main/a/alsa-lib/libasound2t64_1.2.14-1+deb13u1_amd64.deb",
+			"https://deb.debian.org/debian/pool/main/a/alsa-lib/libasound2t64_1.2.14-1+deb13u1_amd64.deb",
 		},
 		{
 			// No Source: the binary package name is the source, so
 			// the pool directory is emacs-common (the real
 			// cli-emacs entry sets Source "emacs" to get /e/emacs/).
 			PluginBundledBinary{Name: "emacs-common", Package: "emacs-common", Version: "1:30.1+1-6+deb13u1", Arch: "all"},
-			"http://deb.debian.org/debian/pool/main/e/emacs-common/emacs-common_30.1+1-6+deb13u1_all.deb",
+			"https://deb.debian.org/debian/pool/main/e/emacs-common/emacs-common_30.1+1-6+deb13u1_all.deb",
 		},
 	}
 	for _, tc := range cases {
@@ -1933,7 +1933,7 @@ func TestDownloadVerifiedBlocksSSRFTargets(t *testing.T) {
 	dir := t.TempDir()
 	for _, target := range []string{
 		"https://169.254.169.254/latest/meta-data/",
-		"http://127.0.0.1:9/secret",
+		"https://127.0.0.1:9/secret",
 		"https://metadata.google.internal/",
 	} {
 		if _, err := downloadVerified(target, "0000000000000000000000000000000000000000000000000000000000000000", dir); err == nil {
@@ -1941,5 +1941,11 @@ func TestDownloadVerifiedBlocksSSRFTargets(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "disallowed") {
 			t.Fatalf("downloadVerified(%q) failed without naming the block, got: %v", target, err)
 		}
+	}
+	if _, err := downloadVerified("http://deb.debian.org/debian/pool/main/f/foo/foo.deb", "0000000000000000000000000000000000000000000000000000000000000000", dir); err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("expected non-https URL to be rejected, got: %v", err)
+	}
+	if _, err := downloadVerified("https://user:pass@example.com/bin", "0000000000000000000000000000000000000000000000000000000000000000", dir); err == nil || !strings.Contains(err.Error(), "credential") {
+		t.Fatalf("expected credential-bearing URL to be rejected, got: %v", err)
 	}
 }

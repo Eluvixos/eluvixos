@@ -40,7 +40,7 @@ import { indentMultiline, yamlStr } from '../k3s/helpers.js';
  * Disable = the manager removes the manifest file; PVCs and Secrets
  * are retained (identity data is never auto-deleted).
  *
- * SPIKE-GATED (D18): chart runtime under hostUsers:false on Axonwall
+ * SPIKE-GATED (D18): chart runtime under hostUsers:false on EluvixOS
  * k3s is unverified until the hardware spike reads out. Compiling a
  * CR is intent, not proof of a running FreeIPA.
  */
@@ -225,7 +225,7 @@ export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFr
           'FreeIPA backup is disabled (N6: no default destination/key); supply freeipa.backup.destination + encryptionKeySecretName to enable',
         ]
       : []),
-    'FreeIPA runtime is spike-gated (D18): chart behaviour under hostUsers:false on Axonwall k3s is unverified until the hardware spike reads out.',
+    'FreeIPA runtime is spike-gated (D18): chart behaviour under hostUsers:false on EluvixOS k3s is unverified until the hardware spike reads out.',
   ];
   if (degraded) {
     warnings.push(
@@ -244,7 +244,7 @@ export function compileFreeIpa(state?: Partial<DesiredState> | null): CompiledFr
   }
   if (!config.dnsEnabled) {
     warnings.push(
-      'FreeIPA DNS off: Axonwall publishes the identity SRV records into host BIND (record declarations).',
+      'FreeIPA DNS off: EluvixOS publishes the identity SRV records into host BIND (record declarations).',
     );
   }
 

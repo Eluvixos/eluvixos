@@ -1,19 +1,19 @@
-# Axonwall: Commercial Business Plan & Go-To-Market Strategy
+# EluvixOS: Commercial Business Plan & Go-To-Market Strategy
 ### Reimagining the Open Source Next-Generation Firewall & Security Appliance Market
 
 ---
 
 ## 1. Executive Summary
 
-**Axonwall** is a modern, production-grade Linux router and next-generation firewall (NGFW) platform engineered to succeed legacy BSD-based solutions (OPNsense and pfSense). By replacing FreeBSD's single-threaded packet filter (`pf`) and legacy PHP web interfaces with **Linux `nftables`**, **Next.js 16**, **Go**, and **embedded telemetry (VictoriaMetrics + VictoriaLogs)**, Axonwall delivers wire-speed 10/25/100 GbE throughput, non-destructive container coexistence, and cloud-native Kubernetes deployment targets.
+**EluvixOS** is a modern, production-grade Linux router, next-generation firewall (NGFW), OpenZFS NAS, and hypervisor platform engineered to succeed legacy BSD-based solutions (OPNsense and pfSense). By replacing FreeBSD's single-threaded packet filter (`pf`) and legacy PHP web interfaces with **Linux `nftables`**, **Next.js 16**, **Go**, and **embedded telemetry (VictoriaMetrics + VictoriaLogs)**, EluvixOS delivers wire-speed 10/25/100 GbE throughput, non-destructive container coexistence, and cloud-native Kubernetes deployment targets.
 
 ### The Business Thesis
 This business plan adapts and expands upon the proven, highly profitable **OPNsense / Deciso B.V.** business model:
 1. **100% Open Source Community Edition** drives viral grassroots adoption, global credibility, and massive zero-CAC (customer acquisition cost) distribution.
 2. **Turnkey Commercial Hardware Appliances** capture enterprise budget with healthy 45–55% hardware gross margins.
-3. **Axonwall Business Edition & LTS Subscriptions** monetize production enterprise environments requiring hardened, audited update streams and long-term release stability (85%+ software gross margins).
+3. **EluvixOS Business Edition & LTS Subscriptions** monetize production enterprise environments requiring hardened, audited update streams and long-term release stability (85%+ software gross margins).
 4. **Enterprise SLA Support & Professional Services** provide recurring high-touch revenue from mission-critical deployments.
-5. **Axonwall Fleet Central (SaaS / Cloud Controller)** delivers scalable MRR/ARR from Managed Service Providers (MSPs) and multi-site enterprise customers.
+5. **EluvixOS Fleet Central (SaaS / Cloud Controller)** delivers scalable MRR/ARR from Managed Service Providers (MSPs) and multi-site enterprise customers.
 
 ---
 
@@ -34,11 +34,11 @@ For over two decades, open-source firewalls relied on FreeBSD (`m0n0wall`, `pfSe
 - **Lock-Out Risk on Apply**: Applying a broken rule in pfSense/OPNsense immediately terminates the admin session, requiring manual serial/console intervention.
 - **Container Incompatibility**: FreeBSD cannot run natively inside Docker, Kubernetes, or Linux container namespaces.
 
-### 2.3 The Axonwall Disruption
-Axonwall solves these challenges natively:
+### 2.3 The EluvixOS Disruption
+EluvixOS solves these challenges natively:
 - **Linux 6.12+ LTS Data Plane**: Instant support for any modern NIC, Wi-Fi 7 radio, or ARM/x86 SoC.
 - **Junos-Style Commit-Confirm Rollback**: Eliminates administrator lockouts forever.
-- **Clean Table Ownership**: Axonwall manages only `table inet axonwall` (plus isolated `table inet axonwall_mcp` for ephemeral AI containment leases), coexisting seamlessly with Docker and Kubernetes CNI.
+- **Clean Table Ownership**: EluvixOS manages only `table inet axonwall` (plus isolated `table inet axonwall_mcp` for ephemeral AI containment leases), coexisting seamlessly with Docker and Kubernetes CNI.
 - **Reactive Next.js 16 Web Console**: Blazing fast, authenticated via embedded zero-touch OpenLDAP (`slapd` + `sssd`) and Enterprise OIDC SSO (Microsoft Entra ID, Okta, Google Workspace).
 
 ---
@@ -51,7 +51,7 @@ Deciso B.V. (the commercial company behind OPNsense founded in Middelharnis, Net
 - **Business Edition as the Software Upsell**: Enterprise customers pay a modest annual subscription for access to a tested, QA-validated update repository with slower, more conservative release cycles.
 - **OEM White-Labeling**: Deciso licenses custom hardware configurations and branded software to third-party telecommunications and industrial appliance manufacturers.
 
-**Axonwall mimics this exact flywheel while leveraging a superior technology stack and a broader addressable market (including Docker and Kubernetes).**
+**EluvixOS mimics this exact flywheel while leveraging a superior technology stack and a broader addressable market (including Docker and Kubernetes).**
 
 ---
 
@@ -59,7 +59,7 @@ Deciso B.V. (the commercial company behind OPNsense founded in Middelharnis, Net
 
 ```
                               ┌────────────────────────────────────────┐
-                              │      Axonwall Open Source Core         │
+                              │      EluvixOS Open Source Core         │
                               │ (100% Free, Community, GitHub, Viral)  │
                               └───────────────────┬────────────────────┘
                                                   │
@@ -73,15 +73,15 @@ Deciso B.V. (the commercial company behind OPNsense founded in Middelharnis, Net
 
 ### 4.1 Turnkey Hardware Appliances
 
-Axonwall hardware appliances are precision-engineered, fanless or rackmount x86/ARM64 systems, pre-loaded with Axonwall OS, factory-tested, burned-in, and certified for enterprise production.
+EluvixOS hardware appliances are precision-engineered, fanless or rackmount x86/ARM64 systems, pre-loaded with EluvixOS, factory-tested, burned-in, and certified for enterprise production.
 
 | Model Tier | Target Segment | Hardware Specifications | MSRP | Est. Unit Cost | Gross Margin |
 |---|---|---|---|---|---|
-| **Axonwall Edge 10** | SOHO, Branch, Remote Office | Fanless Quad-Core x86, 16GB RAM, 4x 2.5GbE RJ45, 2x 10GbE SFP+, 128GB NVMe | **$499** | $220 | 56% |
-| **Axonwall Edge 20-5G** | Retail, Mobile, Out-of-Band | Fanless Octa-Core, Dual SIM 5G Sub-6, 4x 2.5GbE, 2x 10GbE SFP+, PoE In/Out | **$899** | $410 | 54% |
-| **Axonwall Rack 100** | Mid-Market, Schools, Branch Hub | 1U Rackmount, Intel Xeon D / Atom C, 32GB ECC RAM, 8x 2.5GbE, 4x 10GbE SFP+, Redundant PSUs | **$1,699** | $790 | 53% |
-| **Axonwall Rack 500** | Enterprise HQ, Datacenter | 1U Rackmount, AMD EPYC Embedded, 64GB ECC RAM, 4x 25GbE SFP28, 4x 10GbE, Crypto Offload | **$3,499** | $1,650 | 53% |
-| **Axonwall Core HA Cluster** | Mission-Critical 24/7 Datacenter | 2x 1U HA Pair with Keepalived VRRP & Conntrackd, Heartbeat DAC Cables, 100GbE QSFP28 | **$7,999** | $3,600 | 55% |
+| **EluvixOS Edge 10** | SOHO, Branch, Remote Office | Fanless Quad-Core x86, 16GB RAM, 4x 2.5GbE RJ45, 2x 10GbE SFP+, 128GB NVMe | **$499** | $220 | 56% |
+| **EluvixOS Edge 20-5G** | Retail, Mobile, Out-of-Band | Fanless Octa-Core, Dual SIM 5G Sub-6, 4x 2.5GbE, 2x 10GbE SFP+, PoE In/Out | **$899** | $410 | 54% |
+| **EluvixOS Rack 100** | Mid-Market, Schools, Branch Hub | 1U Rackmount, Intel Xeon D / Atom C, 32GB ECC RAM, 8x 2.5GbE, 4x 10GbE SFP+, Redundant PSUs | **$1,699** | $790 | 53% |
+| **EluvixOS Rack 500** | Enterprise HQ, Datacenter | 1U Rackmount, AMD EPYC Embedded, 64GB ECC RAM, 4x 25GbE SFP28, 4x 10GbE, Crypto Offload | **$3,499** | $1,650 | 53% |
+| **EluvixOS Core HA Cluster** | Mission-Critical 24/7 Datacenter | 2x 1U HA Pair with Keepalived VRRP & Conntrackd, Heartbeat DAC Cables, 100GbE QSFP28 | **$7,999** | $3,600 | 55% |
 
 ### 4.2 Software Subscriptions: Community vs. Business Edition
 
@@ -92,7 +92,7 @@ Axonwall hardware appliances are precision-engineered, fanless or rackmount x86/
 | **Automated Regression QA** | Community testing | Full hardware test farm validation | Full hardware test farm validation |
 | **Commercial Threat Feeds** | Community Open Source Feeds | MaxMind GeoIP2 + CrowdSec CTI | ET Pro (Proofpoint) + CrowdSec Enterprise |
 | **Compliance Audits & Reports**| Community logs | PCI-DSS, HIPAA, SOC 2 Exporter | Automated Compliance Suite + Signed Audit Logs |
-| **Cloud Config Backup Vault** | Local / Git target | Encrypted Axonwall Cloud Vault | Encrypted Vault + Zero-Knowledge Multi-Region |
+| **Cloud Config Backup Vault** | Local / Git target | Encrypted EluvixOS Cloud Vault | Encrypted Vault + Zero-Knowledge Multi-Region |
 | **Official Commercial Plugins**| Community plugins only | Full Access to Certified Store | Full Access + Priority Integration SLA |
 
 ### 4.3 Support Tiers & Professional Services
@@ -113,10 +113,10 @@ Enterprise customers and government entities require formal Service Level Agreem
   - Pre-scheduled maintenance and upgrade supervision.
   - Emergency migration assistance from Fortinet, pfSense, or Cisco ASA.
 
-### 4.4 Axonwall Fleet Central (SaaS & On-Premises Controller)
+### 4.4 EluvixOS Fleet Central (SaaS & On-Premises Controller)
 
 Targeting Managed Service Providers (MSPs) and multi-site retail/enterprise customers:
-- **Centralized Dashboard**: Single pane of glass managing 10 to 10,000 distributed Axonwall firewalls.
+- **Centralized Dashboard**: Single pane of glass managing 10 to 10,000 distributed EluvixOS firewalls.
 - **Zero-Touch Provisioning (ZTP)**: Drop-ship an appliance to a branch office; upon power and internet connection, it authenticates with Fleet Central and pulls its cryptographically signed configuration revision.
 - **Global Policy Templates**: Push firewall rules, DNS sinkhole feeds, and VPN mesh routes across thousands of nodes in seconds.
 - **Pricing**: **$19/device/month** (billed annually) or **$15/device/month** for MSPs with 50+ managed endpoints.
@@ -134,27 +134,27 @@ For network hardware manufacturers, telecom operators, and specialized SD-WAN ve
 
 ```
 Phase 1: Open Source Viral Growth (Months 1–6)
-  ├── Launch public website (axonwall.com) & documentation portal
+  ├── Launch public website (eluvix.com) & documentation portal
   ├── Engage Reddit (r/networking, r/homelab, r/OPNsenseFirewall, r/PFSENSE)
   ├── Distribute free ISO, Debian .deb, Docker compose, and Proxmox/KVM images
   └── Build organic YouTube & network security community tutorials
 
 Phase 2: Hardware Appliance Launch & Direct E-Commerce (Months 6–12)
-  ├── Launch Axonwall Edge 10 & Rack 100 on store.axonwall.com
+  ├── Launch EluvixOS Edge 10 & Rack 100 on store.eluvix.com
   ├── Ship evaluation units to prominent tech reviewers (ServeTheHome, Lawrence Systems, Level1Techs)
-  ├── Launch Axonwall Business Edition subscription portal
+  ├── Launch EluvixOS Business Edition subscription portal
   └── Release one-click OPNsense & pfSense XML migration wizard
 
 Phase 3: Channel Distribution & Reseller Network (Months 12–24)
   ├── Partner with regional Value-Added Distributors (VADs) across Europe, North America, and APAC
-  ├── Introduce the Axonwall Certified Partner Program for MSPs
-  ├── Launch Axonwall Fleet Central multi-tenant SaaS controller
+  ├── Introduce the EluvixOS Certified Partner Program for MSPs
+  ├── Launch EluvixOS Fleet Central multi-tenant SaaS controller
   └── Establish Certified Hardware Program for third-party bare-metal servers (Supermicro, Dell OEM)
 
 Phase 4: Enterprise Expansion & Government Certifications (Months 24–36)
   ├── Achieve FIPS 140-3 and Common Criteria compliance certifications
   ├── Offer Kubernetes CNF and hybrid cloud marketplace packages (AWS, Azure, GCP)
-  └── Establish Axonwall Certified Administrator (ACA) training academy
+  └── Establish EluvixOS Certified Administrator (ECA) training academy
 ```
 
 ---
@@ -192,7 +192,7 @@ Phase 4: Enterprise Expansion & Government Certifications (Months 24–36)
 
 ## 7. Competitive Advantages & Moat
 
-| Strategic Pillar | Legacy Firewalls (Fortinet, Palo Alto) | BSD Open Source (OPNsense, pfSense) | Axonwall |
+| Strategic Pillar | Legacy Firewalls (Fortinet, Palo Alto) | BSD Open Source (OPNsense, pfSense) | EluvixOS |
 |---|---|---|---|
 | **Kernel Data Plane** | Proprietary ASIC / Linux fork | FreeBSD `pf` (Single-core lock) | **Linux `nftables` + eBPF (Multi-core line rate)** |
 | **Licensing** | Expensive mandatory renewals | 2-Clause BSD (Deciso) / Closed (Netgate) | **Open Source Core (GPL-2.0-or-later) + Commercial BE** |
@@ -205,6 +205,6 @@ Phase 4: Enterprise Expansion & Government Certifications (Months 24–36)
 
 ## 8. Summary & Next Operational Steps
 
-By coupling the battle-tested, highly lucrative Deciso/OPNsense business model with a modern, high-performance Linux foundation, Axonwall is uniquely positioned to capture significant market share across enterprise networking, SMB edge routing, and cloud-native container security.
+By coupling the battle-tested, highly lucrative Deciso/OPNsense business model with a modern, high-performance Linux foundation, EluvixOS is uniquely positioned to capture significant market share across enterprise networking, SMB edge routing, and cloud-native container security.
 
-The immediate commercial launchpad is the deployment of **`axonwall.com`**, the official public storefront and documentation hub, driving community conversions directly into commercial hardware and subscription sales.
+The immediate commercial launchpad is the deployment of **`eluvix.com`**, the official public storefront and documentation hub, driving community conversions directly into commercial hardware and subscription sales.

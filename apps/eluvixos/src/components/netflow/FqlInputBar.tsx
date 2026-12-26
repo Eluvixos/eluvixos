@@ -45,7 +45,7 @@ const FQL_FIELD_HINTS: Array<{ name: string; hint: string }> = [
   { name: 'retransmits', hint: 'TCP retransmits' },
   { name: 'threat', hint: 'IOC alias match' },
   { name: 'host', hint: 'Resolved hostname' },
-  { name: 'host_id', hint: 'Fleet Axonwall host' },
+  { name: 'host_id', hint: 'Fleet EluvixOS host' },
   { name: 'version', hint: 'ipfix | netflow9 | netflow5 | sflow5' },
 ];
 

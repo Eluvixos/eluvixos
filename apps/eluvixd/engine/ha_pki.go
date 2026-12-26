@@ -487,16 +487,10 @@ func GenerateHAPKICSR(extraIPs []string) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}), nil
 }
 
-// SignHAPKICSR validates a peer's CSR, signs a 3-year client/server certificate with the local HA CA,
-// persists the peer's leaf certificate to peer-node.crt, and returns the public certs and LDAP repl secret.
+// SignHAPKICSR validates a peer's CSR against allowed peer IPs, signs a 3-year client/server certificate
+// with the local HA CA without mutating the primary node certificate or overwriting an already-enrolled
+// peer-node.crt, and returns the public certs and LDAP repl secret.
 func SignHAPKICSR(csrPEM []byte, extraIPs []string) (*HAPKICSRResponse, error) {
-	// Every requested extra IP becomes a SAN on both the local
-	// node certificate and the signed peer certificate, so an
-	// N-node enrollment converges on the full declared SAN set.
-	if err := EnsureHAPKICertsForNodes("axonwall-primary", extraIPs); err != nil {
-		return nil, err
-	}
-
 	block, _ := pem.Decode(csrPEM)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
 		return nil, fmt.Errorf("invalid CSR PEM")
@@ -507,6 +501,9 @@ func SignHAPKICSR(csrPEM []byte, extraIPs []string) (*HAPKICSRResponse, error) {
 	}
 	if err := csr.CheckSignature(); err != nil {
 		return nil, fmt.Errorf("CSR signature verification failed: %w", err)
+	}
+	if _, err := os.Lstat(HAPKIPeerCertPath); err == nil {
+		return nil, fmt.Errorf("peer certificate already enrolled at %s; refusing to overwrite without explicit rotation", HAPKIPeerCertPath)
 	}
 
 	caCertBytes, err := os.ReadFile(HAPKICACertPath)
@@ -531,31 +528,38 @@ func SignHAPKICSR(csrPEM []byte, extraIPs []string) (*HAPKICSRResponse, error) {
 		return nil, err
 	}
 
-	ipMap := make(map[string]net.IP)
-	var ips []net.IP
-	addIP := func(ip net.IP) {
-		if ip == nil {
-			return
-		}
-		s := ip.String()
-		if _, exists := ipMap[s]; !exists {
-			ipMap[s] = ip
-			ips = append(ips, ip)
+	allowedIPs := make(map[string]net.IP)
+	addAllowedIP := func(ip net.IP) {
+		if ip != nil {
+			allowedIPs[ip.String()] = ip
 		}
 	}
-	addIP(net.ParseIP("127.0.0.1"))
-	addIP(net.ParseIP("::1"))
-	for _, ip := range csr.IPAddresses {
-		addIP(ip)
-	}
+	addAllowedIP(net.ParseIP("127.0.0.1"))
+	addAllowedIP(net.ParseIP("::1"))
 	for _, rawIP := range extraIPs {
 		clean := strings.Split(strings.TrimSpace(rawIP), "/")[0]
-		addIP(net.ParseIP(clean))
+		addAllowedIP(net.ParseIP(clean))
+	}
+	for _, ip := range csr.IPAddresses {
+		if _, ok := allowedIPs[ip.String()]; !ok {
+			return nil, fmt.Errorf("CSR requests unauthorized IP SAN %s", ip.String())
+		}
+	}
+	var ips []net.IP
+	for _, ip := range allowedIPs {
+		ips = append(ips, ip)
 	}
 
-	dnsNames := csr.DNSNames
+	var dnsNames []string
+	for _, dn := range csr.DNSNames {
+		clean := strings.TrimSpace(strings.ToLower(dn))
+		if clean == "" || strings.ContainsAny(clean, " \t\r\n*") {
+			return nil, fmt.Errorf("CSR requests invalid DNS SAN %q", dn)
+		}
+		dnsNames = append(dnsNames, clean)
+	}
 	if len(dnsNames) == 0 {
-		cn := csr.Subject.CommonName
+		cn := strings.TrimSpace(csr.Subject.CommonName)
 		if cn == "" {
 			cn = "axonwall-ha-peer"
 		}

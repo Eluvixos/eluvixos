@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-- **Contact:** email `security@axonwall.com` or submit a confidential report
+- **Contact:** email `security@eluvix.com` or submit a confidential report
   via [GitHub Private Vulnerability Reporting](https://github.com/Eluvixos/eluvixos/security/advisories/new).
 - **Do not open a public issue** for a suspected vulnerability. Public
   issues are for ordinary bugs; a security report in a public issue
@@ -32,18 +32,19 @@
 
 ## Scope
 
-In scope: the Axonwall firewall (daemon, controller, console, satellite,
-web console, updater, ISO/Debian packaging) and this repository's CI and
-release pipeline. Out of scope: third-party services Axonwall talks to,
-and vulnerabilities that require physical access to a device you already
-own (please still tell us — we want to know, even if it is out of scope).
+In scope: the EluvixOS appliance operating system and Axonwall firewall
+(daemon, controller, console, satellite, web console, updater, ISO/Debian
+packaging) and this repository's CI and release pipeline. Out of scope:
+third-party services EluvixOS talks to, and vulnerabilities that require
+physical access to a device you already own (please still tell us — we
+want to know, even if it is out of scope).
 
 ## Safe harbor
 
 We will not take legal action against anyone who reports a vulnerability
 in good faith, follows this policy, does not access, modify or delete data
-belonging to others, and does not disrupt Axonwall services or users while
-investigating.
+belonging to others, and does not disrupt EluvixOS or Axonwall services or
+users while investigating.
 
 ## Verifying container images and Helm charts
 

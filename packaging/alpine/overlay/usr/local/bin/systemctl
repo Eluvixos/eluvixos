@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Axonwall Alpine Linux OpenRC <-> systemctl Compatibility Shim
+# EluvixOS Alpine Linux OpenRC <-> systemctl Compatibility Shim
 # ==============================================================================
 
 ACTION=""

@@ -282,7 +282,7 @@ objectClass: top
 objectClass: simpleSecurityObject
 objectClass: organizationalRole
 cn: svc-sssd
-description: Axonwall SSSD Read-Only NSS/SSH Bind Account
+description: EluvixOS SSSD Read-Only NSS/SSH Bind Account
 userPassword: %s
 `, svcDN, sshaHash)
 	addCmd, cmdErr := daemonLDAPCommand(baseDN, "ldapadd", "-c")
@@ -374,7 +374,7 @@ func ConfigureSlapdSystemPaths() error {
 	}
 
 	_ = os.MkdirAll("/etc/default", 0755)
-	slapdDefault := fmt.Sprintf(`# Managed by Axonwall Identity Engine
+	slapdDefault := fmt.Sprintf(`# Managed by EluvixOS Identity Engine
 SLAPD_CONF="/var/lib/eluvixos/ldap/config"
 SLAPD_USER="%s"
 SLAPD_GROUP="%s"
@@ -389,7 +389,7 @@ SLAPD_OPTIONS=""
 
 	// Alpine OpenRC configuration (/etc/conf.d/slapd)
 	if _, err := os.Stat("/etc/conf.d"); err == nil {
-		slapdConfD := `# Managed by Axonwall Identity Engine
+		slapdConfD := `# Managed by EluvixOS Identity Engine
 cfgfile=""
 cfgdir="/var/lib/eluvixos/ldap/config"
 listen_uris="ldap://127.0.0.1:389/ ldaps:/// ldapi:///"
@@ -400,7 +400,7 @@ listen_uris="ldap://127.0.0.1:389/ ldaps:/// ldapi:///"
 	// Ensure AppArmor permits slapd to access /var/lib/eluvixos/ldap/** and /var/lib/eluvixos/secrets/ha-pki/**
 	if _, err := os.Stat("/etc/apparmor.d"); err == nil {
 		_ = os.MkdirAll("/etc/apparmor.d/local", 0755)
-		aaLocal := `# Managed by Axonwall Identity Engine
+		aaLocal := `# Managed by EluvixOS Identity Engine
 /var/lib/eluvixos/ldap/ r,
 /var/lib/eluvixos/ldap/** rwk,
 /var/lib/eluvixos/secrets/ha-pki/ r,
@@ -545,7 +545,7 @@ func BuildSlapdSeedDITLDIF(baseDN, firstDC, replHash string, policy PasswordPoli
 objectClass: top
 objectClass: dcObject
 objectClass: organization
-o: Axonwall Appliance Identity Directory
+o: EluvixOS Appliance Identity Directory
 dc: %s
 
 dn: ou=users,%s
@@ -578,7 +578,7 @@ objectClass: top
 objectClass: simpleSecurityObject
 objectClass: organizationalRole
 cn: replicator
-description: Axonwall HA Multi-Provider Replication Account
+description: EluvixOS HA Multi-Provider Replication Account
 userPassword: %s
 
 dn: cn=default,ou=policies,%s
@@ -602,21 +602,21 @@ objectClass: top
 objectClass: posixGroup
 cn: axonwall-admin
 gidNumber: 10000
-description: Axonwall Full Administrators
+description: EluvixOS Full Administrators
 
 dn: cn=axonwall-operator,ou=groups,%s
 objectClass: top
 objectClass: posixGroup
 cn: axonwall-operator
 gidNumber: 10001
-description: Axonwall Restricted Operators
+description: EluvixOS Restricted Operators
 
 dn: cn=axonwall-readonly,ou=groups,%s
 objectClass: top
 objectClass: posixGroup
 cn: axonwall-readonly
 gidNumber: 10002
-description: Axonwall Read-Only Auditors
+description: EluvixOS Read-Only Auditors
 
 dn: cn=sudo,ou=groups,%s
 objectClass: top

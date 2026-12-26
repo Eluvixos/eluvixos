@@ -203,7 +203,7 @@ function EtckeeperPageContent() {
     setIsCommitting(true);
     setActionMessage(null);
     try {
-      const msg = commitMessage.trim() || 'Manual /etc snapshot via Axonwall Web Console';
+      const msg = commitMessage.trim() || 'Manual /etc snapshot via EluvixOS Web Console';
       const res = await commitEtckeeper(msg);
       setActionMessage({
         type: res.success ? 'success' : 'error',
@@ -853,7 +853,7 @@ function EtckeeperPageContent() {
                   className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
                 />
                 <div>
-                  <div className="font-semibold text-white">Autocommit on Axonwall Apply</div>
+                  <div className="font-semibold text-white">Autocommit on EluvixOS Apply</div>
                   <div className="text-slate-400 mt-0.5">
                     Automatically commit <code className="text-emerald-400">/etc</code> whenever firewall bundles, YAML files, users, or LDAP bindings are applied.
                   </div>

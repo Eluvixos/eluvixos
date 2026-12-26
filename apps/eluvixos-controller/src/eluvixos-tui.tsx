@@ -1132,7 +1132,7 @@ export function AxonwallTuiApp({
     },
     {
       id: 'mcp',
-      name: 'Axonwall MCP Server (AI Control Plane)',
+      name: 'EluvixOS MCP Server (AI Control Plane)',
       enabled: Boolean(mcpStatus.masterEnabled),
       detail: mcpStatus.masterEnabled
         ? `ACTIVE (${mcpStatus.leases?.length || 0} active leases — [f] Emergency Flush)`
@@ -1955,7 +1955,7 @@ export function AxonwallTuiApp({
       if (input === 's') {
         setPromptState({
           title: 'Commit /etc changes to Etckeeper GitOps (Enter commit message)',
-          placeholder: 'Manual operator snapshot via Axonwall TUI',
+          placeholder: 'Manual operator snapshot via EluvixOS TUI',
           value: '',
           onSubmit: (msg) => {
             callDaemon('/v1/system/etckeeper/commit', 'POST', { message: msg, author: 'tui-operator' }).then((res) => {
@@ -2187,7 +2187,7 @@ export function AxonwallTuiApp({
             ...(nextEnabled
               ? {}
               : {
-                  disabledReason: 'Disabled via Axonwall TUI',
+                  disabledReason: 'Disabled via EluvixOS TUI',
                   disabledAt: new Date().toISOString(),
                   disabledBy: 'tui',
                 }),
@@ -2247,7 +2247,7 @@ export function AxonwallTuiApp({
             }
             setMcpStatus({
               masterEnabled: nextEnabled,
-              disabledReason: nextEnabled ? undefined : 'Disabled via Axonwall TUI',
+              disabledReason: nextEnabled ? undefined : 'Disabled via EluvixOS TUI',
               leases: nextEnabled ? mcpStatus.leases : [],
             });
             setStatusMessage(`Toggled MCP Server Master Switch -> ${nextEnabled ? 'ENABLED' : 'DISABLED'}.`);
@@ -2399,7 +2399,7 @@ export function AxonwallTuiApp({
         justifyContent="space-between"
       >
         <Text wrap="truncate-end">
-          <Text bold color="green">AXONWALL TUI</Text>
+          <Text bold color="green">ELUVIXOS TUI</Text>
           <Text color="gray"> · </Text>
           <Text color="white">Host: <Text bold color="cyan">{state.system?.hostname || os.hostname()}</Text></Text>
           <Text color="gray"> · </Text>
@@ -2967,7 +2967,7 @@ export function AxonwallTuiApp({
                 id: 'netbox',
                 name: 'NetBox DCIM & IPAM Source of Truth',
                 enabled: isPluginEnabled('netbox', state),
-                detail: 'K3s IPAM/DCIM + Axonwall inventory sync (requires core-k3s)',
+                detail: 'K3s IPAM/DCIM + EluvixOS inventory sync (requires core-k3s)',
               },
               {
                 id: 'librenms',
@@ -2997,7 +2997,7 @@ export function AxonwallTuiApp({
                 id: 'docs-portal',
                 name: 'Offline Documentation Portal (26 Guides)',
                 enabled: isPluginEnabled('docs-portal', state),
-                detail: 'On-demand offline docs bundle (~1.2 MB; falls back to axonwall.com/docs)',
+                detail: 'On-demand offline docs bundle (~1.2 MB; falls back to eluvix.com/docs)',
               },
             ].map((r, idx, roleItems) => {
               const sel = idx === cursorIdx % roleItems.length;
@@ -3508,7 +3508,7 @@ if (isDirectExecution) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--help' || arg === '-h' || arg === 'help') {
-      console.log(`axonwall-tui — Unified Axonwall Appliance Ink TUI
+      console.log(`axonwall-tui — Unified EluvixOS Appliance Ink TUI
 
 Usage:
   axonwall-tui [--tab <tab>] [--readonly]

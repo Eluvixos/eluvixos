@@ -666,14 +666,18 @@ axonwall:
     const secrets = formatInstallerSecretFiles(choices);
     expect(secrets.k3sPairCode).toBe('482-917');
 
-    // Also supports pair fields directly under k3s_storage
+    // Also supports pair fields directly under k3s_storage (when TLS pin is provided)
     const legacyPlacedYaml = `#cloud-config
 axonwall:
   k3s_storage:
     role: agent
     pair_server: 10.10.20.1:2966
     pair_code: "654321"
+    pair_tls_sha256: "${sha}"
 `;
+    expect(() =>
+      parseCloudInitYaml('#cloud-config\naxonwall:\n  k3s_storage:\n    role: agent\n    pair_server: 10.10.20.1:2966\n    pair_code: "654321"\n')
+    ).toThrow(/pair_tls_sha256 is required/);
     const parsedLegacy = parseCloudInitYaml(legacyPlacedYaml);
     const legacyChoices = cloudInitStorageToInstallerChoices(
       CloudInitStorageSchema.parse({}),

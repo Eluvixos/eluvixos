@@ -89,7 +89,7 @@ apply path.
 - **DNS and CA scope are operator-optional**, with fail-closed
   validation on illegal combinations:
   - DNS: `freeipa.dnsEnabled` (default on) runs integrated BIND
-    for the identity zone only; off means Axonwall publishes the
+    for the identity zone only; off means EluvixOS publishes the
     SRV/`ipa-ca` records into host BIND instead. Clients never
     point at IPA BIND directly — Unbound stays client-facing.
     With DNS on, host BIND can run as a **secondary** of the IPA
@@ -119,7 +119,7 @@ apply path.
   procedure, not automation. See
   `docs/freeipa-roles-backup-restore.md`.
 - **Spike-gated / unverified:** FreeIPA runtime under
-  `hostUsers: false` on Axonwall's bundled k3s (user-namespace
+  `hostUsers: false` on EluvixOS's bundled k3s (user-namespace
   gate, writable cgroups, idmapped PVC mounts, UDP 88/464
   exposure) is **not yet proven on hardware**. CA-renewal/CRL
   role surfacing reports `unknown (spike-gated)` until a live
@@ -336,7 +336,7 @@ consumer binding regeneration, migration state machine, console
 surfaces, manifest parity.
 
 Not verified live (hardware/cluster steps, never claimed here):
-FreeIPA runtime on Axonwall k3s, `migrate-ds` import against a
+FreeIPA runtime on EluvixOS k3s, `migrate-ds` import against a
 live realm, replica join/role handover against live Dogtag,
 enterprise-mail engine selection and deployment, N-node
 state-sync fan-out. Each is flagged in code and in the runbooks

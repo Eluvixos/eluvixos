@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as util from 'node:util';
 import type { UserSession } from '@eluvixos/lib/rbac';
 import { writeAuthFileSafe } from './auth-internal';
 import { getEtcConfigDir, getPersistConfigDir } from './dev-paths';
@@ -181,17 +182,36 @@ function hashSecret(secret: string): string {
 // a real secret; this only equalizes the work performed.
 const DUMMY_SECRET_HASH = `scrypt$${'0'.repeat(32)}$${'0'.repeat(128)}`;
 
-function verifySecretHash(secret: string, stored: string): boolean {
+const scryptAsync = util.promisify(
+  (
+    password: crypto.BinaryLike,
+    salt: crypto.BinaryLike,
+    keylen: number,
+    options: crypto.ScryptOptions,
+    cb: (err: Error | null, derivedKey: Buffer) => void
+  ) => crypto.scrypt(password, salt, keylen, options, cb)
+);
+
+const MAX_CONCURRENT_SCRYPT = 4;
+let activeScryptOps = 0;
+
+async function verifySecretHash(secret: string, stored: string): Promise<boolean> {
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt' || !parts[1] || !parts[2]) {
     return false;
   }
+  if (activeScryptOps >= MAX_CONCURRENT_SCRYPT) {
+    return false;
+  }
+  activeScryptOps++;
   try {
     const expected = Buffer.from(parts[2], 'hex');
-    const actual = crypto.scryptSync(secret, parts[1], expected.length);
+    const actual = await scryptAsync(secret, parts[1], expected.length, { N: 16384, r: 8, p: 1 });
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
   } catch {
     return false;
+  } finally {
+    activeScryptOps--;
   }
 }
 
@@ -293,7 +313,7 @@ export function revokeServiceToken(id: string): boolean {
   });
 }
 
-export function verifyServiceToken(rawToken: string): PublicServiceTokenRecord | null {
+export async function verifyServiceToken(rawToken: string): Promise<PublicServiceTokenRecord | null> {
   const trimmed = String(rawToken || '').trim();
   const match = TOKEN_RE.exec(trimmed);
   if (!match) {
@@ -303,12 +323,12 @@ export function verifyServiceToken(rawToken: string): PublicServiceTokenRecord |
   const records = readTokenRecords();
   const idx = records.findIndex((r) => r.id === id);
   if (idx < 0) {
-    verifySecretHash(secret, DUMMY_SECRET_HASH);
+    await verifySecretHash(secret, DUMMY_SECRET_HASH);
     return null;
   }
   const rec = records[idx];
   if (rec.revokedAt) {
-    verifySecretHash(secret, DUMMY_SECRET_HASH);
+    await verifySecretHash(secret, DUMMY_SECRET_HASH);
     return null;
   }
   // Audit A2: enforce expiry for every token. Tokens created before
@@ -322,10 +342,10 @@ export function verifyServiceToken(rawToken: string): PublicServiceTokenRecord |
         return Number.isNaN(createdMs) ? NaN : createdMs + SERVICE_TOKEN_MAX_TTL_MS;
       })();
   if (Number.isNaN(effectiveExpMs) || effectiveExpMs <= Date.now()) {
-    verifySecretHash(secret, DUMMY_SECRET_HASH);
+    await verifySecretHash(secret, DUMMY_SECRET_HASH);
     return null;
   }
-  if (!verifySecretHash(secret, rec.secretHash)) {
+  if (!(await verifySecretHash(secret, rec.secretHash))) {
     return null;
   }
 

@@ -638,6 +638,7 @@ function splitTopLevelCallArgs(tokens, openIdx, closeIdx) {
 
 function assertSafePrintfFormatString(fmt, fnName) {
   let i = 0;
+  let totalWidth = fmt.length;
   while (i < fmt.length) {
     const ch = fmt[i];
     if (ch === '{') {
@@ -651,15 +652,22 @@ function assertSafePrintfFormatString(fmt, fnName) {
         if (spec.includes('{')) {
           throw new Error(`Nested format specifiers in ${fnName}() are forbidden in Data Lake queries`);
         }
+        let specWidth = 0;
         const colonIdx = spec.indexOf(':');
         if (colonIdx !== -1) {
           const fmtSpec = spec.slice(colonIdx + 1);
           const numMatches = fmtSpec.match(/\d+/g) || [];
           for (const numStr of numMatches) {
-            if (Number(numStr) > MAX_PRINTF_WIDTH) {
+            const n = Number(numStr);
+            if (n > MAX_PRINTF_WIDTH) {
               throw new Error(`${fnName}() format width '${numStr}' exceeds maximum allowed limit (${MAX_PRINTF_WIDTH})`);
             }
+            specWidth = Math.max(specWidth, n);
           }
+        }
+        totalWidth += Math.max(specWidth, 1);
+        if (totalWidth > MAX_PRINTF_WIDTH) {
+          throw new Error(`${fnName}() cumulative format width exceeds maximum allowed limit (${MAX_PRINTF_WIDTH})`);
         }
         i = closeBrace + 1;
         continue;
@@ -689,9 +697,11 @@ function assertSafePrintfFormatString(fmt, fnName) {
     while (i < fmt.length && /[0-9]/.test(fmt[i])) {
       widthStr += fmt[i++];
     }
-    if (widthStr && Number(widthStr) > MAX_PRINTF_WIDTH) {
+    const widthVal = widthStr ? Number(widthStr) : 0;
+    if (widthVal > MAX_PRINTF_WIDTH) {
       throw new Error(`${fnName}() width '${widthStr}' exceeds maximum allowed limit (${MAX_PRINTF_WIDTH})`);
     }
+    let precVal = 0;
     if (fmt[i] === '.') {
       i++;
       if (fmt[i] === '*') {
@@ -701,9 +711,14 @@ function assertSafePrintfFormatString(fmt, fnName) {
       while (i < fmt.length && /[0-9]/.test(fmt[i])) {
         precStr += fmt[i++];
       }
-      if (precStr && Number(precStr) > MAX_PRINTF_WIDTH) {
+      precVal = precStr ? Number(precStr) : 0;
+      if (precVal > MAX_PRINTF_WIDTH) {
         throw new Error(`${fnName}() precision '${precStr}' exceeds maximum allowed limit (${MAX_PRINTF_WIDTH})`);
       }
+    }
+    totalWidth += Math.max(widthVal, precVal, 1);
+    if (totalWidth > MAX_PRINTF_WIDTH) {
+      throw new Error(`${fnName}() cumulative format width exceeds maximum allowed limit (${MAX_PRINTF_WIDTH})`);
     }
     if (i < fmt.length) i++;
   }

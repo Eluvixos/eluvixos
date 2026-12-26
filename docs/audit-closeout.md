@@ -1,4 +1,4 @@
-# Axonwall security audit — close-out (December 2026)
+# EluvixOS security audit — close-out (December 2026)
 
 Read-only security audit of `axonwall/axonwall` at commit
 `4e65186f` (2026-11-29/30): 74 findings — 3 Critical, 18 High,
@@ -59,7 +59,7 @@ present on `main` before closing.
 | Issue | Finding | Resolution |
 |---|---|---|
 | #199 | D6 — Docs-bundle signature verification inert without a key | A real RSA-4096 public key is shipped at `packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub` and packaged to `/etc/eluvixos/release-signing.pub`; verified 2026-12-14 to match the key held on file by the maintainers byte-for-byte. (The audit's Ed25519 premise was wrong: the verifier accepts RSA/ECDSA only.) Verification is fail-closed in `plugins_docs.go`, and CI fails closed if the `AXONWALL_RELEASE_SIGNING_KEY` secret is missing. Residual check for the key holder: confirm a published `.sha256.sig` verifies against the shipped anchor. The placeholder file header was updated to record this. |
-| #212 | D11 — No SECURITY.md / vulnerability-disclosure policy | `SECURITY.md` on `main` already carries a real contact — `security@axonwall.com` plus the GitHub private vulnerability reporting link; the placeholder is gone. (Owner to confirm the private-reporting toggle is on under Settings → Code security.) |
+| #212 | D11 — No SECURITY.md / vulnerability-disclosure policy | `SECURITY.md` on `main` already carries a real contact — `security@eluvix.com` plus the GitHub private vulnerability reporting link; the placeholder is gone. (Owner to confirm the private-reporting toggle is on under Settings → Code security.) |
 | #218 | B18 — Fleet sync has no state version / sequence | PR #300 recorded this as closed with "no in-repo change needed" — that was wrong. The 2026-12-14 audit found no in-repo caller sent a `revision` (server-side enforcement existed but was unenforced end-to-end) and the daemon HA sync path had no versioning at all. Fixed in code by the 2026-12-14 audit fix PR: the fleet-sync caller now sends a monotonically increasing `revision` (M-19) and the daemon HA path carries a persisted `stateVersion` and refuses stale peer state (H-03). |
 
 ## Left open — operator provisioning
@@ -81,7 +81,7 @@ for operator provisioning: #173.
 | Issue | Finding | Fix (verified on `main`) |
 |---|---|---|
 | #199 | D6 — Docs-bundle signature verification inert without a key | Closed in-repo. The private key is not in git; CI requires `AXONWALL_RELEASE_SIGNING_KEY` and verifies it matches the shipped RSA-4096 public key (`.github/workflows/build-iso.yml`), and the public key ships at `packaging/iso/config/includes.chroot/etc/eluvixos/release-signing.pub`. Whether the GitHub secret is actually provisioned cannot be verified from the clone. |
-| #212 | D11 — No SECURITY.md / vulnerability-disclosure policy | Closed in-repo. `SECURITY.md` lists `security@axonwall.com` plus GitHub Private Vulnerability Reporting. Whether the PVR toggle is actually enabled in repo settings cannot be verified from the clone (owner confirmation still pending). |
+| #212 | D11 — No SECURITY.md / vulnerability-disclosure policy | Closed in-repo. `SECURITY.md` lists `security@eluvix.com` plus GitHub Private Vulnerability Reporting. Whether the PVR toggle is actually enabled in repo settings cannot be verified from the clone (owner confirmation still pending). |
 
 ## Still open
 

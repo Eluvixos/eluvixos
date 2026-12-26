@@ -1,5 +1,5 @@
 #!/usr/sbin/nft -f
-# Opt-in analytics ingest firewall rules for Axonwall K3s + ZFS Storage hosts.
+# Opt-in analytics ingest firewall rules for EluvixOS K3s + ZFS Storage hosts.
 #
 # CRITICAL: NEVER issue `flush ruleset` here! K3s kube-proxy and Flannel
 # manage their own nftables/iptables-nft chains dynamically. Instead, ONLY

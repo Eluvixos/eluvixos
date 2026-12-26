@@ -110,11 +110,7 @@ export default function PasswordPolicyPage() {
   const [dnDomain, setDnDomain] = useState('portal.axonwall.local');
   const [dnExposeWan, setDnExposeWan] = useState(false);
   const [knockEnabled, setKnockEnabled] = useState(false);
-  const [knockSeq, setKnockSeq] = useState<KnockStep[]>([
-    { port: 17411, proto: 'tcp' },
-    { port: 28933, proto: 'udp' },
-    { port: 41209, proto: 'tcp' },
-  ]);
+  const [knockSeq, setKnockSeq] = useState<KnockStep[]>([]);
   const [knockStageTimeout, setKnockStageTimeout] = useState(15);
   const [knockOpenDuration, setKnockOpenDuration] = useState(3600);
   const [knockBypassText, setKnockBypassText] = useState('');
@@ -291,7 +287,7 @@ export default function PasswordPolicyPage() {
             Password Policy &amp; Stealth Portal Reset
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Unified credential enforcement across Axonwall, OpenLDAP, FreeIPA, Keycloak, Authelia, PAM, and DeckNexus
+            Unified credential enforcement across EluvixOS, OpenLDAP, FreeIPA, Keycloak, Authelia, PAM, and DeckNexus
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -629,7 +625,7 @@ export default function PasswordPolicyPage() {
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
                 >
                   <option value="decknexus">DeckNexus ({dnDomain})</option>
-                  <option value="console">Axonwall Console</option>
+                  <option value="console">EluvixOS Console</option>
                 </select>
               </label>
             </div>
@@ -788,7 +784,7 @@ export default function PasswordPolicyPage() {
                     max={65535}
                     value={step.port}
                     onChange={(e) => {
-                      const val = Number(e.target.value) || 17411;
+                      const val = Number(e.target.value) || 0;
                       setKnockSeq((prev) => prev.map((s, i) => (i === idx ? { ...s, port: val } : s)));
                     }}
                     className="w-28 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white font-mono"

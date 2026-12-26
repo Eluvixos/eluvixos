@@ -201,7 +201,7 @@ export default function InviteRedeemPage() {
                 : 'Activate Your Mesh VPN Account'}
           </h1>
           <p className="text-xs text-slate-400">
-            Self-service private WireGuard mesh onboarding powered by Axonwall &amp; Headscale
+            Self-service private WireGuard mesh onboarding powered by EluvixOS &amp; Headscale
           </p>
         </div>
 

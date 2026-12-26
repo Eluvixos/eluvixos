@@ -7,10 +7,10 @@ support selective installs yet; its manual mode is an escape hatch only.
 ## Why
 
 Multi-use machines (e.g. a GPU workstation that also boots Windows for
-gaming) must install Axonwall into select partitions **without erasing the
+gaming) must install EluvixOS into select partitions **without erasing the
 rest of the disk**. Previously every path assumed whole-disk ownership:
 
-- Live TUI assigned whole-disk roles; content probing (Windows/Axonwall/data)
+- Live TUI assigned whole-disk roles; content probing (Windows/EluvixOS/data)
   only warned, and confirmation was typing `yes`.
 - `KEEP_PARTITIONS=1` preserved the GPT but *guessed* partition numbers when
   labels were absent and unconditionally formatted the ESP — on a Windows
@@ -66,14 +66,14 @@ disk and validates; problems are listed verbatim.
 ## Bootloader coexistence
 
 - Reuse ESP: GRUB installs to `EFI/axonwall/` with `--bootloader-id=axonwall`
-  (no `--removable`), a distinct `Axonwall` UEFI entry is registered via
+  (no `--removable`), a distinct `EluvixOS` UEFI entry is registered via
   `efibootmgr`, a GPT backup is written to `EFI/axonwall/gpt-backup.bin`,
   and a Windows Boot Manager chainload menuentry is added when
   `EFI/Microsoft/Boot/bootmgfw.efi` exists. ZBM installs to `EFI/ZBM/` with
   its own entry. Windows/Debian/NixOS entries are untouched.
 - Create ESP: only an `AXON_EFI`-labeled partition is formatted.
-- Rollback/removal: delete the Axonwall partitions, `EFI/axonwall/` (or
-  `EFI/ZBM/`), and the `Axonwall` NVRAM entry. Nothing else was modified.
+- Rollback/removal: delete the EluvixOS partitions, `EFI/axonwall/` (or
+  `EFI/ZBM/`), and the `EluvixOS` NVRAM entry. Nothing else was modified.
 
 ## ZFS
 
@@ -97,7 +97,7 @@ role.
    recommended), data ≥ 2 GiB (32 GiB+ recommended), optional zfs ≥ 4 GiB.
 2. Create partitions in the freed space and label them `axon_root_a`,
    `axon_root_b`, `axon_data` (, `axon_zfs_1`). Do not touch ESP/MSR/WinRE.
-3. Boot the Axonwall ISO (UEFI), pick the disk in Step 2, press `[Y]`,
+3. Boot the EluvixOS ISO (UEFI), pick the disk in Step 2, press `[Y]`,
    review the erase/preserve plan, and type the exact `ERASE ...` phrase
    at confirmation.
 4. After install, verify Windows still boots from firmware menu / GRUB

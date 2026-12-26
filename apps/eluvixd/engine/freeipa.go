@@ -33,7 +33,7 @@ import (
 //     retained: identity data is never auto-deleted (chart 4.2
 //     lifecycle semantics).
 //
-// SPIKE-GATED (D18): chart runtime under hostUsers:false on Axonwall
+// SPIKE-GATED (D18): chart runtime under hostUsers:false on EluvixOS
 // k3s is unverified until the hardware spike reads out. A written
 // manifest is intent, not proof of a running FreeIPA; status says so.
 

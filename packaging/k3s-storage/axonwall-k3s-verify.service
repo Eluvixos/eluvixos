@@ -1,5 +1,5 @@
 [Unit]
-Description=Axonwall K3s + ZFS Storage Host Readiness Verification
+Description=EluvixOS K3s + ZFS Storage Host Readiness Verification
 After=axonwall-k3s-firstboot.service k3s.service k3s-agent.service network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/eluvixos/.k3s-firstboot

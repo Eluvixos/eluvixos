@@ -43,7 +43,7 @@ export function getVigilanteConfigDir() {
   if (plainExists) {
     return vigilante;
   }
-  // When running on an Axonwall appliance without an explicit XDG override,
+  // When running on an EluvixOS appliance without an explicit XDG override,
   // use the managed /var/lib/eluvixos/vigilante runtime directory if present.
   if (!process.env.XDG_CONFIG_HOME && fsSync.existsSync('/var/lib/eluvixos/vigilante/config.yaml')) {
     return '/var/lib/eluvixos/vigilante';
@@ -52,7 +52,7 @@ export function getVigilanteConfigDir() {
 }
 
 /**
- * Detect whether the current host is running Axonwall's in-house K3s cluster.
+ * Detect whether the current host is running EluvixOS's in-house K3s cluster.
  * @returns {boolean}
  */
 export function isInHouseK3sHost() {
@@ -71,7 +71,7 @@ export function isInHouseK3sHost() {
 }
 
 /**
- * Resolve default cluster target configuration (defaults to Axonwall in-house K3s).
+ * Resolve default cluster target configuration (defaults to EluvixOS in-house K3s).
  */
 export function resolveDefaultClusterSettings() {
   const provider = (process.env.VIGILANTE_CLUSTER_PROVIDER || 'k3s').toLowerCase();
@@ -712,11 +712,11 @@ theme:
     selectedText: "yellow"
     banner: "magenta"
 
-# Default CLI & Cluster Settings (Utilizes Axonwall In-House K3s Cluster by Default)
+# Default CLI & Cluster Settings (Utilizes EluvixOS In-House K3s Cluster by Default)
 defaults:
   domain: "vigilante.local"
   clusterName: "axonwall-k3s"
-  # Cluster provider engine: 'k3s' (in-house Axonwall K3s cluster) or 'k3d' (Docker containerized)
+  # Cluster provider engine: 'k3s' (in-house EluvixOS K3s cluster) or 'k3d' (Docker containerized)
   clusterProvider: "k3s"
   kubeconfig: "/etc/rancher/k3s/k3s.yaml"
   storageClass: "axonwall-zfs-local"

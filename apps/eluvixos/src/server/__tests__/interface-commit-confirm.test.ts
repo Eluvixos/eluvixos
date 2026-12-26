@@ -351,7 +351,7 @@ describe('Interface Commit-Confirm & Lockout Prevention', () => {
     // Bughunt 2026-12-21 F-02: fail closed on unparseable on-disk
     // config instead of serving the stale cache (or factory defaults).
     await expect(getDesiredStateInternal()).rejects.toThrow(
-      /On-disk Axonwall configuration changed but failed to parse; refusing to serve stale cached state/i
+      /On-disk EluvixOS configuration changed but failed to parse; refusing to serve stale cached state/i
     );
     // Existing valid interfaces.yaml on disk was NOT clobbered with factory baseline
     expect(fs.readFileSync(path.join(etcDir, 'interfaces.yaml'), 'utf8')).toBe(preInterfacesYaml);

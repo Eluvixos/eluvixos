@@ -65,7 +65,7 @@ const (
 	maxHarvesterIndexLen         = 64 << 20
 	defaultHarvesterSpoolDir         = "/var/lib/eluvixos/threat-corpus"
 	threatHarvesterMaskedPlaceholder = "********"
-	harvesterDefaultSftSystem        = "You are Axonwall Blackbox, an autonomous NGFW and Ring-0 eBPF threat reasoning model. Analyze the chronological telemetry episode, identify the MITRE ATT&CK technique and malicious/benign verdict, and emit the exact Axonwall MCP containment tool call when warranted."
+	harvesterDefaultSftSystem        = "You are EluvixOS Blackbox, an autonomous NGFW and Ring-0 eBPF threat reasoning model. Analyze the chronological telemetry episode, identify the MITRE ATT&CK technique and malicious/benign verdict, and emit the exact EluvixOS MCP containment tool call when warranted."
 )
 
 // errHarvesterBpfUnavailable marks the environment-level "Ring-0 eBPF
@@ -2391,7 +2391,7 @@ func episodeToSftExample(ep ThreatEpisode, anon *CryptoPanAnonymizer) SftTrainin
 	assistant := fmt.Sprintf("<thinking>\n%s\n</thinking>\n\n<verdict>%s</verdict>\n<mitre>%s</mitre>\n<recommended_mcp_tool>%s</recommended_mcp_tool>",
 		reasoning, ep.LabelTier, strings.Join(ep.MitreAttack, ","), tool)
 
-	userContent := fmt.Sprintf("Analyze Axonwall Blackbox Telemetry Episode `%s` (%s:%d -> %s:%d, %s):\n\n%s",
+	userContent := fmt.Sprintf("Analyze EluvixOS Blackbox Telemetry Episode `%s` (%s:%d -> %s:%d, %s):\n\n%s",
 		ep.ID, srcIP, ep.SrcPort, dstIP, ep.DstPort, ep.ProtoName, dsl)
 
 	return SftTrainingExample{

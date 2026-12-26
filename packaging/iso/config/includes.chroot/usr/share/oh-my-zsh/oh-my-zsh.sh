@@ -1,5 +1,5 @@
 # ==============================================================================
-# Oh My Zsh (https://ohmyz.sh) — Axonwall System-Wide Distribution Loader
+# Oh My Zsh (https://ohmyz.sh) — EluvixOS System-Wide Distribution Loader
 # Installed globally at /usr/share/oh-my-zsh for all interactive ZSH shells
 # ==============================================================================
 

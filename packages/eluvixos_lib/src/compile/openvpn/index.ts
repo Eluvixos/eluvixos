@@ -105,7 +105,7 @@ function compileSingleServer(
   const effectiveDco = server.dcoEnabled !== false && safeDevType === 'tun' && !isCbcCipher;
 
   const lines: string[] = [
-    `# Axonwall OpenVPN 2.6 Server: ${safeCommentName}`,
+    `# EluvixOS OpenVPN 2.6 Server: ${safeCommentName}`,
     `# Mode: ${effectiveDco ? 'Linux Kernel DCO (Data Channel Offload)' : 'Standard tun/tap'}`,
     `proto ${server.protocol === 'tcp' ? 'tcp-server' : 'udp'}`,
     `port ${server.port}`,

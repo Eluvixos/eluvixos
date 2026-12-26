@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -566,7 +567,7 @@ func GetCorePluginDefinitions() []PluginDefinition {
 			Version:     "1.31.2",
 			Category:    "core_role",
 			Description: "Lightweight multi-node Kubernetes control plane with automatic HA second-node cluster join, OpenEBS ZFS-LocalPV, and synchronous 2-node Replicated Persistent Volumes.",
-			Author:      "CNCF / OpenEBS / Axonwall Core",
+			Author:      "CNCF / OpenEBS / EluvixOS Core",
 			// DefaultEnabled: false — k3s is opt-in. Matches the TS
 			// manifest (defaultEnabled: false), the DesiredState schema
 			// default (k3sEnabled defaults to false), and
@@ -634,7 +635,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "0.1.0",
 			Category:         "extension",
 			Description:      "Optional Linux Containers (LXC) runtime using Kea DHCPv4 on lxcbr0 (10.0.3.0/24) instead of dnsmasq to avoid UDP/67 conflicts.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			DefaultEnabled:   false,
 			SystemdUnits:     []string{"lxc.service"},
 			Privileges:       []string{"virt.admin", "network.routing"},
@@ -649,7 +650,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:        "0.1.0",
 			Category:       "extension",
 			Description:    "virt-manager-style per-VM hardware editor (CPU, memory, boot, disks, NICs, firmware/TPM, watchdog, PCI/USB passthrough, VirtioFS, Cloud-Init, libvirt XML) backed by /etc/eluvixos/virt.yaml.",
-			Author:         "Axonwall Core",
+			Author:         "EluvixOS Core",
 			DefaultEnabled: false,
 			Dependencies:   []string{"core-virt"},
 			Privileges:     []string{"virt.admin"},
@@ -665,7 +666,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled: false,
 			Dependencies:   []string{"core-virt"},
 			Description:    "Opt-in per-VM libvirt (virtqemud / virsh) runtime backend driven declaratively from /etc/eluvixos/virt.yaml alongside native QEMU VMs.",
-			Author:         "Axonwall Core",
+			Author:         "EluvixOS Core",
 			SystemdUnits:   []string{"libvirtd.socket", "virtlogd.socket"},
 			Privileges:     []string{"virt.admin"},
 			DebianPackages: []string{"libvirt-daemon-driver-qemu", "libvirt-daemon-system", "libvirt-clients"},
@@ -678,7 +679,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:        "1.2.0",
 			Category:       "extension",
 			Description:    "Opt-in operator shell environment with ZSH, Oh My Zsh (https://ohmyz.sh), Starship cyber-emerald prompt, Neovim Super Configurator (axonwall-config / nui — zero-chrome Lua form TUI with full Vim motions), VIM syntax defaults, Tmux multiplexer, and deep stack autocompletions (kubectl, helm, k3s, zfs/zpool, nftables, wireguard, rosenpass, virsh, lxc, axonwallctl, axonwall-tui, axonwall-config).",
-			Author:         "Axonwall Core",
+			Author:         "EluvixOS Core",
 			DefaultEnabled: false,
 			Privileges:     []string{"system.users", "system.hardware"},
 			// VIM + NEOVIM ARE BUNDLED, NOT SYSTEM-INSTALLED — Debian
@@ -858,7 +859,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "0.1.0",
 			Category:         "extension",
 			Description:      "GNU Emacs (no-X) for editing /etc/eluvixos configuration files, bundled with the plugin: the Debian emacs-nox 30.1 tree plus its missing shared libraries are downloaded, checksum-verified, and extracted into the plugin's own directory, and its bin directory is added to PATH for daemon invocations and interactive shells. Nothing is installed into the system.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{},
 			AlpinePackages:   []string{},
@@ -1067,7 +1068,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "0.1.0",
 			Category:         "extension",
 			Description:      "Doom Emacs for editing /etc/eluvixos configuration files, sharing the cli-emacs bundled GNU Emacs 30.1 binary: the Doom core and modules are cloned at pinned commits and packages installed with doom sync at install time. No evil mode (operators are emacs-preferring), no LSP or vterm (no language servers or C toolchain on the box).",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			Dependencies:     []string{"cli-emacs"},
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1133,7 +1134,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "0.1.0",
 			Category:         "extension",
 			Description:      "Spacemacs (develop branch) for editing /etc/eluvixos configuration files, sharing the cli-emacs bundled GNU Emacs 30.1 binary. The Spacemacs core is cloned at a pinned commit; its packages are downloaded from MELPA/GNU ELPA on first start (latest versions — Spacemacs cannot pin package versions), so a first start needs network. Emacs editing style, not vim.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			Dependencies:     []string{"cli-emacs"},
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1148,7 +1149,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "1.0.0",
 			Category:         "extension",
 			Description:      "Autonomous host discovery and vulnerability auditing with NastyMap & Nmap, plus real-time system/network monitors (btop, htop, iftop, iotop, slurm, sysstat, dnsutils).",
-			Author:           "Axonwall Core / NastyMap",
+			Author:           "EluvixOS Core / NastyMap",
 			Privileges:       []string{"system.monitoring", "network.interfaces"},
 			DebianPackages:   []string{"nmap", "dnsutils", "net-tools", "btop", "htop", "iftop", "iotop", "slurm", "sysstat"},
 			AlpinePackages:   []string{"nmap", "bind-tools", "net-tools", "btop", "htop", "iftop", "iotop", "sysstat"},
@@ -1161,7 +1162,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "2.8.3",
 			Category:         "extension",
 			Description:      "High performance TCP/HTTP load balancer, reverse proxy, and SSL/TLS termination with ACME integration.",
-			Author:           "HAProxy Technologies / Axonwall Core",
+			Author:           "HAProxy Technologies / EluvixOS Core",
 			SystemdUnits:     []string{"haproxy.service"},
 			Privileges:       []string{"services.haproxy", "system.certificates"},
 			DebianPackages:   []string{"haproxy"},
@@ -1175,7 +1176,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "3.2.3",
 			Category:         "extension",
 			Description:      "High-performance RADIUS authentication and accounting server integrated with internal OpenLDAP.",
-			Author:           "Network RADIUS / Axonwall Core",
+			Author:           "Network RADIUS / EluvixOS Core",
 			SystemdUnits:     []string{"freeradius.service"},
 			Privileges:       []string{"services.freeradius", "system.users"},
 			DebianPackages:   []string{"freeradius", "freeradius-ldap", "freeradius-utils"},
@@ -1203,7 +1204,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "5.9.3",
 			Category:         "extension",
 			Description:      "SNMPv2c and SNMPv3 monitoring agent with standard MIBs for network management systems.",
-			Author:           "Net-SNMP Team / Axonwall Core",
+			Author:           "Net-SNMP Team / EluvixOS Core",
 			SystemdUnits:     []string{"snmpd.service"},
 			Privileges:       []string{"system.monitoring"},
 			DebianPackages:   []string{"snmpd", "snmp"},
@@ -1217,7 +1218,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "2.8.0",
 			Category:         "extension",
 			Description:      "Reliable UPS monitoring and automated graceful shutdown for battery backups over USB and serial.",
-			Author:           "NUT Project / Axonwall Core",
+			Author:           "NUT Project / EluvixOS Core",
 			SystemdUnits:     []string{"nut-server.service", "nut-client.service"},
 			Privileges:       []string{"system.hardware", "system.power"},
 			DebianPackages:   []string{"nut", "nut-server", "nut-client"},
@@ -1235,7 +1236,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "0.29.4",
 			Category:         "extension",
 			Description:      "Self-hosted, open source WireGuard mesh coordination server with MagicDNS, multi-tenant namespaces, and route distribution.",
-			Author:           "Juan Font / Axonwall Core",
+			Author:           "Juan Font / EluvixOS Core",
 			SystemdUnits:     []string{"headscale.service"},
 			Privileges:       []string{"vpn.admin", "network.interfaces"},
 			DebianPackages:   []string{},
@@ -1249,7 +1250,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "1.74.0",
 			Category:         "extension",
 			Description:      "Zero-config WireGuard mesh VPN for secure fleet connectivity and subnet routing.",
-			Author:           "Tailscale Inc. / Axonwall Community",
+			Author:           "Tailscale Inc. / EluvixOS Community",
 			SystemdUnits:     []string{"tailscaled.service"},
 			Privileges:       []string{"vpn.tailscale", "network.interfaces"},
 			DebianPackages:   []string{"tailscale"},
@@ -1263,7 +1264,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "5.6.0",
 			Category:         "extension",
 			Description:      "Next-generation web-based traffic analysis and flow visibility.",
-			Author:           "ntop / Axonwall Community",
+			Author:           "ntop / EluvixOS Community",
 			SystemdUnits:     []string{"ntopng.service"},
 			Privileges:       []string{"reporting.flows", "system.monitoring"},
 			DebianPackages:   []string{"ntopng"},
@@ -1277,7 +1278,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:          "0.2.3",
 			Category:         "extension",
 			Description:      "Hybrid Dual-KEM post-quantum key exchange daemon (Classic McEliece 460896 static authentication + ephemeral ML-KEM-512 forward secrecy) that rotates kernel WireGuard pre-shared keys every 120s with fail-closed boot protection.",
-			Author:           "Rosenpass Project / Axonwall Core",
+			Author:           "Rosenpass Project / EluvixOS Core",
 			SystemdUnits:     []string{"rosenpass.service"},
 			Privileges:       []string{"vpn.admin", "network.interfaces"},
 			DebianPackages:   []string{"wireguard-tools"},
@@ -1356,7 +1357,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Version:      "1.0.0",
 			Category:     "extension",
 			Description:  "Cloud-native Kubernetes GitOps & App Platform for K3s with dual ArgoCD + FluxCD runners (automatic Argo-to-Flux synthesis), 45+ curated apps (Harbor, Rancher, Keycloak, OpenBao, Supabase, Kubeflow, Ollama, vLLM, Nextcloud), Waffle Blueprints, local mkcert TLS + Unbound DNS auto-zones, and 33-permission CASL authorization.",
-			Author:       "DeployCoop / Axonwall Core",
+			Author:       "DeployCoop / EluvixOS Core",
 			Dependencies: []string{"core-k3s"},
 			// R5-A-M4: VOW must NOT declare k3s.service. It shares
 			// the cluster with core-k3s (and netbox/librenms/
@@ -1404,7 +1405,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:       "extension",
 			DefaultEnabled: false,
 			Description:    "Defense-in-depth host malware, rootkit, and Ring-0 implant suite combining classic scanners (rkhunter, chkrootkit, ClamAV, AIDE, Lynis, YARA, unhide, debsums) with Ghost-in-the-Ring telemetry: io_uring SQPOLL/FIXED_FILE implant hunting (Curing/RingReaper), drgn /proc/kcore prog_idr XArray vs sys_bpf diffing for self-hiding eBPF rootkits (TripleCross/Boopkit/Symbiote), Silicon PMU LBR/BRS branch tracing, and preventive BPF_LSM + sysctl kernel lockdown.",
-			Author:         "Tekromancy / Axonwall Core",
+			Author:         "Tekromancy / EluvixOS Core",
 			SystemdUnits:   []string{"clamav-freshclam.service"},
 			Privileges:     []string{"security.forensics", "system.hardware", "system.monitoring"},
 			DebianPackages: []string{
@@ -1453,7 +1454,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Description:      "Enterprise-wide LLM routing gateway (git@github.com:Eluvixrouter/eluvix.git) delivering up to 85% tokenomics savings via Switchyard cost-complexity routing, sub-2ms Semantic Caching, and DeepSeek MLA FP8 / RDMA KV-cache disaggregation (vLLM NIXL & SGLang Mooncake), paired with inline PromptGuard injection defense, PrivacyGuard PII/secret DLP redaction, confidential TEE attestation, and an 8-harness agent mesh (OpenCode, ACP, TrueForge, OpenHands, Mastra, Letta, A2A, Hermes).",
-			Author:           "Eluvix Router / Axonwall Core",
+			Author:           "Eluvix Router / EluvixOS Core",
 			SystemdUnits:     []string{"eluvix.service"},
 			Privileges:       []string{"system.ai", "security.forensics", "services.dns"},
 			DebianPackages:   []string{"nodejs", "git", "curl", "jq", "sqlite3"},
@@ -1494,7 +1495,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Description:      "Extreme multi-plane CO-RE eBPF flight recorder (tcx ingress/egress, socket_cookie + cgroup_id process/memfd lineage, and guarded TLS uprobes) that correlates Gold honeypot/LSM and Silver IDS/XDP oracles into scrubbed SFT/RLVR Causal Episode JSONL and Apache Parquet datasets for custom Threat Detection LLMs.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"security.forensics", "system.monitoring", "system.ai"},
 			DebianPackages:   []string{"bpftool", "zstd"},
@@ -1520,8 +1521,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{"core-k3s"},
-			Description:      "Industry-standard IP Address Management (IPAM) and Data Center Infrastructure Management (DCIM) running cleanly inside K3s (with PostgreSQL 16 + Valkey 8, OpenEBS PVCs, OpenLDAP SSO via svc-netbox, Unbound Auto-DNS, and automated live Axonwall inventory sync).",
-			Author:           "NetBox Community / Axonwall Core",
+			Description:      "Industry-standard IP Address Management (IPAM) and Data Center Infrastructure Management (DCIM) running cleanly inside K3s (with PostgreSQL 16 + Valkey 8, OpenEBS PVCs, OpenLDAP SSO via svc-netbox, Unbound Auto-DNS, and automated live EluvixOS inventory sync).",
+			Author:           "NetBox Community / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"k3s.cluster", "services.netbox", "network.interfaces", "services.dns"},
 			DebianPackages:   []string{},
@@ -1563,7 +1564,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{"core-k3s"},
 			Description:      "Full-featured SNMP, LLDP/CDP/FDB topology discovery, optical DOM/sensor telemetry, and real-time alerting running cleanly inside K3s (MariaDB + Valkey + RRDcached + Dispatcher + Syslog/Trap receivers, OpenLDAP SSO via svc-librenms, Unbound Auto-DNS, and NetBox Triad sync).",
-			Author:           "LibreNMS Community / Axonwall Core",
+			Author:           "LibreNMS Community / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"k3s.cluster", "services.librenms", "network.interfaces", "services.dns"},
 			DebianPackages:   []string{},
@@ -1605,7 +1606,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Interactive node & physical cable fabric editor linking WAN circuits, Edge NGFWs, K3s/Storage/Vault/Satellite hosts, VLANs, VPN overlays, and Kubernetes Ingress/CRDs with strict Green/Yellow/Red health detection, LibreNMS LLDP telemetry, and NetBox Triad sync.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"network.interfaces", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1621,7 +1622,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "High-speed native NetFlow v5/v9, IPFIX (RFC 7011), and sFlow v5 collector with eBPF/conntrack self-export, UDP fan-out replication, compressed Zstd/ClickHouse analytics, multi-source DNS/SNMP/GeoIP/K3s/Threat enrichment, FQL query engine, and real-time anomaly SOAR/XDP mitigation.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"reporting.flows", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1637,7 +1638,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Multi-provider AI Network Copilot supporting Antigravity (Gemini), Ollama, Claude Code, Codex (OpenAI), and vLLM for interactive nftables rule synthesis, configuration security auditing, and Suricata/syslog threat log explanation.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"firewall.rules", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1652,8 +1653,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
-			Description:      "On-demand offline copy of all 26 Axonwall documentation guides (~1.2 MB compressed) installed into /var/lib/eluvixos/docs-portal. Falls back to https://axonwall.com/docs when not installed.",
-			Author:           "Axonwall Core",
+			Description:      "On-demand offline copy of all 26 EluvixOS documentation guides (~1.2 MB compressed) installed into /var/lib/eluvixos/docs-portal. Falls back to https://eluvix.com/docs when not installed.",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.status.read"},
 			DebianPackages:   []string{},
@@ -1669,7 +1670,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Zero-instrumentation eBPF APM & Root-Cause Analysis engine with Service Dependency Map, L7 RED metrics, optional TLS uprobes, perf profiling, and SLO inspections.",
-			Author:           "Coroot / Axonwall Core",
+			Author:           "Coroot / EluvixOS Core",
 			SystemdUnits:     []string{"coroot-node-agent.service"},
 			Privileges:       []string{"system.monitoring", "reporting.flows", "system.hardware"},
 			DebianPackages:   []string{"bpftool", "linux-perf"},
@@ -1695,7 +1696,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "High-speed multi-threaded Suricata 7 IDS/IPS engine with NFQUEUE inline bypass/fail-open protection, Emerging Threats Open rulesets, and Eve JSON alerts.",
-			Author:           "OISF / Axonwall Core",
+			Author:           "OISF / EluvixOS Core",
 			SystemdUnits:     []string{"suricata.service"},
 			Privileges:       []string{"firewall.rules", "security.forensics"},
 			DebianPackages:   []string{"suricata"},
@@ -1711,7 +1712,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "CrowdSec behavior analysis engine and real-time nftables remediation bouncer fed by Suricata, SSH, and web logs.",
-			Author:           "CrowdSec / Axonwall Core",
+			Author:           "CrowdSec / EluvixOS Core",
 			SystemdUnits:     []string{"crowdsec.service", "crowdsec-firewall-bouncer.service"},
 			Privileges:       []string{"firewall.rules", "system.monitoring"},
 			DebianPackages:   []string{"crowdsec", "crowdsec-firewall-bouncer"},
@@ -1726,8 +1727,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
-			Description:      "Automated nftables brute-force and intrusion prevention covering SSH, Axonwall Console/Controller, OpenLDAP, Headscale, and pluggable service jails.",
-			Author:           "Fail2ban / Axonwall Core",
+			Description:      "Automated nftables brute-force and intrusion prevention covering SSH, EluvixOS Console/Controller, OpenLDAP, Headscale, and pluggable service jails.",
+			Author:           "Fail2ban / EluvixOS Core",
 			SystemdUnits:     []string{"fail2ban.service"},
 			Privileges:       []string{"firewall.rules", "security.ids"},
 			DebianPackages:   []string{"fail2ban", "python3-systemd"},
@@ -1743,7 +1744,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Enterprise BGPv4/MP-BGP, OSPFv2/OSPFv3, and BFD control plane via FRRouting, including automated K3s ServiceLB BGP peer stitching.",
-			Author:           "FRRouting / Axonwall Core",
+			Author:           "FRRouting / EluvixOS Core",
 			SystemdUnits:     []string{"frr.service"},
 			Privileges:       []string{"network.routing"},
 			DebianPackages:   []string{"frr", "frr-pythontools"},
@@ -1768,7 +1769,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{"frr-routing"},
 			Description:      "Interactive BGP Looking Glass (route lookup, AS-path/community search, RPKI status, and ping/traceroute/mtr probes) with optional public read-only portal & JSON API.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"network.routing"},
 			DebianPackages:   []string{"iputils-ping", "traceroute", "mtr-tiny"},
@@ -1784,7 +1785,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Kernel-accelerated OpenVPN 2.6 DCO server with per-client CSO overrides, automated PKI profile export, and TLS authentication.",
-			Author:           "OpenVPN / Axonwall Core",
+			Author:           "OpenVPN / EluvixOS Core",
 			SystemdUnits:     []string{"openvpn-server@axonwall.service"},
 			Privileges:       []string{"vpn.admin", "network.interfaces"},
 			DebianPackages:   []string{"openvpn"},
@@ -1800,7 +1801,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Hardware-accelerated strongSwan swanctl IKEv2 IPsec tunnel orchestrator with VTI routed tunnels, DPD, and PSK/X.509 authentication.",
-			Author:           "strongSwan / Axonwall Core",
+			Author:           "strongSwan / EluvixOS Core",
 			SystemdUnits:     []string{"strongswan-starter.service"},
 			Privileges:       []string{"vpn.admin", "network.routing"},
 			DebianPackages:   []string{"strongswan", "strongswan-swanctl"},
@@ -1816,7 +1817,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Zone-scoped captive portal authentication gateway with per-client session/idle timeouts, MAC/IP bypass lists, and bandwidth quotas.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"firewall.rules", "system.users"},
 			DebianPackages:   []string{},
@@ -1832,7 +1833,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Transparent TLS inspection proxy for deep Suricata L7 inspection with configurable internal CA signing and healthcare/banking bypass allowlists.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"security.certificates", "firewall.rules"},
 			DebianPackages:   []string{},
@@ -1847,8 +1848,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
-			Description:      "Session-verified Zero-Trust reverse proxy exposing internal web applications behind Axonwall RBAC roles and SSO policies.",
-			Author:           "Axonwall Core",
+			Description:      "Session-verified Zero-Trust reverse proxy exposing internal web applications behind EluvixOS RBAC roles and SSO policies.",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.users", "firewall.rules"},
 			DebianPackages:   []string{"caddy"},
@@ -1864,7 +1865,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Embedded OpenLDAP (slapd) + SSSD identity provider federating Linux/SSH, console RBAC, HA Syncrepl replication, FreeRADIUS, NetBox, LibreNMS, and VOW.",
-			Author:           "OpenLDAP / SSSD / Axonwall Core",
+			Author:           "OpenLDAP / SSSD / EluvixOS Core",
 			Provides:         []string{"directory"},
 			SystemdUnits:     []string{"slapd.service", "sssd.service"},
 			Privileges:       []string{"system.users", "system.config.write"},
@@ -1880,8 +1881,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
-			Description:      "OpenID Connect single sign-on integration mapping identity provider groups directly onto Axonwall RBAC roles.",
-			Author:           "Axonwall Core",
+			Description:      "OpenID Connect single sign-on integration mapping identity provider groups directly onto EluvixOS RBAC roles.",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1896,8 +1897,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
-			Description:      "On-demand configuration importer translating OPNsense, pfSense, VyOS, MikroTik, Cisco ASA, iptables, and firewalld backups into Axonwall DesiredState.",
-			Author:           "Axonwall Core",
+			Description:      "On-demand configuration importer translating OPNsense, pfSense, VyOS, MikroTik, Cisco ASA, iptables, and firewalld backups into EluvixOS DesiredState.",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.config.write", "firewall.rules"},
 			DebianPackages:   []string{},
@@ -1913,7 +1914,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Model Context Protocol (MCP) server, scoped API keys, time-bounded tactical firewall leases, and cryptographic audit chain for autonomous AI operators.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"firewall.rules", "system.config.write"},
 			DebianPackages:   []string{},
@@ -1929,7 +1930,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "In-appliance Linux kernel compiler studio generating KSPP-hardened, eBPF/XDP-tuned, or minimal UKI kernels directly from curated profiles.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.hardware", "system.config.write"},
 			DebianPackages:   []string{"build-essential", "bc", "bison", "flex", "libssl-dev", "libelf-dev", "dwarves", "zstd"},
@@ -1945,7 +1946,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Active/Passive 2-node clustering with VRRP v2/v3 virtual IPs, stateful conntrackd flow synchronization, mTLS PKI state push, and SQLite/ZFS/K3s sync.",
-			Author:           "Keepalived / Netfilter / Axonwall Core",
+			Author:           "Keepalived / Netfilter / EluvixOS Core",
 			SystemdUnits:     []string{"keepalived.service", "conntrackd.service"},
 			Privileges:       []string{"network.routing", "firewall.rules", "system.config.write"},
 			DebianPackages:   []string{"keepalived", "conntrackd"},
@@ -1960,8 +1961,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
-			Description:      "Centralized hub controller for enrolling, monitoring, pushing DesiredState updates, and orchestrating Edge UKI & remote Axonwall satellites.",
-			Author:           "Axonwall Core",
+			Description:      "Centralized hub controller for enrolling, monitoring, pushing DesiredState updates, and orchestrating Edge UKI & remote EluvixOS satellites.",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.config.write", "system.monitoring"},
 			DebianPackages:   []string{},
@@ -1977,7 +1978,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Automatic Git versioning of /etc configuration mutations with commit diffs, history browser, and pre/post-apply change attribution.",
-			Author:           "Etckeeper / Axonwall Core",
+			Author:           "Etckeeper / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.config.write", "system.status.read"},
 			DebianPackages:   []string{"etckeeper", "git"},
@@ -1993,7 +1994,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "Interactive browser-based PTY terminal and hardware sensor console. Disable in high-security deployments to enforce SSH-only operator access.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.hardware", "system.superuser"},
 			DebianPackages:   []string{},
@@ -2009,7 +2010,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{},
 			Description:      "On-demand live tcpdump PCAP capture engine, downloadable capture buffer, and nftables synthetic packet rule-path tracer.",
-			Author:           "Tcpdump / Axonwall Core",
+			Author:           "Tcpdump / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"diagnostics.read", "network.interfaces"},
 			DebianPackages:   []string{"tcpdump"},
@@ -2024,8 +2025,8 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Category:         "extension",
 			DefaultEnabled:   false,
 			Dependencies:     []string{"directory-ldap", "headscale"},
-			Description:      "DeckNexus — Standalone Next.js self-service portal for Headscale (dependent on Headscale) with deep Axonwall OpenLDAP user/group integration, custom domain routing, and group-based firewall ACL sync.",
-			Author:           "DeckNexus / Axonwall Community",
+			Description:      "DeckNexus — Standalone Next.js self-service portal for Headscale (dependent on Headscale) with deep EluvixOS OpenLDAP user/group integration, custom domain routing, and group-based firewall ACL sync.",
+			Author:           "DeckNexus / EluvixOS Community",
 			SystemdUnits:     []string{"decknexus.service"},
 			Privileges:       []string{"vpn.tailscale", "system.users", "system.config.write"},
 			DebianPackages:   []string{"nodejs"},
@@ -2070,7 +2071,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Dependencies:     []string{},
 			Provides:         []string{"quick-certs"},
 			Description:      "Lab/internal quick TLS certificates from a daemon-custodied mkcert root. Name-unconstrained root with no revocation: not a production CA, and it cannot sign a FreeIPA external CA.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.certificates"},
 			DebianPackages:   []string{"mkcert", "libnss3-tools"},
@@ -2093,7 +2094,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Provides:         []string{"directory", "kerberos", "dns-authority", "ca"},
 			Conflicts:        []string{"directory-ldap"},
 			Description:      "FreeIPA directory, Kerberos, integrated DNS, and Dogtag CA as a Helm chart in k3s (super mode). Realm/domain are permanent; CA is operator-optional (integrated Dogtag, external subordinate CA, or ca-less leafs; mkcert cannot sign the external CA). Runtime spike-gated until hardware verification.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.users", "system.config.write"},
 			DebianPackages:   []string{},
@@ -2115,7 +2116,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Provides:         []string{"mail"},
 			Conflicts:        []string{},
 			Description:      "Enterprise mailbox stack in k3s behind the mail-gateway edge. SCAFFOLD: engine selection is spike-gated (0C) and no chart deploys yet; enabling records intent only.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"services.mail", "system.config.write"},
 			DebianPackages:   []string{},
@@ -2131,7 +2132,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{"core-k3s"},
 			Description:      "Automated blackbox HTTP/TLS-expiry/TCP/ICMP probing (Gatus) wired to self-hosted ntfy push notifications, Discord/Slack, and AxonWall DesiredState auto-discovery.",
-			Author:           "TwiN / binwiederhier / Axonwall Core",
+			Author:           "TwiN / binwiederhier / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.monitoring", "system.config.write"},
 			DebianPackages:   []string{},
@@ -2147,7 +2148,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{"core-k3s"},
 			Description:      "Central Prometheus/VictoriaMetrics alert correlation (Alertmanager), vmalert SLO/VIP/disk rules, and K8s event watcher alerting on CrashLoopBackOff, FailedMount, OOMKilled, and Certificate failures.",
-			Author:           "Prometheus / VictoriaMetrics / Axonwall Core",
+			Author:           "Prometheus / VictoriaMetrics / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.monitoring", "system.config.write"},
 			DebianPackages:   []string{},
@@ -2163,7 +2164,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			DefaultEnabled:   false,
 			Dependencies:     []string{"core-k3s"},
 			Description:      "Self-hosted Sentry-SDK-compatible error and performance tracker capturing Next.js/Go frontend & API exceptions (like React #441 or TLS errors) with PostgreSQL and Valkey.",
-			Author:           "GlitchTip / Axonwall Core",
+			Author:           "GlitchTip / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.monitoring", "system.config.write"},
 			DebianPackages:   []string{},
@@ -2180,7 +2181,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Provides:         []string{"log-ingest"},
 			Conflicts:        []string{},
 			Description:      "Centralized syslog consumption for the Beaver log server: TLS (6514) first, TCP/UDP 514 optional, per-host local archive plus disk-assisted forwarding to Loki. Runs on the host daemon, no k3s required, so a home network can ingest without the full stack.",
-			Author:           "Axonwall Core",
+			Author:           "EluvixOS Core",
 			SystemdUnits:     []string{"rsyslog.service"},
 			Privileges:       []string{"system.monitoring", "system.config.write"},
 			DebianPackages:   []string{"rsyslog", "rsyslog-gnutls"},
@@ -2198,7 +2199,7 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			Provides:         []string{"log-archive"},
 			Conflicts:        []string{},
 			Description:      "Grafana Loki in k3s (label-indexed, S3-native chunks) as the queryable log destination alongside monitoring, with an immutable S3 archive (object lock, deny-delete bucket policy) as the final destination. OpenSearch is deliberately not the lean default.",
-			Author:           "Grafana Labs / Axonwall Core",
+			Author:           "Grafana Labs / EluvixOS Core",
 			SystemdUnits:     []string{},
 			Privileges:       []string{"system.monitoring", "system.config.write"},
 			DebianPackages:   []string{},
@@ -2824,6 +2825,89 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+type bundledHashCacheKey struct {
+	path     string
+	dev      uint64
+	ino      uint64
+	size     int64
+	mtimSec  int64
+	mtimNsec int64
+	ctimSec  int64
+	ctimNsec int64
+}
+
+var (
+	bundledHashCacheMu sync.Mutex
+	bundledHashCache   = make(map[bundledHashCacheKey]string)
+)
+
+const bundledHashCacheMinBytes = 1 << 20 // 1 MiB
+
+// sha256BundledTarget hashes path directly for files under 1 MiB, and caches
+// SHA-256 digests keyed on (path, dev, ino, size, mtime, ctime) for larger
+// bundled binaries such as k3s (69 MiB) so repeated kubectl calls do not
+// re-read the entire binary on every invocation.
+func sha256BundledTarget(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("refusing non-regular file %q", path)
+	}
+	if info.Size() < bundledHashCacheMinBytes {
+		return sha256File(path)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return sha256File(path)
+	}
+	key := bundledHashCacheKey{
+		path:     path,
+		dev:      uint64(st.Dev),
+		ino:      uint64(st.Ino),
+		size:     st.Size,
+		mtimSec:  int64(st.Mtim.Sec),
+		mtimNsec: int64(st.Mtim.Nsec),
+		ctimSec:  int64(st.Ctim.Sec),
+		ctimNsec: int64(st.Ctim.Nsec),
+	}
+	bundledHashCacheMu.Lock()
+	if cached, hit := bundledHashCache[key]; hit {
+		bundledHashCacheMu.Unlock()
+		return cached, nil
+	}
+	bundledHashCacheMu.Unlock()
+
+	sum, err := sha256File(path)
+	if err != nil {
+		return "", err
+	}
+	if after, err := os.Lstat(path); err == nil && after.Mode().IsRegular() {
+		if stAfter, ok := after.Sys().(*syscall.Stat_t); ok {
+			afterKey := bundledHashCacheKey{
+				path:     path,
+				dev:      uint64(stAfter.Dev),
+				ino:      uint64(stAfter.Ino),
+				size:     stAfter.Size,
+				mtimSec:  int64(stAfter.Mtim.Sec),
+				mtimNsec: int64(stAfter.Mtim.Nsec),
+				ctimSec:  int64(stAfter.Ctim.Sec),
+				ctimNsec: int64(stAfter.Ctim.Nsec),
+			}
+			if afterKey == key {
+				bundledHashCacheMu.Lock()
+				if len(bundledHashCache) >= 64 {
+					bundledHashCache = make(map[bundledHashCacheKey]string)
+				}
+				bundledHashCache[key] = sum
+				bundledHashCacheMu.Unlock()
+			}
+		}
+	}
+	return sum, nil
+}
+
 // testDownloadVerifiedAllowLoopback is false in production and may
 // only be set inside unit tests: the engine tests serve download
 // fixtures from httptest (loopback), which the production client
@@ -2873,6 +2957,13 @@ func newDownloadVerifiedClient(allowLoopback bool) (*http.Client, *http.Transpor
 // so a redirecting or compromised upstream cannot steer the root
 // daemon at link-local / IMDS / loopback / private targets.
 func downloadVerified(rawURL, wantSHA256, tmpDir string) (string, error) {
+	parsedURL, perr := url.Parse(rawURL)
+	if perr != nil || parsedURL.Hostname() == "" || parsedURL.User != nil {
+		return "", fmt.Errorf("download %s: invalid or credential-bearing URL", rawURL)
+	}
+	if !testDownloadVerifiedAllowLoopback && parsedURL.Scheme != "https" {
+		return "", fmt.Errorf("download %s: only https:// URLs are permitted", rawURL)
+	}
 	client, tr := newDownloadVerifiedClient(testDownloadVerifiedAllowLoopback)
 	defer tr.CloseIdleConnections()
 	resp, err := client.Get(rawURL)
@@ -2957,7 +3048,7 @@ func debianPoolURL(b PluginBundledBinary) (string, error) {
 		return "", fmt.Errorf("bundled binary %q: version %q has no version after the epoch", b.Name, b.Version)
 	}
 	file := fmt.Sprintf("%s_%s_%s.deb", b.Package, ver, b.Arch)
-	return fmt.Sprintf("http://deb.debian.org/debian/pool/main/%s/%s/%s", dir, source, file), nil
+	return fmt.Sprintf("https://deb.debian.org/debian/pool/main/%s/%s/%s", dir, source, file), nil
 }
 
 // safeArchiveName cleans an archive member name and rejects anything
@@ -4278,7 +4369,7 @@ func verifyBundledBinaryFile(pluginDir, pluginID, entryName, relPath string) err
 		}
 		targetPath = filepath.Join(filepath.Dir(targetPath), filepath.FromSlash(found.LinkTarget))
 	}
-	sum, err := sha256File(targetPath)
+	sum, err := sha256BundledTarget(targetPath)
 	if err != nil {
 		return fmt.Errorf("plugin %q: bundled binary %q is missing or unreadable: %w", pluginID, relSlash, err)
 	}
@@ -5614,7 +5705,7 @@ func ensureCoreK3sSystemdUnit() error {
 		return nil
 	}
 	unit := `[Unit]
-Description=Lightweight Kubernetes (Axonwall In-House K3s Engine)
+Description=Lightweight Kubernetes (EluvixOS In-House K3s Engine)
 Documentation=https://k3s.io
 Wants=network-online.target
 After=network-online.target
@@ -5747,7 +5838,7 @@ func ensureHeadscaleInstalled(osFamily string, output *strings.Builder) error {
 		}
 		if exec.Command("getent", "passwd", "axonwall-headscale").Run() != nil {
 			_ = exec.Command("useradd", "--system", "--gid", "axonwall-headscale", "--home-dir", "/var/lib/eluvixos",
-				"--no-create-home", "--shell", nologinShell, "--comment", "Axonwall Headscale Service User", "axonwall-headscale").Run()
+				"--no-create-home", "--shell", nologinShell, "--comment", "EluvixOS Headscale Service User", "axonwall-headscale").Run()
 		}
 	} else if osFamily == "alpine" {
 		if exec.Command("getent", "group", "axonwall-headscale").Run() != nil {
@@ -5829,7 +5920,7 @@ logtail:
 		if err := os.WriteFile("/etc/headscale/config.yaml", []byte(defaultCfg), 0640); err != nil {
 			return err
 		}
-		_ = exec.Command("chown", "root:axonwall-api", "/etc/headscale/config.yaml").Run()
+		_ = exec.Command("chown", "root:axonwall-headscale", "/etc/headscale/config.yaml").Run()
 	}
 
 	if systemctlAvailable() && !systemdUnitInstalledAny("headscale.service") {
@@ -5846,7 +5937,7 @@ ConditionKernelCommandLine=!axonwall.unattended=1
 [Service]
 Type=simple
 User=axonwall-headscale
-Group=axonwall-api
+Group=axonwall-headscale
 Environment="HEADSCALE_CONFIG=/etc/headscale/config.yaml"
 ExecStart=/usr/sbin/headscale serve
 Restart=always
@@ -7651,7 +7742,7 @@ func (pm *PluginManager) provisionWorkstationConfigs() error {
 
 	// 1. /etc/eluvixos/starship.toml
 	starshipConf := `# ==============================================================================
-# Axonwall Appliance — Starship Cross-Shell Prompt Configuration
+# EluvixOS Appliance — Starship Cross-Shell Prompt Configuration
 # Guide: https://starship.rs/guide/ | Location: /etc/eluvixos/starship.toml
 # ==============================================================================
 
@@ -7736,7 +7827,7 @@ vimcmd_symbol = "[❮](bold #38bdf8)"
 	// 2. Provision Oh My Zsh loader if not already present on disk
 	omzLoaderPath := "/usr/share/oh-my-zsh/oh-my-zsh.sh"
 	if _, err := os.Stat(omzLoaderPath); os.IsNotExist(err) {
-		omzLoader := `# Oh My Zsh (https://ohmyz.sh) — Axonwall System-Wide Distribution Loader
+		omzLoader := `# Oh My Zsh (https://ohmyz.sh) — EluvixOS System-Wide Distribution Loader
 export ZSH="${ZSH:-/usr/share/oh-my-zsh}"
 export ZSH_CUSTOM="${ZSH_CUSTOM:-$ZSH/custom}"
 export ZSH_CACHE_DIR="${ZSH_CACHE_DIR:-${HOME}/.cache/oh-my-zsh}"
@@ -7845,7 +7936,7 @@ fi
 
 	// 3. /etc/zsh/axonwall.zsh (preserve packaged rich version if already present and non-empty, otherwise write full config)
 	zshConf := `# ==============================================================================
-# Axonwall Appliance Modern ZSH Configuration (/etc/zsh/axonwall.zsh)
+# EluvixOS Appliance Modern ZSH Configuration (/etc/zsh/axonwall.zsh)
 # Powered by Oh My Zsh (https://ohmyz.sh) + Starship + Full Stack Completions
 # Sourced by /etc/zsh/zshrc and ~/.zshrc for interactive shell sessions
 # ==============================================================================
@@ -7970,7 +8061,7 @@ alias ifaces='ip -brief -c addr'
 	_ = os.WriteFile("/etc/zsh/zshenv", []byte("export STARSHIP_CONFIG=/etc/eluvixos/starship.toml\n"), 0644)
 
 	// 5. /etc/skel/.zshrc and /root/.zshrc and /root/.oh-my-zsh
-	userZshrc := `# Axonwall ZSH User Profile (Oh My Zsh + Starship + Stack Completions)
+	userZshrc := `# EluvixOS ZSH User Profile (Oh My Zsh + Starship + Stack Completions)
 [[ -f /etc/zsh/axonwall.zsh ]] && source /etc/zsh/axonwall.zsh
 `
 	_ = os.WriteFile("/etc/skel/.zshrc", []byte(userZshrc), 0644)
@@ -7982,7 +8073,7 @@ alias ifaces='ip -brief -c addr'
 	}
 
 	// 6. /etc/vim/vimrc.local
-	vimConf := `" Axonwall Appliance Modern VIM Configuration (/etc/vim/vimrc.local)
+	vimConf := `" EluvixOS Appliance Modern VIM Configuration (/etc/vim/vimrc.local)
 syntax on
 filetype plugin indent on
 set nocompatible
@@ -8001,7 +8092,7 @@ set incsearch
 	_ = os.WriteFile("/etc/vim/vimrc.local", []byte(vimConf), 0644)
 
 	// 7. /etc/tmux.conf
-	tmuxConf := `# Axonwall Appliance Modern tmux Configuration (/etc/tmux.conf)
+	tmuxConf := `# EluvixOS Appliance Modern tmux Configuration (/etc/tmux.conf)
 set -g default-terminal "screen-256color"
 set -g default-shell /usr/bin/zsh
 set -g history-limit 50000

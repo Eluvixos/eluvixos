@@ -29,6 +29,8 @@ import {
   checkPasswordChangeThrottle,
   checkPasswordHistory,
   extractClientIpFromHeaders,
+  getMfaSecret,
+  getUserMfaSecret,
   hashPasswordScrypt,
   isScryptPasswordHash,
   performAuthentication,
@@ -39,6 +41,7 @@ import {
   totpPlugins,
   userMfaLastStepKey,
   validateStrongPassword,
+  verifyTotpCode,
   writeAuthFileSafe,
   writeMfaEnv,
   writeUserMfaSecret,
@@ -67,7 +70,7 @@ export async function getSession(): Promise<UserSession | null> {
   if (!token) return null;
 
   if (token.startsWith('axw_svc_')) {
-    const rec = verifyServiceToken(token);
+    const rec = await verifyServiceToken(token);
     if (!rec) return null;
     const roleDef = DEFAULT_ROLES[rec.role];
     const scopes = Array.isArray(rec.scopes) ? rec.scopes : [];
@@ -201,7 +204,7 @@ export async function generateMfaSetup() {
   // an LDAP user can share a username.
   const enrollmentKey = `${session.source}:${session.username}`;
   pendingMfaEnrollments.set(enrollmentKey, { secret, expiresAt: Date.now() + 10 * 60 * 1000 });
-  const otpauth = generateURI({ issuer: 'Axonwall', label: enrollmentKey, secret, ...plugins });
+  const otpauth = generateURI({ issuer: 'EluvixOS', label: enrollmentKey, secret, ...plugins });
 
   const QRCode = require('qrcode');
   const qrDataUrl = await QRCode.toDataURL(otpauth);
@@ -209,7 +212,7 @@ export async function generateMfaSetup() {
   return { secret, qrDataUrl };
 }
 
-export async function verifyMfaSetup(secret: string, token: string) {
+export async function verifyMfaSetup(secret: string, token: string, currentTotpCode?: string) {
   const session = await getSession();
   // Audit A3: enrolment is open to local and LDAP console users too
   // (admin or operator), not just the break-glass admin.
@@ -218,6 +221,28 @@ export async function verifyMfaSetup(secret: string, token: string) {
     throw new Error('Forbidden: Only console users can configure MFA');
   }
   assertActionPermitted(session, source === 'local_admin' ? 'admin' : 'operator');
+
+  const existingSecret =
+    source === 'local_admin'
+      ? getMfaSecret()
+      : getUserMfaSecret(session.username, source);
+  if (existingSecret) {
+    let clientIp = '127.0.0.1';
+    try {
+      clientIp = extractClientIpFromHeaders(await headers()) || '127.0.0.1';
+    } catch {}
+    const throttleErr = checkPasswordChangeThrottle(session.username, clientIp);
+    if (throttleErr) {
+      return { success: false, error: throttleErr };
+    }
+    const lastStepKey =
+      source === 'local_admin'
+        ? 'LOCAL_ADMIN_MFA_LAST_STEP'
+        : userMfaLastStepKey(session.username, source);
+    if (!currentTotpCode || !(await verifyTotpCode(existingSecret, currentTotpCode, lastStepKey))) {
+      return { success: false, error: 'Current MFA code is required to replace an enrolled authenticator.' };
+    }
+  }
 
   // D17: fail closed when this user has no live pending enrollment for
   // the secret they present. There is no fallback to the client-supplied
@@ -268,6 +293,32 @@ export async function verifyMfaSetup(secret: string, token: string) {
   } catch {
     return { success: false, error: 'Could not save the MFA configuration on this appliance.' };
   }
+  // Revoke sibling sessions after changing MFA factor, then re-mint only
+  // the caller's own session cookie so they stay signed in.
+  if (session.source === 'local_admin') {
+    bumpSessionEpoch();
+  } else {
+    bumpUserSessionEpoch(session.username, session.source);
+  }
+  try {
+    const freshSession = { ...session };
+    stampSessionEpoch(freshSession);
+    const freshToken = await mintSupabaseToken(freshSession, getJwtSecret());
+    let cookieSecurity = { secure: false, refuse: false };
+    try {
+      cookieSecurity = resolveSessionCookieSecurity(await headers());
+    } catch {}
+    if (!cookieSecurity.refuse) {
+      const cookieStore = await cookies();
+      cookieStore.set(SESSION_COOKIE, freshToken, {
+        httpOnly: true,
+        secure: cookieSecurity.secure,
+        sameSite: 'lax',
+        maxAge: 8 * 3600,
+        path: '/',
+      });
+    }
+  } catch {}
   return { success: true };
 }
 
@@ -297,12 +348,41 @@ export async function changeAdminPasswordAction(formData: FormData) {
   const newPassword = formData.get('newPassword') as string;
   const confirmPassword = formData.get('confirmPassword') as string;
 
+  let clientIp = '127.0.0.1';
+  try {
+    clientIp = extractClientIpFromHeaders(await headers()) || '127.0.0.1';
+  } catch {}
+  const throttleError = checkPasswordChangeThrottle(session.username, clientIp);
+  if (throttleError) {
+    return { error: throttleError };
+  }
+
+  if (!currentPassword || !newPassword || !confirmPassword) {
+    return { error: 'All fields are required' };
+  }
+  if (newPassword !== confirmPassword) {
+    return { error: 'New password and confirmation do not match' };
+  }
+  const policyError = validateStrongPassword(newPassword, currentPassword);
+  if (policyError) {
+    return { error: policyError };
+  }
+
   if (session.source !== 'local_admin') {
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      return { error: 'All fields are required' };
+    if (session.source !== 'local' && session.source !== 'ldap') {
+      return { error: 'Password changes for this account type are not permitted here' };
     }
-    if (newPassword !== confirmPassword) {
-      return { error: 'New password and confirmation do not match' };
+    const authRes = await callAgentApiResponse<{ success?: boolean; error?: string; message?: string }>(
+      '/v1/system/users/auth',
+      'POST',
+      { username: session.username, password: currentPassword }
+    );
+    if (!authRes || !authRes.success) {
+      return { error: authRes?.error || authRes?.message || 'Current password is incorrect' };
+    }
+    const historyError = await checkPasswordHistory(newPassword, session.username, session.source);
+    if (historyError) {
+      return { error: historyError };
     }
     const res = await callAgentApiResponse<{ success?: boolean; error?: string; message?: string }>(
       '/v1/system/users/change-password',
@@ -316,6 +396,9 @@ export async function changeAdminPasswordAction(formData: FormData) {
     if (!res || !res.success) {
       return { error: res?.error || res?.message || 'Failed to update password' };
     }
+    try {
+      await recordPasswordHistoryPassword(session.username, session.source, currentPassword);
+    } catch {}
     // Hunt S1A-1: a password change ends every outstanding session for
     // this user, matching the local_admin branch below. Without the
     // bump, a stolen local/LDAP session survived the password change
@@ -341,32 +424,6 @@ export async function changeAdminPasswordAction(formData: FormData) {
       }
     } catch {}
     return { success: true };
-  }
-
-  let clientIp = '127.0.0.1';
-  try {
-    clientIp = extractClientIpFromHeaders(await headers()) || '127.0.0.1';
-  } catch {}
-  const throttleError = checkPasswordChangeThrottle(session.username, clientIp);
-  if (throttleError) {
-    return { error: throttleError };
-  }
-
-  if (!currentPassword || !newPassword || !confirmPassword) {
-    return { error: 'All fields are required' };
-  }
-
-  if (newPassword !== confirmPassword) {
-    return { error: 'New password and confirmation do not match' };
-  }
-
-  // Audit A7: the old policy was 8 characters with no complexity or
-  // reuse check. validateStrongPassword (auth-internal.ts) requires
-  // 12+ chars, 3 of 4 character classes, and rejects the current
-  // password and the 'axonwall' default.
-  const policyError = validateStrongPassword(newPassword, currentPassword);
-  if (policyError) {
-    return { error: policyError };
   }
 
   // Verify current password

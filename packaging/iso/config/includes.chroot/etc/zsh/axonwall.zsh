@@ -1,5 +1,5 @@
 # ==============================================================================
-# Axonwall Appliance Modern ZSH Configuration (/etc/zsh/axonwall.zsh)
+# EluvixOS Appliance Modern ZSH Configuration (/etc/zsh/axonwall.zsh)
 # Powered by Oh My Zsh (https://ohmyz.sh) + Starship + Full Stack Completions
 # Sourced by /etc/zsh/zshrc and ~/.zshrc for all interactive ZSH shells
 # ==============================================================================
@@ -57,7 +57,7 @@ if [[ -d /usr/share/oh-my-zsh ]] && [[ -n "${HOME:-}" ]] && [[ -d "${HOME}" ]] &
   ln -s /usr/share/oh-my-zsh "${HOME}/.oh-my-zsh" 2>/dev/null || true
 fi
 
-# Enabled Oh My Zsh plugins across the Axonwall stack
+# Enabled Oh My Zsh plugins across the EluvixOS stack
 plugins=(
   git
   kubectl
@@ -117,7 +117,7 @@ _axonwall_lan_cidr() {
 }
 
 # ==============================================================================
-# 3. Axonwall Operator Aliases & Modern CLI Integrations
+# 3. EluvixOS Operator Aliases & Modern CLI Integrations
 # ==============================================================================
 alias tui='axonwall-tui'
 alias webtui='axonwall-tui'
@@ -171,7 +171,7 @@ if command -v fzf >/dev/null 2>&1; then
   # Fuzzy-pick and edit an /etc/eluvixos/*.yaml config file
   fconf() {
     local file
-    file="$(find /etc/eluvixos -maxdepth 2 -name '*.yaml' 2>/dev/null | sort | fzf --prompt='Edit Axonwall YAML > ' --height=40% --layout=reverse --border)"
+    file="$(find /etc/eluvixos -maxdepth 2 -name '*.yaml' 2>/dev/null | sort | fzf --prompt='Edit EluvixOS YAML > ' --height=40% --layout=reverse --border)"
     [[ -n "$file" ]] && vim "$file"
   }
 
@@ -232,7 +232,7 @@ fi
 if [[ -o interactive ]] && [[ -z "${AXONWALL_BANNER_SHOWN:-}" ]]; then
   export AXONWALL_BANNER_SHOWN=1
   echo "\033[1;32m================================================================================\033[0m"
-  echo "\033[1;37m  Axonwall Appliance ZSH + Oh My Zsh + Starship\033[0m — NIC: \033[1;36m$(_axonwall_default_if)\033[0m | Subnet: \033[1;36m$(_axonwall_lan_cidr)\033[0m"
+  echo "\033[1;37m  EluvixOS Appliance ZSH + Oh My Zsh + Starship\033[0m — NIC: \033[1;36m$(_axonwall_default_if)\033[0m | Subnet: \033[1;36m$(_axonwall_lan_cidr)\033[0m"
   echo "  • \033[1;33maxonwall-tui\033[0m   : Full Interactive Ink TUI (10-Tab Console + NastyMap + Ops)"
   echo "  • \033[1;33maxonwall-config\033[0m: Neovim Super Configurator (\033[36mnui\033[0m / \033[36maxonwallctl config\033[0m — Zero-Chrome Form + Vim Motions)"
   echo "  • \033[1;33maxonwallctl\033[0m    : YAML CLI (\033[36mstatus\033[0m | \033[36mdiff\033[0m | \033[36mapply\033[0m | \033[36mconfirm\033[0m | \033[36mplugin\033[0m | \033[36mmcp\033[0m)"

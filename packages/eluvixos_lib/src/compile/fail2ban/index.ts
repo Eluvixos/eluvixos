@@ -80,7 +80,7 @@ export function sanitizeIgnoreIps(rawIps: string[] | undefined): string[] {
 const CORE_FILTERS: Fail2banFilterSpec[] = [
   {
     name: 'axonwall-console',
-    description: 'Axonwall Web Console & API authentication failures',
+    description: 'EluvixOS Web Console & API authentication failures',
     failregex: [
       '^.*Failed (?:admin |console |LDAP )?login attempt .* from <HOST>(?:\\s|$)',
       '^.*Invalid credentials for .* from <HOST>(?:\\s|$)',
@@ -89,7 +89,7 @@ const CORE_FILTERS: Fail2banFilterSpec[] = [
   },
   {
     name: 'axonwall-controller',
-    description: 'Axonwall Fleet Controller / ZTP authentication rejections',
+    description: 'EluvixOS Fleet Controller / ZTP authentication rejections',
     failregex: [
       '^.*(?:Rejected connection|Invalid fleet-admin token|auth failure) .*?(?:from|ip=) <HOST>(?:\\s|$)',
     ],
@@ -141,7 +141,7 @@ function buildCoreJails(state: DesiredState, banAction: string): Fail2banJailSpe
       protocol: 'tcp',
       backend: 'systemd',
       journalmatch: '_SYSTEMD_UNIT=axonwall-ui.service',
-      description: 'Axonwall Web Console login brute-force protection',
+      description: 'EluvixOS Web Console login brute-force protection',
     },
     {
       name: 'axonwall-controller',
@@ -152,7 +152,7 @@ function buildCoreJails(state: DesiredState, banAction: string): Fail2banJailSpe
       protocol: 'tcp',
       backend: 'systemd',
       journalmatch: '_SYSTEMD_UNIT=axonwall-controller.service',
-      description: 'Axonwall Fleet Controller & ZTP authentication protection',
+      description: 'EluvixOS Fleet Controller & ZTP authentication protection',
     },
     {
       name: 'recidive',
@@ -167,7 +167,7 @@ function buildCoreJails(state: DesiredState, banAction: string): Fail2banJailSpe
       findtime: '1d',
       maxretry: 5,
       banaction: banAction === 'iptables-multiport' ? 'iptables-allports' : 'nftables-allports',
-      description: 'Long-term repeat-offender jail across all Axonwall jails',
+      description: 'Long-term repeat-offender jail across all EluvixOS jails',
     },
   ];
 
@@ -204,7 +204,7 @@ function buildCoreJails(state: DesiredState, banAction: string): Fail2banJailSpe
 
 function renderFilterFile(spec: Fail2banFilterSpec): string {
   const lines: string[] = [
-    `# Managed by Axonwall Fail2ban Compiler (${sanitizeIniValue(spec.name)})`,
+    `# Managed by EluvixOS Fail2ban Compiler (${sanitizeIniValue(spec.name)})`,
     ...(spec.description ? [`# ${sanitizeIniValue(spec.description)}`] : []),
     '[Definition]',
     ...spec.failregex.map((rx, idx) =>
@@ -315,7 +315,7 @@ export function compileFail2banBundle(
   }
 
   const lines: string[] = [
-    '# Managed by Axonwall Fail2ban Compiler — do not edit by hand.',
+    '# Managed by EluvixOS Fail2ban Compiler — do not edit by hand.',
     '',
     '[DEFAULT]',
     `banaction = ${banAction}`,

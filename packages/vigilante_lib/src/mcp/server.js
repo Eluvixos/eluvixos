@@ -373,7 +373,7 @@ export const MCP_TOOL_POLICIES = {
   generate_nist_postmortem: { permission: 'forensics:run', requireWrite: true, target: { module: 'nist' } },
   run_diagnostic: (args) => ({
     permission: args?.network ? 'forensics:run' : 'scans:run',
-    requireWrite: Boolean(args?.network),
+    requireWrite: true,
     target: { module: 'diagnostics' }
   }),
   run_triage_capture: { permission: 'forensics:run', requireWrite: true, target: { module: 'diagnostics' } },
@@ -549,7 +549,7 @@ export const MCP_TOOL_POLICIES = {
       clusterName: args?.clusterName || 'vigilante-dev'
     }
   }),
-  run_ad_sla_check: { permission: 'scans:run', target: { module: 'kctf' } },
+  run_ad_sla_check: { permission: 'scans:run', requireWrite: true, target: { module: 'kctf' } },
   ctf_weak_rsa_analyzer: { permission: 'ctf:read', target: { module: 'kctf' } },
   ctf_triage_binary: { permission: 'ctf:read', target: { module: 'kctf' } },
   ask_ctf_crash_analyzer: { permission: 'ctf:read', target: { module: 'kctf' } },

@@ -1,7 +1,7 @@
-# Axonwall A/B Dual-Root Architecture & System Watchdog
+# EluvixOS A/B Dual-Root Architecture & System Watchdog
 
 ## 1. Overview
-Axonwall implements an enterprise-grade **A/B Dual-Root System Partitioning** scheme combined with an autonomous **Health Quorum Watchdog**. This guarantees zero-downtime, unbrickable operating system upgrades across physical hardware appliances, virtual machine deployments, and remote edge satellites.
+EluvixOS implements an enterprise-grade **A/B Dual-Root System Partitioning** scheme combined with an autonomous **Health Quorum Watchdog**. This guarantees zero-downtime, unbrickable operating system upgrades across physical hardware appliances, virtual machine deployments, and remote edge satellites.
 
 During installation, the installer guides the administrator through target disk selection, explains the dual-root mechanism, and allows customizing the partition sizing per slot based on available hardware storage.
 
@@ -12,8 +12,8 @@ During installation, the installer guides the administrator through target disk 
 ### The Problem with Single-Partition Firewalls
 In traditional operating systems and firewalls, updates are applied directly to the running root partition (`/`). If a firmware update fails midway, encounters a kernel panic, or breaks network driver compatibility, the appliance is left in an unbootable state ("bricked"), requiring physical serial console or on-site manual recovery.
 
-### The Axonwall A/B Solution
-Axonwall maintains two identical, independent system partitions:
+### The EluvixOS A/B Solution
+EluvixOS maintains two identical, independent system partitions:
 1. **Slot A (Primary Active):** Formatted as ext4 with filesystem label `axon_root_a`.
 2. **Slot B (Alternate Standby):** Formatted as ext4 with filesystem label `axon_root_b`.
 3. **Persistent Data (`/var/lib/eluvixos`):** Formatted as ext4 with filesystem label `axon_data`.
@@ -52,7 +52,7 @@ Remaining disk capacity after the A/B system slots and swap can be partitioned f
 4. **No ZFS Partition on System Disk:** Assigns 100% of remaining space on the system disk to `axon_data` (`ext4`).
 
 ### Multi-Disk System RAID-1 Mirroring & ZFS RAID-Z Topologies
-- **System Disk Mirroring (`mdadm` RAID-1):** When 2 or more system disks are selected during installation, Axonwall clones the GPT partition table, EFI System Partition (`AXON_EFI`), and BIOS/UEFI GRUB bootloaders across all selected drives and mirrors `axon_root_a`, `axon_root_b`, and `axon_data` so the appliance survives a complete primary drive failure.
+- **System Disk Mirroring (`mdadm` RAID-1):** When 2 or more system disks are selected during installation, EluvixOS clones the GPT partition table, EFI System Partition (`AXON_EFI`), and BIOS/UEFI GRUB bootloaders across all selected drives and mirrors `axon_root_a`, `axon_root_b`, and `axon_data` so the appliance survives a complete primary drive failure.
 - **OpenZFS Pool Topologies (`tank`):** Any `axon_zfs_*` partitions carved out of the system disk(s) and/or any additional dedicated secondary disks selected during installation are passed directly as raw VDEVs to OpenZFS (`stripe`, `mirror`, `raidz1`, `raidz2`, `raidz3`, `draid1`, `draid2`).
 
 ---
@@ -128,7 +128,7 @@ The active slot or Boot Environment is marked **permanently healthy and committe
 
 ## 7. ZFSBootMenu (Root-on-ZFS) Alternative (`installMode: "zbm"`)
 
-In addition to traditional ext4 A/B dual-root slots, Axonwall provides first-class support for **ZFSBootMenu (v3.1.x)**.
+In addition to traditional ext4 A/B dual-root slots, EluvixOS provides first-class support for **ZFSBootMenu (v3.1.x)**.
 
 ### Architecture Highlights
 - **Native OpenZFS Root Pool (`zroot`):** The entire operating system is hosted within OpenZFS datasets. Any zpool topology is supported directly for root (`stripe`, `mirror`, `raidz1`, `raidz2`, `raidz3`, `draid1`, `draid2`, `draid3`).

@@ -39,7 +39,7 @@ export function compileSuricata(config?: SuricataConfig): CompiledSuricata {
   const homeNetList = safeHomeNet.length > 0 ? safeHomeNet.join(',') : '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12';
   const isIps = config.mode === 'ips';
 
-  const suricataYaml = `# Axonwall Suricata 7.0 Configuration (Auto-Generated)
+  const suricataYaml = `# EluvixOS Suricata 7.0 Configuration (Auto-Generated)
 %YAML 1.1
 ---
 suricata-version: "7.0"

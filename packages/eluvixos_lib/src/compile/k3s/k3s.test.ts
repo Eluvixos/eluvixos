@@ -23,7 +23,8 @@ describe('compileK3s (standard & barebones-storage profiles, server & agent role
     expect(state.k3s?.disableMetricsServer).toBe(false);
 
     const compiled = compileK3s(state);
-    expect(compiled.k3sConfigYaml).toContain('write-kubeconfig-mode: "0640"');
+    expect(compiled.k3sConfigYaml).toContain('write-kubeconfig-mode: "0600"');
+    expect(compiled.k3sConfigYaml).not.toContain('write-kubeconfig-group:');
     expect(compiled.k3sConfigYaml).toContain('cluster-cidr: "10.42.0.0/16"');
     expect(compiled.k3sConfigYaml).toContain('service-cidr: "10.43.0.0/16"');
     expect(compiled.k3sConfigYaml).toContain('flannel-backend: "wireguard-native"');
@@ -171,6 +172,26 @@ describe('compileK3s (standard & barebones-storage profiles, server & agent role
     const cfgToken = parseYaml(compiledWithToken.k3sConfigYaml) as Record<string, any>;
     expect(cfgToken.token).toBe('K10agentsecret::server:12345');
     expect(cfgToken['token-file']).toBeUndefined();
+  });
+
+  it('omits openEbsManifestYaml completely when OpenEBS storage classes are disabled', () => {
+    const state = DesiredStateSchema.parse({
+      interfaces: [
+        { name: 'lan', device: 'enp2s0', enabled: true, ipv4Address: '10.46.49.2/24' },
+      ],
+      k3s: {
+        enabled: true,
+        profile: 'standard',
+        role: 'server',
+        openEbs: {
+          enabled: false,
+          zfsLocalPvEnabled: false,
+          replicatedStorageEnabled: false,
+        },
+      },
+    });
+    const compiled = compileK3s(state);
+    expect(compiled.openEbsManifestYaml).toBe('');
   });
 
   it('resolveApplianceLanIp uses inferInterfaceRole to prefer lan and exclude wan before VIP/fallback', () => {

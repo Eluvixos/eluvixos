@@ -85,7 +85,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     description:
       'Optional Linux Containers (LXC) runtime using Kea DHCPv4 on lxcbr0 (10.0.3.0/24) instead of dnsmasq to avoid UDP/67 conflicts.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: ['lxc.service'],
     privileges: ['virt.admin', 'network.routing'],
     packages: {
@@ -103,7 +103,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-virt'],
     description:
       'virt-manager-style per-VM hardware editor (CPU, memory, boot, disks, NICs, firmware/TPM, watchdog, PCI/USB passthrough, VirtioFS, Cloud-Init, libvirt XML) backed by /etc/eluvixos/virt.yaml.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['virt.admin'],
     menuEntry: { title: 'VM Hardware Editor', path: '/compute/vms', icon: 'Cpu' },
@@ -117,7 +117,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-virt'],
     description:
       'Opt-in per-VM libvirt (virtqemud / virsh) runtime backend driven declaratively from /etc/eluvixos/virt.yaml alongside native QEMU VMs.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: ['libvirtd.socket', 'virtlogd.socket'],
     privileges: ['virt.admin'],
     packages: {
@@ -129,12 +129,12 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   {
     id: 'core-firewall',
-    name: 'Axonwall Lean NGFW & Router Core',
+    name: 'EluvixOS Lean NGFW & Router Core',
     version: '0.3.1',
     category: 'core_role',
     description:
       'Stateful Linux nftables firewall, NAT/PAT, Multi-WAN failover, aliases, GeoIP, traffic shaping (QoS), Kea DHCPv4, Unbound DNS + RPZ sinkhole, ACME TLS, and WireGuard VPN.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     provides: ['dns-resolver', 'dhcp'],
     systemdUnits: ['nftables.service', 'kea-dhcp4-server.service', 'unbound.service'],
     privileges: ['firewall.rules', 'network.routing', 'vpn.admin'],
@@ -155,11 +155,11 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   {
     id: 'core-nas',
-    name: 'Axonwall Enterprise Grade OpenZFS Storage & Shares',
+    name: 'EluvixOS Enterprise Grade OpenZFS Storage & Shares',
     version: '0.3.1',
     category: 'core_role',
     description: 'Full OpenZFS pool/vdev manager (Stripe, Mirror, RAID-Z1/2/3, dRAID), datasets, zvols, automated snapshots, real-time HA ZFS replication, and SMB/NFSv4/iSCSI/S3 sharing.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: ['zfs-import.target', 'zfs-mount.service', 'smbd.service', 'nfs-server.service', 'iscsid.service'],
     privileges: ['storage.zfs', 'storage.shares', 'system.hardware'],
     packages: {
@@ -183,7 +183,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'core_role',
     defaultEnabled: false,
     description: 'Lightweight multi-node Kubernetes control plane with automatic HA second-node cluster join, OpenEBS ZFS-LocalPV, and synchronous 2-node Replicated Persistent Volumes.',
-    author: 'CNCF / OpenEBS / Axonwall Core',
+    author: 'CNCF / OpenEBS / EluvixOS Core',
     provides: ['kubernetes'],
     systemdUnits: ['k3s.service'],
     privileges: ['k3s.cluster', 'storage.openebs'],
@@ -238,11 +238,11 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   {
     id: 'core-virt',
-    name: 'Axonwall Hypervisor (KVM/QEMU & LXC Containers)',
+    name: 'EluvixOS Hypervisor (KVM/QEMU & LXC Containers)',
     version: '0.3.1',
     category: 'core_role',
     description: 'Proxmox VE parity hypervisor with KVM hardware virtualization, Cloud-Init, LXC system containers, PCIe VFIO passthrough, and deduplicated backup engine.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: ['lxc.service'],
     privileges: ['virt.vms', 'virt.containers', 'system.hardware'],
     packages: {
@@ -265,7 +265,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '0.1.0',
     category: 'core_role',
     description: 'Autonomous Cyber Defense Operations, real-time SOAR active containment, honeynet deception mesh, embedded security data lake, PCAP forensics, eBPF lineage, and 12 modular security packages.',
-    author: 'DeployCoop / Axonwall Core',
+    author: 'DeployCoop / EluvixOS Core',
     dependencies: ['core-k3s'],
     systemdUnits: ['axonwall-vigilante.service', 'k3s.service'],
     privileges: ['security.vigilante', 'security.soar', 'security.forensics', 'k3s.cluster', 'firewall.rules'],
@@ -317,7 +317,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '2.8.3',
     category: 'extension',
     description: 'High performance TCP/HTTP load balancer, reverse proxy, and SSL/TLS termination with ACME integration.',
-    author: 'HAProxy Technologies / Axonwall Core',
+    author: 'HAProxy Technologies / EluvixOS Core',
     systemdUnits: ['haproxy.service'],
     privileges: ['services.haproxy', 'system.certificates'],
     packages: {
@@ -341,7 +341,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '3.2.3',
     category: 'extension',
     description: 'RADIUS AAA bound to the active directory backend (bind-as-user PAP; EAP-TTLS/PAP and EAP-TLS, no MS-CHAPv2).',
-    author: 'Network RADIUS / Axonwall Core',
+    author: 'Network RADIUS / EluvixOS Core',
     systemdUnits: ['freeradius.service'],
     privileges: ['services.freeradius', 'system.users'],
     packages: {
@@ -376,7 +376,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '5.9.3',
     category: 'extension',
     description: 'SNMPv2c and SNMPv3 monitoring agent with standard MIBs for network management systems.',
-    author: 'Net-SNMP Team / Axonwall Core',
+    author: 'Net-SNMP Team / EluvixOS Core',
     systemdUnits: ['snmpd.service'],
     privileges: ['system.monitoring'],
     packages: {
@@ -397,7 +397,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '2.8.0',
     category: 'extension',
     description: 'Reliable UPS monitoring and automated graceful shutdown for battery backups over USB and serial.',
-    author: 'NUT Project / Axonwall Core',
+    author: 'NUT Project / EluvixOS Core',
     systemdUnits: ['nut-server.service', 'nut-client.service'],
     privileges: ['system.hardware', 'system.power'],
     packages: {
@@ -422,7 +422,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '0.29.4',
     category: 'extension',
     description: 'Self-hosted, open source WireGuard mesh coordination server with MagicDNS, multi-tenant namespaces, and route distribution.',
-    author: 'Juan Font / Axonwall Core',
+    author: 'Juan Font / EluvixOS Core',
     systemdUnits: ['headscale.service'],
     privileges: ['vpn.admin', 'network.interfaces'],
     cliBinaries: ['headscale', 'wg'],
@@ -438,7 +438,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '1.74.0',
     category: 'extension',
     description: 'Zero-config WireGuard mesh VPN for secure fleet connectivity and subnet routing.',
-    author: 'Tailscale Inc. / Axonwall Community',
+    author: 'Tailscale Inc. / EluvixOS Community',
     systemdUnits: ['tailscaled.service'],
     privileges: ['vpn.tailscale', 'network.interfaces'],
     packages: {
@@ -459,7 +459,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '5.6.0',
     category: 'extension',
     description: 'Next-generation web-based traffic analysis and flow visibility.',
-    author: 'ntop / Axonwall Community',
+    author: 'ntop / EluvixOS Community',
     systemdUnits: ['ntopng.service'],
     privileges: ['reporting.flows', 'system.monitoring'],
     packages: {
@@ -482,7 +482,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Opt-in operator shell environment with ZSH, Oh My Zsh (https://ohmyz.sh), Starship cyber-emerald prompt, Neovim Super Configurator (axonwall-config / nui — zero-chrome Lua form TUI with full Vim motions), VIM syntax defaults, Tmux multiplexer, and deep stack autocompletions (kubectl, helm, k3s, zfs/zpool, nftables, wireguard, rosenpass, virsh, lxc, axonwallctl, axonwall-tui, axonwall-config).',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.users', 'system.hardware'],
     packages: {
@@ -611,7 +611,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     description:
       'GNU Emacs (no-X) for editing /etc/eluvixos configuration files, bundled with the plugin: the Debian emacs-nox 30.1 tree plus its missing shared libraries are downloaded, checksum-verified, and extracted into the plugin\'s own directory, and its bin directory is added to PATH for daemon invocations and interactive shells. Nothing is installed into the system.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.users', 'system.config.write'],
     cliBinaries: ['emacs', 'emacs-nox'],
@@ -778,7 +778,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     description:
       'Doom Emacs for editing /etc/eluvixos configuration files, sharing the cli-emacs bundled GNU Emacs 30.1 binary: the Doom core and modules are cloned at pinned commits and packages installed with doom sync at install time. No evil mode (operators are emacs-preferring), no LSP or vterm (no language servers or C toolchain on the box).',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     dependencies: ['cli-emacs'],
     systemdUnits: [],
     privileges: ['system.users', 'system.config.write'],
@@ -818,7 +818,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     description:
       'Spacemacs (develop branch) for editing /etc/eluvixos configuration files, sharing the cli-emacs bundled GNU Emacs 30.1 binary. The Spacemacs core is cloned at a pinned commit; its packages are downloaded from MELPA/GNU ELPA on first start (latest versions — Spacemacs cannot pin package versions), so a first start needs network. Emacs editing style, not vim.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     dependencies: ['cli-emacs'],
     systemdUnits: [],
     privileges: ['system.users', 'system.config.write'],
@@ -831,7 +831,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     version: '1.0.0',
     category: 'extension',
     description: 'Autonomous host discovery and vulnerability auditing with NastyMap & Nmap, plus real-time system/network monitors (btop, htop, iftop, iotop, slurm, sysstat, dnsutils).',
-    author: 'Axonwall Core / NastyMap',
+    author: 'EluvixOS Core / NastyMap',
     systemdUnits: [],
     privileges: ['system.monitoring', 'network.interfaces'],
     packages: {
@@ -853,7 +853,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     description:
       'Hybrid Dual-KEM post-quantum key exchange daemon (Classic McEliece 460896 static authentication + ephemeral ML-KEM-512 forward secrecy) that rotates kernel WireGuard pre-shared keys every 120s with fail-closed boot protection.',
-    author: 'Rosenpass Project / Axonwall Core',
+    author: 'Rosenpass Project / EluvixOS Core',
     systemdUnits: ['rosenpass.service'],
     privileges: ['vpn.admin', 'network.interfaces'],
     nftHooks: [{ table: 'inet axonwall', chain: 'input', priority: 0 }],
@@ -932,7 +932,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-k3s'],
     description:
       'Cloud-native Kubernetes GitOps & App Platform for K3s with dual ArgoCD + FluxCD runners (automatic Argo-to-Flux synthesis), 45+ curated apps (Harbor, Rancher, Keycloak, OpenBao, Supabase, Kubeflow, Ollama, vLLM, Nextcloud), Waffle Blueprints, local mkcert TLS + Unbound DNS auto-zones, and 33-permission CASL authorization.',
-    author: 'DeployCoop / Axonwall Core',
+    author: 'DeployCoop / EluvixOS Core',
     // R5-A-M4: VOW must NOT declare k3s.service (mirrors the Go
     // definition). It shares the cluster with core-k3s; declaring the
     // unit here meant disabling VOW stopped Kubernetes for every
@@ -985,7 +985,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Defense-in-depth host malware, rootkit, and Ring-0 implant suite combining classic scanners (rkhunter, chkrootkit, ClamAV, AIDE, Lynis, YARA, unhide, debsums) with Ghost-in-the-Ring telemetry: io_uring SQPOLL/FIXED_FILE implant hunting (Curing/RingReaper), drgn /proc/kcore prog_idr XArray vs sys_bpf diffing for self-hiding eBPF rootkits (TripleCross/Boopkit/Symbiote), Silicon PMU LBR/BRS branch tracing, and preventive BPF_LSM + sysctl kernel lockdown.',
-    author: 'Tekromancy / Axonwall Core',
+    author: 'Tekromancy / EluvixOS Core',
     systemdUnits: ['clamav-freshclam.service'],
     privileges: ['security.forensics', 'system.hardware', 'system.monitoring'],
     menuEntry: {
@@ -1059,7 +1059,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Enterprise-wide LLM routing gateway (git@github.com:Eluvixrouter/eluvix.git) delivering up to 85% tokenomics savings via Switchyard cost-complexity routing, sub-2ms Semantic Caching, and DeepSeek MLA FP8 / RDMA KV-cache disaggregation (vLLM NIXL & SGLang Mooncake), paired with inline PromptGuard injection defense, PrivacyGuard PII/secret DLP redaction, confidential TEE attestation, and an 8-harness agent mesh (OpenCode, ACP, TrueForge, OpenHands, Mastra, Letta, A2A, Hermes).',
-    author: 'Eluvix Router / Axonwall Core',
+    author: 'Eluvix Router / EluvixOS Core',
     systemdUnits: ['eluvix.service'],
     privileges: ['system.ai', 'security.forensics', 'services.dns'],
     ldapIntegration: {
@@ -1109,7 +1109,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Zero-instrumentation eBPF APM & Root-Cause Analysis engine (inspired by coroot/coroot & coroot-node-agent): automatic Service Dependency Map, L7 protocol RED metrics (HTTP, gRPC, PostgreSQL, MySQL, Redis, Kafka, ClickHouse, DNS), optional OpenSSL/Go TLS uprobes, 99 Hz perf_event continuous CPU & Disk I/O FlameGraph profiling, and 35+ deterministic SLO/RCA health inspections.',
-    author: 'Coroot / Axonwall Core',
+    author: 'Coroot / EluvixOS Core',
     systemdUnits: ['coroot-node-agent.service'],
     privileges: ['system.monitoring', 'reporting.flows', 'system.hardware'],
     packages: {
@@ -1136,13 +1136,13 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   {
     id: 'ebpf-threat-harvester',
-    name: 'Axonwall Blackbox: Extreme eBPF Threat-LLM Harvester',
+    name: 'EluvixOS Blackbox: Extreme eBPF Threat-LLM Harvester',
     version: '0.3.1',
     category: 'extension',
     defaultEnabled: false,
     description:
       'Opt-in Ring-0 eBPF flight recorder & dataset harvester capturing correlated wire flows (TCX), execve/memfd_create process lineage, and guarded TLS uprobes into Causal Episode SFT/RLVR JSONL + Apache Parquet corpora for training threat-detection LLMs.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['firewall.rules', 'system.monitoring', 'reporting.flows'],
     nftHooks: [
@@ -1182,8 +1182,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     dependencies: ['core-k3s'],
     description:
-      'Industry-standard IP Address Management (IPAM) and Data Center Infrastructure Management (DCIM) running cleanly inside K3s (with PostgreSQL 16 + Valkey 8, OpenEBS PVCs, OpenLDAP SSO via svc-netbox, Unbound Auto-DNS, and automated live Axonwall inventory sync).',
-    author: 'NetBox Community / Axonwall Core',
+      'Industry-standard IP Address Management (IPAM) and Data Center Infrastructure Management (DCIM) running cleanly inside K3s (with PostgreSQL 16 + Valkey 8, OpenEBS PVCs, OpenLDAP SSO via svc-netbox, Unbound Auto-DNS, and automated live EluvixOS inventory sync).',
+    author: 'NetBox Community / EluvixOS Core',
     systemdUnits: [],
     privileges: ['k3s.cluster', 'services.netbox', 'network.interfaces', 'services.dns'],
     ldapIntegration: {
@@ -1227,7 +1227,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-k3s'],
     description:
       'Full-featured SNMP, LLDP/CDP/FDB topology discovery, optical DOM/sensor telemetry, and real-time alerting running cleanly inside K3s (MariaDB + Valkey + RRDcached + Dispatcher + Syslog/Trap receivers, OpenLDAP SSO via svc-librenms, Unbound Auto-DNS, and NetBox Triad sync).',
-    author: 'LibreNMS Community / Axonwall Core',
+    author: 'LibreNMS Community / EluvixOS Core',
     systemdUnits: [],
     privileges: ['k3s.cluster', 'services.librenms', 'network.interfaces', 'services.dns'],
     ldapIntegration: {
@@ -1271,7 +1271,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: [],
     description:
       'Interactive Eluvix-style node & physical cable fabric editor linking WAN circuits, Edge NGFWs, K3s/Storage/Vault/Satellite hosts, VLANs, VPN overlays, and Kubernetes Ingress/CRDs with strict Green/Yellow/Red health detection, LibreNMS LLDP telemetry, and NetBox Triad sync.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['network.interfaces', 'system.config.write'],
     menuEntry: {
@@ -1289,7 +1289,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: [],
     description:
       'High-speed native NetFlow v5/v9, IPFIX (RFC 7011), and sFlow v5 collector with eBPF/conntrack self-export, UDP fan-out replication, compressed Zstd/ClickHouse analytics, multi-source DNS/SNMP/GeoIP/K3s/Threat enrichment, FQL query engine, and real-time anomaly SOAR/XDP mitigation.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['reporting.flows', 'system.config.write'],
     menuEntry: {
@@ -1306,7 +1306,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Multi-provider AI Network Copilot supporting Antigravity (Gemini), Ollama, Claude Code, Codex (OpenAI), and vLLM for interactive nftables rule synthesis, configuration security auditing, and Suricata/syslog threat log explanation.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['firewall.rules', 'system.config.write'],
     menuEntry: {
@@ -1322,8 +1322,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     defaultEnabled: false,
     description:
-      'On-demand offline copy of all 26 Axonwall documentation guides (~1.2 MB compressed) installed into /var/lib/eluvixos/docs-portal. Not shipped in base images; falls back to https://axonwall.com/docs when not installed.',
-    author: 'Axonwall Core',
+      'On-demand offline copy of all 26 EluvixOS documentation guides (~1.2 MB compressed) installed into /var/lib/eluvixos/docs-portal. Not shipped in base images; falls back to https://eluvix.com/docs when not installed.',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.status.read'],
     menuEntry: {
@@ -1340,7 +1340,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'High-speed multi-threaded Suricata 7 IDS/IPS engine with NFQUEUE inline bypass/fail-open protection, Emerging Threats Open rulesets, and Eve JSON alerts.',
-    author: 'OISF / Axonwall Core',
+    author: 'OISF / EluvixOS Core',
     systemdUnits: ['suricata.service'],
     privileges: ['firewall.rules', 'security.forensics'],
     packages: {
@@ -1363,7 +1363,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'CrowdSec behavior analysis engine and real-time nftables remediation bouncer fed by Suricata, SSH, and web logs.',
-    author: 'CrowdSec / Axonwall Core',
+    author: 'CrowdSec / EluvixOS Core',
     systemdUnits: ['crowdsec.service', 'crowdsec-firewall-bouncer.service'],
     privileges: ['firewall.rules', 'system.monitoring'],
     packages: {
@@ -1385,8 +1385,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     defaultEnabled: false,
     description:
-      'Automated nftables brute-force and intrusion prevention covering SSH, Axonwall Console/Controller, OpenLDAP, Headscale, and pluggable service jails.',
-    author: 'Fail2ban / Axonwall Core',
+      'Automated nftables brute-force and intrusion prevention covering SSH, EluvixOS Console/Controller, OpenLDAP, Headscale, and pluggable service jails.',
+    author: 'Fail2ban / EluvixOS Core',
     systemdUnits: ['fail2ban.service'],
     privileges: ['firewall.rules', 'security.ids'],
     packages: {
@@ -1409,7 +1409,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Enterprise BGPv4/MP-BGP, OSPFv2/OSPFv3, and BFD control plane via FRRouting, including automated K3s ServiceLB BGP peer stitching.',
-    author: 'FRRouting / Axonwall Core',
+    author: 'FRRouting / EluvixOS Core',
     systemdUnits: ['frr.service'],
     privileges: ['network.routing'],
     packages: {
@@ -1442,7 +1442,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['frr-routing'],
     description:
       'Interactive BGP Looking Glass (route lookup, AS-path/community search, RPKI status, and ping/traceroute/mtr probes) with optional public read-only portal & JSON API.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['network.routing'],
     packages: {
@@ -1465,7 +1465,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Kernel-accelerated OpenVPN 2.6 DCO server with per-client CSO overrides, automated PKI profile export, and TLS authentication.',
-    author: 'OpenVPN / Axonwall Core',
+    author: 'OpenVPN / EluvixOS Core',
     systemdUnits: ['openvpn-server@axonwall.service'],
     privileges: ['vpn.admin', 'network.interfaces'],
     packages: {
@@ -1488,7 +1488,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Hardware-accelerated strongSwan swanctl IKEv2 IPsec tunnel orchestrator with VTI routed tunnels, DPD, and PSK/X.509 authentication.',
-    author: 'strongSwan / Axonwall Core',
+    author: 'strongSwan / EluvixOS Core',
     systemdUnits: ['strongswan-starter.service'],
     privileges: ['vpn.admin', 'network.routing'],
     packages: {
@@ -1511,7 +1511,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Zone-scoped captive portal authentication gateway with per-client session/idle timeouts, MAC/IP bypass lists, and bandwidth quotas.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['firewall.rules', 'system.users'],
     menuEntry: {
@@ -1528,7 +1528,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Transparent TLS inspection proxy for deep Suricata L7 inspection with configurable internal CA signing and healthcare/banking bypass allowlists.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['security.certificates', 'firewall.rules'],
     menuEntry: {
@@ -1544,8 +1544,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     defaultEnabled: false,
     description:
-      'Session-verified Zero-Trust reverse proxy exposing internal web applications behind Axonwall RBAC roles and SSO policies.',
-    author: 'Axonwall Core',
+      'Session-verified Zero-Trust reverse proxy exposing internal web applications behind EluvixOS RBAC roles and SSO policies.',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     packages: {
       debian: ['caddy'],
@@ -1567,7 +1567,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Embedded OpenLDAP (slapd) + SSSD identity provider federating Linux/SSH, console RBAC, HA Syncrepl replication, FreeRADIUS, NetBox, LibreNMS, and VOW.',
-    author: 'OpenLDAP / SSSD / Axonwall Core',
+    author: 'OpenLDAP / SSSD / EluvixOS Core',
     provides: ['directory'],
     systemdUnits: ['slapd.service', 'sssd.service'],
     privileges: ['system.users', 'system.config.write'],
@@ -1599,8 +1599,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     defaultEnabled: false,
     description:
-      'OpenID Connect single sign-on integration mapping identity provider groups directly onto Axonwall RBAC roles.',
-    author: 'Axonwall Core',
+      'OpenID Connect single sign-on integration mapping identity provider groups directly onto EluvixOS RBAC roles.',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.users', 'system.config.write'],
     menuEntry: {
@@ -1616,8 +1616,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     defaultEnabled: false,
     description:
-      'On-demand configuration importer translating OPNsense, pfSense, VyOS, MikroTik, Cisco ASA, iptables, and firewalld backups into Axonwall DesiredState.',
-    author: 'Axonwall Core',
+      'On-demand configuration importer translating OPNsense, pfSense, VyOS, MikroTik, Cisco ASA, iptables, and firewalld backups into EluvixOS DesiredState.',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.config.write', 'firewall.rules'],
     menuEntry: {
@@ -1634,7 +1634,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Model Context Protocol (MCP) server, scoped API keys, time-bounded tactical firewall leases, and cryptographic audit chain for autonomous AI operators.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['firewall.rules', 'system.config.write'],
     menuEntry: {
@@ -1651,7 +1651,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Axonwall Studio combines custom Zero-Shell UKI image building (with static binaries, configs, and companion services), live UKI API configuration, and KSPP-hardened host kernel compilation.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.hardware', 'system.config.write'],
     packages: {
@@ -1674,7 +1674,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Active/Passive 2-node clustering with VRRP v2/v3 virtual IPs, stateful conntrackd flow synchronization, mTLS PKI state push, and SQLite/ZFS/K3s sync.',
-    author: 'Keepalived / Netfilter / Axonwall Core',
+    author: 'Keepalived / Netfilter / EluvixOS Core',
     systemdUnits: ['keepalived.service', 'conntrackd.service'],
     privileges: ['network.routing', 'firewall.rules', 'system.config.write'],
     packages: {
@@ -1696,8 +1696,8 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'extension',
     defaultEnabled: false,
     description:
-      'Centralized hub controller for enrolling, monitoring, pushing DesiredState updates, and orchestrating Edge UKI & remote Axonwall satellites.',
-    author: 'Axonwall Core',
+      'Centralized hub controller for enrolling, monitoring, pushing DesiredState updates, and orchestrating Edge UKI & remote EluvixOS satellites.',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.config.write', 'system.monitoring'],
     menuEntry: {
@@ -1714,7 +1714,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Automatic Git versioning of /etc configuration mutations with commit diffs, history browser, and pre/post-apply change attribution.',
-    author: 'Etckeeper / Axonwall Core',
+    author: 'Etckeeper / EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.config.write', 'system.status.read'],
     packages: {
@@ -1737,7 +1737,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'Interactive browser-based PTY terminal and hardware sensor console. Disable in high-security deployments to enforce SSH-only operator access.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.hardware', 'system.superuser'],
     menuEntry: {
@@ -1754,7 +1754,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     defaultEnabled: false,
     description:
       'On-demand live tcpdump PCAP capture engine, downloadable capture buffer, and nftables synthetic packet rule-path tracer.',
-    author: 'Tcpdump / Axonwall Core',
+    author: 'Tcpdump / EluvixOS Core',
     systemdUnits: [],
     privileges: ['diagnostics.read', 'network.interfaces'],
     packages: {
@@ -1790,7 +1790,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     provides: ['quick-certs'],
     description:
       'Lab/internal quick TLS certificates from a daemon-custodied mkcert root. Name-unconstrained root with no revocation: not a production CA, and it cannot sign a FreeIPA external CA.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.certificates'],
     packages: {
@@ -1821,7 +1821,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     conflicts: ['directory-ldap'],
     description:
       'FreeIPA directory, Kerberos, integrated DNS, and Dogtag CA as a Helm chart in k3s (super mode). Realm/domain are permanent; CA is operator-optional (integrated Dogtag, external subordinate CA, or ca-less leafs; mkcert cannot sign the external CA). Runtime spike-gated until hardware verification.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.users', 'system.config.write'],
     menuEntry: { title: 'FreeIPA Identity', path: '/services/freeipa', icon: 'KeyRound' },
@@ -1844,7 +1844,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     conflicts: [],
     description:
       'Enterprise mailbox stack in k3s behind the mail-gateway edge. SCAFFOLD: engine selection is spike-gated (0C) and no chart deploys yet; enabling records intent only.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['services.mail', 'system.config.write'],
     menuEntry: { title: 'Enterprise Mail', path: '/services/enterprise-mail', icon: 'Mail' },
@@ -1864,7 +1864,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-k3s'],
     description:
       'Automated blackbox HTTP/TLS-expiry/TCP/ICMP probing (Gatus) wired to self-hosted ntfy push notifications, Discord/Slack, and AxonWall DesiredState auto-discovery.',
-    author: 'TwiN / binwiederhier / Axonwall Core',
+    author: 'TwiN / binwiederhier / EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.monitoring', 'system.config.write'],
     menuEntry: {
@@ -1882,7 +1882,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-k3s'],
     description:
       'Central Prometheus/VictoriaMetrics alert correlation (Alertmanager), vmalert SLO/VIP/disk rules, and K8s event watcher alerting on CrashLoopBackOff, FailedMount, OOMKilled, and Certificate failures.',
-    author: 'Prometheus / VictoriaMetrics / Axonwall Core',
+    author: 'Prometheus / VictoriaMetrics / EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.monitoring', 'system.config.write'],
     menuEntry: {
@@ -1900,7 +1900,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     dependencies: ['core-k3s'],
     description:
       'Self-hosted Sentry-SDK-compatible error and performance tracker capturing Next.js/Go frontend & API exceptions (like React #441 or TLS errors) with PostgreSQL and Valkey.',
-    author: 'GlitchTip / Axonwall Core',
+    author: 'GlitchTip / EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.monitoring', 'system.config.write'],
     menuEntry: {
@@ -1918,7 +1918,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     provides: ['log-ingest'],
     description:
       'Centralized syslog consumption for the Beaver log server: TLS (6514) first, TCP/UDP 514 optional, per-host local archive plus disk-assisted forwarding to Loki. Runs on the host daemon, no k3s required, so a home network can ingest without the full stack.',
-    author: 'Axonwall Core',
+    author: 'EluvixOS Core',
     systemdUnits: ['rsyslog.service'],
     privileges: ['system.monitoring', 'system.config.write'],
     packages: {
@@ -1942,7 +1942,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     provides: ['log-archive'],
     description:
       'Grafana Loki in k3s (label-indexed, S3-native chunks) as the queryable log destination alongside monitoring, with an immutable S3 archive (object lock, deny-delete bucket policy) as the final destination. OpenSearch is deliberately not the lean default.',
-    author: 'Grafana Labs / Axonwall Core',
+    author: 'Grafana Labs / EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.monitoring', 'system.config.write'],
     menuEntry: {
@@ -2154,7 +2154,7 @@ export function isPluginEnabled(pluginId: string, state?: Partial<DesiredState> 
     return isServiceExtensionEnabled(state.hostDefense?.enabled, state.plugins, 'host-malware-rootkit');
   }
 
-  // Axonwall Blackbox: Extreme eBPF Threat-LLM Harvester is strictly opt-in
+  // EluvixOS Blackbox: Extreme eBPF Threat-LLM Harvester is strictly opt-in
   if (pluginId === 'ebpf-threat-harvester') {
     return isServiceExtensionEnabled(state.threatHarvester?.enabled, state.plugins, 'ebpf-threat-harvester');
   }

@@ -741,7 +741,7 @@ export default function K3sClusterPage() {
           <p className="text-xs text-slate-400 max-w-3xl">
             Enables <code className="text-slate-200 font-mono">UserNamespacesSupport=true</code> across kube-apiserver and kubelet so{' '}
             <code className="text-slate-200 font-mono">hostUsers: false</code> pods can load safe networking eBPF programs via{' '}
-            <code className="text-emerald-300 font-mono">LIBBPF_BPF_TOKEN_PATH=/sys/fs/bpf</code> while Axonwall CO-RE BPF-LSM blocks{' '}
+            <code className="text-emerald-300 font-mono">LIBBPF_BPF_TOKEN_PATH=/sys/fs/bpf</code> while EluvixOS CO-RE BPF-LSM blocks{' '}
             <code className="text-rose-300 font-mono">kprobe/tracepoint/lsm</code> Ring-0 memory reads.
           </p>
         </div>

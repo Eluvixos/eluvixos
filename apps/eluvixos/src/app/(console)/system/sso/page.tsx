@@ -356,7 +356,7 @@ function SsoSettingsPageContent() {
                 <span>Group &rarr; RBAC Role Mapping</span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Map IdP directory groups to Axonwall permission roles.
+                Map IdP directory groups to EluvixOS permission roles.
                 Reference only — the login flow does not read these mappings
                 (see banner above).
               </p>

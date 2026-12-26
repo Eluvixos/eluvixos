@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -164,14 +165,28 @@ func SyncHeadscaleConfig(configPath, serverUrl, magicDnsDomain string) (bool, er
 		_ = tmpFile.Close()
 		return false, fmt.Errorf("failed to write staged config %s: %w", configPath, err)
 	}
-	if err := tmpFile.Close(); err != nil {
-		return false, fmt.Errorf("failed to close staged config %s: %w", configPath, err)
-	}
-	if err := os.Chmod(tmpPath, 0640); err != nil {
+	if err := tmpFile.Chmod(0640); err != nil {
+		_ = tmpFile.Close()
 		return false, fmt.Errorf("failed to chmod staged config %s: %w", configPath, err)
 	}
 	if os.Geteuid() == 0 {
-		_ = exec.Command("chown", "root:axonwall-api", tmpPath).Run()
+		grp, grpErr := user.LookupGroup("axonwall-headscale")
+		if grpErr != nil {
+			_ = tmpFile.Close()
+			return false, fmt.Errorf("failed to resolve axonwall-headscale group for %s: %w", configPath, grpErr)
+		}
+		gid, convErr := strconv.Atoi(grp.Gid)
+		if convErr != nil || gid < 0 {
+			_ = tmpFile.Close()
+			return false, fmt.Errorf("invalid gid %q for axonwall-headscale: %w", grp.Gid, convErr)
+		}
+		if err := tmpFile.Chown(0, gid); err != nil {
+			_ = tmpFile.Close()
+			return false, fmt.Errorf("failed to chown staged config %s: %w", configPath, err)
+		}
+	}
+	if err := tmpFile.Close(); err != nil {
+		return false, fmt.Errorf("failed to close staged config %s: %w", configPath, err)
 	}
 	if err := os.Rename(tmpPath, configPath); err != nil {
 		return false, fmt.Errorf("failed to install %s: %w", configPath, err)

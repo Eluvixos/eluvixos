@@ -883,12 +883,8 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 				peerPort = 9876
 			}
 			authToken := cfg.SqliteSync.AuthToken
-			if authToken == "" {
-				if cfg.SyncPassword != "" {
-					authToken = cfg.SyncPassword
-				} else if len(cfg.VRRPInstances) > 0 && cfg.VRRPInstances[0].AuthPassword != "" {
-					authToken = cfg.VRRPInstances[0].AuthPassword
-				}
+			if authToken == "" && cfg.SyncPassword != "" {
+				authToken = cfg.SyncPassword
 			}
 			if _, err := os.Stat(engine.HAPKIPeerCertPath); os.IsNotExist(err) {
 				var enrollErr error
@@ -943,9 +939,6 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		if hb.AuthToken == "" {
 			hb.AuthToken = cfg.SyncPassword
 		}
-		if hb.AuthToken == "" && len(cfg.VRRPInstances) > 0 {
-			hb.AuthToken = cfg.VRRPInstances[0].AuthPassword
-		}
 		if hb.AuthToken == "" {
 			slog.Warn("HA fencing heartbeat has no sync token configured; peers will not count toward quorum until sqliteSync.authToken/syncPassword is set")
 		}
@@ -983,12 +976,8 @@ func (e *HAEngine) Apply(cfg HAConfig) error {
 		if cfg.SqliteSync.PeerAddress == "" && cfg.PeerIp != "" {
 			cfg.SqliteSync.PeerAddress = cfg.PeerIp
 		}
-		if cfg.SqliteSync.AuthToken == "" {
-			if cfg.SyncPassword != "" {
-				cfg.SqliteSync.AuthToken = cfg.SyncPassword
-			} else if len(cfg.VRRPInstances) > 0 && cfg.VRRPInstances[0].AuthPassword != "" {
-				cfg.SqliteSync.AuthToken = cfg.VRRPInstances[0].AuthPassword
-			}
+		if cfg.SqliteSync.AuthToken == "" && cfg.SyncPassword != "" {
+			cfg.SqliteSync.AuthToken = cfg.SyncPassword
 		}
 		if err := e.sqliteSync.ApplyConfig(cfg.SqliteSync); err != nil {
 			slog.Error("Failed to apply SQLite sync config", "error", err)

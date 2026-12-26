@@ -96,7 +96,7 @@ export default function DeckNexusPage() {
           <div>
             <h1 className="text-xl font-semibold text-slate-100">DeckNexus Headscale Portal</h1>
             <p className="text-sm text-slate-400">
-              Self-service Headscale device portal backed by Axonwall OpenLDAP users and group ACLs.
+              Self-service Headscale device portal backed by EluvixOS OpenLDAP users and group ACLs.
             </p>
           </div>
         </div>

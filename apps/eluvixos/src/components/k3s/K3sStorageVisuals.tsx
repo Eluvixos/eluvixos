@@ -374,7 +374,7 @@ export function K3sStorageVisuals({
               <Link2 className="w-4 h-4 text-amber-400" /> PVC &rarr; Pod &rarr; Node Volume Attachment Map
             </h2>
             <p className="text-xs text-slate-400">
-              Hover any PersistentVolumeClaim to highlight its mounting Pod and host Axonwall Node • Click to inspect in K9s
+              Hover any PersistentVolumeClaim to highlight its mounting Pod and host EluvixOS Node • Click to inspect in K9s
             </p>
           </div>
           <div className="flex items-center gap-3 text-[11px] font-mono text-slate-300">
@@ -546,7 +546,7 @@ export function K3sStorageVisuals({
                       {n.name}
                     </text>
                     <text x={12} y={34} fill="#94a3b8" fontSize={9.5} fontFamily="ui-monospace, monospace">
-                      Axonwall K3s Node
+                      EluvixOS K3s Node
                     </text>
                   </g>
                 );

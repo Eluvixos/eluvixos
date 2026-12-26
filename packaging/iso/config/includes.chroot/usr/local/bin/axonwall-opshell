@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Axonwall Restricted Operator Shell (/usr/local/bin/axonwall-opshell)
+# EluvixOS Restricted Operator Shell (/usr/local/bin/axonwall-opshell)
 # Assigned to users in the 'axonwall-operator' POSIX/LDAP group.
 # Prevents arbitrary root/bash escapes while providing structured appliance
 # diagnostics, log inspection, and interactive Ink TUI / NastyMap access.
@@ -55,10 +55,10 @@ fi
 while true; do
   echo ""
   echo "================================================================================"
-  echo "  Axonwall Operator Shell — User: $(whoami)@$(hostname) | Default NIC: ${DEFAULT_IF}"
+  echo "  EluvixOS Operator Shell — User: $(whoami)@$(hostname) | Default NIC: ${DEFAULT_IF}"
   echo "  Role: axonwall-operator (Interactive TUI, NastyMap & Operations Environment)"
   echo "================================================================================"
-  echo "  [1] Launch Axonwall Interactive TUI [Read-Only Operator] (axonwall-tui --readonly)"
+  echo "  [1] Launch EluvixOS Interactive TUI [Read-Only Operator] (axonwall-tui --readonly)"
   echo "  [2] Launch NastyMap Network Topology Viewer [Read-Only] (axonwall-tui --readonly --tab nastymap)"
   echo "  [3] Configuration Status / Diff / Validate (axonwallctl)"
   echo "  [4] Network Interfaces, Routing & Sockets (ip addr / ip route / netstat)"

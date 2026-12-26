@@ -71,7 +71,7 @@ export const AI_PROVIDERS_META: Record<AiProviderType, AiProviderMeta> = {
 };
 
 /**
- * Builds the base system prompt equipping the model with Axonwall & nftables domain context.
+ * Builds the base system prompt equipping the model with EluvixOS & nftables domain context.
  */
 export function buildSystemPrompt(context?: {
   hostname?: string;
@@ -83,13 +83,13 @@ export function buildSystemPrompt(context?: {
   const rulesCount = context?.rulesCount ?? 12;
 
   return [
-    `You are the Axonwall AI Network Copilot for host "${hostname}".`,
-    `Axonwall is a Linux-native firewall running nftables v1.1+, ISC Kea, Unbound, and Keepalived VRRP.`,
+    `You are the EluvixOS AI Network Copilot for host "${hostname}".`,
+    `EluvixOS is a Linux-native firewall running nftables v1.1+, ISC Kea, Unbound, and Keepalived VRRP.`,
     `Current interfaces: ${ifaceList}. Active firewall rules count: ${rulesCount}.`,
     `Core Architectural Rules:`,
-    `- Axonwall owns strictly 'table inet axonwall'. Never suggest 'flush ruleset'.`,
+    `- EluvixOS owns strictly 'table inet axonwall'. Never suggest 'flush ruleset'.`,
     `- Changes are committed using a 60-second commit-confirm countdown with auto-rollback.`,
-    `- When drafting rules, output JSON adhering strictly to Axonwall's FirewallRuleSchema:`,
+    `- When drafting rules, output JSON adhering strictly to EluvixOS's FirewallRuleSchema:`,
     `  { "action": "pass"|"block"|"reject", "direction": "in"|"out", "interface": "<name>|any", "protocol": "tcp"|"udp"|"icmp"|"any", "source": "<cidr>|any", "sourcePort": "<port>|", "destination": "<cidr>|any", "destinationPort": "<port>|", "description": "<text>", "quick": true, "log": false }`,
     `- Always provide a concise technical explanation followed by the structured JSON block.`,
   ].join('\n');
@@ -119,7 +119,7 @@ export function buildRuleDraftPrompt(
  */
 export function buildLogAnalysisPrompt(logSnippet: string): string {
   return [
-    `Analyze this security event log / Suricata EVE alert from Axonwall:`,
+    `Analyze this security event log / Suricata EVE alert from EluvixOS:`,
     `\`\`\`json`,
     logSnippet,
     `\`\`\``,
@@ -136,7 +136,7 @@ export function buildLogAnalysisPrompt(logSnippet: string): string {
  */
 export function buildAuditPrompt(state: Partial<DesiredState>): string {
   return [
-    `Perform a comprehensive security and performance audit on this Axonwall configuration:`,
+    `Perform a comprehensive security and performance audit on this EluvixOS configuration:`,
     `System: ${JSON.stringify(state.system || {})}`,
     `Interfaces: ${state.interfaces?.length || 0} interfaces configured`,
     `Rules: ${state.rules?.length || 0} rules`,
@@ -239,7 +239,7 @@ export async function simulateAiResponse(
 
   if (mode === 'draft') {
     return [
-      `### Axonwall Policy Recommendation (${providerMeta.name})`,
+      `### EluvixOS Policy Recommendation (${providerMeta.name})`,
       `Based on your request, I drafted an explicit ingress filter on \`wan\` to isolate port access with logging enabled.`,
       '',
       '```json',
@@ -313,7 +313,7 @@ export async function simulateAiResponse(
 
   if (mode === 'audit') {
     return [
-      `### Axonwall Configuration Audit Report (${providerMeta.name})`,
+      `### EluvixOS Configuration Audit Report (${providerMeta.name})`,
       `**Overall Health Score**: 92 / 100 (Secure)`,
       '',
       `#### Findings & Recommendations`,

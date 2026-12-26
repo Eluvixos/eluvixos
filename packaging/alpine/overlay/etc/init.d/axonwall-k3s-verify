@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 
 name="axonwall-k3s-verify"
-description="Axonwall K3s + ZFS Storage Host Readiness Verification"
+description="EluvixOS K3s + ZFS Storage Host Readiness Verification"
 
 depend() {
     need localmount

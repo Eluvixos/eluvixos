@@ -1,6 +1,6 @@
-# Axonwall Central Analytics Stack (`axonwall-analytics`)
+# EluvixOS Central Analytics Stack (`axonwall-analytics`)
 
-Deploys the central **Axonwall Analytics & Observability** stack on an Axonwall `k3s-storage` node (or any Kubernetes cluster with OpenEBS ZFS storage) so edge routers can offload storage and query workloads while staying focused on packet forwarding.
+Deploys the central **EluvixOS Analytics & Observability** stack on an EluvixOS `k3s-storage` node (or any Kubernetes cluster with OpenEBS ZFS storage) so edge routers can offload storage and query workloads while staying focused on packet forwarding.
 
 ## Components
 
@@ -27,7 +27,7 @@ helm upgrade --install axonwall-analytics deploy/k8s/helm/axonwall-analytics \
   -f deploy/k8s/helm/axonwall-analytics/values-standard.yaml
 ```
 
-For automated first-boot provisioning on Axonwall `k3s-storage` appliances, copy [02-axonwall-analytics-helmchart.yaml.example](../../../packaging/k3s-storage/02-axonwall-analytics-helmchart.yaml.example) to `/var/lib/rancher/k3s/server/manifests/02-axonwall-analytics-helmchart.yaml`.
+For automated first-boot provisioning on EluvixOS `k3s-storage` appliances, copy [02-axonwall-analytics-helmchart.yaml.example](../../../packaging/k3s-storage/02-axonwall-analytics-helmchart.yaml.example) to `/var/lib/rancher/k3s/server/manifests/02-axonwall-analytics-helmchart.yaml`.
 
 ## Docker Compose Alternative
 

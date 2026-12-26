@@ -218,7 +218,7 @@ func hasSSSD() bool {
 func EnsureAuthorizedKeysHelperInstalled() {
 	helperPath := "/usr/local/bin/axonwall-ssh-authorizedkeys"
 	helperScript := `#!/bin/sh
-# Managed by Axonwall Identity Engine — OpenLDAP SSH AuthorizedKeysCommand helper
+# Managed by EluvixOS Identity Engine — OpenLDAP SSH AuthorizedKeysCommand helper
 USER_ARG="${1:-}"
 case "$USER_ARG" in
   ""|*[!a-z0-9_-]*) exit 0 ;;
@@ -355,7 +355,7 @@ func EnsureSSSDConfiguredWithPeer(baseDN string, peerLDAPURI string) error {
 	sudoersPath := "/etc/sudoers.d/axonwall"
 	if _, err := os.Stat(sudoersPath); os.IsNotExist(err) {
 		_ = os.MkdirAll("/etc/sudoers.d", 0755)
-		sudoersContent := `# Managed by Axonwall Identity Engine
+		sudoersContent := `# Managed by EluvixOS Identity Engine
 Defaults env_reset
 Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 %axonwall-admin ALL=(ALL:ALL) NOPASSWD: ALL

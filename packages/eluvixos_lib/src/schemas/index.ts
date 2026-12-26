@@ -1507,7 +1507,7 @@ export const SnmpPluginConfigSchema = z.object({
   enabled: z.boolean().default(false),
   version: z.enum(['v2c', 'v3']).default('v3').optional(),
   community: z.string().default(''),
-  sysLocation: z.string().default('Axonwall Gateway'),
+  sysLocation: z.string().default('EluvixOS Gateway'),
   sysContact: z.string().default('admin@local'),
   listenPort: z.number().int().default(161),
   bindAddresses: z.array(z.string()).default(['127.0.0.1']).optional(),
@@ -2016,7 +2016,7 @@ export const PluginManifestSchema = z.object({
   provides: PluginCapabilityListSchema.optional(),
   conflicts: PluginCapabilityListSchema.optional(),
   description: z.string().default(''),
-  author: z.string().default('Axonwall Community'),
+  author: z.string().default('EluvixOS Community'),
   systemdUnits: z
     .array(z.string().regex(/^[A-Za-z0-9@_-]+(\.[A-Za-z0-9@_-]+)*$/, 'systemdUnits entries must be plain unit names'))
     .default([]),
@@ -2605,7 +2605,7 @@ export type S3ServerConfig = z.infer<typeof S3ServerConfigSchema>;
 export const NasConfigSchema = z.object({
   enabled: z.boolean().default(false),
   workgroup: z.string().default('WORKGROUP'),
-  serverString: z.string().default('Axonwall Enterprise ZFS NAS'),
+  serverString: z.string().default('EluvixOS Enterprise ZFS NAS'),
   smbMultichannel: z.boolean().default(true).optional(),
   wsddEnabled: z.boolean().default(true).optional(),
   pools: z.array(ZfsPoolSchema).default([]),
@@ -3316,7 +3316,7 @@ export const HostMalwareDefenseConfigSchema = z.object({
 export type HostMalwareDefenseConfig = z.infer<typeof HostMalwareDefenseConfigSchema>;
 
 // =============================================================================
-// Axonwall Blackbox: Extreme eBPF Threat-LLM Harvester (Opt-In Dataset Engine)
+// EluvixOS Blackbox: Extreme eBPF Threat-LLM Harvester (Opt-In Dataset Engine)
 // =============================================================================
 
 export const ThreatTeacherLlmConfigSchema = z.object({
@@ -3866,6 +3866,7 @@ export const NetBoxLdapAuthSchema = z.object({
   adminGroups: z.array(z.string()).default(['axonwall-admin', 'netbox-admin']),
   operatorGroups: z.array(z.string()).default(['axonwall-operator', 'netbox-operator']),
   readonlyGroups: z.array(z.string()).default(['axonwall-readonly', 'netbox-readonly']),
+  insecureSkipTlsVerify: z.boolean().default(false),
 });
 export type NetBoxLdapAuth = z.infer<typeof NetBoxLdapAuthSchema>;
 
@@ -3919,7 +3920,7 @@ export const NetBoxConfigSchema = z.object({
     .string()
     .refine(isOptionalHttpUrl, { message: 'externalUrl must be an http:// or https:// URL' })
     .optional(),
-  siteName: z.string().min(1).max(100).default('Axonwall Appliance'),
+  siteName: z.string().min(1).max(100).default('EluvixOS Appliance'),
   siteSlug: z.string().regex(/^[a-z0-9-]+$/).default('axonwall-appliance'),
   ldapAuth: NetBoxLdapAuthSchema.prefault({}),
   sync: NetBoxSyncConfigSchema.prefault({}),
@@ -4458,7 +4459,7 @@ const DEFAULT_NETFLOW_LISTENERS: NetFlowListener[] = [
 const DEFAULT_NETFLOW_SELF_TARGETS: NetFlowSelfExportTarget[] = [
   {
     id: 'local-loopback-ipfix',
-    name: 'Local Axonwall Collector (Loopback IPFIX)',
+    name: 'Local EluvixOS Collector (Loopback IPFIX)',
     enabled: true,
     version: 'ipfix',
     host: '127.0.0.1',
@@ -4576,7 +4577,10 @@ export const HostedEdgeConfigSchema = z.object({
     hostDevices: z.array(z.string()).optional(),
     edgeAddress: z.string().default('10.0.0.1/24'),
     edgeMgmtAddress: z.string().optional(),
-    hostAddress: z.string().default('10.0.0.2/24'),
+    hostAddress: z
+      .string()
+      .regex(/^[0-9a-fA-F:.]+(?:\/[0-9]{1,3})?$/, 'hostAddress must be a valid IPv4/IPv6 address or CIDR')
+      .default('10.0.0.2/24'),
     ipv6Mode: z.enum(['disabled', 'delegated', 'ula-only', 'static']).default('delegated'),
     ulaPrefix: z.string().optional(),
   }).prefault({}),
@@ -4820,10 +4824,10 @@ export type QuickCertsConfig = z.infer<typeof QuickCertsConfigSchema>;
 // issuance + root pathlen 0, verified -- it cannot sign a sub-CA);
 // ca-less operator leaf certs (mkcert-minted leaves ARE acceptable
 // there). DNS is orthogonal: integrated BIND for the identity zone,
-// or off with Axonwall publishing SRV records into host BIND.
+// or off with EluvixOS publishing SRV records into host BIND.
 //
 // SPIKE-GATED (D18): the chart's runtime behaviour under
-// hostUsers:false on Axonwall k3s is unverified until the hardware
+// hostUsers:false on EluvixOS k3s is unverified until the hardware
 // spike reads out. This schema describes intent only; nothing here
 // claims a live FreeIPA.
 // ---------------------------------------------------------------------------
@@ -4906,7 +4910,7 @@ export const FreeIpaConfigSchema = z.object({
   pvcSizeGiB: z.number().int().min(20).max(4096).default(20),
   resources: FreeIpaResourcesSchema.prefault({}),
   // Integrated BIND authoritative for the identity zone (default).
-  // Off = Axonwall publishes the SRV records itself (host BIND).
+  // Off = EluvixOS publishes the SRV records itself (host BIND).
   dnsEnabled: z.boolean().default(true),
   dnsForwarders: z
     .array(
@@ -5067,13 +5071,8 @@ export const DeckNexusPortKnockSchema = z.object({
   enabled: z.boolean().default(false),
   sequence: z
     .array(DeckNexusPortKnockStepSchema)
-    .min(2)
     .max(5)
-    .default([
-      { port: 17411, proto: 'tcp' },
-      { port: 28933, proto: 'udp' },
-      { port: 41209, proto: 'tcp' },
-    ]),
+    .default([]),
   stageTimeoutSeconds: z.number().int().min(3).max(60).default(15),
   openDurationSeconds: z.number().int().min(60).max(86400).default(3600),
   allowCidrsBypass: z.array(z.string().regex(/^[0-9a-fA-F:./]+$/)).default([]),
@@ -5785,7 +5784,7 @@ export function validateCapabilityBackends(
         code: 'custom',
         path: ['freeipa', 'dnsEnabled'],
         message:
-          'dnsAuthority.backend freeipa requires freeipa.dnsEnabled (integrated BIND); with FreeIPA DNS off, Axonwall publishes SRV records into host BIND and dnsAuthority.backend stays bind9',
+          'dnsAuthority.backend freeipa requires freeipa.dnsEnabled (integrated BIND); with FreeIPA DNS off, EluvixOS publishes SRV records into host BIND and dnsAuthority.backend stays bind9',
       });
     }
   }
@@ -5990,7 +5989,7 @@ export const GatusNtfyConfigSchema = z.object({
   gatusHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('status.axonwall.local'),
   ntfyHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('ntfy.axonwall.local'),
   ntfyTopic: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/).default('axonwall-alerts'),
-  ingressEnabled: z.boolean().default(true),
+  ingressEnabled: z.boolean().default(false),
   tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
   probeInterval: z.string().regex(/^[0-9]+[smh]$/).default('60s'),
   certExpiryWarnHours: z.number().int().min(24).max(2160).default(168),
@@ -6011,7 +6010,10 @@ export const AlertStackConfigSchema = z.object({
   alertmanagerHostname: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).default('alerts.axonwall.local'),
   ingressEnabled: z.boolean().default(true),
   tlsIssuer: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/).default('letsencrypt-prod'),
-  ntfyWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
+  ntfyWebhookUrl: z
+    .string()
+    .regex(/^https?:\/\/[^\s\r\n"';`$|&<>()]+$/)
+    .optional(),
   discordWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   slackWebhookUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
   matrixHomeserverUrl: z.string().regex(/^https?:\/\/[^\s\r\n]+$/).optional(),
@@ -6043,7 +6045,7 @@ export type GlitchTipConfig = z.infer<typeof GlitchTipConfigSchema>;
  * TLS-first) into Loki, with an immutable S3 archive (object lock)
  * as the final destination alongside monitoring. Beaver is both an
  * installer variant preset (like Vault) and mix-and-match plugins on
- * full Axonwall; the profile only changes defaults/posture (home vs
+ * full EluvixOS; the profile only changes defaults/posture (home vs
  * SLA), never capability. OpenSearch is deliberately not the lean
  * default: Loki is label-indexed and S3-native, matching the
  * immutable-chunk model.
@@ -6058,10 +6060,10 @@ export const BeaverIngestConfigSchema = z.object({
   udpPort: z.number().int().min(1).max(65535).default(514),
   requireClientCert: z.boolean().default(false),
   allowedSources: z.array(z.string().refine(isValidCIDR, { message: 'Invalid source CIDR' })).default([]),
-  certFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/eluvixos/certs/hub.crt'),
-  keyFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/eluvixos/certs/hub.key'),
-  caFile: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/etc/eluvixos/certs/ca.crt'),
-  spoolDir: z.string().min(1).max(512).regex(/^\/[^\s\r\n]+$/).default('/var/lib/eluvixos/beaver/spool'),
+  certFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/hub.crt'),
+  keyFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/hub.key'),
+  caFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/ca.crt'),
+  spoolDir: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/var/lib/eluvixos/beaver/spool'),
   maxMessageSize: z.string().regex(/^[0-9]+[kKmMgG]?$/).default('64k'),
 });
 export type BeaverIngestConfig = z.infer<typeof BeaverIngestConfigSchema>;
@@ -6108,7 +6110,7 @@ export type BeaverConfig = z.infer<typeof BeaverConfigSchema>;
 // Hunt #2 S5-1: unconditional accept for docker0/br-* container bridges
 // bypassed all firewall policy. It is now an explicit opt-in, default
 // OFF; enabling it restores the old behaviour (host input + forward
-// accept by interface-name pattern, minus Axonwall-managed bridges).
+// accept by interface-name pattern, minus EluvixOS-managed bridges).
 export const ContainerBridgeTrustConfigSchema = z.object({
   enabled: z.boolean().default(false),
 });

@@ -1,7 +1,7 @@
 Source: axonwall
 Section: net
 Priority: optional
-Maintainer: Axonwall Core Team <ops@axonwall.io>
+Maintainer: EluvixOS Core Team <ops@eluvix.com>
 Build-Depends: debhelper-compat (= 13), golang-go (>= 1.24), nodejs (>= 22), pnpm (>= 9)
 Standards-Version: 4.6.2
 Homepage: https://github.com/Eluvixos/eluvixos
@@ -116,6 +116,6 @@ Recommends:
  plymouth,
  plymouth-label
 Description: Modern Linux Router & Next-Gen Firewall
- Axonwall replaces legacy BSD/PHP firewalls with a
+ EluvixOS replaces legacy BSD/PHP firewalls with a
  modern reactive architecture built on Linux nftables, Next.js, Supabase,
  OpenLDAP, and a privileged Go daemon with commit-confirm transaction safety.

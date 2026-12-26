@@ -1,5 +1,5 @@
 #!/bin/sh
-# axonwall-vault-provision -- provision an Axonwall Vault Edition appliance.
+# axonwall-vault-provision -- provision an EluvixOS Vault Edition appliance.
 #
 # Vault Edition design (Phase 0 bench, 2026-10-23): SeaweedFS is the store,
 # and the vault's guarantees come from three layers working together:

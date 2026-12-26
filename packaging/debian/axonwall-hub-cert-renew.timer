@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily check for Axonwall hub certificate renewal (B-14)
+Description=Daily check for EluvixOS hub certificate renewal (B-14)
 
 [Timer]
 OnCalendar=daily

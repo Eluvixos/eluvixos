@@ -33,8 +33,13 @@ func TestValidateBundleFilesLabPluginPaths(t *testing.T) {
 	if fi, lerr := os.Lstat("/var/lib/rancher"); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
 		rancherIsSymlink = true
 	}
+	const validCM = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: axonwall-test\n  namespace: monitoring\ndata:\n  k: v\n"
 	for _, path := range allowed {
-		_, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: "x", FileMode: 0644}})
+		content := "x"
+		if strings.HasPrefix(path, "/var/lib/rancher/k3s/server/manifests/") {
+			content = validCM
+		}
+		_, err := validateBundleFiles([]*pb.BundleFile{{Path: path, Content: content, FileMode: 0644}})
 		if rancherIsSymlink && strings.HasPrefix(path, "/var/lib/rancher/") {
 			if err == nil || strings.Contains(err.Error(), "disallowed destination file path") || !strings.Contains(err.Error(), `unsafe directory component "rancher"`) {
 				t.Errorf("expected %s to pass allowlist and fail symlink guard on symlinked /var/lib/rancher, got: %v", path, err)

@@ -25,7 +25,7 @@ export function compileVigilanteNftables(state: DesiredState): string {
 
   const lines: string[] = [
     '# =============================================================================',
-    '# Axonwall / Vigilante SOAR Active Containment nftables Integration',
+    '# EluvixOS / Vigilante SOAR Active Containment nftables Integration',
     '# =============================================================================',
     'table inet axonwall {',
     '  set vigilante_soar_blocklist_v4 {',
@@ -109,7 +109,7 @@ export function compileVigilanteUnboundOverrides(state: DesiredState): string {
 }
 
 /**
- * Compile Kubernetes manifests for Vigilante modules onto Axonwall K3s.
+ * Compile Kubernetes manifests for Vigilante modules onto EluvixOS K3s.
  */
 export function compileVigilanteK3sManifests(state: DesiredState): string {
   const vigilante = state.vigilante;
@@ -289,7 +289,7 @@ export function compileVigilanteLdapEnv(state: DesiredState): string {
   const ldapTlsCaFile = state.ha?.enabled ? '/var/lib/eluvixos/secrets/ha-pki/ca.crt' : '/var/lib/eluvixos/ldap/tls/ca.crt';
 
   return [
-    '# Managed by Axonwall Vigilante Directory Compiler',
+    '# Managed by EluvixOS Vigilante Directory Compiler',
     `VIGILANTE_LDAP_ENABLED=${enabled ? 'true' : 'false'}`,
     `VIGILANTE_LDAP_POD_URI=${podLdapUri}`,
     `VIGILANTE_LDAP_TLS_CA_FILE=${ldapTlsCaFile}`,
@@ -344,7 +344,7 @@ export function compileVigilanteConfigYaml(state: DesiredState): string {
       valuesDir: '/var/lib/eluvixos/vigilante/values',
     },
     hostr: {
-      enabled: false, // In Axonwall, Unbound DNS is compiled natively
+      enabled: false, // In EluvixOS, Unbound DNS is compiled natively
     },
     gpg: {
       enabled: Boolean(vigilante?.evidenceVault?.gpgEnabled),

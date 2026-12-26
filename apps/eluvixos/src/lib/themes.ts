@@ -70,8 +70,8 @@ export const BUILTIN_THEMES: AxonwallTheme[] = [
   // 1. Original Axonwall Theme (Default)
   {
     id: 'axonwall-emerald',
-    name: 'Axonwall Cyber Emerald',
-    description: 'Original Axonwall cyber defense aesthetic with deep navy background and radiant emerald/cyan synapses.',
+    name: 'EluvixOS Cyber Emerald',
+    description: 'Original EluvixOS cyber defense aesthetic with deep navy background and radiant emerald/cyan synapses.',
     category: 'axonwall',
     isDark: true,
     colors: {
@@ -1087,16 +1087,16 @@ export async function fetchThemesFromRemote(url: string): Promise<AxonwallTheme[
  */
 export function exportThemeToJSON(theme: AxonwallTheme): string {
   const payload = {
-    $schema: 'https://axonwall.com/schemas/theme.json',
+    $schema: 'https://eluvix.com/schemas/theme.json',
     id: theme.id,
     name: theme.name,
     description: theme.description,
     category: theme.category,
     isDark: theme.isDark,
     colors: theme.colors,
-    author: theme.author || 'Axonwall Community User',
+    author: theme.author || 'EluvixOS Community User',
     version: theme.version || '1.0.0',
-    homepage: theme.homepage || 'https://axonwall.com/docs/themes',
+    homepage: theme.homepage || 'https://eluvix.com/docs/themes',
   };
   return JSON.stringify(payload, null, 2);
 }

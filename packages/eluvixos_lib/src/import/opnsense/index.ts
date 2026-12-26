@@ -750,13 +750,21 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
 
       const hasNegation = negatedSrc || negatedDst;
       const hasUnresolved = unresolvedTokens.length > 0;
-      const ifaceList = String(r.interface || 'any')
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean);
+      const MAX_IFACES_PER_RULE = 16;
+      const MAX_IMPORTED_RULES = 2000;
+      const ifaceList = Array.from(
+        new Set(
+          String(r.interface || 'any')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+            .filter((s) => /^[a-z0-9_.-]{1,32}$/.test(s)),
+        ),
+      ).slice(0, MAX_IFACES_PER_RULE);
       const effectiveIfaces = ifaceList.length > 0 ? ifaceList : ['any'];
 
       for (const singleIface of effectiveIfaces) {
+        if (rules.length >= MAX_IMPORTED_RULES) break;
         const ruleIndex = rules.length;
         const reviewPrefixes: string[] = [];
         if (hasUnknownType) reviewPrefixes.push(`Unknown rule type "${rawType || 'missing'}"`);
@@ -1084,7 +1092,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
   const dnsmasqEnabled = isXmlEnableActive(root.dnsmasq?.enable);
   if (dnsmasqEnabled) {
     warnings.push(
-      `OPNsense Dnsmasq was enabled on port ${root.dnsmasq?.port || '53'} (regdhcp=${root.dnsmasq?.regdhcp || '0'}, regdhcpstatic=${root.dnsmasq?.regdhcpstatic || '0'}); host overrides (${asArray(root.dnsmasq?.hosts).length}) were consolidated into Axonwall Unbound on port 53.`,
+      `OPNsense Dnsmasq was enabled on port ${root.dnsmasq?.port || '53'} (regdhcp=${root.dnsmasq?.regdhcp || '0'}, regdhcpstatic=${root.dnsmasq?.regdhcpstatic || '0'}); host overrides (${asArray(root.dnsmasq?.hosts).length}) were consolidated into EluvixOS Unbound on port 53.`,
     );
   }
 
@@ -1933,7 +1941,7 @@ export function importOpnsenseConfig(xmlContent: string): ImportReport {
       listenPort: 161,
       version: 'v2c',
       community: snmpdNode?.rocommunity ? String(snmpdNode.rocommunity).trim() : 'public',
-      sysLocation: String(snmpdNode?.syslocation || 'Axonwall').trim() || 'Axonwall',
+      sysLocation: String(snmpdNode?.syslocation || 'EluvixOS').trim() || 'EluvixOS',
       sysContact: String(snmpdNode?.syscontact || 'admin@axonwall.local').trim() || 'admin@axonwall.local',
       v3Users: [],
     };
