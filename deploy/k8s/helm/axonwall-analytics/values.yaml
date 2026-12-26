@@ -141,7 +141,7 @@ librenms:
   enabled: false
   image:
     repository: librenms/librenms
-    tag: "26.11.0"
+    tag: "26.12.0"
     digest: "sha256:4f33023b6006ddada75e9f610f09b1eb26a19df7d92c35011ad815959e6bd45e"
   timezone: "UTC"
   db:
