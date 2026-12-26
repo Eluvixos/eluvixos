@@ -4763,6 +4763,7 @@ else
     if [ -f "$tcand" ]; then
       cp -f "$tcand" /mnt/slot_a/boot/grub/themes/axonwall/theme.txt 2>/dev/null || true
       cp -f "$tcand" /mnt/slot_a/etc/eluvixos/branding/theme.txt 2>/dev/null || true
+      sed -i 's|desktop-image: "\.\./splash\.png"|desktop-image: "splash.png"|g' /mnt/slot_a/boot/grub/themes/axonwall/theme.txt /mnt/slot_a/etc/eluvixos/branding/theme.txt 2>/dev/null || true
       THEME_COPIED=1
       break
     fi
