@@ -1,0 +1,14 @@
+[Unit]
+Description=Sync k3s etcd database into armed ZFSBootMenu Boot Environment on shutdown
+After=local-fs.target zfs-mount.service
+Before=k3s.service k3s-agent.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/sbin/eluvixos-zbm-etcd-sync
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

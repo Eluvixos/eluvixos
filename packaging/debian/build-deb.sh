@@ -216,9 +216,9 @@ fi
 cp "${SCRIPT_DIR}/axonwall-rotate-hub-cert" "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 chmod 755 "${WORK_DIR}/usr/local/bin/axonwall-rotate-hub-cert"
 
-# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
-MYELIN_VERSION="0.1.0"
-MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.3.0)
+MYELIN_VERSION="0.3.0"
+MYELIN_SHA256="62eda0dd148cc1058952d5af1733703767b75dd3ddf260573fdb1c59527cfdd8"
 if [[ ! -f "${WORK_DIR}/usr/sbin/myelin" ]]; then
   echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."
   curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/usr/sbin/myelin" "https://github.com/axonwall/myelin/releases/download/v${MYELIN_VERSION}/myelin-linux-amd64"
@@ -771,6 +771,27 @@ for dropin_dir in plymouth-quit.service.d plymouth-quit-wait.service.d; do
     chmod -R a+rX "${WORK_DIR}/lib/systemd/system/${dropin_dir}"
   fi
 done
+
+if [[ -f "${CHROOT_SRC}/usr/local/sbin/eluvixos-powerkey-guard" ]]; then
+  mkdir -p "${WORK_DIR}/usr/local/sbin" "${WORK_DIR}/etc/systemd/logind.conf.d"
+  cp "${CHROOT_SRC}/usr/local/sbin/eluvixos-powerkey-guard" "${WORK_DIR}/usr/local/sbin/eluvixos-powerkey-guard"
+  chmod 0755 "${WORK_DIR}/usr/local/sbin/eluvixos-powerkey-guard"
+  cp "${CHROOT_SRC}/etc/systemd/system/eluvixos-powerkey-guard.service" "${WORK_DIR}/lib/systemd/system/eluvixos-powerkey-guard.service"
+  chmod 0644 "${WORK_DIR}/lib/systemd/system/eluvixos-powerkey-guard.service"
+  cp "${CHROOT_SRC}/etc/systemd/logind.conf.d/99-eluvixos-powerkey.conf" "${WORK_DIR}/etc/systemd/logind.conf.d/99-eluvixos-powerkey.conf"
+  chmod 0644 "${WORK_DIR}/etc/systemd/logind.conf.d/99-eluvixos-powerkey.conf"
+else
+  echo "[!] ERROR: ${CHROOT_SRC}/usr/local/sbin/eluvixos-powerkey-guard is missing; cannot build deb without power-key guard." >&2
+  exit 1
+fi
+
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "k3s-storage" ]]; then
+  mkdir -p "${WORK_DIR}/usr/local/sbin"
+  cp "${CHROOT_SRC}/usr/local/sbin/eluvixos-zbm-etcd-sync" "${WORK_DIR}/usr/local/sbin/eluvixos-zbm-etcd-sync"
+  chmod 0755 "${WORK_DIR}/usr/local/sbin/eluvixos-zbm-etcd-sync"
+  cp "${SCRIPT_DIR}/eluvixos-zbm-etcd-sync.service" "${WORK_DIR}/lib/systemd/system/eluvixos-zbm-etcd-sync.service"
+  chmod 0644 "${WORK_DIR}/lib/systemd/system/eluvixos-zbm-etcd-sync.service"
+fi
 
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "minimal" ]]; then
   if [[ -f "${CHROOT_SRC}/usr/lib/sysusers.d/axonwall.conf" ]]; then

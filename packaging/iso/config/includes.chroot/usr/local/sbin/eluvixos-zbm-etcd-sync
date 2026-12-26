@@ -1,0 +1,60 @@
+#!/bin/sh
+# Synchronize /var/lib/rancher/k3s/server/db/etcd into an armed ZFSBootMenu
+# Boot Environment on shutdown/reboot (after k3s.service has stopped) when
+# /var/lib/rancher lives on the root BE dataset rather than its own ZFS dataset.
+set -eu
+
+ETCD_DIR="/var/lib/rancher/k3s/server/db/etcd"
+POOL_NAME="zroot"
+BE_PREFIX="${POOL_NAME}/ROOT/"
+
+[ -d "$ETCD_DIR" ] || exit 0
+command -v zfs >/dev/null 2>&1 || exit 0
+command -v zpool >/dev/null 2>&1 || exit 0
+command -v findmnt >/dev/null 2>&1 || exit 0
+
+# Never copy a live etcd database while k3s is still running.
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  if systemctl is-active --quiet k3s.service 2>/dev/null || systemctl is-active --quiet k3s-agent.service 2>/dev/null; then
+    echo "eluvixos-zbm-etcd-sync: k3s is active; refusing live etcd copy." >&2
+    exit 0
+  fi
+fi
+
+ROOT_DS="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+ETCD_DS="$(findmnt -n -o SOURCE -T "$ETCD_DIR" 2>/dev/null || true)"
+BOOT_BE="$(zpool get -H -o value bootfs "$POOL_NAME" 2>/dev/null || true)"
+
+# Skip if etcd already resides on its own persistent dataset outside zroot/ROOT/*.
+[ -n "$ROOT_DS" ] && [ -n "$ETCD_DS" ] && [ "$ROOT_DS" = "$ETCD_DS" ] || exit 0
+case "$ROOT_DS" in
+  "${BE_PREFIX}"*) ;;
+  *) exit 0 ;;
+esac
+case "$BOOT_BE" in
+  "${BE_PREFIX}"*) ;;
+  *) exit 0 ;;
+esac
+[ "$BOOT_BE" != "$ROOT_DS" ] || exit 0
+
+TMP_MNT="$(mktemp -d /tmp/eluvix-etcd-sync.XXXXXX)"
+cleanup() {
+  umount "$TMP_MNT" 2>/dev/null || true
+  rmdir "$TMP_MNT" 2>/dev/null || true
+}
+trap cleanup EXIT HUP INT TERM
+
+mount -t zfs -o zfsutil "$BOOT_BE" "$TMP_MNT"
+
+DEST_PARENT="${TMP_MNT}/var/lib/rancher/k3s/server/db"
+DEST_DIR="${DEST_PARENT}/etcd"
+DEST_TMP="${DEST_PARENT}/etcd.sync-tmp"
+
+mkdir -p "$DEST_PARENT"
+rm -rf "$DEST_TMP"
+cp -a "$ETCD_DIR" "$DEST_TMP"
+rm -rf "$DEST_DIR"
+mv "$DEST_TMP" "$DEST_DIR"
+sync
+
+echo "eluvixos-zbm-etcd-sync: synced ${ETCD_DIR} from ${ROOT_DS} -> ${BOOT_BE}."

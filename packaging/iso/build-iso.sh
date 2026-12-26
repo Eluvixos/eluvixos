@@ -920,9 +920,9 @@ if [[ -f config/includes.chroot/usr/local/bin/axonwall-tui ]]; then
 fi
 fi
 
-# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.1.0)
-MYELIN_VERSION="0.1.0"
-MYELIN_SHA256="c7e83fcd4c5456d15d58686ba5d84904ec75383591a867099f1fe6fdc4443266"
+# Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.3.0)
+MYELIN_VERSION="0.3.0"
+MYELIN_SHA256="62eda0dd148cc1058952d5af1733703767b75dd3ddf260573fdb1c59527cfdd8"
 mkdir -p config/includes.chroot/usr/sbin config/includes.chroot/etc/eluvixos/myelin
 if [[ ! -f config/includes.chroot/usr/sbin/myelin ]]; then
   echo "[+] Downloading Myelin v${MYELIN_VERSION} binary..."

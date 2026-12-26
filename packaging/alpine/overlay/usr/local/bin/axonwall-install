@@ -3262,6 +3262,9 @@ if [ "$INSTALL_MODE" = "zbm" ]; then
     zfs create -o mountpoint=legacy -o quota="${LOGS_MB}M" zroot/var-log
     mount -t zfs zroot/var-log /mnt/slot_a/var/log
   fi
+  mkdir -p /mnt/slot_a/var/lib/rancher
+  zfs create -o mountpoint=legacy zroot/var-lib-rancher
+  mount -t zfs zroot/var-lib-rancher /mnt/slot_a/var/lib/rancher
 elif [ "$INSTALL_MODE" = "btrfs" ]; then
   modprobe btrfs 2>/dev/null || true
   BTRFS_MOUNT_OPTS="compress=zstd:1,noatime,space_cache=v2"
@@ -3993,6 +3996,7 @@ FSTAB_EOF
   if [ "$LOGS_MB" -gt 0 ]; then
     echo "zroot/var-log       /var/log            zfs     defaults,noatime        0 0" >> /mnt/slot_a/etc/fstab
   fi
+  echo "zroot/var-lib-rancher /var/lib/rancher  zfs     defaults,noatime        0 0" >> /mnt/slot_a/etc/fstab
 elif [ "$INSTALL_MODE" = "btrfs" ]; then
   BTRFS_FSTAB_OPTS="compress=zstd:1,noatime,space_cache=v2"
   if [ -n "$TARGET_DATA_MAPPER" ]; then

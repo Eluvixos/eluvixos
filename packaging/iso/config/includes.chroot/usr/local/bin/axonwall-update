@@ -1837,6 +1837,37 @@ if [ "$ZBM_MODE" = "1" ]; then
     echo "zbm" > "${ZBM_STAGE_MNT}/etc/eluvixos/install-mode"
     echo "zbm" > "${ZBM_STAGE_MNT}/var/lib/eluvixos/install-mode"
 
+    # Heal legacy /var/lib/axonwall/headscale/ paths in conffiles so ProtectSystem=strict
+    # keeps headscale writable after ZBM upgrades (dpkg-deb -x skips postinst).
+    if [ -f "${ZBM_STAGE_MNT}/etc/headscale/config.yaml" ] && grep -q '/var/lib/axonwall/headscale/' "${ZBM_STAGE_MNT}/etc/headscale/config.yaml" 2>/dev/null; then
+      _hs_tmp="$(mktemp "${ZBM_STAGE_MNT}/etc/headscale/.config.yaml.XXXXXX" 2>/dev/null || true)"
+      if [ -n "$_hs_tmp" ]; then
+        if sed 's|/var/lib/axonwall/headscale/|/var/lib/eluvixos/headscale/|g' "${ZBM_STAGE_MNT}/etc/headscale/config.yaml" > "$_hs_tmp"; then
+          chown --reference="${ZBM_STAGE_MNT}/etc/headscale/config.yaml" "$_hs_tmp" 2>/dev/null || true
+          chmod --reference="${ZBM_STAGE_MNT}/etc/headscale/config.yaml" "$_hs_tmp" 2>/dev/null || chmod 0640 "$_hs_tmp" 2>/dev/null || true
+          mv -f "$_hs_tmp" "${ZBM_STAGE_MNT}/etc/headscale/config.yaml"
+        else
+          rm -f "$_hs_tmp"
+        fi
+      fi
+    fi
+
+    # Install & arm the shutdown etcd-sync hook in both the staged BE and the live root
+    # so rebooting out of the running BE copies final k3s etcd state into the new BE.
+    if [ -f "${ZBM_STAGE_MNT}/usr/local/sbin/eluvixos-zbm-etcd-sync" ] && [ -f "${ZBM_STAGE_MNT}/lib/systemd/system/eluvixos-zbm-etcd-sync.service" ]; then
+      mkdir -p "${ZBM_STAGE_MNT}/etc/systemd/system/multi-user.target.wants"
+      ln -sf /lib/systemd/system/eluvixos-zbm-etcd-sync.service "${ZBM_STAGE_MNT}/etc/systemd/system/multi-user.target.wants/eluvixos-zbm-etcd-sync.service" 2>/dev/null || true
+      if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        cp -f "${ZBM_STAGE_MNT}/usr/local/sbin/eluvixos-zbm-etcd-sync" /usr/local/sbin/eluvixos-zbm-etcd-sync 2>/dev/null || true
+        chmod 0755 /usr/local/sbin/eluvixos-zbm-etcd-sync 2>/dev/null || true
+        cp -f "${ZBM_STAGE_MNT}/lib/systemd/system/eluvixos-zbm-etcd-sync.service" /lib/systemd/system/eluvixos-zbm-etcd-sync.service 2>/dev/null || true
+        chmod 0644 /lib/systemd/system/eluvixos-zbm-etcd-sync.service 2>/dev/null || true
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl enable eluvixos-zbm-etcd-sync.service 2>/dev/null || true
+        systemctl start eluvixos-zbm-etcd-sync.service 2>/dev/null || true
+      fi
+    fi
+
     SV_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
     # E10: slotB is a version field, never a BE dataset name. Derive
     # the running BE's version from its name (axonwall-<version>);

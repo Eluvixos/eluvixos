@@ -264,6 +264,11 @@ case "$1" in
             # UI/controller CLI callers are members), keeping axonwall-headscale
             # isolated from axonwall-api.
             if [ -f /etc/headscale/config.yaml ]; then
+                if grep -q '/var/lib/axonwall/headscale/' /etc/headscale/config.yaml 2>/dev/null; then
+                    _hs_tmp="$(mktemp /etc/headscale/.config.yaml.XXXXXX)" || exit 1
+                    sed 's|/var/lib/axonwall/headscale/|/var/lib/eluvixos/headscale/|g' /etc/headscale/config.yaml > "$_hs_tmp"
+                    mv -f "$_hs_tmp" /etc/headscale/config.yaml
+                fi
                 chown root:axonwall-headscale /etc/headscale/config.yaml 2>/dev/null || true
                 chmod 0640 /etc/headscale/config.yaml 2>/dev/null || true
             fi
@@ -705,10 +710,10 @@ ENV_EOF
         # from the vault list, and on k3s-storage it is the flavor's
         # own unit, which must be synced, not skipped.)
         case "${AXONWALL_EDITION}" in
-            minimal) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer" ;;
-            vault) UNITS="axonwall-console.service seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer" ;;
-            k3s-storage) UNITS="axonwall-console.service k3s.service k3s-agent.service axonwall-k3s-firstboot.service axonwall-k3s-verify.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer" ;;
-            *) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service headscale.service k3s.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer" ;;
+            minimal) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service" ;;
+            vault) UNITS="axonwall-console.service seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service" ;;
+            k3s-storage) UNITS="axonwall-console.service k3s.service k3s-agent.service axonwall-k3s-firstboot.service axonwall-k3s-verify.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service" ;;
+            *) UNITS="axonwalld.service axonwall-controller.service axonwall-ui.service axonwall-console.service headscale.service k3s.service axonwall-hub-cert-renew.service axonwall-hub-cert-renew.timer eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service" ;;
         esac
         for unit in ${UNITS}; do
             if [ -f "/etc/systemd/system/${unit}" ] && [ ! -L "/etc/systemd/system/${unit}" ] && [ -f "/lib/systemd/system/${unit}" ]; then
@@ -831,6 +836,11 @@ ENV_EOF
                     fi
                     ;;
             esac
+            for _opt_unit in eluvixos-powerkey-guard.service eluvixos-zbm-etcd-sync.service; do
+                if [ -f "/lib/systemd/system/${_opt_unit}" ] || [ -f "/etc/systemd/system/${_opt_unit}" ]; then
+                    systemctl enable "${_opt_unit}" >/dev/null 2>&1 || true
+                fi
+            done
         fi
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)
