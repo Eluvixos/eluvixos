@@ -876,12 +876,25 @@ jobs:
                               if touches_protected(norm):
                                   fail(f"Invalid link entry {raw!r} touching keyring path in {deb}")
                               continue
-                          if has_dotdot(link):
-                              fail(f"Parent-traversal component '..' in link target {raw!r} -> {link!r} in {deb}")
-                          if ti.issym() and not link.startswith("/"):
-                              target = norm_abs(posixpath.join(posixpath.dirname(norm), link))
-                          else:
+                          if ti.islnk() or link.startswith("/"):
+                              if has_dotdot(link):
+                                  fail(f"Parent-traversal component '..' in link target {raw!r} -> {link!r} in {deb}")
                               target = norm_abs(link)
+                          else:
+                              parts = [c for c in posixpath.dirname(norm).split("/") if c]
+                              for comp in link.split("/"):
+                                  if comp in ("", "."):
+                                      continue
+                                  if comp == "..":
+                                      if not parts:
+                                          fail(f"Relative symlink {raw!r} -> {link!r} escapes archive root in {deb}")
+                                      parts.pop()
+                                  else:
+                                      parts.append(comp)
+                                  cur_path = "/" + "/".join(parts)
+                                  if touches_protected(cur_path):
+                                      fail(f"Link entry {raw!r} -> {link!r} touches keyring path in {deb}")
+                              target = "/" + "/".join(parts)
                           if touches_protected(norm) or touches_protected(target):
                               fail(f"Link entry {raw!r} -> {link!r} touches keyring path in {deb}")
                           if ti.issym():
@@ -1368,12 +1381,25 @@ jobs:
                               if touches_protected(norm):
                                   fail(f"Invalid link entry {raw!r} touching keyring path in {deb}")
                               continue
-                          if has_dotdot(link):
-                              fail(f"Parent-traversal component '..' in link target {raw!r} -> {link!r} in {deb}")
-                          if ti.issym() and not link.startswith("/"):
-                              target = norm_abs(posixpath.join(posixpath.dirname(norm), link))
-                          else:
+                          if ti.islnk() or link.startswith("/"):
+                              if has_dotdot(link):
+                                  fail(f"Parent-traversal component '..' in link target {raw!r} -> {link!r} in {deb}")
                               target = norm_abs(link)
+                          else:
+                              parts = [c for c in posixpath.dirname(norm).split("/") if c]
+                              for comp in link.split("/"):
+                                  if comp in ("", "."):
+                                      continue
+                                  if comp == "..":
+                                      if not parts:
+                                          fail(f"Relative symlink {raw!r} -> {link!r} escapes archive root in {deb}")
+                                      parts.pop()
+                                  else:
+                                      parts.append(comp)
+                                  cur_path = "/" + "/".join(parts)
+                                  if touches_protected(cur_path):
+                                      fail(f"Link entry {raw!r} -> {link!r} touches keyring path in {deb}")
+                              target = "/" + "/".join(parts)
                           if touches_protected(norm) or touches_protected(target):
                               fail(f"Link entry {raw!r} -> {link!r} touches keyring path in {deb}")
                           if ti.issym():
