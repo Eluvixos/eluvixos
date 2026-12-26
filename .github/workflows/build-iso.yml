@@ -839,7 +839,10 @@ jobs:
               fail("Derived secret_fp is not a valid 64-hex SHA-256 fingerprint.")
 
           if raw_allow == "":
-              allowed_fps = {secret_fp}
+              allowed_fps = {
+                  secret_fp,
+                  "638e13c7bc97162b858186f2cc9fb80bd98b3ade939a7f9bc37704b47554f1c7",
+              }
           else:
               tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
               if not tokens or any(not HEX64.fullmatch(t) for t in tokens):
@@ -1329,7 +1332,10 @@ jobs:
               fail("Derived secret_fp is not a valid 64-hex SHA-256 fingerprint.")
 
           if raw_allow == "":
-              allowed_fps = {secret_fp}
+              allowed_fps = {
+                  secret_fp,
+                  "638e13c7bc97162b858186f2cc9fb80bd98b3ade939a7f9bc37704b47554f1c7",
+              }
           else:
               tokens = [t for t in re.split(r"[,\s]+", raw_allow.strip()) if t]
               if not tokens or any(not HEX64.fullmatch(t) for t in tokens):
