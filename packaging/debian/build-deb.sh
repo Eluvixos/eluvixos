@@ -561,6 +561,12 @@ if [[ -d "${CHROOT_SRC}/etc/eluvixos/branding" ]]; then
   cp -a "${CHROOT_SRC}/etc/eluvixos/branding/." "${WORK_DIR}/etc/eluvixos/branding/"
   chmod -R a+rX "${WORK_DIR}/etc/eluvixos/branding"
 fi
+if [[ -f "${ROOT_DIR}/packaging/iso/branding/splash.png" ]] && [[ -f "${ROOT_DIR}/packaging/iso/config/bootloaders/grub-pc/live-theme/theme.txt" ]]; then
+  mkdir -p "${WORK_DIR}/boot/grub/themes/axonwall"
+  cp "${ROOT_DIR}/packaging/iso/branding/splash.png" "${WORK_DIR}/boot/grub/themes/axonwall/splash.png"
+  cp "${ROOT_DIR}/packaging/iso/config/bootloaders/grub-pc/live-theme/theme.txt" "${WORK_DIR}/boot/grub/themes/axonwall/theme.txt"
+  chmod 0644 "${WORK_DIR}/boot/grub/themes/axonwall/splash.png" "${WORK_DIR}/boot/grub/themes/axonwall/theme.txt"
+fi
 if [[ -d "${CHROOT_SRC}/etc/zfsbootmenu" ]]; then
   mkdir -p "${WORK_DIR}/etc/zfsbootmenu"
   cp -a "${CHROOT_SRC}/etc/zfsbootmenu/." "${WORK_DIR}/etc/zfsbootmenu/"
