@@ -20,9 +20,9 @@
     "clean": "turbo run clean && rm -rf .turbo apps/*/.next apps/*/dist apps/*/out apps/*/bin packages/*/dist packages/*/.turbo coverage *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo node_modules"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
-    "turbo": "2.11.14",
-    "typescript": "7.0.2"
+    "@biomejs/biome": "2.6.12",
+    "turbo": "2.11.17",
+    "typescript": "7.1.2"
   },
   "resolutions": {
     "postcss": ">=8.5.23",
