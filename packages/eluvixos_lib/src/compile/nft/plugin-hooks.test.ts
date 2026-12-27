@@ -38,6 +38,7 @@ const EXPECTED_PLUGIN_IDS = [
   'openvpn',
   'mail-gateway',
   'dns-authority',
+  'eluvix',
   'freeipa',
   'enterprise-mail',
   'caching-proxy',

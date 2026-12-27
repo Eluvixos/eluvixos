@@ -50,7 +50,7 @@ var managedServices = map[string]bool{
 	"smbd": true, "smb": true, "nmbd": true, "nmb": true, "wsdd": true, "minio": true,
 	"nfs-server": true, "nfs-kernel-server": true, "tgt": true, "rtslib-fb-targetctl": true, "target": true,
 	"k3s": true, "k3s-agent": true, "libvirtd": true, "nut-server": true, "nut-monitor": true, "nut-client": true, "snmpd": true,
-	"tailscaled": true, "ntopng": true, "eluvix": true,
+	"tailscaled": true, "ntopng": true, "eluvix": true, "eluvix-brain": true,
 	"clamav-freshclam": true, "clamav-daemon": true, "vector": true,
 	"postfix": true, "rspamd": true, "redis-server": true, "redis": true,
 	"squid": true, "tftpd-hpa": true, "tftp-hpa": true, "nginx": true,

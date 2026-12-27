@@ -1449,13 +1449,13 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 		},
 		{
 			ID:               "eluvix",
-			Name:             "Eluvix Sovereign AI Router, Enterprise Tokenomics & Prompt/PII Guard",
-			Version:          "1.0.0",
+			Name:             "Eluvix Three-Pillar Sovereign AI (Brain + Switchyard Router & DLP)",
+			Version:          "2.0.0",
 			Category:         "extension",
 			DefaultEnabled:   false,
-			Description:      "Enterprise-wide LLM routing gateway (git@github.com:Eluvixrouter/eluvix.git) delivering up to 85% tokenomics savings via Switchyard cost-complexity routing, sub-2ms Semantic Caching, and DeepSeek MLA FP8 / RDMA KV-cache disaggregation (vLLM NIXL & SGLang Mooncake), paired with inline PromptGuard injection defense, PrivacyGuard PII/secret DLP redaction, confidential TEE attestation, and an 8-harness agent mesh (OpenCode, ACP, TrueForge, OpenHands, Mastra, Letta, A2A, Hermes).",
-			Author:           "Eluvix Router / EluvixOS Core",
-			SystemdUnits:     []string{"eluvix.service"},
+			Description:      "Three-Pillar Sovereign AI stack pairing Eluvix Brain v2.0 (https://github.com/Eluvixos/eluvix.git — :3590 HTTPS Cockpit/API & :3591 WatchTalk WSS Voice/Push Mux with WebAuthn passkey gates and Vigilante SOC bridge) with Eluvix Switchyard Router (https://github.com/Eluvixos/router.git — :3588 TLS demux, 24-route ELUVIX_BRAIN_URL proxy shim, up to 85% tokenomics savings, sub-2ms Semantic Caching, DeepSeek MLA FP8 / RDMA KV disaggregation, PromptGuard/PrivacyGuard DLP, and 8-harness agent mesh).",
+			Author:           "EluvixOS Core",
+			SystemdUnits:     []string{"eluvix.service", "eluvix-brain.service"},
 			Privileges:       []string{"system.ai", "security.forensics", "services.dns"},
 			DebianPackages:   []string{"nodejs", "git", "curl", "jq", "sqlite3"},
 			AlpinePackages:   []string{"nodejs", "git", "curl", "jq", "sqlite"},
@@ -6799,6 +6799,8 @@ func (pm *PluginManager) InstallPlugin(pluginID string) PluginActionResponse {
 	}
 	if pluginID == "eluvix" {
 		_ = os.MkdirAll("/etc/eluvixos/eluvix", 0755)
+		_ = os.MkdirAll("/var/lib/eluvix-brain/data", 0750)
+		_ = os.MkdirAll("/var/lib/eluvix-brain/config", 0750)
 	}
 	if pluginID == "netbox" {
 		_ = os.MkdirAll("/etc/eluvixos/netbox", 0755)
@@ -7174,6 +7176,12 @@ func (pm *PluginManager) UninstallPlugin(pluginID string) PluginActionResponse {
 			}
 		}
 	}
+	if pluginID == "eluvix" {
+		// Remove only the HelmChart manifest file so K3s helm-controller tears down
+		// the workload while retaining user memory PVCs (helm.sh/resource-policy: keep)
+		// and persisted vault encryption keys under /var/lib/eluvixos/secrets/eluvix.
+		_ = removeFileIfExists(filepath.Join(k3sServerManifestDir, "axonwall-eluvix-brain.yaml"))
+	}
 	if pluginID == "topology-studio" {
 		// R5-A-M5: stop lldpd through the TopologyManager (or
 		// directly when none is wired) — deleting the config file
@@ -7480,6 +7488,8 @@ func (pm *PluginManager) reconfigurePluginLocked(pluginID string) PluginActionRe
 	}
 	if pluginID == "eluvix" {
 		_ = os.MkdirAll("/etc/eluvixos/eluvix", 0755)
+		_ = os.MkdirAll("/var/lib/eluvix-brain/data", 0750)
+		_ = os.MkdirAll("/var/lib/eluvix-brain/config", 0750)
 		pm.mu.Lock()
 		delete(pm.disabledMap, pluginID)
 		if pm.installedMap[pluginID] == "" {
@@ -7497,7 +7507,7 @@ func (pm *PluginManager) reconfigurePluginLocked(pluginID string) PluginActionRe
 		}
 		return PluginActionResponse{
 			Success: true,
-			Message: "Eluvix Sovereign AI Router, Enterprise Tokenomics & Prompt/PII Guard enabled; configuration provisioned.",
+			Message: "Eluvix Three-Pillar Sovereign AI (Brain :3590/:3591 + Switchyard Router & DLP :3588) enabled; configuration provisioned.",
 		}
 	}
 	if pluginID == "netbox" {

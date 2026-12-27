@@ -1053,14 +1053,14 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   },
   {
     id: 'eluvix',
-    name: 'Eluvix Sovereign AI Router, Enterprise Tokenomics & Prompt/PII Guard',
-    version: '1.0.0',
+    name: 'Eluvix Three-Pillar Sovereign AI (Brain + Switchyard Router & DLP)',
+    version: '2.0.0',
     category: 'extension',
     defaultEnabled: false,
     description:
-      'Enterprise-wide LLM routing gateway (git@github.com:Eluvixrouter/eluvix.git) delivering up to 85% tokenomics savings via Switchyard cost-complexity routing, sub-2ms Semantic Caching, and DeepSeek MLA FP8 / RDMA KV-cache disaggregation (vLLM NIXL & SGLang Mooncake), paired with inline PromptGuard injection defense, PrivacyGuard PII/secret DLP redaction, confidential TEE attestation, and an 8-harness agent mesh (OpenCode, ACP, TrueForge, OpenHands, Mastra, Letta, A2A, Hermes).',
-    author: 'Eluvix Router / EluvixOS Core',
-    systemdUnits: ['eluvix.service'],
+      'Three-Pillar Sovereign AI stack pairing Eluvix Brain v2.0 (https://github.com/Eluvixos/eluvix.git — :3590 HTTPS Cockpit/API & :3591 WatchTalk WSS Voice/Push Mux with WebAuthn passkey gates and Vigilante SOC bridge) with Eluvix Switchyard Router (https://github.com/Eluvixos/router.git — :3588 TLS demux, 24-route ELUVIX_BRAIN_URL proxy shim, up to 85% tokenomics savings, sub-2ms Semantic Caching, DeepSeek MLA FP8 / RDMA KV disaggregation, PromptGuard/PrivacyGuard DLP, and 8-harness agent mesh).',
+    author: 'EluvixOS Core',
+    systemdUnits: ['eluvix.service', 'eluvix-brain.service'],
     privileges: ['system.ai', 'security.forensics', 'services.dns'],
     ldapIntegration: {
       enabledByDefault: true,

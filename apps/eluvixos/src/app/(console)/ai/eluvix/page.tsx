@@ -55,7 +55,7 @@ export default function EluvixRouterStudioPage() {
   const { applyState } = useDesiredStateApply();
   const [state, setState] = useState<DesiredState | null>(null);
   const [config, setConfig] = useState<EluvixConfig>(() => EluvixConfigSchema.parse({ enabled: true }));
-  const [activeTab, setActiveTab] = useState<'tokenomics' | 'guards' | 'harnesses' | 'identity' | 'artifacts'>('tokenomics');
+  const [activeTab, setActiveTab] = useState<'brain' | 'tokenomics' | 'guards' | 'harnesses' | 'identity' | 'artifacts'>('brain');
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [testPrompt, setTestPrompt] = useState<string>(TEST_PROMPT_PRESETS[1]!.prompt);
@@ -139,7 +139,7 @@ export default function EluvixRouterStudioPage() {
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-6 w-6 text-emerald-400" />
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Eluvix Sovereign AI Router, Enterprise Tokenomics &amp; DLP Guard
+              Eluvix Three-Pillar Sovereign AI (Brain + Switchyard Router &amp; DLP)
             </h1>
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -148,16 +148,24 @@ export default function EluvixRouterStudioPage() {
                   : 'border border-slate-700 bg-slate-800 text-slate-400'
               }`}
             >
-              {config.enabled ? 'PLUGIN ENABLED (:3588)' : 'PLUGIN DISABLED'}
+              {config.enabled
+                ? config.brain.enabled
+                  ? `THREE-PILLAR ACTIVE (:${config.listenPort} + :${config.brain.listenPort}/:${config.brain.realtimePort})`
+                  : `ROUTER ONLY (:${config.listenPort})`
+                : 'PLUGIN DISABLED'}
             </span>
           </div>
           <p className="text-sm text-slate-400">
-            Upstream:{' '}
+            Brain:{' '}
+            <code className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-cyan-300">
+              {config.brain.gitRepoUrl}
+            </code>{' '}
+            · Router:{' '}
             <code className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-emerald-300">
               {config.gitRepoUrl}
             </code>{' '}
-            · Switchyard Cost-Complexity Tiering, Sub-2ms Semantic Cache, DeepSeek MLA FP8 / RDMA KV Disaggregation,
-            Inline PromptGuard &amp; PrivacyGuard PII Redaction, and 8-Harness Agent Mesh.
+            · Mode: <span className="font-mono text-xs text-slate-200">{config.deploymentMode}</span> · WatchTalk WSS,
+            WebAuthn Passkey Gates, 24-Route Brain Proxy, Switchyard Tokenomics &amp; DLP.
           </p>
         </div>
 
@@ -256,11 +264,12 @@ export default function EluvixRouterStudioPage() {
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         {[
-          { id: 'tokenomics', label: '1. Enterprise Tokenomics & KV Disaggregation', icon: Coins },
-          { id: 'guards', label: '2. Prompt Injection & PII DLP Guard + Live Sandbox', icon: ShieldCheck },
-          { id: 'harnesses', label: '3. 8-Harness Agent Mesh & Deep-Fork Architecture', icon: Layers },
-          { id: 'identity', label: '4. Local OpenLDAP & Multi-User Identity', icon: Lock },
-          { id: 'artifacts', label: '5. Compiled Config, Helm & Systemd Artifacts', icon: Code2 },
+          { id: 'brain', label: '1. Sovereign Brain (:3590) & WatchTalk (:3591)', icon: Sparkles },
+          { id: 'tokenomics', label: '2. Enterprise Tokenomics & KV Disaggregation', icon: Coins },
+          { id: 'guards', label: '3. Prompt Injection & PII DLP Guard + Live Sandbox', icon: ShieldCheck },
+          { id: 'harnesses', label: '4. 8-Harness Agent Mesh & Deep-Fork Architecture', icon: Layers },
+          { id: 'identity', label: '5. Local OpenLDAP & Multi-User Identity', icon: Lock },
+          { id: 'artifacts', label: '6. Compiled Three-Pillar Artifacts', icon: Code2 },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -281,6 +290,233 @@ export default function EluvixRouterStudioPage() {
           );
         })}
       </div>
+
+      {/* TAB 0: SOVEREIGN BRAIN & THREE-PILLAR TOPOLOGY */}
+      {activeTab === 'brain' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+            <h2 className="text-base font-semibold text-white">
+              Sovereign Brain (:3590 HTTPS Cockpit/API + :3591 WatchTalk WSS)
+            </h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">Appliance Deployment Mode</span>
+                <select
+                  value={config.deploymentMode}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      deploymentMode: e.target.value as EluvixConfig['deploymentMode'],
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                >
+                  <option value="systemd">systemd (Host Daemons :3588 + :3590/:3591)</option>
+                  <option value="k3s-helm">k3s-helm (OCI HelmChart eluvix-brain:0.1.1)</option>
+                  <option value="docker">docker (Managed Container Runtime)</option>
+                </select>
+              </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">Brain FQDN (ELUVIX_ORIGIN)</span>
+                <input
+                  type="text"
+                  value={config.brain.domain}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, domain: e.target.value.trim() || 'brain.axonwall.local' },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">Brain HTTPS API &amp; Cockpit Port</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={config.brain.listenPort}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, listenPort: Number(e.target.value) || 3590 },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">WatchTalk WSS Voice &amp; Push Port</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={config.brain.realtimePort}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, realtimePort: Number(e.target.value) || 3591 },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-2 pt-2 text-xs">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={config.brain.enabled}
+                  onChange={(e) =>
+                    setConfig({ ...config, brain: { ...config.brain, enabled: e.target.checked } })
+                  }
+                />
+                <span>Enable Eluvix Brain v2.0 &amp; Router 24-Route ELUVIX_BRAIN_URL Proxy Bridge</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={config.brain.enableRealtime}
+                  onChange={(e) =>
+                    setConfig({ ...config, brain: { ...config.brain, enableRealtime: e.target.checked } })
+                  }
+                />
+                <span>Enable WatchTalk Realtime Voice &amp; Push Multiplexer (/v1/voice on :{config.brain.realtimePort})</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={config.brain.requireWebAuthn}
+                  onChange={(e) =>
+                    setConfig({ ...config, brain: { ...config.brain, requireWebAuthn: e.target.checked } })
+                  }
+                />
+                <span>Enforce WebAuthn Hardware Passkey Approval for Sensitive Executive Actions</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={config.brain.connectVigilanteController}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, connectVigilanteController: e.target.checked },
+                    })
+                  }
+                />
+                <span>Bind @eluvixos/plugin-eluvixos-vigilante to Local Appliance Controller (:2966)</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+            <h2 className="text-base font-semibold text-white">
+              K3s RWO SQLite Persistence &amp; WatchTalk Endpoints
+            </h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">K3s Namespace</span>
+                <input
+                  type="text"
+                  value={config.brain.namespace}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, namespace: e.target.value.trim() || 'eluvix' },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">RWO StorageClass (No RWX/NFS)</span>
+                <input
+                  type="text"
+                  value={config.brain.storageClass}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: {
+                        ...config.brain,
+                        storageClass: e.target.value.trim() || 'axonwall-zfs-local',
+                      },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">Vault PVC Size (GiB)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={2000}
+                  value={config.brain.storageSizeGb}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, storageSizeGb: Math.max(1, Number(e.target.value) || 10) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">WatchTalk Tailnet URL (Optional)</span>
+                <input
+                  type="text"
+                  placeholder="https://brain.tailnet.ts.net:3591"
+                  value={config.brain.watchtalkTailnetUrl}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, watchtalkTailnetUrl: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-300">WatchTalk Tunnel URL (Optional)</span>
+                <input
+                  type="text"
+                  placeholder="https://voice.example.com"
+                  value={config.brain.watchtalkTunnelUrl}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      brain: { ...config.brain, watchtalkTunnelUrl: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs text-slate-300 space-y-1.5">
+              <div className="font-semibold text-cyan-300">Three-Pillar Runtime Contract</div>
+              <div>
+                • Router (<code className="text-emerald-300">:{config.listenPort}</code>) proxies{' '}
+                <code>/api/v1/&#123;secretary,delegate,briefing,approvals,calendar,reminders&#125;/*</code> to{' '}
+                <code className="text-cyan-300">ELUVIX_BRAIN_URL</code> with <code>x-eluvix-hops</code> loop protection.
+              </div>
+              <div>
+                • Secrets (<code className="text-amber-300">ELUVIX_VAULT_MASTER_KEY</code>,{' '}
+                <code className="text-amber-300">ELUVIX_WATCHTALK_GATEWAY_SECRET</code>) are generated 0600 by{' '}
+                <code>eluvixd</code> and retained across disable/uninstall.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: TOKENOMICS */}
       {activeTab === 'tokenomics' && (
@@ -957,29 +1193,40 @@ export default function EluvixRouterStudioPage() {
       {/* TAB 5: COMPILED ARTIFACTS */}
       {activeTab === 'artifacts' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <h2 className="text-sm font-semibold text-emerald-300">
-              /etc/eluvixos/eluvix/eluvix.json
-            </h2>
-            <pre className="max-h-96 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
-              {bundle.eluvixJson}
-            </pre>
-          </div>
           <div className="space-y-4">
             <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-              <h2 className="text-sm font-semibold text-cyan-300">
-                /etc/eluvixos/eluvix/values.yaml (Helm Chart Override)
+              <h2 className="text-sm font-semibold text-emerald-300">
+                /etc/eluvixos/eluvix/eluvix.json (Router + Brain Proxy)
               </h2>
-              <pre className="max-h-48 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
-                {bundle.helmValuesYaml}
+              <pre className="max-h-64 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
+                {bundle.eluvixJson}
               </pre>
             </div>
             <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-              <h2 className="text-sm font-semibold text-purple-300">
-                /etc/systemd/system/eluvix.service
+              <h2 className="text-sm font-semibold text-cyan-300">
+                /etc/eluvixos/eluvix/eluvix-brain.json (Brain :3590 + WatchTalk :3591)
               </h2>
-              <pre className="max-h-48 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
-                {bundle.systemdUnit}
+              <pre className="max-h-64 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
+                {bundle.brainJson}
+              </pre>
+            </div>
+          </div>
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+              <h2 className="text-sm font-semibold text-purple-300">
+                /etc/systemd/system/eluvix.service &amp; eluvix-brain.service
+              </h2>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
+                {`${bundle.systemdUnit}\n# --- /etc/systemd/system/eluvix-brain.service ---\n${bundle.brainSystemdUnit}`}
+              </pre>
+            </div>
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+              <h2 className="text-sm font-semibold text-amber-300">
+                /var/lib/rancher/k3s/server/manifests/axonwall-eluvix-brain.yaml (OCI 0.1.1)
+              </h2>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200">
+                {bundle.brainHelmChartYaml ||
+                  `# Switch Deployment Mode to "k3s-helm" with core-k3s enabled to emit HelmChart CR.\n# Preview valuesContent:\n${bundle.brainHelmValuesYaml}`}
               </pre>
             </div>
           </div>

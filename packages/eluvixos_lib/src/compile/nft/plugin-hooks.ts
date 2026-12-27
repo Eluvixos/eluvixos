@@ -61,6 +61,7 @@ import { compileFrr } from '../frr/index.js';
 import { compileRosenpass } from '../rosenpass/index.js';
 import { compileVigilanteBundle } from '../vigilante/index.js';
 import { compileVowBundle } from '../vow/index.js';
+import { compileEluvixBundle, ELUVIX_MANAGED_CONFIG_PATH } from '../eluvix/index.js';
 import { withHostedEdgeVrrpTracking } from '../ha/index.js';
 import { compileNetBoxBundle } from '../netbox/index.js';
 import { compileLibreNmsBundle } from '../librenms/index.js';
@@ -1417,6 +1418,60 @@ const freeIpaHook: NftPluginHook = {
 // managed config recording intent + wiring shape. No HelmChart, no
 // record declarations published, nothing deployable until the 0C
 // spike winner chart lands (5.1).
+// eluvix (Three-Pillar Sovereign AI: Eluvix Brain :3590/:3591 + Switchyard Router :3588).
+// Emits secret-free managed runtime state (/etc/eluvixos/managed/eluvix_config.json),
+// runtime JSON documents (/etc/eluvixos/eluvix/{eluvix,eluvix-brain}.json), and
+// Unbound local-data overrides. apps/eluvixd/engine/eluvix.go owns 0600 secret
+// generation/persistence, systemd unit reconciliation, and validated K3s HelmChart writes.
+const eluvixHook: NftPluginHook = {
+  pluginId: 'eluvix',
+  source: BUILTIN_PLUGIN_SOURCE,
+  compileNftRules() {
+    return EMPTY_NFT;
+  },
+  compileFiles(state) {
+    const requested = Boolean(state.plugins?.some((p) => p.id === 'eluvix' && p.enabled));
+    if (!(state.eluvix || requested)) return EMPTY_FILES;
+    const compiled = compileEluvixBundle(state);
+    const files: CompileFile[] = [
+      {
+        path: ELUVIX_MANAGED_CONFIG_PATH,
+        content: JSON.stringify(compiled.managedConfig, null, 2) + '\n',
+        fileMode: 0o600,
+      },
+    ];
+    if (compiled.enabled) {
+      files.push({
+        path: '/etc/eluvixos/eluvix/eluvix.json',
+        content: compiled.eluvixJson + '\n',
+        fileMode: 0o640,
+      });
+      if (compiled.brainEnabled) {
+        files.push({
+          path: '/etc/eluvixos/eluvix/eluvix-brain.json',
+          content: compiled.brainJson + '\n',
+          fileMode: 0o640,
+        });
+      }
+    }
+    const capabilities = resolveCapabilities(state);
+    if (
+      capabilities.firewallEnabled &&
+      state.dns?.enabled &&
+      compiled.enabled &&
+      state.eluvix?.syncUnboundDns !== false &&
+      compiled.unboundConf
+    ) {
+      files.push({
+        path: '/etc/unbound/unbound.conf.d/eluvix.conf',
+        content: compiled.unboundConf,
+        fileMode: 0o644,
+      });
+    }
+    return { files, warnings: compiled.warnings };
+  },
+};
+
 const enterpriseMailHook: NftPluginHook = {
   pluginId: 'enterprise-mail',
   source: BUILTIN_PLUGIN_SOURCE,
@@ -1841,6 +1896,7 @@ export const BUILTIN_NFT_PLUGIN_HOOKS: Array<NftPluginHook<unknown>> = [
   rosenpassHook,
   vigilanteHook,
   vowHook,
+  eluvixHook,
   haHook,
   netboxHook,
   librenmsHook,

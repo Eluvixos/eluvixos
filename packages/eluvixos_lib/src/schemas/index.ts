@@ -3833,13 +3833,80 @@ export const EluvixLdapAuthSchema = z.object({
 });
 export type EluvixLdapAuth = z.infer<typeof EluvixLdapAuthSchema>;
 
+const isOptionalHttpUrl = (v: string): boolean => {
+  const trimmed = v.trim();
+  if (!trimmed) return true;
+  if (/[\r\n\0\s]/.test(trimmed)) return false;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+export const EluvixBrainConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  listenPort: z.number().int().min(1).max(65535).default(3590),
+  realtimePort: z.number().int().min(1).max(65535).default(3591),
+  enableRealtime: z.boolean().default(true),
+  requireWebAuthn: z.boolean().default(true),
+  domain: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('brain.axonwall.local'),
+  gitRepoUrl: z
+    .string()
+    .refine((v) => isSafeFetchUrl(v) || /^git@[A-Za-z0-9.-]+:[A-Za-z0-9_./-]+$/.test(v), {
+      message: 'gitRepoUrl must be an https or git@ SSH URL',
+    })
+    .default('https://github.com/Eluvixos/eluvix.git'),
+  namespace: z
+    .string()
+    .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
+    .refine((v) => !['kube-system', 'kube-public', 'kube-node-lease'].includes(v), {
+      message: 'namespace must not target a Kubernetes system namespace',
+    })
+    .default('eluvix'),
+  storageClass: z
+    .string()
+    .regex(/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/)
+    .refine((v) => !/(rwx|nfs|cephfs|gluster)/i.test(v), {
+      message: 'SQLite WAL persistence requires a ReadWriteOnce block/local StorageClass (never RWX/NFS)',
+    })
+    .default('axonwall-zfs-local'),
+  storageSizeGb: z.number().int().min(1).max(2000).default(10),
+  connectVigilanteController: z.boolean().default(true),
+  watchtalkTailnetUrl: z
+    .string()
+    .refine(isOptionalHttpUrl, { message: 'watchtalkTailnetUrl must be an http/https URL or empty' })
+    .default(''),
+  watchtalkTunnelUrl: z
+    .string()
+    .refine(isOptionalHttpUrl, { message: 'watchtalkTunnelUrl must be an http/https URL or empty' })
+    .default(''),
+});
+export type EluvixBrainConfig = z.infer<typeof EluvixBrainConfigSchema>;
+
 export const EluvixConfigSchema = z.object({
   enabled: z.boolean().default(false),
   deploymentMode: z.enum(['systemd', 'docker', 'k3s-helm']).default('systemd'),
   listenPort: z.number().int().min(1).max(65535).default(3588),
   switchyardPort: z.number().int().min(1).max(65535).default(8080),
   domain: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('eluvix.axonwall.local'),
-  gitRepoUrl: z.string().refine((v) => isSafeFetchUrl(v) || /^git@[A-Za-z0-9.-]+:[A-Za-z0-9_./-]+$/.test(v), { message: 'gitRepoUrl must be an https or git@ SSH URL' }).default('git@github.com:Eluvixrouter/eluvix.git'),
+  gitRepoUrl: z.string().refine((v) => isSafeFetchUrl(v) || /^git@[A-Za-z0-9.-]+:[A-Za-z0-9_./-]+$/.test(v), { message: 'gitRepoUrl must be an https or git@ SSH URL' }).default('https://github.com/Eluvixos/router.git'),
+  brain: EluvixBrainConfigSchema.default({
+    enabled: true,
+    listenPort: 3590,
+    realtimePort: 3591,
+    enableRealtime: true,
+    requireWebAuthn: true,
+    domain: 'brain.axonwall.local',
+    gitRepoUrl: 'https://github.com/Eluvixos/eluvix.git',
+    namespace: 'eluvix',
+    storageClass: 'axonwall-zfs-local',
+    storageSizeGb: 10,
+    connectVigilanteController: true,
+    watchtalkTailnetUrl: '',
+    watchtalkTunnelUrl: '',
+  }),
   samePortTlsAutoUpgrade: z.boolean().default(true),
   syncUnboundDns: z.boolean().default(true),
   routeAxonwallCopilotThroughEluvix: z.boolean().default(true),
@@ -3928,18 +3995,6 @@ export const NetBoxSyncConfigSchema = z.object({
   syncK3sNodes: z.boolean().default(true),
 });
 export type NetBoxSyncConfig = z.infer<typeof NetBoxSyncConfigSchema>;
-
-const isOptionalHttpUrl = (v: string): boolean => {
-  const trimmed = v.trim();
-  if (!trimmed) return true;
-  if (/[\r\n\0\s]/.test(trimmed)) return false;
-  try {
-    const u = new URL(trimmed);
-    return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
-    return false;
-  }
-};
 
 export const NetBoxConfigSchema = z.object({
   enabled: z.boolean().default(false),

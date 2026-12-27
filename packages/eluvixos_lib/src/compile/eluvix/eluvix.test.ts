@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   compileEluvixBundle,
+  ELUVIX_BRAIN_CHART_REF,
+  ELUVIX_BRAIN_CHART_VERSION,
+  ELUVIX_MANAGED_CONFIG_PATH,
   estimateEluvixTokenomics,
   evaluateEluvixGuards,
   resolveEluvixConfig,
 } from './index.js';
+import { compileNftables } from '../nft/index.js';
 import { enablePluginWithDependencies, disablePluginWithDependents, isPluginEnabled } from '../../plugins/index.js';
 import { DesiredStateSchema } from '../../schemas/index.js';
 
@@ -83,7 +87,55 @@ describe('Eluvix Sovereign AI Router, Tokenomics & Prompt/PII Guard compiler', (
     expect(bundle.systemdUnit).toContain('ExecStart=/usr/bin/env node /opt/eluvix/apps/nextjs/server.mjs');
     expect(bundle.systemdUnit).toContain('Environment="PORT=3588"');
     expect(bundle.systemdUnit).toContain('ELUVIX_CONFIG_PATH=/etc/eluvixos/eluvix/config.json');
-    expect(bundle.unboundOverrides.length).toBe(3);
+    expect(bundle.systemdUnit).toContain('ELUVIX_BRAIN_URL=https://127.0.0.1:3590');
+    expect(bundle.brainSystemdUnit).toContain('ExecStart=/usr/bin/env node /opt/eluvix-brain/apps/web/server.mjs');
+    expect(bundle.brainSystemdUnit).toContain('ELUVIX_ROUTER_URL=https://127.0.0.1:3588');
+    expect(bundle.brainSystemdUnit).toContain('ELUVIXOS_API_URL=https://127.0.0.1:2966');
+    expect(bundle.unboundOverrides.length).toBe(5);
+    expect(bundle.unboundConf).toContain('brain.axonwall.local. 60 IN A');
+    expect(bundle.unboundConf).toContain('voice.brain.axonwall.local. 60 IN A');
+  });
+
+  it('emits pinned OCI HelmChart CR (0.1.1) with RWO SQLite storage and hooks into compileNftables', () => {
+    const state = DesiredStateSchema.parse({
+      dns: { enabled: true },
+      eluvix: {
+        enabled: true,
+        deploymentMode: 'k3s-helm',
+        brain: {
+          enabled: true,
+          domain: 'brain.corp.example.com',
+          namespace: 'eluvix',
+          storageClass: 'axonwall-zfs-local',
+          storageSizeGb: 20,
+        },
+      },
+      plugins: [
+        { id: 'core-k3s', enabled: true },
+        { id: 'eluvix', enabled: true },
+      ],
+    });
+    const bundle = compileEluvixBundle(state);
+    expect(bundle.k3sDependencyMet).toBe(true);
+    expect(bundle.brainHelmChartYaml).toContain(`chart: ${ELUVIX_BRAIN_CHART_REF}`);
+    expect(bundle.brainHelmChartYaml).toContain(`version: "${ELUVIX_BRAIN_CHART_VERSION}"`);
+    expect(bundle.brainHelmChartYaml).toContain('storageClass: axonwall-zfs-local');
+    expect(bundle.brainHelmChartYaml).toContain('accessMode: ReadWriteOnce');
+    expect(bundle.brainHelmChartYaml).not.toContain('repo:');
+    expect(bundle.brainHelmChartYaml).not.toContain('image:');
+
+    const nft = compileNftables(state);
+    const paths = nft.files.map((f) => f.path);
+    expect(paths).toContain(ELUVIX_MANAGED_CONFIG_PATH);
+    expect(paths).toContain('/etc/eluvixos/eluvix/eluvix.json');
+    expect(paths).toContain('/etc/eluvixos/eluvix/eluvix-brain.json');
+    expect(paths).toContain('/etc/unbound/unbound.conf.d/eluvix.conf');
+
+    expect(() =>
+      DesiredStateSchema.parse({
+        eluvix: { brain: { storageClass: 'axonwall-zfs-rwx' } },
+      }),
+    ).toThrow();
   });
 
   it('compiles local OpenLDAP integration into eluvix.json, systemd service, and Helm values', () => {

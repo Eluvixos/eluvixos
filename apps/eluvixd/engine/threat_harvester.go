@@ -87,9 +87,11 @@ func nextHarvesterEpisodeID(firstSeen time.Time) string {
 
 // Hardcoded control-plane daemons that MUST NEVER have TLS uprobes attached.
 var excludedUprobeBinaries = map[string]bool{
-	"axonwalld":  true,
-	"sshd":       true,
-	"eluvix":     true,
+	"axonwalld":    true,
+	"eluvixd":      true,
+	"sshd":         true,
+	"eluvix":       true,
+	"eluvix-brain": true,
 	"slapd":      true,
 	"vault":      true,
 	"minio":      true,

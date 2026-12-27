@@ -214,13 +214,52 @@ export interface EluvixTokenomicsEstimate {
   kvCompressionRatio: number;
 }
 
+export const ELUVIX_BRAIN_CHART_REPO = 'oci://ghcr.io/eluvixos/charts';
+export const ELUVIX_BRAIN_CHART_NAME = 'eluvix-brain';
+export const ELUVIX_BRAIN_CHART_REF = 'oci://ghcr.io/eluvixos/charts/eluvix-brain';
+export const ELUVIX_BRAIN_CHART_VERSION = '0.1.1';
+export const ELUVIX_MANAGED_CONFIG_PATH = '/etc/eluvixos/managed/eluvix_config.json';
+
+export interface EluvixManagedRuntimeBundle {
+  enabled: boolean;
+  brainEnabled: boolean;
+  deploymentMode: 'systemd' | 'docker' | 'k3s-helm';
+  k3sDependencyMet: boolean;
+  routerDomain: string;
+  routerListenPort: number;
+  switchyardPort: number;
+  teePolicy: string;
+  brainDomain: string;
+  brainListenPort: number;
+  brainRealtimePort: number;
+  brainEnableRealtime: boolean;
+  brainRequireWebAuthn: boolean;
+  brainNamespace: string;
+  brainStorageClass: string;
+  brainStorageSizeGb: number;
+  connectVigilanteController: boolean;
+  watchtalkTailnetUrl: string;
+  watchtalkTunnelUrl: string;
+  brainHelmChartYaml: string;
+  warnings: string[];
+}
+
 export interface CompiledEluvixBundle {
   enabled: boolean;
+  brainEnabled: boolean;
+  k3sDependencyMet: boolean;
   config: EluvixConfig;
   eluvixJson: string;
+  brainJson: string;
   helmValuesYaml: string;
+  brainHelmValuesYaml: string;
+  brainHelmChartYaml: string;
   systemdUnit: string;
+  brainSystemdUnit: string;
   unboundOverrides: Array<{ hostname: string; ip: string; description: string }>;
+  unboundConf: string;
+  managedConfig: EluvixManagedRuntimeBundle;
+  warnings: string[];
   tokenomics: EluvixTokenomicsEstimate;
 }
 
@@ -514,20 +553,71 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
   const lanIface = (state.interfaces ?? []).find((i) => i.name === 'lan' || i.role === 'lan');
   const lanIp = lanIface?.ipv4Address?.split('/')[0] || '192.168.1.1';
 
+  const k3sDependencyMet = isPluginEnabled('core-k3s', state);
+  const brainCfg = config.brain;
+  const brainEnabled = Boolean(config.enabled && brainCfg.enabled);
+  const warnings: string[] = [];
+
+  if (config.enabled && config.deploymentMode === 'k3s-helm' && !k3sDependencyMet) {
+    warnings.push(
+      'Eluvix deploymentMode is k3s-helm, but core-k3s is disabled; enable core-k3s to reconcile oci://ghcr.io/eluvixos/charts/eluvix-brain.',
+    );
+  }
+
   const safeDomain =
     String(config.domain || '')
       .split(/[\r\n]/)[0]
       .trim()
       .replace(/[^a-zA-Z0-9.-]/g, '')
       .replace(/^\.+|\.+$/g, '') || 'eluvix.axonwall.local';
+  const safeBrainDomain =
+    String(brainCfg.domain || '')
+      .split(/[\r\n]/)[0]
+      .trim()
+      .replace(/[^a-zA-Z0-9.-]/g, '')
+      .replace(/^\.+|\.+$/g, '') || 'brain.axonwall.local';
   const safeGitRepoUrl =
     String(config.gitRepoUrl || '')
       .split(/[\r\n\0]/)[0]
       .trim()
-      .replace(/["`\\]/g, '') || 'git@github.com:Eluvixrouter/eluvix.git';
+      .replace(/["`\\]/g, '') || 'https://github.com/Eluvixos/router.git';
+  const safeBrainGitRepoUrl =
+    String(brainCfg.gitRepoUrl || '')
+      .split(/[\r\n\0]/)[0]
+      .trim()
+      .replace(/["`\\]/g, '') || 'https://github.com/Eluvixos/eluvix.git';
+  const safeBrainNamespace =
+    /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(brainCfg.namespace) &&
+    !['kube-system', 'kube-public', 'kube-node-lease'].includes(brainCfg.namespace)
+      ? brainCfg.namespace
+      : 'eluvix';
+  const safeBrainStorageClass =
+    /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(brainCfg.storageClass) &&
+    !/(rwx|nfs|cephfs|gluster)/i.test(brainCfg.storageClass)
+      ? brainCfg.storageClass
+      : 'axonwall-zfs-local';
+  const safeTailnetUrl = String(brainCfg.watchtalkTailnetUrl || '').replace(/[\r\n\0"\\]/g, '').trim();
+  const safeTunnelUrl = String(brainCfg.watchtalkTunnelUrl || '').replace(/[\r\n\0"\\]/g, '').trim();
+
+  const routerToBrainUrl =
+    config.deploymentMode === 'k3s-helm'
+      ? `https://brain.${safeBrainNamespace}.svc.cluster.local:${brainCfg.listenPort}`
+      : `https://127.0.0.1:${brainCfg.listenPort}`;
+  const routerToBrainCaCertPath =
+    config.deploymentMode === 'k3s-helm'
+      ? '/etc/eluvixos/pki/ca.crt'
+      : '/var/lib/eluvix-brain/config/eluvix/tls/brain-cert.pem';
+  const brainToRouterUrl =
+    config.deploymentMode === 'k3s-helm'
+      ? `https://eluvix.${safeBrainNamespace}.svc.cluster.local:${config.listenPort}`
+      : `https://127.0.0.1:${config.listenPort}`;
+  const vigilanteApiUrl =
+    config.deploymentMode === 'k3s-helm'
+      ? `https://${lanIp}:2966`
+      : 'https://127.0.0.1:2966';
 
   const eluvixJsonObj = {
-    version: '1.0.0',
+    version: '2.0.0',
     repository: safeGitRepoUrl,
     server: {
       listenPort: config.listenPort,
@@ -535,6 +625,19 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
       domain: safeDomain,
       samePortTlsAutoUpgrade: config.samePortTlsAutoUpgrade,
       teePolicy: config.teePolicy,
+    },
+    brainBridge: {
+      enabled: brainCfg.enabled,
+      url: brainCfg.enabled ? routerToBrainUrl : null,
+      caCertPath: brainCfg.enabled ? routerToBrainCaCertPath : null,
+      proxiedRoutePrefixes: [
+        '/api/v1/secretary',
+        '/api/v1/delegate',
+        '/api/v1/briefing',
+        '/api/v1/approvals',
+        '/api/v1/calendar',
+        '/api/v1/reminders',
+      ],
     },
     auth: {
       ldap: {
@@ -649,10 +752,127 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
     ``,
   ].join('\n');
 
+  const brainJsonObj = {
+    version: '2.0.0',
+    repository: safeBrainGitRepoUrl,
+    deploymentMode: config.deploymentMode,
+    server: {
+      listenPort: brainCfg.listenPort,
+      realtimePort: brainCfg.realtimePort,
+      enableRealtime: brainCfg.enableRealtime,
+      requireWebAuthn: brainCfg.requireWebAuthn,
+      domain: safeBrainDomain,
+      origin: `https://${safeBrainDomain}`,
+    },
+    persistence: {
+      xdgDataHome: '/var/lib/eluvix-brain/data',
+      xdgConfigHome: '/var/lib/eluvix-brain/config',
+      k3sNamespace: safeBrainNamespace,
+      storageClass: safeBrainStorageClass,
+      accessMode: 'ReadWriteOnce',
+      storageSizeGb: brainCfg.storageSizeGb,
+    },
+    bridges: {
+      routerUrl: brainToRouterUrl,
+      eluvixosApiUrl: brainCfg.connectVigilanteController ? vigilanteApiUrl : null,
+      watchtalkTailnetUrl: safeTailnetUrl || null,
+      watchtalkTunnelUrl: safeTunnelUrl || null,
+    },
+  };
+  const brainJson = JSON.stringify(brainJsonObj, null, 2);
+
+  const brainEnvLines: string[] = [
+    `  NODE_ENV: production`,
+    `  ELUVIX_BIND_HOST: "0.0.0.0"`,
+    `  ELUVIX_BRAIN_PORT: "${brainCfg.listenPort}"`,
+    `  ELUVIX_REALTIME_PORT: "${brainCfg.realtimePort}"`,
+    `  ELUVIX_ENABLE_REALTIME: "${brainCfg.enableRealtime ? '1' : '0'}"`,
+    `  ELUVIX_REQUIRE_WEBAUTHN: "${brainCfg.requireWebAuthn ? '1' : '0'}"`,
+    `  ELUVIX_ORIGIN: ${yamlScalar(`https://${safeBrainDomain}`)}`,
+    `  XDG_DATA_HOME: /var/lib/eluvix-brain/data`,
+    `  XDG_CONFIG_HOME: /var/lib/eluvix-brain/config`,
+    `  ELUVIX_ROUTER_URL: ${yamlScalar(brainToRouterUrl)}`,
+  ];
+  if (brainCfg.connectVigilanteController) {
+    brainEnvLines.push(`  ELUVIXOS_API_URL: ${yamlScalar(vigilanteApiUrl)}`);
+  }
+  if (safeTailnetUrl) {
+    brainEnvLines.push(`  ELUVIX_WATCHTALK_TAILNET_URL: ${yamlScalar(safeTailnetUrl)}`);
+  }
+  if (safeTunnelUrl) {
+    brainEnvLines.push(`  ELUVIX_WATCHTALK_TUNNEL_URL: ${yamlScalar(safeTunnelUrl)}`);
+  }
+
+  // Strictly contains zero keys from apps/eluvixd/engine/bundle_validate.go helmForbiddenValueSegments.
+  const brainHelmValuesYaml = [
+    `replicaCount: 1`,
+    `fullnameOverride: eluvix-brain`,
+    `service:`,
+    `  name: brain`,
+    `  type: ClusterIP`,
+    `  apiPort: ${brainCfg.listenPort}`,
+    `  realtimePort: ${brainCfg.realtimePort}`,
+    `persistence:`,
+    `  enabled: true`,
+    `  storageClass: ${yamlScalar(safeBrainStorageClass)}`,
+    `  accessMode: ReadWriteOnce`,
+    `  size: ${brainCfg.storageSizeGb}Gi`,
+    `ingress:`,
+    `  enabled: true`,
+    `  className: traefik`,
+    `  hosts:`,
+    `    - host: ${yamlScalar(safeBrainDomain)}`,
+    `      paths:`,
+    `        - path: /v1/voice`,
+    `          pathType: Prefix`,
+    `          portName: wss-voice`,
+    `        - path: /`,
+    `          pathType: Prefix`,
+    `          portName: https-api`,
+    `existingSecret: eluvix-brain-secrets`,
+    `env:`,
+    ...brainEnvLines,
+  ].join('\n');
+
+  const indentedBrainValues = brainHelmValuesYaml
+    .split('\n')
+    .map((line) => `    ${line}`)
+    .join('\n');
+
+  const brainHelmChartYaml =
+    brainEnabled && config.deploymentMode === 'k3s-helm' && k3sDependencyMet
+      ? [
+          `apiVersion: helm.cattle.io/v1`,
+          `kind: HelmChart`,
+          `metadata:`,
+          `  name: eluvix-brain`,
+          `  namespace: kube-system`,
+          `  labels:`,
+          `    app.kubernetes.io/managed-by: axonwall`,
+          `    axonwall.io/eluvix-brain: "true"`,
+          `spec:`,
+          `  chart: ${ELUVIX_BRAIN_CHART_REF}`,
+          `  version: "${ELUVIX_BRAIN_CHART_VERSION}"`,
+          `  targetNamespace: ${safeBrainNamespace}`,
+          `  createNamespace: false`,
+          `  failurePolicy: abort`,
+          `  valuesContent: |-`,
+          indentedBrainValues,
+          ``,
+        ].join('\n')
+      : '';
+
+  const routerBrainEnvLines = brainCfg.enabled
+    ? [
+        `Environment="ELUVIX_BRAIN_URL=${routerToBrainUrl}"`,
+        `Environment="ELUVIX_BRAIN_CA_CERT_PATH=${routerToBrainCaCertPath}"`,
+      ]
+    : [];
+
   const systemdUnit = [
     `[Unit]`,
-    `Description=Eluvix Sovereign AI Router, Enterprise Tokenomics & Prompt/PII Guard Gateway`,
-    `Documentation=https://github.com/Eluvixrouter/eluvix`,
+    `Description=Eluvix Switchyard AI Router, Enterprise Tokenomics & Prompt/PII Guard Gateway`,
+    `Documentation=https://github.com/Eluvixos/router`,
     `After=network-online.target unbound.service slapd.service`,
     `Wants=network-online.target`,
     ``,
@@ -669,12 +889,13 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
     `Environment="ELUVIX_CONFIG_PATH=/etc/eluvixos/eluvix/config.json"`,
     `Environment="ELUVIX_LDAP_BINDING_FILE=/etc/eluvixos/ldap-plugins/eluvix.json"`,
     `EnvironmentFile=-/etc/eluvixos/ldap-plugins/eluvix.env`,
+    `EnvironmentFile=-/etc/eluvixos/eluvix/brain-secrets.env`,
     `Environment="NODE_ENV=production"`,
     `Environment="PORT=${config.listenPort}"`,
     `Environment="ELUVIX_SWITCHYARD_PORT=${config.switchyardPort}"`,
     `Environment="ELUVIX_TEE_POLICY=${config.teePolicy}"`,
-    // Eluvix has no apps/server; the gateway is the Next.js app's
-    // same-port TLS demux server (apps/nextjs/server.mjs, `pnpm start`).
+    ...routerBrainEnvLines,
+    // Eluvix Router runs the Next.js same-port TLS demux server (apps/nextjs/server.mjs).
     `ExecStart=/usr/bin/env node /opt/eluvix/apps/nextjs/server.mjs`,
     `Restart=on-failure`,
     `RestartSec=5s`,
@@ -687,7 +908,55 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
     ``,
   ].join('\n');
 
-  const unboundOverrides =
+  const brainSystemdOptionalEnv: string[] = [];
+  if (brainCfg.connectVigilanteController) {
+    brainSystemdOptionalEnv.push(`Environment="ELUVIXOS_API_URL=https://127.0.0.1:2966"`);
+  }
+  if (safeTailnetUrl) {
+    brainSystemdOptionalEnv.push(`Environment="ELUVIX_WATCHTALK_TAILNET_URL=${safeTailnetUrl}"`);
+  }
+  if (safeTunnelUrl) {
+    brainSystemdOptionalEnv.push(`Environment="ELUVIX_WATCHTALK_TUNNEL_URL=${safeTunnelUrl}"`);
+  }
+
+  const brainSystemdUnit = [
+    `[Unit]`,
+    `Description=Eluvix v2.0 Sovereign Personal & Executive AI Brain (:3590 HTTPS + :3591 WatchTalk WSS)`,
+    `Documentation=https://github.com/Eluvixos/eluvix`,
+    `After=network-online.target unbound.service slapd.service eluvix.service`,
+    `Wants=network-online.target eluvix.service`,
+    ``,
+    `[Service]`,
+    `Type=simple`,
+    `User=axonwall`,
+    `Group=axonwall`,
+    `WorkingDirectory=/opt/eluvix-brain/apps/web`,
+    `EnvironmentFile=-/etc/eluvixos/ldap-plugins/eluvix.env`,
+    `EnvironmentFile=-/etc/eluvixos/eluvix/brain-secrets.env`,
+    `Environment="NODE_ENV=production"`,
+    `Environment="ELUVIX_BIND_HOST=127.0.0.1"`,
+    `Environment="ELUVIX_BRAIN_PORT=${brainCfg.listenPort}"`,
+    `Environment="ELUVIX_REALTIME_PORT=${brainCfg.realtimePort}"`,
+    `Environment="ELUVIX_ENABLE_REALTIME=${brainCfg.enableRealtime ? '1' : '0'}"`,
+    `Environment="ELUVIX_REQUIRE_WEBAUTHN=${brainCfg.requireWebAuthn ? '1' : '0'}"`,
+    `Environment="ELUVIX_ORIGIN=https://${safeBrainDomain}"`,
+    `Environment="XDG_DATA_HOME=/var/lib/eluvix-brain/data"`,
+    `Environment="XDG_CONFIG_HOME=/var/lib/eluvix-brain/config"`,
+    `Environment="ELUVIX_ROUTER_URL=https://127.0.0.1:${config.listenPort}"`,
+    ...brainSystemdOptionalEnv,
+    `ExecStart=/usr/bin/env node /opt/eluvix-brain/apps/web/server.mjs`,
+    `Restart=on-failure`,
+    `RestartSec=5s`,
+    `NoNewPrivileges=true`,
+    `ProtectSystem=strict`,
+    `ReadWritePaths=/etc/eluvixos/eluvix /var/lib/eluvix-brain /var/log/eluvix`,
+    ``,
+    `[Install]`,
+    `WantedBy=multi-user.target`,
+    ``,
+  ].join('\n');
+
+  const unboundOverrides: Array<{ hostname: string; ip: string; description: string }> =
     config.enabled && config.syncUnboundDns
       ? [
           {
@@ -705,16 +974,79 @@ export function compileEluvixBundle(state: Partial<DesiredState>): CompiledEluvi
             ip: lanIp,
             description: `Eluvix Multi-Harness Agent Mesh (${config.harnessMesh.defaultHarness})`,
           },
+          ...(brainCfg.enabled
+            ? [
+                ...(safeBrainDomain !== safeDomain
+                  ? [
+                      {
+                        hostname: safeBrainDomain,
+                        ip: lanIp,
+                        description: `Eluvix Brain v2.0 HTTPS Cockpit & Sovereign Memory API (:${brainCfg.listenPort})`,
+                      },
+                    ]
+                  : []),
+                {
+                  hostname: `voice.${safeBrainDomain}`,
+                  ip: lanIp,
+                  description: `Eluvix Brain WatchTalk WSS Voice & Push Multiplexer (:${brainCfg.realtimePort})`,
+                },
+              ]
+            : []),
         ]
       : [];
 
+  const unboundConf =
+    unboundOverrides.length > 0 && /^\d{1,3}(\.\d{1,3}){3}$/.test(lanIp)
+      ? [
+          `# Auto-generated by EluvixOS Three-Pillar Sovereign AI Compiler`,
+          `server:`,
+          ...unboundOverrides.map(
+            (entry) => `  local-data: "${entry.hostname}. 60 IN A ${entry.ip}"`,
+          ),
+          ``,
+        ].join('\n')
+      : '';
+
+  const managedConfig: EluvixManagedRuntimeBundle = {
+    enabled: config.enabled,
+    brainEnabled,
+    deploymentMode: config.deploymentMode,
+    k3sDependencyMet,
+    routerDomain: safeDomain,
+    routerListenPort: config.listenPort,
+    switchyardPort: config.switchyardPort,
+    teePolicy: config.teePolicy,
+    brainDomain: safeBrainDomain,
+    brainListenPort: brainCfg.listenPort,
+    brainRealtimePort: brainCfg.realtimePort,
+    brainEnableRealtime: brainCfg.enableRealtime,
+    brainRequireWebAuthn: brainCfg.requireWebAuthn,
+    brainNamespace: safeBrainNamespace,
+    brainStorageClass: safeBrainStorageClass,
+    brainStorageSizeGb: brainCfg.storageSizeGb,
+    connectVigilanteController: brainCfg.connectVigilanteController,
+    watchtalkTailnetUrl: safeTailnetUrl,
+    watchtalkTunnelUrl: safeTunnelUrl,
+    brainHelmChartYaml,
+    warnings,
+  };
+
   return {
     enabled: config.enabled,
+    brainEnabled,
+    k3sDependencyMet,
     config,
     eluvixJson,
+    brainJson,
     helmValuesYaml,
+    brainHelmValuesYaml,
+    brainHelmChartYaml,
     systemdUnit,
+    brainSystemdUnit,
     unboundOverrides,
+    unboundConf,
+    managedConfig,
+    warnings,
     tokenomics,
   };
 }

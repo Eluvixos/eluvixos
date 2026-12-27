@@ -98,6 +98,7 @@ type AgentServer struct {
 	dnsAuthorityManager     *engine.DnsAuthorityManager
 	mailGatewayManager      *engine.MailGatewayManager
 	freeIpaManager          *engine.FreeIpaManager
+	eluvixManager           *engine.EluvixManager
 }
 
 func (s *AgentServer) SetHeadscaleWanGateManager(m *engine.HeadscaleWanGateManager) {
@@ -140,6 +141,12 @@ func (s *AgentServer) SetFreeIpaManager(m *engine.FreeIpaManager) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.freeIpaManager = m
+}
+
+func (s *AgentServer) SetEluvixManager(m *engine.EluvixManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eluvixManager = m
 }
 
 func (s *AgentServer) SetNetBoxManager(nm *engine.NetBoxManager) {
@@ -1778,6 +1785,23 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 				name: "FreeIPA config",
 				apply: func(ctx context.Context) error {
 					return applyWithCtx(ctx, func() error { return fm.ApplyConfig(content) })
+				},
+			})
+		}
+
+		if filepath.Base(cleanPath) == "eluvix_config.json" && s.eluvixManager != nil {
+			content := []byte(f.Content)
+			em := s.eluvixManager
+			pendingApplies = append(pendingApplies, pendingSubsystemApply{
+				name: "Eluvix Sovereign AI config",
+				apply: func(ctx context.Context) error {
+					return applyWithCtx(ctx, func() error {
+						c := content
+						if bundlePM != nil && !bundlePM.IsPluginEnabled("eluvix") {
+							c = forceConfigDisabled(c)
+						}
+						return em.ApplyConfig(c)
+					})
 				},
 			})
 		}
@@ -5072,6 +5096,8 @@ func main() {
 	agentServer.SetMailGatewayManager(mailGatewayManager)
 	freeIpaManager := engine.NewFreeIpaManager(filepath.Join(etcDir, "freeipa"))
 	agentServer.SetFreeIpaManager(freeIpaManager)
+	eluvixManager := engine.NewEluvixManager(filepath.Join(etcDir, "eluvix"), filepath.Join(axonwallStateDir(), "secrets", "eluvix"))
+	agentServer.SetEluvixManager(eluvixManager)
 	freeIpaManager.SetMigrationHooks(directoryManager, nil)
 	freeIpaManager.SetOnApply(func(bundle *engine.FreeIpaRuntimeBundle) {
 		if bundle.Enabled {

@@ -1501,6 +1501,9 @@ export function compileNftables(state: DesiredState, opts?: CompileNftablesOptio
   // Emit Network UPS Tools (NUT) configuration when enabled
   emitHookFiles('nut-ups');
 
+  // Emit Eluvix Three-Pillar Sovereign AI configuration when enabled
+  emitHookFiles('eluvix');
+
   const crowdsecEnabled = isPluginEnabled('crowdsec-bouncer', state) && Boolean(state.crowdsec?.enabled);
   const crowdsecNft = getNftPluginHook('crowdsec-bouncer')?.compileNftRules?.(state) ?? {
     sets: [],

@@ -2953,9 +2953,9 @@ export function AxonwallTuiApp({
               },
               {
                 id: 'eluvix',
-                name: 'Eluvix Sovereign AI Router & Prompt Guard',
+                name: 'Eluvix Three-Pillar Sovereign AI (Brain + Router)',
                 enabled: isPluginEnabled('eluvix', state),
-                detail: 'Enterprise Tokenomics & PII Guard (:3588)',
+                detail: 'Brain (:3590/:3591 WatchTalk) + Switchyard Router & DLP (:3588)',
               },
               {
                 id: 'host-malware-rootkit',

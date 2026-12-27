@@ -1291,6 +1291,8 @@ var allowedHelmCharts = map[string]map[string]bool{
 		// freeipa (capability program Phase 4, slice 4.5): the
 		// enterprise identity chart, version-pinned below.
 		"freeipa":       true,
+		// eluvix-brain (Three-Pillar Sovereign AI v2.0): version-pinned below.
+		"eluvix-brain":  true,
 		"vigilante-soc": true,
 		"vigil":         true,
 		"vigil-soc":     true,
@@ -1329,7 +1331,8 @@ var allowedHelmCharts = map[string]map[string]bool{
 // refused, so a bundle can never float the FreeIPA chart (identity
 // data + Dogtag) to an unreviewed release. Key: repo + "/" + chart.
 var pinnedHelmChartVersions = map[string]string{
-	"oci://ghcr.io/eluvixos/charts/freeipa": "0.1.3", // latest published (mirror flip); bump in lockstep with FREEIPA_CHART_VERSION
+	"oci://ghcr.io/eluvixos/charts/freeipa":      "0.1.3", // latest published (mirror flip); bump in lockstep with FREEIPA_CHART_VERSION
+	"oci://ghcr.io/eluvixos/charts/eluvix-brain": "0.1.1", // bump in lockstep with ELUVIX_BRAIN_CHART_VERSION
 }
 
 var helmForbiddenValueSegments = map[string]bool{
