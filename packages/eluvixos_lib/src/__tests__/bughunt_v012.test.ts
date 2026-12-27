@@ -322,7 +322,7 @@ describe('v0.12.0 Bug Hunt Regressions (@eluvixos/lib)', () => {
     expect(reqNames).toContain('haproxy-default');
     expect(reqNames).toContain('axonwall-waf-default');
     expect(svcBundle.files.find((f) => f.path === '/etc/nginx/conf.d/axonwall-waf.conf')?.content).toContain(
-      'ssl_certificate /etc/axonwall/certs/axonwall-waf-default.pem;',
+      'ssl_certificate /etc/eluvixos/certs/axonwall-waf-default.pem;',
     );
     expect(svcBundle.files.find((f) => f.path === '/etc/nut/upsd.users')?.content).toContain('[upsmon]');
     expect(svcBundle.files.find((f) => f.path === '/etc/nut/upsmon.conf')?.content).toContain('MONITOR apc1500@localhost 1 upsmon');
