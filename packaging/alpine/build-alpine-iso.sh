@@ -1004,6 +1004,12 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 echo "${VERSION}" > "${OVL}/etc/eluvixos/version"
+AXONWALL_VERSION="$(tr -d 'v[:space:]' < "${REPO_ROOT}/AXONWALL_UKI_VERSION" 2>/dev/null || true)"
+if [ -z "$AXONWALL_VERSION" ]; then
+  echo "[-] ERROR: cannot determine Axonwall Edge UKI release version (AXONWALL_UKI_VERSION missing or empty)." >&2
+  exit 1
+fi
+printf '%s\n' "${AXONWALL_VERSION}" > "${OVL}/etc/eluvixos/uki-version"
 
 if [[ "${EDITION}" == "vault" ]]; then
   # SeaweedFS, pinned + sha256-verified (the same pin as the Debian
@@ -1050,7 +1056,7 @@ fi
 fi # EDITION != edge: edge ships no console TUI binary
 
 if [[ "${EDITION}" != "edge" ]]; then
-AXONWALL_VERSION="0.30.1"
+# AXONWALL_VERSION is loaded from AXONWALL_UKI_VERSION above; bump SHA-256 pin in lockstep.
 AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
 if [[ "${EDITION}" != "minimal" ]]; then
   if [[ -f "${REPO_ROOT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
@@ -1267,6 +1273,17 @@ if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/usr/local/bin/axonwa
   ln -sf axonwall-zbm-theme "${OVL}/usr/local/bin/generate-zbm"
   ln -sf axonwall-zbm-theme "${OVL}/usr/local/bin/zbm-kcl"
 fi
+
+# Create eluvix* brand-primary symlinks for all binaries staged in this Alpine edition
+[[ -f "${OVL}/usr/sbin/axonwalld" ]] && ln -sf axonwalld "${OVL}/usr/sbin/eluvixd"
+[[ -f "${OVL}/usr/sbin/axonwall-console" ]] && ln -sf axonwall-console "${OVL}/usr/sbin/eluvixos-console"
+[[ -f "${OVL}/usr/sbin/axonwall-satellite" ]] && ln -sf axonwall-satellite "${OVL}/usr/sbin/eluvixos-satellite"
+[[ -f "${OVL}/usr/local/bin/axonwallctl" ]] && ln -sf axonwallctl "${OVL}/usr/local/bin/eluvixctl"
+for _ovl_bin in "${OVL}/usr/local/bin/"axonwall-*; do
+  [[ -f "${_ovl_bin}" && ! -L "${_ovl_bin}" ]] || continue
+  _bn="$(basename "${_ovl_bin}")"
+  ln -sf "${_bn}" "${OVL}/usr/local/bin/eluvixos-${_bn#axonwall-}"
+done
 if [[ -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/zfsbootmenu/splash.bmp" ]]; then
   cp -f "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/zfsbootmenu/splash.bmp" "${OVL}/etc/zfsbootmenu/splash.bmp"
 fi

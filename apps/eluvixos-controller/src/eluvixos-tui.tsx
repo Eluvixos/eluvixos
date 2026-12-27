@@ -3495,10 +3495,8 @@ export function resolveTabFromArg(val: string): TopTab {
 
 // Parse CLI arguments (--tab nastymap, --readonly, etc.)
 const isDirectExecution =
-  process.argv[1] &&
-  (process.argv[1].endsWith('axonwall-tui.js') ||
-    process.argv[1].endsWith('axonwall-tui.tsx') ||
-    process.argv[1].endsWith('axonwall-tui'));
+  Boolean(process.argv[1]) &&
+  /(?:^|[\\/])(?:eluvixos-tui|axonwall-tui)(?:\.(?:js|tsx))?$/.test(process.argv[1]);
 
 if (isDirectExecution) {
   const args = process.argv.slice(2);

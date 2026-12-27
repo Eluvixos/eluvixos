@@ -13,7 +13,12 @@ set -euo pipefail
 # /etc/fstab ONLY inside the newly staged BE so the old BE remains untouched
 # for instant rollback.
 
-TARGET_VER="0.30.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEFAULT_TARGET_VER="0.34.2"
+if [ -s "${SCRIPT_DIR}/../VERSION" ]; then
+  DEFAULT_TARGET_VER="$(tr -d 'v[:space:]' < "${SCRIPT_DIR}/../VERSION")"
+fi
+TARGET_VER="${DEFAULT_TARGET_VER}"
 PUBKEY_SRC=""
 UPDATER_SRC=""
 DRY_RUN=0
@@ -36,11 +41,11 @@ cleanup() {
 trap cleanup EXIT
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 Usage: migrate-axonwall-to-eluvixos.sh [options]
 
 Options:
-  --version <ver>    Target EluvixOS version (default: 0.30.0)
+  --version <ver>    Target EluvixOS version (default: ${DEFAULT_TARGET_VER})
   --pubkey <path>    Path to EluvixOS release-signing.pub (required)
   --updater <path>   Path to EluvixOS axonwall-update script (required)
   --dry-run          Run pre-flight checks, backups, directory migration, and
@@ -163,6 +168,39 @@ printf '{"enabled":false,"rebootPolicy":"stage-only"}\n' > /etc/eluvixos/auto-up
 chmod 0644 /etc/eluvixos/auto-update.json
 echo "[+] Quiesced auto-update on /etc/axonwall and /etc/eluvixos (stage-only, enabled=false)"
 
+# Rewrite legacy /run/axonwall, /run/eluvixosd, /etc/axonwall, and /var/lib/axonwall
+# socket/config paths atomically (preserving mode & ownership, never following symlinks).
+rewrite_legacy_paths_in_file() {
+  local target="$1"
+  [ -f "$target" ] && [ ! -L "$target" ] || return 0
+  grep -qE '/(run|etc|var/lib)/(axonwall|eluvixosd)/' "$target" 2>/dev/null || return 0
+  local dir base tmp mode owner
+  dir="$(dirname "$target")"
+  base="$(basename "$target")"
+  mode="$(stat -c '%a' "$target" 2>/dev/null || echo '0600')"
+  owner="$(stat -c '%u:%g' "$target" 2>/dev/null || echo '0:0')"
+  tmp="$(mktemp "${dir}/.${base}.XXXXXX")"
+  sed \
+    -e 's|/run/axonwall/|/run/eluvixos/|g' \
+    -e 's|/run/eluvixosd/|/run/eluvixos/|g' \
+    -e 's|/etc/axonwall/|/etc/eluvixos/|g' \
+    -e 's|/var/lib/axonwall/|/var/lib/eluvixos/|g' \
+    "$target" > "$tmp"
+  chown "$owner" "$tmp" 2>/dev/null || true
+  chmod "$mode" "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$target"
+  echo "[+] Rewrote legacy Axonwall runtime paths in ${target}"
+}
+
+for _cfg in /etc/eluvixos/axonwall.env /etc/eluvixos/controller.env /etc/eluvixos/haproxy.cfg; do
+  rewrite_legacy_paths_in_file "$_cfg"
+done
+if [ -d /etc/eluvixos/managed ]; then
+  while IFS= read -r -d '' _mfile; do
+    rewrite_legacy_paths_in_file "$_mfile"
+  done < <(find /etc/eluvixos/managed -type f \( -name '*.json' -o -name '*.yaml' -o -name '*.yml' -o -name '*.cfg' -o -name '*.conf' -o -name '*.env' \) -print0 2>/dev/null)
+fi
+
 # Preserve any legacy /usr/lib/axonwall/edge UKI images and live /run/libvirt/qemu/axonwall-edge-100 assets
 if [ -d /usr/lib/axonwall/edge ]; then
   mkdir -p /usr/lib/eluvixos/edge
@@ -237,7 +275,7 @@ if [ ! -s /etc/eluvixos/release-channel ]; then
   fi
 fi
 
-# 4. Install v0.30.0 axonwall-update (preserving backup of legacy updater)
+# 4. Install EluvixOS axonwall-update (preserving backup of legacy updater)
 if [ -f /usr/local/bin/axonwall-update ] && [ ! -f /usr/local/bin/axonwall-update.pre-eluvixos ]; then
   cp -a /usr/local/bin/axonwall-update /usr/local/bin/axonwall-update.pre-eluvixos
   echo "[+] Backed up legacy updater -> /usr/local/bin/axonwall-update.pre-eluvixos"
@@ -254,8 +292,9 @@ SHA_FILE="${TMPDIR_CHK}/eluvixos_${TARGET_VER}_amd64.deb.sha256"
 SIG_FILE="${TMPDIR_CHK}/eluvixos_${TARGET_VER}_amd64.deb.sha256.sig"
 
 echo "[*] Fetching release checksum & signature from ${BASE_URL}..."
-curl -fsSL -o "$SHA_FILE" "${BASE_URL}/eluvixos_${TARGET_VER}_amd64.deb.sha256"
-curl -fsSL -o "$SIG_FILE" "${BASE_URL}/eluvixos_${TARGET_VER}_amd64.deb.sha256.sig"
+CURL_HARDENED=(--proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 60)
+curl -fsSL "${CURL_HARDENED[@]}" -o "$SHA_FILE" "${BASE_URL}/eluvixos_${TARGET_VER}_amd64.deb.sha256"
+curl -fsSL "${CURL_HARDENED[@]}" -o "$SIG_FILE" "${BASE_URL}/eluvixos_${TARGET_VER}_amd64.deb.sha256.sig"
 
 openssl dgst -sha256 -verify /etc/eluvixos/release-signing.pub -signature "$SIG_FILE" "$SHA_FILE"
 echo "[+] Cryptographic signature verified for eluvixos_${TARGET_VER}_amd64.deb.sha256"

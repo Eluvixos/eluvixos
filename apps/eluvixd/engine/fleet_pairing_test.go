@@ -174,6 +174,10 @@ func TestFleetPairingLifecycleSecurityAndCertMinting(t *testing.T) {
 	if !redeemResp.UkiBinaryAvailable || redeemResp.UkiBinaryTicket == "" || redeemResp.UkiSha256 != efiSha {
 		t.Fatalf("expected binary ticket in response: %+v", redeemResp)
 	}
+	wantOfficialURL := "https://github.com/axonwall/axonwall/releases/download/v" + DefaultAxonwallUkiVersion + "/axonwall-edge-sku-vm-virtio.efi"
+	if redeemResp.OfficialReleaseURL != wantOfficialURL {
+		t.Fatalf("OfficialReleaseURL = %q, want %q", redeemResp.OfficialReleaseURL, wantOfficialURL)
+	}
 	if registered == nil || registered.NodeID != "kabuki-2" || registered.EdgeRole != "standby" {
 		t.Fatalf("expected node upsert callback invocation, got %+v", registered)
 	}

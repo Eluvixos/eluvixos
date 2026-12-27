@@ -6,7 +6,7 @@ services:
     container_name: axonwalld
     network_mode: host
     restart: unless-stopped
-    command: ["--socket", "/run/eluvixosd/agent.sock", "--boot-apply"]
+    command: ["--socket", "/run/eluvixos/agent.sock", "--boot-apply"]
     environment:
       - AXONWALL_SOCKET_GROUP=1001
       - AXONWALL_AGENT_TOKEN=${AXONWALL_AGENT_TOKEN:?AXONWALL_AGENT_TOKEN must be set}
@@ -21,7 +21,7 @@ services:
       - no-new-privileges:true
     read_only: true
     # Hunt S6-4: /run must NOT be a private tmpfs here — the agent
-    # socket lives in /run/eluvixosd, which UI/controller mount from
+    # socket lives in /run/eluvixos, which UI/controller mount from
     # the shared axonwall_run volume below. A tmpfs /run shadowed
     # that mount, so the socket was unreachable from the other
     # containers. (The old "path:path" tmpfs entries were also
@@ -32,11 +32,11 @@ services:
       - /var/lib/eluvixos
       - /etc/nftables.d
     volumes:
-      - axonwall_run:/run/eluvixosd
+      - axonwall_run:/run/eluvixos
     healthcheck:
       # Audit D16: the daemon exposes no HTTP endpoint; liveness is the
       # agent socket it serves on.
-      test: ["CMD", "test", "-S", "/run/eluvixosd/agent.sock"]
+      test: ["CMD", "test", "-S", "/run/eluvixos/agent.sock"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -68,8 +68,8 @@ services:
       - AXONWALL_FLEET_ADMIN_TOKEN=${AXONWALL_FLEET_ADMIN_TOKEN:?AXONWALL_FLEET_ADMIN_TOKEN must be set}
       - LOCAL_ADMIN_USER=${LOCAL_ADMIN_USER:-admin}
       - LOCAL_ADMIN_PASSWORD=${LOCAL_ADMIN_PASSWORD:?LOCAL_ADMIN_PASSWORD must be set}
-      - AGENT_SOCKET=/run/eluvixosd/agent.sock
-      - AGENT_API_SOCKET=/run/eluvixosd/agent-api.sock
+      - AGENT_SOCKET=/run/eluvixos/agent.sock
+      - AGENT_API_SOCKET=/run/eluvixos/agent-api.sock
       # Audit D8: v2 LDAPS listener is 6360, not 636 (see openldap below).
       - LDAP_URL=ldaps://openldap:6360
       - LDAP_BASE_DN=dc=axonwall,dc=internal
@@ -86,7 +86,7 @@ services:
     volumes:
       # Hunt S6-4: shared socket volume (see axonwalld above),
       # not a host bind-mount the daemon never wrote to.
-      - axonwall_run:/run/eluvixosd
+      - axonwall_run:/run/eluvixos
       - axonwall_certs:/etc/eluvixos/certs:ro
     healthcheck:
       # Audit D16: no curl exists in this image; use Node's fetch.
@@ -141,7 +141,7 @@ services:
       - CONTROLLER_PORT=2966
       - AXONWALL_FLEET_ENABLED=1
       - AXONWALL_AGENT_TOKEN=${AXONWALL_AGENT_TOKEN:?AXONWALL_AGENT_TOKEN must be set}
-      - AXONWALL_AGENT_API_SOCK=/run/eluvixosd/agent-api.sock
+      - AXONWALL_AGENT_API_SOCK=/run/eluvixos/agent-api.sock
       - AXONWALL_VM_IMPORT_URL=http://victoriametrics:8428/api/v1/import/prometheus
       - AXONWALL_VL_INSERT_URL=http://victorialogs:9428/insert/jsonline
       - AXONWALL_ZTP_TOKEN=${AXONWALL_ZTP_TOKEN:?AXONWALL_ZTP_TOKEN must be set}
@@ -149,7 +149,7 @@ services:
     volumes:
       # Hunt S6-4: shared socket volume (see axonwalld above),
       # not a host bind-mount the daemon never wrote to.
-      - axonwall_run:/run/eluvixosd
+      - axonwall_run:/run/eluvixos
       - axonwall_certs:/etc/eluvixos/certs
     healthcheck:
       # Audit D16: TCP-only check — every controller HTTP endpoint
@@ -289,7 +289,7 @@ services:
       - vl_data:/vl-data
 
 volumes:
-  # Hunt S6-4: shared /run/eluvixosd socket directory.
+  # Hunt S6-4: shared /run/eluvixos socket directory.
   axonwall_run:
   axonwall_certs:
   openldap_data:

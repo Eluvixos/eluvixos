@@ -197,7 +197,11 @@ fi
 # D-M9: the Axonwall Edge satellite binary and signed UKI are built & released
 # in github.com/axonwall/axonwall and consumed here as pinned, checksum-verified
 # release artifacts (matching MYELIN / HEADSCALE / K3S).
-AXONWALL_VERSION="0.30.1"
+AXONWALL_VERSION="$(tr -d 'v[:space:]' < "${ROOT_DIR}/AXONWALL_UKI_VERSION" 2>/dev/null || true)"
+if [[ -z "${AXONWALL_VERSION}" ]]; then
+  echo "[!] ERROR: AXONWALL_UKI_VERSION is missing or empty; refusing to build with unpinned Axonwall Edge artifacts." >&2
+  exit 1
+fi
 AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
 AXONWALL_UKI_VIRTIO_SHA256="b7567f5a4fd8049ec33ef5658a3c82a6d23ac5ee9add3b049869e492fe22ef8e"
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "k3s-storage" ]]; then
@@ -536,6 +540,17 @@ fi
 ln -sf axonwall-zbm-theme "${WORK_DIR}/usr/local/bin/generate-zbm"
 ln -sf axonwall-zbm-theme "${WORK_DIR}/usr/local/bin/zbm-kcl"
 
+# Create eluvix* brand-primary symlinks strictly for binaries staged in this edition
+[[ -f "${WORK_DIR}/usr/sbin/axonwalld" ]] && ln -sf axonwalld "${WORK_DIR}/usr/sbin/eluvixd"
+[[ -f "${WORK_DIR}/usr/sbin/axonwall-console" ]] && ln -sf axonwall-console "${WORK_DIR}/usr/sbin/eluvixos-console"
+[[ -f "${WORK_DIR}/usr/sbin/axonwall-satellite" ]] && ln -sf axonwall-satellite "${WORK_DIR}/usr/sbin/eluvixos-satellite"
+[[ -f "${WORK_DIR}/usr/local/bin/axonwallctl" ]] && ln -sf axonwallctl "${WORK_DIR}/usr/local/bin/eluvixctl"
+for _staged_bin in "${WORK_DIR}/usr/local/bin/"axonwall-*; do
+  [[ -f "${_staged_bin}" && ! -L "${_staged_bin}" ]] || continue
+  _bn="$(basename "${_staged_bin}")"
+  ln -sf "${_bn}" "${WORK_DIR}/usr/local/bin/eluvixos-${_bn#axonwall-}"
+done
+
 if [[ -f "${ROOT_DIR}/packaging/iso/branding/theme-zbm-uki.py" ]]; then
   mkdir -p "${WORK_DIR}/usr/lib/eluvixos"
   cp "${ROOT_DIR}/packaging/iso/branding/theme-zbm-uki.py" "${WORK_DIR}/usr/lib/eluvixos/theme-zbm-uki.py"
@@ -704,6 +719,7 @@ if [[ -f "${CHROOT_SRC}/etc/systemd/system/ssh.service.d/10-axonwall-hostkeys.co
 fi
 
 echo "${VERSION}" > "${WORK_DIR}/etc/eluvixos/version"
+printf '%s\n' "${AXONWALL_VERSION}" > "${WORK_DIR}/etc/eluvixos/uki-version"
 # D-M9 (marker): the canonical edition file. Every package ships its
 # own edition, so the installed system always carries the record the
 # updater trusts first. (A regular payload file like `version`, not a
@@ -931,7 +947,7 @@ fi # EDITION == axonwall|minimal: end of Next.js + controller bundle
 # (Main's fc576368 excludes the same two files; the grep -vE form below
 # is its equivalent implementation.)
 if [[ -d "${WORK_DIR}/etc" ]]; then
-  (cd "${WORK_DIR}" && find etc -type f | sed 's|^|/|' | grep -vE '^/etc/eluvixos/(version|edition|\.(minimal|vault|k3s|beaver)-edition|workstation\.disabled|release-signing\.pub|release-signing\.d/.*)$' | LC_ALL=C sort) > "${WORK_DIR}/DEBIAN/conffiles"
+  (cd "${WORK_DIR}" && find etc -type f | sed 's|^|/|' | grep -vE '^/etc/eluvixos/(version|uki-version|edition|\.(minimal|vault|k3s|beaver)-edition|workstation\.disabled|release-signing\.pub|release-signing\.d/.*)$' | LC_ALL=C sort) > "${WORK_DIR}/DEBIAN/conffiles"
   chmod 0644 "${WORK_DIR}/DEBIAN/conffiles"
 fi
 
@@ -942,17 +958,20 @@ fi
 # package, and on a flavor package missing its own required payload.
 if [[ "${EDITION}" == "vault" || "${EDITION}" == "k3s-storage" ]]; then
   for _ngfw_file in \
-    usr/sbin/axonwalld usr/sbin/headscale usr/sbin/litestream \
+    usr/sbin/axonwalld usr/sbin/eluvixd usr/sbin/headscale usr/sbin/litestream \
     usr/local/bin/helm usr/local/bin/kubectl \
-    usr/local/bin/axonwallctl usr/local/bin/axonwall-tui \
-    usr/local/bin/axonwall-firstboot usr/local/bin/axonwall-import \
-    usr/local/bin/axonwall-ha-notify usr/local/bin/axonwall-cloud-init \
+    usr/local/bin/axonwallctl usr/local/bin/eluvixctl \
+    usr/local/bin/axonwall-tui usr/local/bin/eluvixos-tui \
+    usr/local/bin/axonwall-firstboot usr/local/bin/eluvixos-firstboot \
+    usr/local/bin/axonwall-import usr/local/bin/eluvixos-import \
+    usr/local/bin/axonwall-ha-notify usr/local/bin/eluvixos-ha-notify \
+    usr/local/bin/axonwall-cloud-init usr/local/bin/eluvixos-cloud-init \
     lib/systemd/system/axonwalld.service \
     lib/systemd/system/axonwall-ui.service \
     lib/systemd/system/axonwall-controller.service \
     lib/systemd/system/headscale.service \
     etc/headscale/config.yaml usr/share/eluvixos/lockdown.nft; do
-    if [[ -e "${WORK_DIR}/${_ngfw_file}" ]]; then
+    if [[ -e "${WORK_DIR}/${_ngfw_file}" || -L "${WORK_DIR}/${_ngfw_file}" ]]; then
       echo "[!] ERROR: flavor package '${PKG_NAME}' contains NGFW-only payload '${_ngfw_file}'; refusing to build an NGFW-equivalent ${EDITION} package." >&2
       exit 1
     fi
@@ -981,10 +1000,11 @@ if [[ "${EDITION}" == "vault" || "${EDITION}" == "k3s-storage" ]]; then
   fi
 elif [[ "${EDITION}" == "minimal" ]]; then
   for _min_forbidden in \
-    usr/sbin/headscale usr/sbin/litestream usr/sbin/axonwall-satellite \
+    usr/sbin/headscale usr/sbin/litestream usr/sbin/axonwall-satellite usr/sbin/eluvixos-satellite \
     usr/local/bin/helm usr/local/bin/kubectl \
-    usr/local/bin/axonwall-import usr/local/bin/axonwall-ha-notify \
-    usr/local/bin/axonwall-hunt-rootkits usr/local/bin/hunt-io-uring-implants.sh \
+    usr/local/bin/axonwall-import usr/local/bin/eluvixos-import \
+    usr/local/bin/axonwall-ha-notify usr/local/bin/eluvixos-ha-notify \
+    usr/local/bin/axonwall-hunt-rootkits usr/local/bin/eluvixos-hunt-rootkits usr/local/bin/hunt-io-uring-implants.sh \
     usr/local/bin/hunt-ebpf-rootkits.sh usr/local/bin/audit_hidden_bpf_prog_idr.py \
     lib/systemd/system/headscale.service lib/systemd/system/k3s.service \
     etc/headscale/config.yaml etc/rkhunter.conf.local etc/eluvixos/starship.toml \
@@ -1005,7 +1025,7 @@ elif [[ "${EDITION}" == "minimal" ]]; then
   done
   for _min_req in \
     etc/eluvixos/.minimal-edition etc/eluvixos/workstation.disabled \
-    usr/sbin/axonwalld usr/sbin/axonwall-console \
+    usr/sbin/axonwalld usr/sbin/eluvixd usr/sbin/axonwall-console usr/sbin/eluvixos-console \
     opt/eluvixos/apps/eluvixos-controller/dist/index.js \
     lib/systemd/system/axonwalld.service \
     lib/systemd/system/axonwall-ui.service \

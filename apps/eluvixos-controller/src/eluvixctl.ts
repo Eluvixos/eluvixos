@@ -5637,6 +5637,58 @@ ${cBold}SECTIONS (/etc/eluvixos/<section>.yaml):${cReset}
 `);
 }
 
+function unescapeMountInfoPath(raw: string): string {
+  return raw
+    .replaceAll('\\040', ' ')
+    .replaceAll('\\011', '\t')
+    .replaceAll('\\012', '\n')
+    .replaceAll('\\134', '\\');
+}
+
+function detectSeparateMountpoint(
+  targetPath: string,
+  mountInfoFile: string
+): { mounted: boolean; detail?: string } {
+  const resolvedTarget = path.resolve(targetPath);
+  try {
+    if (mountInfoFile && fs.existsSync(mountInfoFile)) {
+      const lines = fs.readFileSync(mountInfoFile, 'utf8').split('\n');
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const sepIdx = trimmed.indexOf(' - ');
+        const left = (sepIdx >= 0 ? trimmed.slice(0, sepIdx) : trimmed).split(/\s+/);
+        if (left.length < 5) continue;
+        const mountPoint = path.resolve(unescapeMountInfoPath(left[4]));
+        if (mountPoint === resolvedTarget) {
+          const right = sepIdx >= 0 ? trimmed.slice(sepIdx + 3).split(/\s+/) : [];
+          const fstype = right[0] || 'filesystem';
+          const source = right[1] ? unescapeMountInfoPath(right[1]) : '';
+          return {
+            mounted: true,
+            detail: `${fstype}${source ? ` (${source})` : ''} is mounted on ${resolvedTarget}`,
+          };
+        }
+      }
+    }
+  } catch {}
+  try {
+    if (fs.existsSync(resolvedTarget)) {
+      const st = fs.lstatSync(resolvedTarget);
+      if (!st.isSymbolicLink()) {
+        const parentSt = fs.lstatSync(path.dirname(resolvedTarget));
+        if (st.dev !== parentSt.dev) {
+          return {
+            mounted: true,
+            detail: `separate filesystem device (dev=${st.dev}) is mounted on ${resolvedTarget}`,
+          };
+        }
+      }
+    }
+  } catch {}
+  return { mounted: false };
+}
+
 function cmdMigrateFromAxonwall(args: string[]): void {
   const dryRun = args.includes('--dry-run');
   const readFlag = (name: string, fallback: string): string => {
@@ -5644,6 +5696,7 @@ function cmdMigrateFromAxonwall(args: string[]): void {
     const found = args.find((a) => a.startsWith(prefix));
     return found ? found.slice(prefix.length) : fallback;
   };
+  const mountInfoFile = readFlag('mountinfo-file', '/proc/self/mountinfo');
 
   const pairs: Array<{ label: string; src: string; dst: string; rewriteManaged: boolean }> = [
     {
@@ -5660,6 +5713,30 @@ function cmdMigrateFromAxonwall(args: string[]): void {
     },
   ];
 
+  const rewriteLegacyPaths = (raw: string): string =>
+    raw
+      .replaceAll('/etc/axonwall/', '/etc/eluvixos/')
+      .replaceAll('/var/lib/axonwall/', '/var/lib/eluvixos/')
+      .replaceAll('/run/axonwall/', '/run/eluvixos/')
+      .replaceAll('/run/eluvixosd/', '/run/eluvixos/');
+
+  const rewriteFileAtomically = (filePath: string): void => {
+    if (!fs.existsSync(filePath)) return;
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) return;
+    const mode = st.mode & 0o777;
+    const orig = fs.readFileSync(filePath, 'utf8');
+    const next = rewriteLegacyPaths(orig);
+    if (next === orig) return;
+    const tmpPath = path.join(
+      path.dirname(filePath),
+      `.${path.basename(filePath)}.mig-${process.pid}`
+    );
+    fs.writeFileSync(tmpPath, next, { mode });
+    fs.chmodSync(tmpPath, mode);
+    fs.renameSync(tmpPath, filePath);
+  };
+
   const rewriteDir = (dir: string) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -5667,17 +5744,27 @@ function cmdMigrateFromAxonwall(args: string[]): void {
       if (entry.isDirectory()) {
         rewriteDir(full);
       } else if (entry.isFile() && /\.(json|ya?ml|cfg|conf|env)$/i.test(entry.name)) {
-        const mode = fs.statSync(full).mode & 0o777;
-        const orig = fs.readFileSync(full, 'utf8');
-        const next = orig
-          .replaceAll('/etc/axonwall/', '/etc/eluvixos/')
-          .replaceAll('/var/lib/axonwall/', '/var/lib/eluvixos/');
-        if (next !== orig) {
-          fs.writeFileSync(full, next, { mode });
-        }
+        rewriteFileAtomically(full);
       }
     }
   };
+
+  // Pre-flight fail-closed check across ALL actionable pairs before mutating anything:
+  // copying an active ZFS dataset mountpoint (e.g. zroot/data/axonwall on /var/lib/axonwall)
+  // onto /var/lib/eluvixos spills state onto the root Boot Environment and fails on renameSync(EBUSY).
+  for (const pair of pairs) {
+    if (!fs.existsSync(pair.src)) continue;
+    if (fs.lstatSync(pair.src).isSymbolicLink()) continue;
+    if (fs.existsSync(pair.dst)) continue;
+    const mnt = detectSeparateMountpoint(pair.src, mountInfoFile);
+    if (mnt.mounted) {
+      throw new Error(
+        `Refusing to migrate ${pair.label} (${pair.src} -> ${pair.dst}): ${mnt.detail}. ` +
+          `Copying and renaming an active mountpoint spills state onto the root Boot Environment and fails with EBUSY. ` +
+          `Use scripts/migrate-axonwall-to-eluvixos.sh to bind-mount and re-point the dataset cleanly.`
+      );
+    }
+  }
 
   for (const pair of pairs) {
     if (!fs.existsSync(pair.src)) {
@@ -5700,12 +5787,8 @@ function cmdMigrateFromAxonwall(args: string[]): void {
     fs.cpSync(pair.src, pair.dst, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
     if (pair.rewriteManaged) {
       rewriteDir(path.join(pair.dst, 'managed'));
-      const haproxyCfg = path.join(pair.dst, 'haproxy.cfg');
-      if (fs.existsSync(haproxyCfg) && fs.statSync(haproxyCfg).isFile()) {
-        const mode = fs.statSync(haproxyCfg).mode & 0o777;
-        const orig = fs.readFileSync(haproxyCfg, 'utf8');
-        const next = orig.replaceAll('/etc/axonwall/', '/etc/eluvixos/');
-        if (next !== orig) fs.writeFileSync(haproxyCfg, next, { mode });
+      for (const topFile of ['haproxy.cfg', 'axonwall.env', 'controller.env']) {
+        rewriteFileAtomically(path.join(pair.dst, topFile));
       }
     }
     const backup = `${pair.src}.pre-eluvixos`;

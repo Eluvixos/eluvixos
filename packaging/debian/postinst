@@ -23,8 +23,8 @@ atomic_write_file() {
 }
 
 
-# D-M9: this postinst serves all four editions (axonwall, minimal, vault,
-# k3s-storage). The optional blocks (headscale, zshell/vim, NGFW-only
+# D-M9: this postinst serves all five editions (axonwall, beaver, minimal,
+# vault, k3s-storage). The optional blocks (headscale, zshell/vim, NGFW-only
 # units) are gated on the installed edition so installing a flavor
 # package never creates unwanted identity/state.
 # Detection mirrors axonwall-update, in the same order: (1) the
@@ -40,20 +40,21 @@ if [ -f /etc/eluvixos/edition ]; then
   _file_edition="$(tr -d ' \t\r\n' < /etc/eluvixos/edition 2>/dev/null || true)"
   if [ -n "$_file_edition" ]; then
     case "$_file_edition" in
-      axonwall|minimal|vault|k3s-storage)
+      axonwall|beaver|minimal|vault|k3s-storage)
         AXONWALL_EDITION="$_file_edition"
         _EDITION_FROM_FILE=1
         ;;
       *)
-        echo "Error: /etc/eluvixos/edition contains '${_file_edition}' (expected axonwall, minimal, vault, or k3s-storage); fix the file and re-run dpkg --configure." >&2
+        echo "Error: /etc/eluvixos/edition contains '${_file_edition}' (expected axonwall, beaver, minimal, vault, or k3s-storage); fix the file and re-run dpkg --configure." >&2
         exit 1
         ;;
     esac
     _contradiction=0
-    if [ "$AXONWALL_EDITION" = "vault" ] && { [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
-    if [ "$AXONWALL_EDITION" = "k3s-storage" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
-    if [ "$AXONWALL_EDITION" = "minimal" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ]; }; then _contradiction=1; fi
-    if [ "$AXONWALL_EDITION" = "axonwall" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
+    if [ "$AXONWALL_EDITION" = "vault" ] && { [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
+    if [ "$AXONWALL_EDITION" = "k3s-storage" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.minimal-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
+    if [ "$AXONWALL_EDITION" = "minimal" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
+    if [ "$AXONWALL_EDITION" = "beaver" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
+    if [ "$AXONWALL_EDITION" = "axonwall" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
     if [ "$_contradiction" = "1" ]; then
       echo "Error: /etc/eluvixos/edition says '${AXONWALL_EDITION}' but a legacy edition marker disagrees; the installed edition is ambiguous. Remove the wrong marker and re-run dpkg --configure." >&2
       exit 1
@@ -68,16 +69,20 @@ if [ "$_EDITION_FROM_FILE" = "0" ]; then
   _vault_marker=0
   _k3s_marker=0
   _minimal_marker=0
+  _beaver_marker=0
   [ -f /etc/eluvixos/.vault-edition ] && _vault_marker=1
   [ -f /etc/eluvixos/.k3s-edition ] && _k3s_marker=1
   [ -f /etc/eluvixos/.minimal-edition ] && _minimal_marker=1
-  if [ "$((_vault_marker + _k3s_marker + _minimal_marker))" -gt 1 ]; then
+  [ -f /etc/eluvixos/.beaver-edition ] && _beaver_marker=1
+  if [ "$((_vault_marker + _k3s_marker + _minimal_marker + _beaver_marker))" -gt 1 ]; then
     echo "Error: multiple conflicting edition markers exist under /etc/eluvixos/; the installed edition is ambiguous. Remove the wrong marker(s) and re-run dpkg --configure." >&2
     exit 1
   elif [ "$_vault_marker" = "1" ]; then
     AXONWALL_EDITION="vault"
   elif [ "$_k3s_marker" = "1" ]; then
     AXONWALL_EDITION="k3s-storage"
+  elif [ "$_beaver_marker" = "1" ]; then
+    AXONWALL_EDITION="beaver"
   elif [ "$_minimal_marker" = "1" ]; then
     AXONWALL_EDITION="minimal"
   elif grep -qsE '(^|[[:space:]])(axonwall_edition|axonwall\.edition)=[^[:space:]]+' /proc/cmdline 2>/dev/null; then
@@ -88,11 +93,11 @@ if [ "$_EDITION_FROM_FILE" = "0" ]; then
       exit 1
     fi
     case "$_cmdline_editions" in
-      axonwall|minimal|vault|k3s-storage)
+      axonwall|beaver|minimal|vault|k3s-storage)
         AXONWALL_EDITION="$_cmdline_editions"
         ;;
       *)
-        echo "Error: unknown edition '${_cmdline_editions}' in kernel cmdline (expected axonwall, minimal, vault, or k3s-storage); refusing to guess. Fix the cmdline/markers and re-run dpkg --configure." >&2
+        echo "Error: unknown edition '${_cmdline_editions}' in kernel cmdline (expected axonwall, beaver, minimal, vault, or k3s-storage); refusing to guess. Fix the cmdline/markers and re-run dpkg --configure." >&2
         exit 1
         ;;
     esac
@@ -100,7 +105,7 @@ if [ "$_EDITION_FROM_FILE" = "0" ]; then
     echo "Warning: no edition signal found (no /etc/eluvixos/edition, no legacy marker, no axonwall.edition kernel cmdline), but the NGFW daemon is present, so assuming axonwall. Create /etc/eluvixos/edition containing the edition name to record it explicitly." >&2
     AXONWALL_EDITION="axonwall"
   else
-    echo "Error: cannot determine the installed edition: no /etc/eluvixos/edition, no legacy marker (.minimal-edition/.vault-edition/.k3s-edition), no axonwall.edition kernel cmdline, and no NGFW payload (/usr/sbin/axonwalld absent). Create /etc/eluvixos/edition containing one of axonwall, minimal, vault, k3s-storage and re-run dpkg --configure." >&2
+    echo "Error: cannot determine the installed edition: no /etc/eluvixos/edition, no legacy marker (.beaver-edition/.minimal-edition/.vault-edition/.k3s-edition), no axonwall.edition kernel cmdline, and no NGFW payload (/usr/sbin/axonwalld absent). Create /etc/eluvixos/edition containing one of axonwall, beaver, minimal, vault, k3s-storage and re-run dpkg --configure." >&2
     exit 1
   fi
 fi
@@ -130,7 +135,7 @@ case "$1" in
         if ! getent group axonwall-api >/dev/null 2>&1; then
             groupadd --system axonwall-api
         fi
-        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
+        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "beaver" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
         # Create axonwall system user and group if not already present
         if ! getent group axonwall >/dev/null 2>&1; then
             groupadd --system axonwall
@@ -159,7 +164,7 @@ case "$1" in
         # Headscale identity split (B-12 follow-up / SEC-H25): headscale runs
         # strictly as axonwall-headscale:axonwall-headscale (not in axonwall-api).
         # UI/controller join axonwall-headscale solely for config/socket access.
-        if [ "${AXONWALL_EDITION}" = "axonwall" ]; then
+        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "beaver" ]; then
             if ! getent group axonwall-headscale >/dev/null 2>&1; then
                 groupadd --system axonwall-headscale
             fi
@@ -205,7 +210,7 @@ case "$1" in
         fi
         chown root:axonwall-api /var/log/eluvixos
         chmod 1770 /var/log/eluvixos
-        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
+        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "beaver" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
         mkdir -p /var/cache/axonwall-ui /opt/eluvixos
         mkdir -p /var/lib/eluvixos/bundles /var/lib/eluvixos/etc-axonwall /var/lib/eluvixos/gitops /var/lib/eluvixos/captures /var/lib/eluvixos/backups
         mkdir -p /var/lib/eluvixos/home /var/lib/eluvixos/ldap/config /var/lib/eluvixos/ldap/data /var/lib/eluvixos/ldap/accesslog /var/lib/eluvixos/ldap/backups
@@ -249,7 +254,12 @@ case "$1" in
                 chmod 0660 "$f" 2>/dev/null || true
             fi
         done
-        if [ "${AXONWALL_EDITION}" = "axonwall" ]; then
+        if [ "${AXONWALL_EDITION}" = "beaver" ]; then
+            mkdir -p /var/log/eluvixos-beaver /var/lib/eluvixos/beaver/spool
+            chown -R axonwall:axonwall-api /var/log/eluvixos-beaver /var/lib/eluvixos/beaver
+            chmod 2770 /var/log/eluvixos-beaver /var/lib/eluvixos/beaver /var/lib/eluvixos/beaver/spool 2>/dev/null || true
+        fi
+        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "beaver" ]; then
             mkdir -p /var/lib/eluvixos/headscale /run/headscale
             chown -R axonwall-headscale:axonwall-headscale /var/lib/eluvixos/headscale
             chown axonwall-headscale:axonwall-headscale /run/headscale
@@ -304,9 +314,14 @@ case "$1" in
             fi
         fi
 
-        # Register /usr/local/bin/axonwall-opshell in /etc/shells
-        if [ -f /etc/shells ] && ! grep -qxF '/usr/local/bin/axonwall-opshell' /etc/shells; then
-            echo '/usr/local/bin/axonwall-opshell' >> /etc/shells
+        # Register /usr/local/bin/axonwall-opshell and /usr/local/bin/eluvixos-opshell in /etc/shells
+        if [ -f /etc/shells ]; then
+            if ! grep -qxF '/usr/local/bin/axonwall-opshell' /etc/shells; then
+                echo '/usr/local/bin/axonwall-opshell' >> /etc/shells
+            fi
+            if ! grep -qxF '/usr/local/bin/eluvixos-opshell' /etc/shells; then
+                echo '/usr/local/bin/eluvixos-opshell' >> /etc/shells
+            fi
         fi
 
         # Ensure /etc/sudoers.d/axonwall has mode 0440
@@ -406,7 +421,7 @@ case "$1" in
             # source and covers k3s-storage explicitly instead of
             # relying on a chown to a nonexistent user failing
             # silently.)
-            if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
+            if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "beaver" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
                 chown axonwall-controller:axonwall-controller /etc/eluvixos/certs/hub.key /etc/eluvixos/certs/hub.crt 2>/dev/null || true
                 chmod 0600 /etc/eluvixos/certs/hub.key 2>/dev/null || true
             elif [ "${AXONWALL_EDITION}" = "vault" ]; then
@@ -420,8 +435,8 @@ case "$1" in
         fi
 
         # D-M9: control-plane secrets (axonwall.env JWT/ZTP/admin password,
-        # controller.env, agent.token) are for axonwall & minimal only.
-        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
+        # controller.env, agent.token) are for axonwall, beaver & minimal only.
+        if [ "${AXONWALL_EDITION}" = "axonwall" ] || [ "${AXONWALL_EDITION}" = "beaver" ] || [ "${AXONWALL_EDITION}" = "minimal" ]; then
         # 4. Generate default environment secrets if absent
         if [ ! -s /etc/eluvixos/axonwall.env ]; then
             JWT_SECRET="$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
@@ -453,19 +468,60 @@ ENV_EOF
             )
         fi
 
-        # 4b. B-12 migration for upgrades: split the ZTP token out of a
-        # monolith axonwall.env written before the service-identity split,
-        # and re-assert the split ownership (idempotent).
-        if [ -f /etc/eluvixos/axonwall.env ]; then
+        # 4b. Upgrade auto-heal & B-12 migration:
+        #   - Rewrite legacy /run/axonwall, /run/eluvixosd, /etc/axonwall, and
+        #     /var/lib/axonwall paths inside axonwall.env and controller.env
+        #     atomically (without following symlinks) so upgraded 0.27.x/0.30.x
+        #     boxes connect to /run/eluvixos/agent-api.sock instead of ENOENT.
+        #   - Split AXONWALL_ZTP_TOKEN out of pre-B-12 monolith axonwall.env.
+        if [ -f /etc/eluvixos/axonwall.env ] && [ ! -L /etc/eluvixos/axonwall.env ]; then
+            if grep -qE '/(run|etc|var/lib)/(axonwall|eluvixosd)/' /etc/eluvixos/axonwall.env 2>/dev/null; then
+                (
+                    umask 077
+                    _tmp_aenv="$(mktemp /etc/eluvixos/.axonwall.env.XXXXXX)" || exit 1
+                    sed \
+                        -e 's|/run/axonwall/|/run/eluvixos/|g' \
+                        -e 's|/run/eluvixosd/|/run/eluvixos/|g' \
+                        -e 's|/etc/axonwall/|/etc/eluvixos/|g' \
+                        -e 's|/var/lib/axonwall/|/var/lib/eluvixos/|g' \
+                        /etc/eluvixos/axonwall.env > "${_tmp_aenv}"
+                    chown axonwall:axonwall "${_tmp_aenv}" 2>/dev/null || true
+                    chmod 0600 "${_tmp_aenv}" 2>/dev/null || true
+                    mv -f "${_tmp_aenv}" /etc/eluvixos/axonwall.env
+                )
+            fi
             chown axonwall:axonwall /etc/eluvixos/axonwall.env 2>/dev/null || true
             chmod 0600 /etc/eluvixos/axonwall.env 2>/dev/null || true
             if [ ! -s /etc/eluvixos/controller.env ] && grep -q '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env; then
                 (
                     umask 077
-                    grep '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env > /etc/eluvixos/controller.env || true
-                    chown root:axonwall-controller /etc/eluvixos/controller.env 2>/dev/null || true
-                    chmod 0640 /etc/eluvixos/controller.env 2>/dev/null || true
-                    sed -i '/^AXONWALL_ZTP_TOKEN=/d' /etc/eluvixos/axonwall.env
+                    _tmp_ztp_cenv="$(mktemp /etc/eluvixos/.controller.env.XXXXXX)" || exit 1
+                    grep '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env > "${_tmp_ztp_cenv}" || true
+                    chown root:axonwall-controller "${_tmp_ztp_cenv}" 2>/dev/null || true
+                    chmod 0640 "${_tmp_ztp_cenv}" 2>/dev/null || true
+                    mv -f "${_tmp_ztp_cenv}" /etc/eluvixos/controller.env
+                    _tmp_strip_aenv="$(mktemp /etc/eluvixos/.axonwall.env.XXXXXX)" || exit 1
+                    grep -v '^AXONWALL_ZTP_TOKEN=' /etc/eluvixos/axonwall.env > "${_tmp_strip_aenv}" || true
+                    chown axonwall:axonwall "${_tmp_strip_aenv}" 2>/dev/null || true
+                    chmod 0600 "${_tmp_strip_aenv}" 2>/dev/null || true
+                    mv -f "${_tmp_strip_aenv}" /etc/eluvixos/axonwall.env
+                )
+            fi
+        fi
+        if [ -f /etc/eluvixos/controller.env ] && [ ! -L /etc/eluvixos/controller.env ]; then
+            if grep -qE '/(run|etc|var/lib)/(axonwall|eluvixosd)/' /etc/eluvixos/controller.env 2>/dev/null; then
+                (
+                    umask 077
+                    _tmp_cenv_mig="$(mktemp /etc/eluvixos/.controller.env.XXXXXX)" || exit 1
+                    sed \
+                        -e 's|/run/axonwall/|/run/eluvixos/|g' \
+                        -e 's|/run/eluvixosd/|/run/eluvixos/|g' \
+                        -e 's|/etc/axonwall/|/etc/eluvixos/|g' \
+                        -e 's|/var/lib/axonwall/|/var/lib/eluvixos/|g' \
+                        /etc/eluvixos/controller.env > "${_tmp_cenv_mig}"
+                    chown root:axonwall-controller "${_tmp_cenv_mig}" 2>/dev/null || true
+                    chmod 0640 "${_tmp_cenv_mig}" 2>/dev/null || true
+                    mv -f "${_tmp_cenv_mig}" /etc/eluvixos/controller.env
                 )
             fi
         fi
@@ -629,6 +685,16 @@ ENV_EOF
             [ -e /usr/local/bin/generate-zbm ] || ln -sf /usr/local/bin/axonwall-zbm-theme /usr/local/bin/generate-zbm 2>/dev/null || true
             [ -e /usr/local/bin/zbm-kcl ] || ln -sf /usr/local/bin/axonwall-zbm-theme /usr/local/bin/zbm-kcl 2>/dev/null || true
         fi
+        [ -x /usr/sbin/axonwalld ] && [ ! -e /usr/sbin/eluvixd ] && ln -sf axonwalld /usr/sbin/eluvixd 2>/dev/null || true
+        [ -x /usr/sbin/axonwall-console ] && [ ! -e /usr/sbin/eluvixos-console ] && ln -sf axonwall-console /usr/sbin/eluvixos-console 2>/dev/null || true
+        [ -x /usr/sbin/axonwall-satellite ] && [ ! -e /usr/sbin/eluvixos-satellite ] && ln -sf axonwall-satellite /usr/sbin/eluvixos-satellite 2>/dev/null || true
+        [ -x /usr/local/bin/axonwallctl ] && [ ! -e /usr/local/bin/eluvixctl ] && ln -sf axonwallctl /usr/local/bin/eluvixctl 2>/dev/null || true
+        for _ax_tool in /usr/local/bin/axonwall-*; do
+            [ -f "$_ax_tool" ] && [ ! -L "$_ax_tool" ] || continue
+            _ax_bn="$(basename "$_ax_tool")"
+            _el_link="/usr/local/bin/eluvixos-${_ax_bn#axonwall-}"
+            [ -e "$_el_link" ] || ln -sf "$_ax_bn" "$_el_link" 2>/dev/null || true
+        done
 
         for vim_bin in /usr/bin/vim.basic /usr/bin/vim.nox /usr/bin/vim.tiny /usr/bin/vim; do
             if [ -x "$vim_bin" ] && command -v update-alternatives >/dev/null 2>&1; then

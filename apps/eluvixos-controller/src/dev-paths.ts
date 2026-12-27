@@ -271,13 +271,40 @@ export function detectHostOSFamily(): 'arch' | 'alpine' | 'debian' | 'linux' {
   return 'linux';
 }
 
+const warnedLegacyAgentSocketPaths = new Set<string>();
+
+function normalizeLegacyAgentSocketEnv(
+  envName: string,
+  rawValue: string | undefined
+): string | undefined {
+  if (!rawValue || !rawValue.trim()) return rawValue;
+  const trimmed = rawValue.trim();
+  const posixNorm = path.posix.normalize(trimmed);
+  if (posixNorm.startsWith('/run/axonwall/') || posixNorm.startsWith('/run/eluvixosd/')) {
+    const remapped = path.posix.join('/run/eluvixos', path.posix.basename(posixNorm));
+    if (!warnedLegacyAgentSocketPaths.has(envName)) {
+      warnedLegacyAgentSocketPaths.add(envName);
+      console.warn(`[Migration] Remapping legacy ${envName}=${trimmed} -> ${remapped}`);
+    }
+    return remapped;
+  }
+  return rawValue;
+}
+
 function resolveAgentSocket(runDir: string, devMode: boolean): string {
   // Hunt2 S2-12: the agent token is sent to this socket, so an env
   // override must stay under the production run/state dirs (the
   // socket-ownership check at connect time is in mcp/server.ts).
+  const sockEnvName = process.env.AXONWALL_AGENT_API_SOCK
+    ? 'AXONWALL_AGENT_API_SOCK'
+    : 'AGENT_API_SOCKET';
+  const sockRaw = normalizeLegacyAgentSocketEnv(
+    sockEnvName,
+    process.env.AXONWALL_AGENT_API_SOCK || process.env.AGENT_API_SOCKET
+  );
   const explicit = validateEnvPath(
-    process.env.AXONWALL_AGENT_API_SOCK ? 'AXONWALL_AGENT_API_SOCK' : 'AGENT_API_SOCKET',
-    process.env.AXONWALL_AGENT_API_SOCK || process.env.AGENT_API_SOCKET,
+    sockEnvName,
+    sockRaw,
     'any',
     ['/run/eluvixos']
   );

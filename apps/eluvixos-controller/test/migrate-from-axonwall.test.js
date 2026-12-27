@@ -20,6 +20,16 @@ test('eluvixctl migrate-from-axonwall migrates legacy dirs preserving permission
     const caKey = path.join(srcEtc, 'pki', 'fleet-ca.key');
     fs.writeFileSync(caKey, 'TEST-CA-KEY\n', { mode: 0o600 });
     fs.writeFileSync(
+      path.join(srcEtc, 'axonwall.env'),
+      'JWT_SECRET=test\nAGENT_SOCKET_PATH=/run/axonwall/agent.sock\nAGENT_API_SOCKET=/run/axonwall/agent-api.sock\n',
+      { mode: 0o600 }
+    );
+    fs.writeFileSync(
+      path.join(srcEtc, 'controller.env'),
+      'AXONWALL_AGENT_API_SOCK=/run/eluvixosd/agent-api.sock\n',
+      { mode: 0o640 }
+    );
+    fs.writeFileSync(
       path.join(srcEtc, 'managed', 'haproxy_config.json'),
       JSON.stringify({ certPath: '/etc/axonwall/certs/site.pem' }),
       { mode: 0o640 }
@@ -59,7 +69,70 @@ test('eluvixctl migrate-from-axonwall migrates legacy dirs preserving permission
     assert.match(migratedManaged, /\/etc\/eluvixos\/certs\/site\.pem/);
     assert.doesNotMatch(migratedManaged, /\/etc\/axonwall\/certs\/site\.pem/);
 
+    const migratedEnvPath = path.join(dstEtc, 'axonwall.env');
+    const migratedEnv = fs.readFileSync(migratedEnvPath, 'utf8');
+    assert.match(migratedEnv, /AGENT_API_SOCKET=\/run\/eluvixos\/agent-api\.sock/);
+    assert.doesNotMatch(migratedEnv, /\/run\/axonwall\//);
+    assert.equal(fs.statSync(migratedEnvPath).mode & 0o777, 0o600);
+
+    const migratedCtrlEnvPath = path.join(dstEtc, 'controller.env');
+    assert.match(
+      fs.readFileSync(migratedCtrlEnvPath, 'utf8'),
+      /AXONWALL_AGENT_API_SOCK=\/run\/eluvixos\/agent-api\.sock/
+    );
+    assert.equal(fs.statSync(migratedCtrlEnvPath).mode & 0o777, 0o640);
+
     assert.equal(fs.readFileSync(path.join(dstVar, 'state.json'), 'utf8'), '{"ok":true}\n');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('eluvixctl migrate-from-axonwall fails closed before mutating when source is a separate ZFS mountpoint', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eluvixos-migrate-zfs-'));
+  try {
+    const srcEtc = path.join(tmp, 'etc-axonwall');
+    const dstEtc = path.join(tmp, 'etc-eluvixos');
+    const srcVar = path.join(tmp, 'var-axonwall');
+    const dstVar = path.join(tmp, 'var-eluvixos');
+    const mountInfo = path.join(tmp, 'mountinfo');
+
+    fs.mkdirSync(srcEtc, { recursive: true });
+    fs.mkdirSync(srcVar, { recursive: true });
+    fs.writeFileSync(path.join(srcEtc, 'firewall.yaml'), 'version: 1\n', { mode: 0o640 });
+    fs.writeFileSync(path.join(srcVar, 'state.json'), '{"zfs":true}\n', { mode: 0o640 });
+
+    const escapedSrcVar = srcVar.replaceAll(' ', '\\040');
+    fs.writeFileSync(
+      mountInfo,
+      `42 29 0:38 / ${escapedSrcVar} rw,noatime,xattr,posixacl - zfs zroot/data/axonwall rw\n`,
+      'utf8'
+    );
+
+    const cli = path.resolve('dist/eluvixctl.js');
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [
+            cli,
+            'migrate-from-axonwall',
+            `--src-etc=${srcEtc}`,
+            `--dst-etc=${dstEtc}`,
+            `--src-var=${srcVar}`,
+            `--dst-var=${dstVar}`,
+            `--mountinfo-file=${mountInfo}`,
+          ],
+          { encoding: 'utf8', stdio: 'pipe' }
+        ),
+      /Refusing to migrate state.*zfs \(zroot\/data\/axonwall\).*migrate-axonwall-to-eluvixos\.sh/i
+    );
+
+    // Pre-flight failure must leave both config and state completely untouched
+    assert.equal(fs.existsSync(dstEtc), false);
+    assert.equal(fs.existsSync(dstVar), false);
+    assert.equal(fs.lstatSync(srcEtc).isSymbolicLink(), false);
+    assert.equal(fs.lstatSync(srcVar).isSymbolicLink(), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

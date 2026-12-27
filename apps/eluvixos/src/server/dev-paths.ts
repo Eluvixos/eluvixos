@@ -211,9 +211,84 @@ export function getStateJsonPath(): string {
   return path.join(getStateDir(), 'state.json');
 }
 
+const warnedLegacyUiSockets = new Set<string>();
+const warnedRejectedUiSockets = new Set<string>();
+
+function isUiTestHarnessRuntime(): boolean {
+  return (
+    process.env.NODE_ENV === 'test' &&
+    (process.env.VITEST === 'true' ||
+      process.env.JEST_WORKER_ID !== undefined ||
+      process.env.NODE_TEST_CONTEXT !== undefined ||
+      process.env.AXONWALL_ALLOW_TEST_PATHS === '1')
+  );
+}
+
+function resolveExplicitUiAgentSocket(envName: string, rawValue: string): string | null {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return null;
+  let candidate = path.resolve(trimmed);
+  const posixNorm = path.posix.normalize(trimmed);
+  if (posixNorm.startsWith('/run/axonwall/') || posixNorm.startsWith('/run/eluvixosd/')) {
+    const remapped = path.posix.join('/run/eluvixos', path.posix.basename(posixNorm));
+    if (!warnedLegacyUiSockets.has(envName)) {
+      warnedLegacyUiSockets.add(envName);
+      console.warn(`[Migration] Remapping legacy ${envName}=${trimmed} -> ${remapped}`);
+    }
+    candidate = remapped;
+  }
+  if (isDevRuntime() || isUiTestHarnessRuntime()) {
+    return candidate;
+  }
+  const reject = (reason: string): null => {
+    if (!warnedRejectedUiSockets.has(envName)) {
+      warnedRejectedUiSockets.add(envName);
+      console.error(
+        `[Security B7] Ignoring ${envName}=${trimmed}: ${reason}; using /run/eluvixos/agent-api.sock instead.`
+      );
+    }
+    return null;
+  };
+  const allowedPrefix = '/run/eluvixos';
+  if (candidate !== allowedPrefix && !candidate.startsWith(`${allowedPrefix}${path.sep}`)) {
+    return reject(`it is outside ${allowedPrefix}`);
+  }
+  try {
+    let ancestor = candidate;
+    while (!fs.existsSync(ancestor)) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    const realAncestor = fs.realpathSync(ancestor);
+    let realAllowed = allowedPrefix;
+    try {
+      realAllowed = fs.realpathSync(allowedPrefix);
+    } catch {}
+    if (realAncestor !== realAllowed && !realAncestor.startsWith(`${realAllowed}${path.sep}`)) {
+      return reject('its real path escapes /run/eluvixos');
+    }
+  } catch (err: any) {
+    return reject(`its real path cannot be inspected (${err?.message || err})`);
+  }
+  try {
+    const st = fs.lstatSync(candidate);
+    if (st.isSymbolicLink()) return reject('it is a symlink');
+  } catch (err: any) {
+    if (err && err.code !== 'ENOENT') {
+      return reject(`it cannot be inspected (${err?.message || err})`);
+    }
+  }
+  return candidate;
+}
+
 export function getAgentApiSocketPath(): string {
-  const explicit = process.env.AGENT_API_SOCKET || process.env.AXONWALL_AGENT_API_SOCK;
-  if (explicit && explicit.trim()) return explicit.trim();
+  const envName = process.env.AGENT_API_SOCKET ? 'AGENT_API_SOCKET' : 'AXONWALL_AGENT_API_SOCK';
+  const rawExplicit = process.env.AGENT_API_SOCKET || process.env.AXONWALL_AGENT_API_SOCK;
+  if (rawExplicit && rawExplicit.trim()) {
+    const validated = resolveExplicitUiAgentSocket(envName, rawExplicit);
+    if (validated) return validated;
+  }
   if (isDevRuntime()) {
     const devSock = path.join(ensureDevRuntimeBootstrapped().runDir, 'agent-api.sock');
     if (fs.existsSync(devSock)) {

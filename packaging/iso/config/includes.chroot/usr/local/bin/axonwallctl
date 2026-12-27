@@ -13,14 +13,21 @@ if [ "$(id -u)" -ne 0 ] && [ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ] && [ -d "/etc/
   fi
 fi
 
+_self="$(readlink -f "$0" 2>/dev/null || printf '%s\n' "$0")"
+_self_dir="$(CDPATH= cd -- "$(dirname -- "$_self")" && pwd)"
+
 for candidate in \
+  "/opt/eluvixos/apps/eluvixos-controller/dist/eluvixctl.js" \
   "/opt/eluvixos/apps/eluvixos-controller/dist/axonwallctl.js" \
-  "$(dirname "$0")/../../../apps/eluvixos-controller/dist/axonwallctl.js"
+  "${_self_dir}/../../../apps/eluvixos-controller/dist/eluvixctl.js" \
+  "${_self_dir}/../../../apps/eluvixos-controller/dist/axonwallctl.js" \
+  "${_self_dir}/../../../../../apps/eluvixos-controller/dist/eluvixctl.js" \
+  "${_self_dir}/../../../../../apps/eluvixos-controller/dist/axonwallctl.js"
 do
   if [ -f "$candidate" ]; then
     exec node "$candidate" "$@"
   fi
 done
 
-echo "Error: axonwallctl bundle not found (/opt/eluvixos/apps/eluvixos-controller/dist/axonwallctl.js)" >&2
+echo "Error: eluvixctl/axonwallctl bundle not found (/opt/eluvixos/apps/eluvixos-controller/dist/eluvixctl.js)" >&2
 exit 1

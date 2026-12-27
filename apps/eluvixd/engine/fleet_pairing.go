@@ -202,12 +202,15 @@ type FleetPairingUpsertNodeInput struct {
 	ClonePortForwardsFrom string
 }
 
+const DefaultAxonwallUkiVersion = "0.30.1"
+
 type FleetPairingHooks struct {
 	now                   func() time.Time
 	certsDir              string
 	controllerEnvPath     string
 	ztpTokenPath          string
 	releaseVersion        string
+	ukiReleaseVersion     string
 	caddyCertDirs         []string
 	loopbackDialFn        func() ([]string, error)
 	localAddrsFn          func() ([]net.Addr, error)
@@ -230,11 +233,29 @@ func NewFleetPairingManager(ukiStudio *UkiStudioManager, upsertFn func(FleetPair
 		etcDir = v
 	}
 	releaseVer := "0.19.5"
-	for _, vp := range []string{"VERSION", "../../VERSION", "/etc/eluvixos/version"} {
+	for _, vp := range []string{"VERSION", "../../VERSION", filepath.Join(etcDir, "version"), "/etc/eluvixos/version"} {
 		if raw, err := os.ReadFile(vp); err == nil {
 			if s := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v"); s != "" {
 				releaseVer = s
 				break
+			}
+		}
+	}
+	ukiReleaseVer := DefaultAxonwallUkiVersion
+	if envUkiVer := strings.TrimPrefix(strings.TrimSpace(os.Getenv("AXONWALL_UKI_VERSION")), "v"); envUkiVer != "" {
+		ukiReleaseVer = envUkiVer
+	} else {
+		for _, uvp := range []string{
+			filepath.Join(etcDir, "uki-version"),
+			"/etc/eluvixos/uki-version",
+			"AXONWALL_UKI_VERSION",
+			"../../AXONWALL_UKI_VERSION",
+		} {
+			if raw, err := os.ReadFile(uvp); err == nil {
+				if s := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v"); s != "" {
+					ukiReleaseVer = s
+					break
+				}
 			}
 		}
 	}
@@ -255,6 +276,7 @@ func NewFleetPairingManager(ukiStudio *UkiStudioManager, upsertFn func(FleetPair
 			controllerEnvPath: filepath.Join(etcDir, "controller.env"),
 			ztpTokenPath:      filepath.Join(etcDir, "ztp.token"),
 			releaseVersion:    releaseVer,
+			ukiReleaseVersion: ukiReleaseVer,
 			caddyCertDirs: []string{
 				"/var/lib/caddy/.local/share/caddy/certificates",
 				"/var/lib/caddy/certificates",
@@ -842,8 +864,12 @@ func (m *FleetPairingManager) RedeemPairingSession(req FleetPairRedeemRequest, c
 		}
 	}
 
+	ukiVer := strings.TrimPrefix(strings.TrimSpace(m.hooks.ukiReleaseVersion), "v")
+	if ukiVer == "" {
+		ukiVer = DefaultAxonwallUkiVersion
+	}
 	officialURL := fmt.Sprintf("https://github.com/axonwall/axonwall/releases/download/v%s/axonwall-edge-%s.efi",
-		m.hooks.releaseVersion, matched.skuProfile)
+		ukiVer, matched.skuProfile)
 
 	m.mu.Lock()
 	now = m.hooks.now().UTC()

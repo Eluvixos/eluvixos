@@ -445,10 +445,11 @@ detect_edition() {
       # record is right. (Agreement is the normal case: the install
       # paths write both.)
       _contradiction=0
-      if [ "$_file_edition" = "vault" ] && { [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
-      if [ "$_file_edition" = "k3s-storage" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
-      if [ "$_file_edition" = "minimal" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ]; }; then _contradiction=1; fi
-      if [ "$_file_edition" = "axonwall" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "vault" ] && { [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "k3s-storage" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.minimal-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "minimal" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "beaver" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ]; }; then _contradiction=1; fi
+      if [ "$_file_edition" = "axonwall" ] && { [ -f /etc/eluvixos/.vault-edition ] || [ -f /etc/eluvixos/.k3s-edition ] || [ -f /etc/eluvixos/.minimal-edition ] || [ -f /etc/eluvixos/.beaver-edition ]; }; then _contradiction=1; fi
       if [ "$_contradiction" = "1" ]; then
         echo "[-] ERROR: /etc/eluvixos/edition says '${_file_edition}' but a legacy edition marker disagrees; the installed edition is ambiguous. Remove the wrong marker and re-run the updater." >&2
         exit 1
@@ -463,10 +464,12 @@ detect_edition() {
   _vault_marker=0
   _k3s_marker=0
   _minimal_marker=0
+  _beaver_marker=0
   [ -f /etc/eluvixos/.vault-edition ] && _vault_marker=1
   [ -f /etc/eluvixos/.k3s-edition ] && _k3s_marker=1
   [ -f /etc/eluvixos/.minimal-edition ] && _minimal_marker=1
-  if [ "$((_vault_marker + _k3s_marker + _minimal_marker))" -gt 1 ]; then
+  [ -f /etc/eluvixos/.beaver-edition ] && _beaver_marker=1
+  if [ "$((_vault_marker + _k3s_marker + _minimal_marker + _beaver_marker))" -gt 1 ]; then
     echo "[-] ERROR: multiple conflicting edition markers exist under /etc/eluvixos/; the installed edition is ambiguous. Remove the wrong marker(s) and re-run the updater." >&2
     exit 1
   fi
@@ -476,6 +479,10 @@ detect_edition() {
   fi
   if [ "$_k3s_marker" = "1" ]; then
     echo "k3s-storage"
+    return 0
+  fi
+  if [ "$_beaver_marker" = "1" ]; then
+    echo "beaver"
     return 0
   fi
   if [ "$_minimal_marker" = "1" ]; then

@@ -515,6 +515,12 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 echo "${VERSION}" > config/includes.chroot/etc/eluvixos/version
+AXONWALL_VERSION="$(tr -d 'v[:space:]' < "${SCRIPT_DIR}/../../AXONWALL_UKI_VERSION" 2>/dev/null || true)"
+if [ -z "$AXONWALL_VERSION" ]; then
+  echo "[-] ERROR: cannot determine Axonwall Edge UKI release version (AXONWALL_UKI_VERSION missing or empty)." >&2
+  exit 1
+fi
+printf '%s\n' "${AXONWALL_VERSION}" > config/includes.chroot/etc/eluvixos/uki-version
 
 # Copy compiled daemon binaries if present
 mkdir -p config/includes.chroot/usr/sbin/
@@ -834,7 +840,7 @@ else
   exit 1
 fi
 
-AXONWALL_VERSION="0.30.1"
+# AXONWALL_VERSION is loaded from AXONWALL_UKI_VERSION above; bump SHA-256 pins in lockstep.
 AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
 AXONWALL_UKI_VIRTIO_SHA256="b7567f5a4fd8049ec33ef5658a3c82a6d23ac5ee9add3b049869e492fe22ef8e"
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" || "${FLAVOR}" == "k3s-storage" ]]; then
@@ -923,6 +929,22 @@ if [[ -f config/includes.chroot/usr/local/bin/axonwall-tui ]]; then
   chmod +x config/includes.chroot/usr/local/bin/axonwall-tui
 fi
 fi
+
+# Refresh eluvix* brand-primary symlinks (pruning any stale links from prior flavor runs)
+rm -f config/includes.chroot/usr/sbin/eluvixd \
+      config/includes.chroot/usr/sbin/eluvixos-console \
+      config/includes.chroot/usr/sbin/eluvixos-satellite \
+      config/includes.chroot/usr/local/bin/eluvixctl \
+      config/includes.chroot/usr/local/bin/eluvixos-*
+[[ -f config/includes.chroot/usr/sbin/axonwalld ]] && ln -sf axonwalld config/includes.chroot/usr/sbin/eluvixd
+[[ -f config/includes.chroot/usr/sbin/axonwall-console ]] && ln -sf axonwall-console config/includes.chroot/usr/sbin/eluvixos-console
+[[ -f config/includes.chroot/usr/sbin/axonwall-satellite ]] && ln -sf axonwall-satellite config/includes.chroot/usr/sbin/eluvixos-satellite
+[[ -f config/includes.chroot/usr/local/bin/axonwallctl ]] && ln -sf axonwallctl config/includes.chroot/usr/local/bin/eluvixctl
+for _iso_bin in config/includes.chroot/usr/local/bin/axonwall-*; do
+  [[ -f "${_iso_bin}" && ! -L "${_iso_bin}" ]] || continue
+  _bn="$(basename "${_iso_bin}")"
+  ln -sf "${_bn}" "config/includes.chroot/usr/local/bin/eluvixos-${_bn#axonwall-}"
+done
 
 # Myelin pure-Go disk provisioner, partitioner & Day-2 lifecycle engine (pinned v0.3.0)
 MYELIN_VERSION="0.3.0"

@@ -78,7 +78,7 @@ spec:
             - name: run
               mountPath: /run
             - name: run-socket
-              mountPath: /run/eluvixosd
+              mountPath: /run/eluvixos
             - name: var-lib
               mountPath: /var/lib/eluvixos
             - name: modules
@@ -91,7 +91,7 @@ spec:
           emptyDir: {}
         - name: run-socket
           hostPath:
-            path: /run/eluvixosd
+            path: /run/eluvixos
             type: DirectoryOrCreate
         - name: var-lib
           hostPath:

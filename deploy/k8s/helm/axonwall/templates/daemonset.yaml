@@ -64,12 +64,12 @@ spec:
             {{- toYaml .Values.nodeFirewall.resources | nindent 12 }}
           readinessProbe:
             exec:
-              command: ["test", "-S", "/run/eluvixosd/agent.sock"]
+              command: ["test", "-S", "/run/eluvixos/agent.sock"]
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
             exec:
-              command: ["test", "-S", "/run/eluvixosd/agent.sock"]
+              command: ["test", "-S", "/run/eluvixos/agent.sock"]
             initialDelaySeconds: 15
             periodSeconds: 30
           volumeMounts:
@@ -78,7 +78,7 @@ spec:
             - name: run
               mountPath: /run
             - name: run-axonwalld
-              mountPath: /run/eluvixosd
+              mountPath: /run/eluvixos
             - name: var-lib-axonwall
               mountPath: /var/lib/eluvixos
             - name: lib-modules
@@ -91,7 +91,7 @@ spec:
           emptyDir: {}
         - name: run-axonwalld
           hostPath:
-            path: /run/eluvixosd
+            path: /run/eluvixos
             type: DirectoryOrCreate
         - name: var-lib-axonwall
           hostPath:
@@ -144,7 +144,7 @@ spec:
               drop: ["ALL"]
           env:
             - name: AGENT_API_SOCKET
-              value: /run/eluvixosd/agent-api.sock
+              value: /run/eluvixos/agent-api.sock
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -192,7 +192,7 @@ spec:
             # read-write hostPath mount let a compromised UI tamper
             # with/replace the socket directory on its node.
             - name: run-axonwalld
-              mountPath: /run/eluvixosd
+              mountPath: /run/eluvixos
               readOnly: true
           ports:
             - name: http
@@ -205,7 +205,7 @@ spec:
           emptyDir: {}
         - name: run-axonwalld
           hostPath:
-            path: /run/eluvixosd
+            path: /run/eluvixos
             # Hunt S6-8: fail if the daemon has not created it;
             # the UI must not create the socket dir itself.
             type: Directory

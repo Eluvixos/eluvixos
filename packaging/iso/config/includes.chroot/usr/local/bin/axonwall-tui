@@ -14,16 +14,20 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]] && [[ -z "${AXONWALL_NO_SUDO_ELEVATE:-}" ]]; 
   fi
 fi
 
-# Locate bundled axonwall-tui.js
-if [[ -f "/opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" ]]; then
-  exec node "/opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" "$@"
-fi
+# Locate bundled eluvixos-tui.js (with legacy axonwall-tui.js fallback)
+_SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s\n' "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "${_SELF}")" && pwd)"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIST="${SCRIPT_DIR}/../../../../../apps/eluvixos-controller/dist/axonwall-tui.js"
-if [[ -f "${REPO_DIST}" ]]; then
-  exec node "${REPO_DIST}" "$@"
-fi
+for candidate in \
+  "/opt/eluvixos/apps/eluvixos-controller/dist/eluvixos-tui.js" \
+  "/opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" \
+  "${SCRIPT_DIR}/../../../../../apps/eluvixos-controller/dist/eluvixos-tui.js" \
+  "${SCRIPT_DIR}/../../../../../apps/eluvixos-controller/dist/axonwall-tui.js"
+do
+  if [[ -f "${candidate}" ]]; then
+    exec node "${candidate}" "$@"
+  fi
+done
 
-echo "Error: axonwall-tui bundle not found at /opt/eluvixos/apps/eluvixos-controller/dist/axonwall-tui.js" >&2
+echo "Error: eluvixos-tui bundle not found at /opt/eluvixos/apps/eluvixos-controller/dist/eluvixos-tui.js" >&2
 exit 1
