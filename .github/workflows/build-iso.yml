@@ -829,15 +829,9 @@ jobs:
             release-assets/*.deb.sha256 \
             release-assets/*.tar.gz.sha256 \
             release-assets/*.iso.sha256 \
-            release-assets/*.qcow2.sha256 \
-            release-assets/*.efi.sha256 \
-            release-assets/*.cpio.gz.sha256; do
+            release-assets/*.qcow2.sha256; do
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
             signed_count=$((signed_count + 1))
-          done
-          for efi in release-assets/*.efi; do
-            [ -f "$efi" ] || continue
-            openssl dgst -sha256 -sign "$key_file" -out "${efi}.sig" "$efi"
           done
           if [ "$signed_count" -eq 0 ]; then
             echo "::error::No .sha256 files were signed in release-assets/."
@@ -845,10 +839,7 @@ jobs:
           fi
 
           for req_sig in \
-            release-assets/eluvixos-debian13-amd64.iso.sha256.sig \
-            release-assets/axonwall-edge-sku-vm-virtio.efi.sha256.sig \
-            release-assets/axonwall-edge-sku-vm-virtio.efi.sig \
-            release-assets/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256.sig; do
+            release-assets/eluvixos-debian13-amd64.iso.sha256.sig; do
             test -s "$req_sig" || { echo "::error::Missing required signature: $req_sig"; exit 1; }
           done
           glob_pats=(
@@ -880,17 +871,6 @@ jobs:
             verified_count=$((verified_count + 1))
           done
           echo "Verified $verified_count release checksum signatures."
-          efi_verified=0
-          for efi in release-assets/*.efi; do
-            [ -f "$efi" ] || continue
-            test -s "${efi}.sig" || { echo "::error::Unsigned EFI in release-assets/: $efi"; exit 1; }
-            openssl dgst -sha256 -verify "$matched_pub" -signature "${efi}.sig" "$efi" || { echo "::error::Signature verification failed for $efi against shipped keyring $matched_pub"; exit 1; }
-            efi_verified=$((efi_verified + 1))
-          done
-          if [ "$efi_verified" -eq 0 ]; then
-            echo "::error::No .efi signatures were verified in release-assets/."
-            exit 1
-          fi
 
       - name: Release Distribution Artifacts (on tag)
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -1322,10 +1302,6 @@ jobs:
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
             signed_count=$((signed_count + 1))
           done
-          for efi in release-assets/*.efi; do
-            [ -f "$efi" ] || continue
-            openssl dgst -sha256 -sign "$key_file" -out "${efi}.sig" "$efi"
-          done
           if [ "$signed_count" -eq 0 ]; then
             echo "::error::No .sha256 files were signed in release-assets/."
             exit 1
@@ -1337,36 +1313,23 @@ jobs:
             verified_count=$((verified_count + 1))
           done
           echo "Signed and verified $verified_count rolling checksum signatures."
-          efi_verified=0
-          for efi in release-assets/*.efi; do
-            [ -f "$efi" ] || continue
-            test -s "${efi}.sig" || { echo "::error::Unsigned EFI in release-assets/: $efi"; exit 1; }
-            openssl dgst -sha256 -verify "$matched_pub" -signature "${efi}.sig" "$efi" || { echo "::error::Signature verification failed for $efi against shipped keyring $matched_pub"; exit 1; }
-            efi_verified=$((efi_verified + 1))
-          done
-          if [ "$efi_verified" -eq 0 ]; then
-            echo "::error::No .efi signatures were verified in release-assets/."
-            exit 1
-          fi
 
       - name: Publish Rolling Latest Pre-Release (on main)
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           fail_on_unmatched_files: true
           tag_name: rolling-latest
-          name: "Eluvix Appliance ISO, Cloud QCOW2, Edge UKI & Debian Package (Rolling Latest)"
+          name: "Eluvix Appliance ISO, Cloud QCOW2 & Debian Package (Rolling Latest)"
           body: |
             ### Automated Continuous Build
             - **Commit**: ${{ github.sha }}
             - **Branch**: `main`
             - **Distribution**:
               - Debian 13 (Trixie) amd64 (Unified Hybrid ISO for NGFW, Minimal, Vault & K3s Storage Editions + Cloud QCOW2 + .deb Package)
-              - Super-Slim Edge NGFW UEFI Unified Kernel Image (`sku-vm-virtio` default virtual appliance)
+              - Signed Axonwall Edge UKIs are built and published in `axonwall/axonwall` Releases and bundled at a pinned version inside the EluvixOS `.deb` and ISO.
             - **Artifacts**:
               - `eluvixos-debian13-amd64.iso` (Unified Next-Gen Installer: Axonwall NGFW + Minimal + Vault S3 + K3s Storage Editions)
               - `eluvixos-debian13-amd64-cloud.qcow2`
-              - `axonwall-edge-sku-vm-virtio.efi` (Single-File EFI UKI with embedded Go PID 1)
-              - `axonwall-edge-sku-vm-virtio-initramfs.cpio.gz`
               - `eluvixos_*.deb` (NGFW edition)
               - `eluvixos-minimal_*.deb` (Minimal reduced-attack-surface edition)
               - `eluvixos-vault_*.deb` (Vault S3 Storage edition)
