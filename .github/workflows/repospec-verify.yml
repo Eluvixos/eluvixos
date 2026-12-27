@@ -49,4 +49,8 @@ jobs:
             specs/002-firewall-dataplane/spec.md \
             specs/003-hosted-edge-uki-fleet/spec.md \
             specs/004-identity-ha-k3s-storage/spec.md \
+            specs/005-uki-threat-harvester/spec.md \
+            specs/006-axonwall-uki-api-and-studio/spec.md \
+            specs/007-vault-proxmox-backup/spec.md \
+            specs/008-three-pillar-sovereign-ai/spec.md \
             --strict

@@ -1,56 +1,72 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-24T18:23:27.526Z",
+  "generatedAt": "2026-12-27T18:21:34.970Z",
   "mode": "code",
-  "specCommitSha": "a87a5d2831075e6a68431979e2cd3fd5d5d11400",
+  "specCommitSha": "f2d2f52c2dfcd4916da79e8ad2358e79c07a3753",
   "files": {
+    ".github/dependabot.yml": {
+      "sha256": "cb35b85cc6f2e0d246814533210c1d1ff187fbd855cfb94e873813d1146b9d37",
+      "bytes": 187
+    },
+    ".github/workflows/ci.yml": {
+      "sha256": "a72f0266016ea6d56b4f077507282e8f78c484ea18680e659cc2b86f80b15e36",
+      "bytes": 334
+    },
     "CODEOWNERS": {
       "sha256": "114794aa3ec45d2be151f338fa43805e0ba01eff6ae21a03cf2335ca7d53a6be",
       "bytes": 90
     },
     "constitution.md": {
-      "sha256": "b992870ed53085666ce24333877c03c9a968981baf6acc2e37b167c5c2e41c0d",
-      "bytes": 3350
+      "sha256": "80da47bb2772133817e757f1c2643d0ceecd47aa43a6df375c0b6a7df9bf1bfa",
+      "bytes": 4601
     },
     "GOVERNANCE.md": {
-      "sha256": "e098dec9f224fe8ef51946dde188863b8fe7bc79426a2f3bc834429524e55d1c",
+      "sha256": "a92e3d075ed8a3e54b1bdf0d8986c2e554306a2aa4c160288de64e8a948430cc",
       "bytes": 1860
     },
     "README.md": {
-      "sha256": "6f08a7a391ee729b2791f4abab8effdd814319838c0b0c0eee856d03bc107a08",
-      "bytes": 2103
+      "sha256": "cd0e27ceef519690fef3476861db41fa30eb00bd58086e25d8424050d0d3233b",
+      "bytes": 2402
+    },
+    "scripts/check-markdown.py": {
+      "sha256": "296289a8d7d19fbff25dae487677faf05d54e1e0ee7a6a06c62d7edc01b12178",
+      "bytes": 1511
     },
     "SPEC.md": {
-      "sha256": "3a87305599fea0d7dcb7fb09edcd033b4518676725cff57e3888177f1a8f217c",
-      "bytes": 6243
+      "sha256": "d3eb546752ebb9fa221071f544c08b1960e888b3b1e819d6ef78634e8c9abcd5",
+      "bytes": 8321
     },
     "specs/001-baseline/spec.md": {
-      "sha256": "579db818a54d4d2006065c9c0f8d1de9f553b2928e6bdbe1f1da8f9bf1358d1c",
-      "bytes": 3128
+      "sha256": "0b9d8c3343a8b64ef75d58bcfc06972fe734c60bc9187b6c2b11ee839ee97edf",
+      "bytes": 4622
     },
     "specs/002-firewall-dataplane/spec.md": {
-      "sha256": "3e3bd527e0ab903c0404d00e89da58cdf619847522cd5653a92dcabc1c508ce8",
-      "bytes": 2943
+      "sha256": "159e7feb348f78fcbf7fe0c3d8299a5aeaad93e3fc456aa5e3590364be084dc1",
+      "bytes": 3552
     },
     "specs/003-hosted-edge-uki-fleet/spec.md": {
-      "sha256": "39d5307f38586d49fd9ea9b49ea12e4c1dac20adfba074dc3a934ee3f89d5ee3",
-      "bytes": 3826
+      "sha256": "7c94c207279d6fcea69c9a4dfcd9f5908976743c5cc667b3224aa91a7f7c15e7",
+      "bytes": 4783
     },
     "specs/004-identity-ha-k3s-storage/spec.md": {
-      "sha256": "70c2266cf401fb952153189d88290158aeddfde6ab9504db2485b3f02051fd0e",
-      "bytes": 3466
+      "sha256": "6637a73b6765d50a8fcbf8243219a194ecc63be20dcedcecec0c5af8ae4c17aa",
+      "bytes": 3918
     },
     "specs/005-uki-threat-harvester/spec.md": {
-      "sha256": "b4a8a9afeb1bda5b4513174eacb617d36bead7313ed0b9685c5964de46909eea",
-      "bytes": 6282
+      "sha256": "6c75fcbbf1d8b25eaf108b7cd3128ee02e0dc7f517088b1e2bc714a643effc14",
+      "bytes": 6536
     },
     "specs/006-axonwall-uki-api-and-studio/spec.md": {
-      "sha256": "91e886dc0c74740a3888f03a17a4fdfb183f64158ff23b732f2346dbc2bef1e1",
-      "bytes": 8224
+      "sha256": "67db6d2f0f2bd4f0ee58f14ce88ebc4cb0582c05bb146431f9a06c2d34ad81da",
+      "bytes": 8490
     },
     "specs/007-vault-proxmox-backup/spec.md": {
-      "sha256": "76b52dfaf615e14091ab3477efa73f5a1f951dfd94ac33435718d1f99ab83c35",
-      "bytes": 7947
+      "sha256": "89307f4aeb8d3a86174dde7a878e3eeafdc50103e73b111d4ea3ec1f3d796d69",
+      "bytes": 8225
+    },
+    "specs/008-three-pillar-sovereign-ai/spec.md": {
+      "sha256": "f7db6be230e301e4f6c52f898b387c570f282feeddeeb05c9d69eeac508e029b",
+      "bytes": 8086
     }
   },
   "symlinks": {
