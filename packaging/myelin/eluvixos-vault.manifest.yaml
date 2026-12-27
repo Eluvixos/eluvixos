@@ -2,7 +2,7 @@ apiVersion: myelin.axonwall.io/v1alpha1
 kind: ImageManifest
 metadata:
   id: eluvixos-vault
-  version: 0.28.2
+  version: 0.35.0
 branding:
   product: EluvixOS
   labelPrefix: eluvix
