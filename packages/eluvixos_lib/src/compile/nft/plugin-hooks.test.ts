@@ -120,6 +120,29 @@ describe('nft plugin hook registry (Batch 0)', () => {
     expect(registry.get('my-custom-plugin')).toBe(customOnly);
   });
 
+  it('accepts official hooks from both Eluvixos/plugins and legacy axonwall/plugins roots', () => {
+    const registry = new NftPluginHookRegistry([BUILTIN_PLUGIN_SOURCE, OFFICIAL_PLUGINS_SOURCE]);
+    const eluvixosHook: NftPluginHook = {
+      pluginId: 'official-eluvixos-plugin',
+      source: { repo: 'Eluvixos/plugins', official: true },
+    };
+    const legacyAxonwallHook: NftPluginHook = {
+      pluginId: 'official-legacy-plugin',
+      source: { repo: 'axonwall/plugins', official: true },
+    };
+    registry.register(eluvixosHook);
+    registry.register(legacyAxonwallHook);
+    expect(registry.get('official-eluvixos-plugin')).toBe(eluvixosHook);
+    expect(registry.get('official-legacy-plugin')).toBe(legacyAxonwallHook);
+
+    expect(() =>
+      registry.register({
+        pluginId: 'spoofed-official-plugin',
+        source: { repo: 'third-party/plugins', official: true },
+      }),
+    ).toThrow(/claims official provenance/);
+  });
+
   it('throws on require() for an unregistered id', () => {
     expect(() => createDefaultNftPluginHookRegistry().require('no-such-plugin')).toThrow(
       "No nft plugin hook registered for 'no-such-plugin'",

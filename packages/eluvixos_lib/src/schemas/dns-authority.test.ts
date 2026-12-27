@@ -98,7 +98,7 @@ describe('dns-authority manifest + enablement', () => {
     expect(m?.packages?.debian).toEqual(['bind9', 'kea-dhcp-ddns-server']);
     expect(m?.packages?.alpine).toEqual(['bind', 'kea']);
     expect(m?.menuEntry?.path).toBe('/services/dns-authority');
-    expect(m?.source?.repo).toBe('axonwall/plugins');
+    expect(['Eluvixos/plugins', 'axonwall/plugins']).toContain(m?.source?.repo);
   });
 
   it('enable/disable syncs the dnsAuthority section', () => {

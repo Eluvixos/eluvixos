@@ -11,7 +11,7 @@ import (
 // pin in reader-test manifests.
 const testManifestSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-const testOfficialSource = "axonwall/plugins"
+const testOfficialSource = OfficialPluginsSourceRepo
 const testCustomSource = "example/custom-plugins"
 
 // testValidManifest is a definition-only plugin.json modeled on the
@@ -193,6 +193,24 @@ func TestReadPluginManifestKeepsDeclaredSource(t *testing.T) {
 	if def.Source.CatalogSHA256 != testManifestSHA256 {
 		t.Fatalf("catalogSha256 mismatch: %q", def.Source.CatalogSHA256)
 	}
+	// Dual-allowlist: canonical Eluvixos/plugins (and case variants) also pass without full verification fields.
+	eluvixosManifest := strings.Replace(manifest, `"repo": "axonwall/plugins"`, `"repo": "Eluvixos/plugins"`, 1)
+	eluvixosPath := writeTestPluginManifest(t, dir, "eluvixos-waf", eluvixosManifest)
+	eluvixosDef, err := ReadPluginManifest(eluvixosPath, nil)
+	if err != nil {
+		t.Fatalf("ReadPluginManifest(Eluvixos/plugins): %v", err)
+	}
+	if eluvixosDef.Source == nil || eluvixosDef.Source.Repo != "Eluvixos/plugins" || !eluvixosDef.Source.Official {
+		t.Fatalf("Eluvixos/plugins declared source mismatch: %+v", eluvixosDef.Source)
+	}
+
+	// Non-allowlisted official:true without full verification fields fails closed (Hunt #2 S5-10 parity).
+	spoofedManifest := strings.Replace(manifest, `"repo": "axonwall/plugins"`, `"repo": "third-party/plugins"`, 1)
+	spoofedPath := writeTestPluginManifest(t, dir, "spoofed-waf", spoofedManifest)
+	if _, err := ReadPluginManifest(spoofedPath, nil); err == nil {
+		t.Fatal("expected official:true from non-allowlisted repo without full verification fields to fail")
+	}
+
 	// A root source is authoritative over the manifest's block.
 	def, err = ReadPluginManifest(path, &PluginSource{Repo: "other/repo", Official: false})
 	if err != nil {

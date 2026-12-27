@@ -1,4 +1,4 @@
-//go:generate go run ../cmd/generate-plugin-manifests -manifests ../../../plugins/plugins -ref 46ab184e374deaac50d2d541f045c55a35e42e20 -out plugin_manifests_generated.go
+//go:generate go run ../cmd/generate-plugin-manifests -manifests ../../../plugins/plugins -ref 551bb212378483014d9045fc1302bb16967a7272 -out plugin_manifests_generated.go
 
 // Plugin manifest reader (Batch 0, wired in Batch 1).
 //
@@ -49,6 +49,39 @@ import (
 	"sort"
 	"strings"
 )
+
+const (
+	OfficialMonorepoSourceRepo       = "Eluvixos/eluvixos"
+	LegacyOfficialMonorepoSourceRepo = "axonwall/axonwall"
+	OfficialPluginsSourceRepo        = "Eluvixos/plugins"
+	LegacyOfficialPluginsSourceRepo  = "axonwall/plugins"
+)
+
+// IsAllowlistedOfficialPluginRepo reports whether repo is one of the
+// dual-allowlisted official EluvixOS or legacy Axonwall plugin source
+// repositories (matched case-insensitively on the GitHub owner/repo slug).
+func IsAllowlistedOfficialPluginRepo(repo string) bool {
+	switch strings.ToLower(repo) {
+	case "eluvixos/eluvixos", "eluvixos/plugins", "axonwall/axonwall", "axonwall/plugins":
+		return true
+	default:
+		return false
+	}
+}
+
+func validatePluginSource(pluginID string, src *PluginSource) error {
+	if src == nil || !src.Official || IsAllowlistedOfficialPluginRepo(src.Repo) {
+		return nil
+	}
+	if !sha256HexPattern.MatchString(src.CatalogSHA256) || src.SignatureAlgorithm == "" || src.SigningKeyFingerprint == "" {
+		return fmt.Errorf(
+			"plugin %q: official:true from a non-allowlisted repo %q requires verification.catalogSha256, verification.signatureAlgorithm and verification.signingKeyFingerprint",
+			pluginID,
+			src.Repo,
+		)
+	}
+	return nil
+}
 
 // pluginManifestSource is the source block of a plugin.json, in the
 // TS PluginSourceSchema shape: the catalog-verification fields nest
@@ -215,6 +248,9 @@ func parsePluginManifest(data []byte, path string, source *PluginSource) (Plugin
 		def.Source = &src
 	} else if m.Source != nil {
 		def.Source = m.Source.toPluginSource()
+	}
+	if err := validatePluginSource(def.ID, def.Source); err != nil {
+		return PluginDefinition{}, fmt.Errorf("plugin manifest %s: %w", path, err)
 	}
 	return def, nil
 }

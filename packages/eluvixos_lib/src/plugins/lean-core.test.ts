@@ -257,10 +257,15 @@ describe('Lean Router/NGFW Core & Plugin Migration', () => {
     expect(sorted(plugin!.conflicts), `conflicts mismatch on ${id} (TS vs plugin.json)`).toEqual(
       sorted(pj.conflicts),
     );
-    // Provenance: the moved manifests carry source = official.
-    expect(plugin!.source?.repo, `source.repo mismatch on ${id}`).toBe('axonwall/plugins');
+    // Provenance: the moved manifests carry source = official from a dual-allowlisted plugins repo.
+    expect(['Eluvixos/plugins', 'axonwall/plugins'], `source.repo mismatch on ${id}`).toContain(
+      plugin!.source?.repo,
+    );
     expect(plugin!.source?.official, `source.official mismatch on ${id}`).toBe(true);
-    expect(pj.source?.repo, `plugin.json source.repo mismatch on ${id}`).toBe('axonwall/plugins');
+    expect(['Eluvixos/plugins', 'axonwall/plugins'], `plugin.json source.repo mismatch on ${id}`).toContain(
+      pj.source?.repo,
+    );
+    expect(plugin!.source?.repo, `TS vs plugin.json source.repo mismatch on ${id}`).toBe(pj.source?.repo);
     expect(pj.source?.official, `plugin.json source.official mismatch on ${id}`).toBe(true);
     // The Go side embeds this exact plugin.json verbatim.
     expect(

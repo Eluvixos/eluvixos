@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PluginManifestSchema } from '../schemas/index.js';
+import {
+  ALLOWLISTED_OFFICIAL_PLUGIN_REPOS,
+  PluginManifestSchema,
+  PluginSourceSchema,
+} from '../schemas/index.js';
 import {
   BUILTIN_PLUGINS,
   capabilityProviders,
@@ -44,6 +48,31 @@ describe('PluginManifestSchema provides/conflicts', () => {
     expect(() =>
       PluginManifestSchema.parse({ ...base, conflicts: 'directory-ldap' }),
     ).toThrow();
+  });
+
+  it('dual-allowlists Eluvixos/* and legacy axonwall/* official plugin sources while gating third-party repos', () => {
+    for (const repo of [
+      ...ALLOWLISTED_OFFICIAL_PLUGIN_REPOS,
+      'eluvixos/plugins',
+      'eluvixos/eluvixos',
+    ]) {
+      const parsed = PluginSourceSchema.parse({ repo, official: true });
+      expect(parsed.official).toBe(true);
+    }
+    expect(() =>
+      PluginSourceSchema.parse({ repo: 'third-party/plugins', official: true }),
+    ).toThrow(/non-allowlisted repo requires verification/);
+    expect(
+      PluginSourceSchema.parse({
+        repo: 'third-party/plugins',
+        official: true,
+        verification: {
+          catalogSha256: 'a'.repeat(64),
+          signatureAlgorithm: 'RSA-PKCS1v15-SHA256',
+          signingKeyFingerprint: 'SHA256:example',
+        },
+      }).official,
+    ).toBe(true);
   });
 
   it('every builtin manifest satisfies the schema', () => {

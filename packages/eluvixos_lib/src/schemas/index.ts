@@ -1772,6 +1772,42 @@ export type PluginEnv = z.infer<typeof PluginEnvSchema>;
 // checksum file, verified against the key pinned at registration). The
 // trust model (D2) is decided later — nothing verifies these fields yet,
 // and a registered repo is trusted as much as the monorepo itself.
+export const OFFICIAL_MONOREPO_SOURCE_REPOS = [
+  'Eluvixos/eluvixos',
+  'axonwall/axonwall',
+] as const;
+
+export const OFFICIAL_PLUGINS_SOURCE_REPOS = [
+  'Eluvixos/plugins',
+  'axonwall/plugins',
+] as const;
+
+export const ALLOWLISTED_OFFICIAL_PLUGIN_REPOS = [
+  ...OFFICIAL_MONOREPO_SOURCE_REPOS,
+  ...OFFICIAL_PLUGINS_SOURCE_REPOS,
+] as const;
+
+const OFFICIAL_MONOREPO_REPOS_LOWER = new Set(
+  OFFICIAL_MONOREPO_SOURCE_REPOS.map((repo) => repo.toLowerCase()),
+);
+const OFFICIAL_PLUGINS_REPOS_LOWER = new Set(
+  OFFICIAL_PLUGINS_SOURCE_REPOS.map((repo) => repo.toLowerCase()),
+);
+
+export function isAllowlistedOfficialPluginRepo(repo: string): boolean {
+  const lower = repo.toLowerCase();
+  return OFFICIAL_MONOREPO_REPOS_LOWER.has(lower) || OFFICIAL_PLUGINS_REPOS_LOWER.has(lower);
+}
+
+export function areEquivalentOfficialPluginRepos(a: string, b: string): boolean {
+  const al = a.toLowerCase();
+  const bl = b.toLowerCase();
+  if (al === bl) return true;
+  if (OFFICIAL_MONOREPO_REPOS_LOWER.has(al) && OFFICIAL_MONOREPO_REPOS_LOWER.has(bl)) return true;
+  if (OFFICIAL_PLUGINS_REPOS_LOWER.has(al) && OFFICIAL_PLUGINS_REPOS_LOWER.has(bl)) return true;
+  return false;
+}
+
 export const PluginSourceSchema = z.object({
   repo: z.string().min(1),
   url: z.string().url().optional(),
@@ -1794,7 +1830,7 @@ export const PluginSourceSchema = z.object({
     })
     .optional(),
 }).superRefine((source, ctx) => {
-  const allowlisted = source.repo === 'axonwall/axonwall' || source.repo === 'axonwall/plugins';
+  const allowlisted = isAllowlistedOfficialPluginRepo(source.repo);
   if (source.official && !allowlisted) {
     const v = source.verification;
     if (!v?.catalogSha256 || !v?.signatureAlgorithm || !v?.signingKeyFingerprint) {

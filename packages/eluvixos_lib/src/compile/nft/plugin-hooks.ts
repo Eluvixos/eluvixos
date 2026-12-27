@@ -50,6 +50,7 @@ import {
   type DesiredState,
   type HaProxyPluginConfig,
   type PluginSource,
+  areEquivalentOfficialPluginRepos,
   inferInterfaceRole,
 } from '../../schemas/index.js';
 import { isValidDevice, isValidIPv4, isValidIPv6, sanitizeIdentifier } from '../../util/index.js';
@@ -177,22 +178,23 @@ export { resolveWafSslCertStem } from '../reverse-proxy-waf/index.js';
  * (`repo: 'axonwall/plugins'`, `ref` = the submodule pin).
  */
 export const BUILTIN_PLUGIN_SOURCE: PluginSource = {
-  repo: 'axonwall/axonwall',
+  repo: 'Eluvixos/eluvixos',
   url: 'https://github.com/Eluvixos/eluvixos',
   official: true,
 };
 
 /**
  * Batch 1: the source of hooks whose compiler moved to the official
- * `axonwall/plugins` repo. `ref` is the `plugins` submodule pin — the
- * exact commit this monorepo consumes — and must advance with the
- * submodule gitlink. (It is not the `source.ref` recorded in the
- * plugin's own `plugin.json`, which is the ref at authoring time.)
+ * `Eluvixos/plugins` (legacy `axonwall/plugins`) repo. `ref` is the
+ * `plugins` submodule pin — the exact commit this monorepo consumes —
+ * and must advance with the submodule gitlink. (It is not the
+ * `source.ref` recorded in the plugin's own `plugin.json`, which is
+ * the ref at authoring time.)
  */
 export const OFFICIAL_PLUGINS_SOURCE: PluginSource = {
-  repo: 'axonwall/plugins',
+  repo: 'Eluvixos/plugins',
   url: 'https://github.com/Eluvixos/plugins',
-  ref: '46ab184e374deaac50d2d541f045c55a35e42e20',
+  ref: '551bb212378483014d9045fc1302bb16967a7272',
   official: true,
 };
 
@@ -337,11 +339,15 @@ export class NftPluginHookRegistry {
       throw new Error(`Invalid nft plugin hook id '${hook.pluginId}'`);
     }
     const sourceKnown = this.sources.some(
-      // Repo + official flag must match a root. Ref is not compared:
-      // a moved plugin's hook may carry its authoring-time ref, which
-      // legitimately differs from the submodule pin in the root.
+      // Repo + official flag must match a root (including dual-allowlisted
+      // Eluvixos/* <-> axonwall/* official repository aliases). Ref is not
+      // compared: a moved plugin's hook may carry its authoring-time ref,
+      // which legitimately differs from the submodule pin in the root.
       (root) =>
-        root.repo === hook.source.repo &&
+        (root.repo === hook.source.repo ||
+          (Boolean(root.official) &&
+            Boolean(hook.source.official) &&
+            areEquivalentOfficialPluginRepos(root.repo, hook.source.repo))) &&
         Boolean(root.official) === Boolean(hook.source.official),
     );
     if (!sourceKnown && hook.source.official) {
