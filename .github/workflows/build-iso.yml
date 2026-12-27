@@ -133,11 +133,6 @@ jobs:
             CGO_ENABLED=0 go test ./... -v
             cd - >/dev/null
           fi
-          if [ -d apps/axonwall-satellite ]; then
-            cd apps/axonwall-satellite
-            CGO_ENABLED=0 go test ./... -v
-            cd - >/dev/null
-          fi
 
       - name: Build Axonwall Artifacts
         run: |
@@ -156,11 +151,6 @@ jobs:
         run: |
           cd apps/eluvixos-console
           CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/axonwall-console .
-
-      - name: Cross-Compile Satellite Binaries
-        run: |
-          cd apps/axonwall-satellite
-          make all
 
       - name: Install ISO Build Dependencies
         shell: bash
@@ -260,34 +250,9 @@ jobs:
           sudo dpkg -i /tmp/live-build.deb
           rm -f /tmp/live-build.deb
 
-      # Hunt S6-1 (incl. S4-9): the UKI Secure Boot signing KEY must
-      # never enter this job — it has already executed pnpm/Go
-      # dependency code and repo scripts, so a compromised install
-      # could leave a watcher for the key file. Only the public
-      # certificate is passed here (it must be embedded at kernel
-      # build time via CONFIG_SYSTEM_TRUSTED_KEYS for signed
-      # kexec_file_load); PE-signing happens in the isolated
-      # `sign-uki` job below, mirroring the release-key isolation.
-      # Fail closed: on main/tags a missing certificate fails the
-      # build instead of silently publishing an unsigned UKI.
-      - name: Build Super-Slim Edge NGFW UKI (sku-vm-virtio)
-        env:
-          AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
-        run: |
-          kexec_args=()
-          if [ -n "${AXONWALL_UKI_SIGNING_CERT:-}" ]; then
-            uki_cert="$(mktemp /tmp/uki-sign-cert.XXXXXX.pem)"
-            printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
-            trap 'rm -f "$uki_cert"' EXIT
-            kexec_args=(--kexec-sign-cert "$uki_cert")
-          elif [ "$GITHUB_REF" = "refs/heads/main" ] || [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
-            echo "::error::AXONWALL_UKI_SIGNING_CERT secret is missing or empty; refusing to build an unsigned UKI for a publishable ref ($GITHUB_REF)."
-            exit 1
-          else
-            echo "::warning::AXONWALL_UKI_SIGNING_CERT not set; building an UNSIGNED UKI (non-publishable ref $GITHUB_REF only)."
-          fi
-          ./packaging/edge-uki/build-edge-uki.sh --sku sku-vm-virtio --mode full-uki "${kexec_args[@]}"
-
+      # Signed Edge UKIs are now built, PE-signed, and published in
+      # github.com/axonwall/axonwall and consumed as pinned SHA-256
+      # artifacts by build-deb.sh and build-iso.sh.
       - name: Build Debian (.deb) Packages
         run: |
           # D-M9: one package per edition. The flavor packages carry
@@ -411,7 +376,7 @@ jobs:
             echo "::error::No ISO artifact found in packaging/iso/output/ — the ISO build produced nothing."
             fail=1
           fi
-          for asset in packaging/debian/output/*.deb packaging/edge-uki/output/*.efi; do
+          for asset in packaging/debian/output/*.deb; do
             [ -e "$asset" ] || continue
             size=$(stat -c%s "$asset")
             echo "Asset $asset: $size bytes (limit $max_bytes)"
@@ -427,18 +392,7 @@ jobs:
           sudo bash -c 'cd packaging/iso/output && sha256sum eluvixos-debian13-amd64.iso > eluvixos-debian13-amd64.iso.sha256 && chmod 644 eluvixos-debian13-amd64.iso.sha256'
           sudo bash -c 'if [ -d packaging/cloud-image/output ]; then cd packaging/cloud-image/output && sha256sum eluvixos-debian13-amd64-cloud.qcow2 > eluvixos-debian13-amd64-cloud.qcow2.sha256 && chmod 644 eluvixos-debian13-amd64-cloud.qcow2.sha256; fi'
           sudo bash -c 'if [ -d packaging/alpine/output ]; then cd packaging/alpine/output && for iso in *.iso; do if [ -f "$iso" ] && [ ! -s "${iso}.sha256" ]; then sha256sum "$iso" > "${iso}.sha256" && chmod 644 "${iso}.sha256"; fi; done; fi'
-          sudo chown -R $USER:$USER packaging/iso/output packaging/debian/output packaging/cloud-image/output packaging/edge-uki/output packaging/alpine/output 2>/dev/null || true
-
-      - name: Upload Super-Slim Edge NGFW UKI Artifact (release handoff)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: axonwall-edge-uki
-          path: |
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256
-          retention-days: 7
+          sudo chown -R $USER:$USER packaging/iso/output packaging/debian/output packaging/cloud-image/output packaging/alpine/output 2>/dev/null || true
 
       - name: Upload ISO Checksum Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -475,97 +429,9 @@ jobs:
             packaging/cloud-image/output/*.qcow2.sha256
           retention-days: 1
 
-  # Hunt S6-1: isolated UKI PE-signing job. No checkout, no dependency
-  # execution — it only downloads the unsigned UKI artifact, signs it
-  # with the Secure Boot key under `environment: release`, verifies the
-  # signature, and re-uploads it as axonwall-edge-uki-signed. The
-  # publish jobs below consume ONLY the signed artifact, so a missing
-  # key fails the pipeline instead of shipping an unsigned .efi.
-  sign-uki:
-    name: Sign Edge UKI (Secure Boot)
-    needs: build-iso
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    environment: release
-    timeout-minutes: 15
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash
-    permissions:
-      contents: read
-    steps:
-      - name: Download Unsigned Edge UKI Artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: axonwall-edge-uki
-          path: packaging/edge-uki/output
-
-      - name: Install sbsigntool (pinned Ubuntu snapshot)
-        run: |
-          set -euo pipefail
-          # Same snapshot regime as the ISO build dependencies
-          # (D17): install from the pinned snapshot archive, never
-          # from the floating live mirrors.
-          SNAP_TS="20261207T000000Z"
-          SNAP_SOURCES="$(mktemp /tmp/noble-snapshot.XXXXXX.list)"
-          trap 'rm -f "$SNAP_SOURCES"' EXIT
-          printf '%s\n' \
-            "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/${SNAP_TS} noble main restricted universe multiverse" \
-            "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/${SNAP_TS} noble-updates main restricted universe multiverse" \
-            "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/${SNAP_TS} noble-security main restricted universe multiverse" \
-            > "$SNAP_SOURCES"
-          sudo apt-get -o Dir::Etc::sourcelist="$SNAP_SOURCES" -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false update -y
-          sudo DEBIAN_FRONTEND=noninteractive apt-get \
-            -o Dir::Etc::sourcelist="$SNAP_SOURCES" \
-            -o Dir::Etc::sourceparts=- \
-            install -y --no-install-recommends sbsigntool
-
-      - name: PE-Sign Edge UKI & Verify Signature
-        env:
-          AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
-          AXONWALL_UKI_SIGNING_KEY: ${{ secrets.AXONWALL_UKI_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${AXONWALL_UKI_SIGNING_CERT:-}" ] || [ -z "${AXONWALL_UKI_SIGNING_KEY:-}" ]; then
-            echo "::error::AXONWALL_UKI_SIGNING_CERT/KEY secret is missing or empty; refusing to publish an unsigned UKI."
-            exit 1
-          fi
-          umask 077
-          uki_cert="$(mktemp /tmp/uki-sign-cert.XXXXXX.pem)"
-          uki_key="$(mktemp /tmp/uki-sign-key.XXXXXX.pem)"
-          trap 'rm -f "$uki_cert" "$uki_key"' EXIT
-          printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
-          printf '%s\n' "$AXONWALL_UKI_SIGNING_KEY" > "$uki_key"
-          chmod 600 "$uki_key"
-          cd packaging/edge-uki/output
-          test -s axonwall-edge-sku-vm-virtio.efi
-          sha256sum -c axonwall-edge-sku-vm-virtio.efi.sha256
-          # The initramfs is not PE-signed; verify its build checksum
-          # before it is re-published alongside the signed UKI.
-          sha256sum -c axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256
-          sbsign --key "$uki_key" --cert "$uki_cert" \
-            --output axonwall-edge-sku-vm-virtio.efi.signed \
-            axonwall-edge-sku-vm-virtio.efi
-          sbverify --cert "$uki_cert" axonwall-edge-sku-vm-virtio.efi.signed
-          mv -f axonwall-edge-sku-vm-virtio.efi.signed axonwall-edge-sku-vm-virtio.efi
-          sha256sum axonwall-edge-sku-vm-virtio.efi > axonwall-edge-sku-vm-virtio.efi.sha256
-          sha256sum -c axonwall-edge-sku-vm-virtio.efi.sha256
-
-      - name: Upload Signed Edge UKI Artifact (release handoff)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: axonwall-edge-uki-signed
-          path: |
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256
-          retention-days: 7
-
-
   sign-and-release:
     name: Sign & Publish Release Artifacts
-    needs: [build-iso, sign-uki]
+    needs: [build-iso]
     if: startsWith(github.ref, 'refs/tags/v')
     environment: release
     timeout-minutes: 30
@@ -609,13 +475,6 @@ jobs:
             exit 1
           fi
 
-      # Hunt S6-1: consume only the PE-signed UKI from sign-uki.
-      - name: Download Signed Super-Slim Edge NGFW UKI Artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: axonwall-edge-uki-signed
-          path: packaging/edge-uki/output
-
       - name: Download Debian ISO Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -643,11 +502,7 @@ jobs:
           mkdir -p release-assets
           for req in \
             packaging/iso/output/eluvixos-debian13-amd64.iso \
-            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256 \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256 \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256; do
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256; do
             test -s "$req" || { echo "::error::Missing required release artifact: $req"; exit 1; }
             cp -v "$req" release-assets/
           done
@@ -1063,7 +918,7 @@ jobs:
 
   release-rolling:
     name: Publish Rolling Latest Pre-Release (main)
-    needs: [build-iso, sign-uki]
+    needs: [build-iso]
     if: github.ref == 'refs/heads/main'
     # Audit C3: rolling releases are signed with the same release key as
     # tagged releases, so this job needs the same `environment: release`
@@ -1113,13 +968,6 @@ jobs:
             exit 1
           fi
 
-      # Hunt S6-1: consume only the PE-signed UKI from sign-uki.
-      - name: Download Signed Super-Slim Edge NGFW UKI Artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: axonwall-edge-uki-signed
-          path: packaging/edge-uki/output
-
       - name: Download Debian ISO Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1147,11 +995,7 @@ jobs:
           mkdir -p release-assets
           for req in \
             packaging/iso/output/eluvixos-debian13-amd64.iso \
-            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256 \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi.sha256 \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz \
-            packaging/edge-uki/output/axonwall-edge-sku-vm-virtio-initramfs.cpio.gz.sha256; do
+            packaging/iso/output/eluvixos-debian13-amd64.iso.sha256; do
             test -s "$req" || { echo "::error::Missing required release artifact: $req"; exit 1; }
             cp -v "$req" release-assets/
           done

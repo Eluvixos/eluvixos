@@ -129,7 +129,6 @@ eluvixos/
 │   ├── axonwall-controller/          # TypeScript control plane, axonwallctl, axonwall-tui (Ink), & axonwall-mcp
 │   ├── axonwalld/                    # Privileged Go 1.26 daemon, eBPF/XDP/BPF-LSM, HA mTLS, ZFS, K3s, KVM/LXC, OpenLDAP
 │   ├── axonwall-console/             # Physical/serial console menu & 5-step BubbleTea bare-metal/Vault installer
-│   ├── axonwall-satellite/           # Cross-compiled Go SD-Branch agent & PID-1 Edge NGFW UKI engine
 │   └── terraform-provider-axonwall/  # Official Terraform / OpenTofu provider (DesiredState & Cloud-Init)
 ├── packages/
 │   ├── axonwall_lib/                 # Universal TS schemas (Zod), nftables/service compilers, 7x importers, linter
@@ -139,11 +138,10 @@ eluvixos/
 │   ├── iso/                          # Debian 13 Trixie live-build unified NGFW, Vault & K3s-Storage ISO + ZBM pipeline
 │   ├── kernel/                       # Universal KSPP + k3s + ZFS + nftables + eBPF kernel pipeline & localmodconfig builder
 │   ├── k3s-storage/                  # Barebones K3s + OpenZFS/OpenEBS storage host profile & CSI manifests
-│   ├── edge-uki/                     # Linux 6.12 hardened kernel + PID-1 initramfs UEFI UKI (.efi) builder
 │   ├── cloud-image/                  # Cloud-Init QCOW2 image builder with Slot-B first-boot sync
 │   ├── alpine/                       # Lightweight musl/OpenRC Alpine ISO builder (builds currently stopped: BUILD_ALPINE_ISO=false)
 │   ├── vault/                        # EluvixOS Vault Edition immutable SeaweedFS S3 Object-Lock appliance
-│   └── debian/                       # Standalone axonwall_<ver>_amd64.deb packager
+│   └── debian/                       # Standalone eluvixos_<ver>_amd64.deb packager (consumes pinned Axonwall UKI & satellite artifacts from axonwall/axonwall)
 ├── scripts/                          # Release, bundle & CI helpers (release-tagger.sh, build-docs-bundle.sh, build-plugins-bundle.sh, ci-preflight.sh, update-kubeconfig.sh)
 ├── deploy/                           # Docker Compose, multi-arch images, and K3s Helm charts (axonwall & axonwall-analytics)
 ├── docs/                             # Capability program reference + FreeIPA/HA runbooks, audit closeout; operational guides live at https://eluvix.com/docs

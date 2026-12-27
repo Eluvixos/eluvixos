@@ -16,7 +16,7 @@
     "format": "biome format --write .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:ci": "turbo run test typecheck && bash scripts/ci-preflight.sh --require-build && (cd apps/eluvixd && CGO_ENABLED=0 go test ./...) && (cd apps/eluvixos-console && CGO_ENABLED=0 go test ./...) && (cd apps/axonwall-satellite && CGO_ENABLED=0 go test ./...)",
+    "test:ci": "turbo run test typecheck && bash scripts/ci-preflight.sh --require-build && (cd apps/eluvixd && CGO_ENABLED=0 go test ./...) && (cd apps/eluvixos-console && CGO_ENABLED=0 go test ./...)",
     "clean": "turbo run clean && rm -rf .turbo apps/*/.next apps/*/dist apps/*/out apps/*/bin packages/*/dist packages/*/.turbo coverage *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo node_modules"
   },
   "devDependencies": {

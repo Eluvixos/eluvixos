@@ -842,7 +842,7 @@ func (m *FleetPairingManager) RedeemPairingSession(req FleetPairRedeemRequest, c
 		}
 	}
 
-	officialURL := fmt.Sprintf("https://github.com/Eluvixos/eluvixos/releases/download/v%s/axonwall-edge-%s.efi",
+	officialURL := fmt.Sprintf("https://github.com/axonwall/axonwall/releases/download/v%s/axonwall-edge-%s.efi",
 		m.hooks.releaseVersion, matched.skuProfile)
 
 	m.mu.Lock()

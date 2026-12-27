@@ -50,18 +50,6 @@ updates:
           - "patch"
 
   - package-ecosystem: "gomod"
-    directory: "/apps/axonwall-satellite"
-    schedule:
-      interval: "weekly"
-    groups:
-      gomod-apps-axonwall-satellite:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
-  - package-ecosystem: "gomod"
     directory: "/apps/terraform-provider-axonwall"
     schedule:
       interval: "weekly"

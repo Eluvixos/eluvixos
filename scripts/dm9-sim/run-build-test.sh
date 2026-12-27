@@ -46,7 +46,7 @@ hasnt() { ! grep -qF "$1" "$2"; }
 file_is() { [ "$(cat "$2" 2>/dev/null)" = "$1" ]; } # file_is <expected> <file>
 
 cleanup() {
-  rm -f "$SCRIPT" "${WT}/apps/eluvixos-console/bin/axonwall-console" "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
+  rm -f "$SCRIPT" "${WT}/apps/eluvixos-console/bin/axonwall-console"
   rm -rf "${WT}/packaging/debian/build" "${WT}/packaging/debian/output" "${OUTDIR}/build-test-work"
 }
 trap cleanup EXIT
@@ -60,6 +60,8 @@ printf '#!/bin/sh\necho fake-headscale\n' > "$FIX/fake-headscale"; chmod 755 "$F
 printf '#!/bin/sh\necho fake-kubectl\n' > "$FIX/fake-kubectl"; chmod 755 "$FIX/fake-kubectl"
 printf '#!/bin/sh\necho fake-k3s\n' > "$FIX/fake-k3s"; chmod 755 "$FIX/fake-k3s"
 printf '#!/bin/sh\necho fake-myelin\n' > "$FIX/fake-myelin"; chmod 755 "$FIX/fake-myelin"
+printf '#!/bin/sh\necho fake-axonwall\n' > "$FIX/fake-axonwall"; chmod 755 "$FIX/fake-axonwall"
+printf 'MZ-FAKE-UKI\n' > "$FIX/fake-axonwall-uki.efi"
 rm -rf "$FIX/lite-tmp" "$FIX/helm-tmp" "$FIX/weed-tmp"
 mkdir -p "$FIX/lite-tmp" "$FIX/helm-tmp/linux-amd64" "$FIX/weed-tmp"
 printf '#!/bin/sh\necho fake-litestream\n' > "$FIX/lite-tmp/litestream"; chmod 755 "$FIX/lite-tmp/litestream"
@@ -79,6 +81,8 @@ K3_SHA="$(sha256sum "$FIX/fake-k3s" | awk '{print $1}')"
 W_SHA="$(sha256sum "$FIX/fake-weed.tar.gz" | awk '{print $1}')"
 K9_SHA="$(sha256sum "$FIX/fake-k9s.tar.gz" | awk '{print $1}')"
 M_SHA="$(sha256sum "$FIX/fake-myelin" | awk '{print $1}')"
+AX_SHA="$(sha256sum "$FIX/fake-axonwall" | awk '{print $1}')"
+AXU_SHA="$(sha256sum "$FIX/fake-axonwall-uki.efi" | awk '{print $1}')"
 
 cat > "$STUBBIN/curl" <<'STUB_EOF'
 #!/bin/sh
@@ -102,6 +106,8 @@ case "$url" in
   *seaweedfs*linux_amd64.tar.gz) cp "$fix/fake-weed.tar.gz" "$out" ;;
   *k9s_Linux_amd64.tar.gz) cp "$fix/fake-k9s.tar.gz" "$out" ;;
   *axonwall/myelin/releases/download*) cp "$fix/fake-myelin" "$out" ;;
+  *axonwall/axonwall/releases/download*/axonwall-linux-amd64) cp "$fix/fake-axonwall" "$out" ;;
+  *axonwall/axonwall/releases/download*/axonwall-edge-sku-vm-virtio.efi) cp "$fix/fake-axonwall-uki.efi" "$out" ;;
   *) echo "stub curl: unexpected URL $url" >&2; exit 22 ;;
 esac
 exit 0
@@ -118,6 +124,8 @@ sed -i -E "s/^(K3S_SHA256=\")[^\"]*(\")/\1${K3_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(WEED_SHA256=\")[^\"]*(\")/\1${W_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K9S_SHA256=\")[^\"]*(\")/\1${K9_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(MYELIN_SHA256=\")[^\"]*(\")/\1${M_SHA}\2/" "$SCRIPT"
+sed -i -E "s/^(AXONWALL_AMD64_SHA256=\")[^\"]*(\")/\1${AX_SHA}\2/" "$SCRIPT"
+sed -i -E "s/^(AXONWALL_UKI_VIRTIO_SHA256=\")[^\"]*(\")/\1${AXU_SHA}\2/" "$SCRIPT"
 # Sandbox quirk: the workspace mount forbids chown (same family as the
 # pnpm EPERM note in TOOLS.md), so the ownership-preserving copies
 # (cp -a of the 0:65534 repo tree, tar -xzf) fail there. Point the
@@ -133,13 +141,10 @@ diff <(grep -v -e '_SHA256="' -e '^WORK_DIR=' -e '^OUTPUT_DIR=' "${WT}/packaging
      <(grep -v -e '_SHA256="' -e '^WORK_DIR=' -e '^OUTPUT_DIR=' "$SCRIPT") \
   && echo "test copy identical except SHAs + /tmp work dirs" || { echo "FAIL test copy differs beyond SHAs + work dirs"; exit 1; }
 
-# Fake console + satellite binaries (Go build products, not in the repo;
-# removed on exit). The satellite is NGFW-only; the fake lets the NGFW
-# build reach the section-7 UI-bundle gate, which is the point of that run.
-mkdir -p "${WT}/apps/eluvixos-console/bin" "${WT}/apps/axonwall-satellite/bin"
+# Fake console binary (Go build product, not in the repo; removed on exit).
+mkdir -p "${WT}/apps/eluvixos-console/bin"
 printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/eluvixos-console/bin/axonwall-console"
-printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
-chmod 755 "${WT}/apps/eluvixos-console/bin/axonwall-console" "${WT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64"
+chmod 755 "${WT}/apps/eluvixos-console/bin/axonwall-console"
 
 # --- builds ---------------------------------------------------------------
 VER="$(node -p "require('${WT}/package.json').version" 2>/dev/null || echo 0.11.67)"

@@ -1836,7 +1836,7 @@ install_edge_uki_appliance() {
     if [ -s /etc/eluvixos/version ]; then
       _ver="$(tr -d 'v[:space:]' < /etc/eluvixos/version)"
     fi
-    _dl_url="${UKI_DOWNLOAD_URL:-https://github.com/Eluvixos/eluvixos/releases/download/v${_ver}/axonwall-edge-${_uki_sku}.efi}"
+    _dl_url="${UKI_DOWNLOAD_URL:-https://github.com/axonwall/axonwall/releases/download/v${_ver}/axonwall-edge-${_uki_sku}.efi}"
     case "$_dl_url" in
       https://*) ;;
       *)

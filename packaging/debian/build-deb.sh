@@ -194,20 +194,22 @@ else
   exit 1
 fi
 
-# D-M9: the satellite binary is required for axonwall, shipped inert on
-# disk for k3s-storage (mirroring build-iso.sh — no service enabled),
-# and absent for vault (build-iso.sh does not ship it there at all).
-if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
-  if [[ -f "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
+# D-M9: the Axonwall Edge satellite binary and signed UKI are built & released
+# in github.com/axonwall/axonwall and consumed here as pinned, checksum-verified
+# release artifacts (matching MYELIN / HEADSCALE / K3S).
+AXONWALL_VERSION="0.30.1"
+AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
+AXONWALL_UKI_VIRTIO_SHA256="b7567f5a4fd8049ec33ef5658a3c82a6d23ac5ee9add3b049869e492fe22ef8e"
+if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "k3s-storage" ]]; then
+  if [[ -f "${WORK_DIR}/usr/sbin/axonwall-satellite" ]]; then
+    :
+  elif [[ -f "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
     cp "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" "${WORK_DIR}/usr/sbin/axonwall-satellite"
     chmod 755 "${WORK_DIR}/usr/sbin/axonwall-satellite"
   else
-    echo "[!] ERROR: apps/axonwall-satellite/bin/axonwall-satellite-amd64 is missing; cannot build deb without the satellite binary." >&2
-    exit 1
-  fi
-elif [[ "${EDITION}" == "k3s-storage" ]]; then
-  if [[ -f "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
-    cp "${ROOT_DIR}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" "${WORK_DIR}/usr/sbin/axonwall-satellite"
+    echo "[+] Downloading Axonwall v${AXONWALL_VERSION} satellite binary..."
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WORK_DIR}/usr/sbin/axonwall-satellite" "https://github.com/axonwall/axonwall/releases/download/v${AXONWALL_VERSION}/axonwall-linux-amd64"
+    echo "${AXONWALL_AMD64_SHA256}  ${WORK_DIR}/usr/sbin/axonwall-satellite" | sha256sum -c -
     chmod 755 "${WORK_DIR}/usr/sbin/axonwall-satellite"
   fi
 fi
@@ -226,25 +228,32 @@ if [[ ! -f "${WORK_DIR}/usr/sbin/myelin" ]]; then
   chmod 755 "${WORK_DIR}/usr/sbin/myelin"
 fi
 
-# D-M9: the satellites bin dir and the edge UKI are NGFW payload
+# D-M9: the satellites bin dir and the signed edge UKI are NGFW payload
 # (build-iso.sh ships them for the axonwall flavor only; the Alpine
 # builder removes the satellites dir for k3s-storage).
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
-  if [[ -d "${ROOT_DIR}/apps/axonwall-satellite/bin" ]]; then
-    cp -r "${ROOT_DIR}/apps/axonwall-satellite/bin/"* "${WORK_DIR}/usr/share/eluvixos/satellites/" 2>/dev/null || true
+  mkdir -p "${WORK_DIR}/usr/share/eluvixos/satellites"
+  if [[ -f "${WORK_DIR}/usr/sbin/axonwall-satellite" ]]; then
+    cp "${WORK_DIR}/usr/sbin/axonwall-satellite" "${WORK_DIR}/usr/share/eluvixos/satellites/axonwall-satellite-amd64"
+    chmod 755 "${WORK_DIR}/usr/share/eluvixos/satellites/axonwall-satellite-amd64"
   fi
 
+  mkdir -p "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A"
+  _uki_dst="${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
   if [[ -f "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
-    if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
-      sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi"
-    elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
-      echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
-      exit 1
-    fi
-    mkdir -p "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A"
-    cp "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
-    chmod 0644 "${WORK_DIR}/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
+    cp "${ROOT_DIR}/packaging/edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${_uki_dst}"
+  elif [[ ! -f "${_uki_dst}" ]]; then
+    echo "[+] Downloading signed Axonwall Edge UKI v${AXONWALL_VERSION} (sku-vm-virtio)..."
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${_uki_dst}" "https://github.com/axonwall/axonwall/releases/download/v${AXONWALL_VERSION}/axonwall-edge-sku-vm-virtio.efi"
+    echo "${AXONWALL_UKI_VIRTIO_SHA256}  ${_uki_dst}" | sha256sum -c -
   fi
+  if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
+    sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${_uki_dst}"
+  elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
+    echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
+    exit 1
+  fi
+  chmod 0644 "${_uki_dst}"
 fi
 
 # D-M9: Headscale is NGFW-only (the flavor images strip the mesh

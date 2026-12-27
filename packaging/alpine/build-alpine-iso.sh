@@ -1050,8 +1050,16 @@ fi
 fi # EDITION != edge: edge ships no console TUI binary
 
 if [[ "${EDITION}" != "edge" ]]; then
-if [[ "${EDITION}" != "minimal" ]] && [[ -f "${REPO_ROOT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
-  cp "${REPO_ROOT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" "${OVL}/usr/sbin/axonwall-satellite"
+AXONWALL_VERSION="0.30.1"
+AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
+if [[ "${EDITION}" != "minimal" ]]; then
+  if [[ -f "${REPO_ROOT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
+    cp "${REPO_ROOT}/apps/axonwall-satellite/bin/axonwall-satellite-amd64" "${OVL}/usr/sbin/axonwall-satellite"
+  elif [[ ! -f "${OVL}/usr/sbin/axonwall-satellite" ]]; then
+    echo "[+] Downloading Axonwall v${AXONWALL_VERSION} satellite binary..."
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${OVL}/usr/sbin/axonwall-satellite" "https://github.com/axonwall/axonwall/releases/download/v${AXONWALL_VERSION}/axonwall-linux-amd64"
+    echo "${AXONWALL_AMD64_SHA256}  ${OVL}/usr/sbin/axonwall-satellite" | sha256sum -c -
+  fi
   strip "${OVL}/usr/sbin/axonwall-satellite" 2>/dev/null || true
   chmod +x "${OVL}/usr/sbin/axonwall-satellite"
   if [[ "${EDITION}" == "axonwall" ]]; then
@@ -1059,9 +1067,6 @@ if [[ "${EDITION}" != "minimal" ]] && [[ -f "${REPO_ROOT}/apps/axonwall-satellit
   else
     rmdir "${OVL}/usr/share/eluvixos/satellites" 2>/dev/null || true
   fi
-elif [[ "${EDITION}" == "axonwall" ]]; then
-  echo "[!] ERROR: apps/axonwall-satellite/bin/axonwall-satellite-amd64 is missing; cannot build Alpine ISO without the satellite binary." >&2
-  exit 1
 else
   rmdir "${OVL}/usr/share/eluvixos/satellites" 2>/dev/null || true
 fi

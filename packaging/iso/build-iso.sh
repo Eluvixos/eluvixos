@@ -834,38 +834,42 @@ else
   exit 1
 fi
 
-if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
+AXONWALL_VERSION="0.30.1"
+AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
+AXONWALL_UKI_VIRTIO_SHA256="b7567f5a4fd8049ec33ef5658a3c82a6d23ac5ee9add3b049869e492fe22ef8e"
+if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" || "${FLAVOR}" == "k3s-storage" ]]; then
   if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
     cp "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/axonwall-satellite-amd64" config/includes.chroot/usr/sbin/axonwall-satellite
-    chmod +x config/includes.chroot/usr/sbin/axonwall-satellite
-  else
-    echo "[!] ERROR: apps/axonwall-satellite/bin/axonwall-satellite-amd64 is missing; cannot build ISO without the satellite binary." >&2
-    exit 1
+  elif [[ ! -f config/includes.chroot/usr/sbin/axonwall-satellite ]]; then
+    echo "[+] Downloading Axonwall v${AXONWALL_VERSION} satellite binary..."
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o config/includes.chroot/usr/sbin/axonwall-satellite "https://github.com/axonwall/axonwall/releases/download/v${AXONWALL_VERSION}/axonwall-linux-amd64"
+    echo "${AXONWALL_AMD64_SHA256}  config/includes.chroot/usr/sbin/axonwall-satellite" | sha256sum -c -
   fi
-elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
-  # Ship axonwall-satellite binary inert on disk for optional future fleet enrollment (no service enabled)
-  if [[ -f "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/axonwall-satellite-amd64" ]]; then
-    cp "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/axonwall-satellite-amd64" config/includes.chroot/usr/sbin/axonwall-satellite
-    chmod +x config/includes.chroot/usr/sbin/axonwall-satellite
-  fi
+  chmod +x config/includes.chroot/usr/sbin/axonwall-satellite
 fi
 
 if [[ "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
 mkdir -p config/includes.chroot/usr/share/eluvixos/satellites/
-if [[ -d "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin" ]]; then
-  cp -r "${SCRIPT_DIR}/../../apps/axonwall-satellite/bin/"* config/includes.chroot/usr/share/eluvixos/satellites/ 2>/dev/null || true
+if [[ -f config/includes.chroot/usr/sbin/axonwall-satellite ]]; then
+  cp config/includes.chroot/usr/sbin/axonwall-satellite config/includes.chroot/usr/share/eluvixos/satellites/axonwall-satellite-amd64
+  chmod 0755 config/includes.chroot/usr/share/eluvixos/satellites/axonwall-satellite-amd64
 fi
+mkdir -p config/includes.chroot/usr/lib/eluvixos/edge/slot-A
+_uki_dst="config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi"
 if [[ -f "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" ]]; then
-  if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
-    sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi"
-  elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
-    echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
-    exit 1
-  fi
-  mkdir -p config/includes.chroot/usr/lib/eluvixos/edge/slot-A
-  cp "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
-  chmod 0644 config/includes.chroot/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi
+  cp "${SCRIPT_DIR}/../edge-uki/output/axonwall-edge-sku-vm-virtio.efi" "${_uki_dst}"
+elif [[ ! -f "${_uki_dst}" ]]; then
+  echo "[+] Downloading signed Axonwall Edge UKI v${AXONWALL_VERSION} (sku-vm-virtio)..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${_uki_dst}" "https://github.com/axonwall/axonwall/releases/download/v${AXONWALL_VERSION}/axonwall-edge-sku-vm-virtio.efi"
+  echo "${AXONWALL_UKI_VIRTIO_SHA256}  ${_uki_dst}" | sha256sum -c -
 fi
+if [[ -n "${AXONWALL_UKI_SIGNING_CERT_FILE:-}" ]]; then
+  sbverify --cert "${AXONWALL_UKI_SIGNING_CERT_FILE}" "${_uki_dst}"
+elif [[ "${REQUIRE_SIGNED_UKI:-0}" == "1" ]]; then
+  echo "[!] ERROR: Refusing to embed unverified Edge UKI (AXONWALL_UKI_SIGNING_CERT_FILE unset)." >&2
+  exit 1
+fi
+chmod 0644 "${_uki_dst}"
 # Stage bundled Vigilante Helm charts locally so K3s HelmChart deployments never rely on external charts.vigilante.local DNS
 rm -rf config/includes.chroot/usr/share/eluvixos/vigilante/charts
 for _vchart in "${SCRIPT_DIR}"/../../packages/vigilante_lib/src/modules/*/charts/*; do

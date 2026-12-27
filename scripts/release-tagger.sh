@@ -175,13 +175,7 @@ for pkg in package.json            apps/eluvixos/package.json            apps/el
 done
 
 echo ">> Updating Go and Makefile versions..."
-if [ -f apps/axonwall-satellite/Makefile ]; then
-  sed -i -E "s/VERSION := [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/VERSION := ${NEW_VERSION}/" apps/axonwall-satellite/Makefile
-fi
-
-if [ -f apps/axonwall-satellite/main.go ]; then
-  sed -i -E "s/\"version\", \"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/\"version\", \"${NEW_VERSION}\"/" apps/axonwall-satellite/main.go
-fi
+# Satellite binary & signed Edge UKI are versioned independently in github.com/axonwall/axonwall
 
 if [ -f apps/eluvixd/main.go ]; then
   sed -i -E "s/Version: +\"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/Version:             \"${NEW_VERSION}\"/" apps/eluvixd/main.go
@@ -320,8 +314,6 @@ for cand in \
   apps/eluvixos/package.json \
   apps/eluvixos-controller/package.json \
   packages/eluvixos_lib/package.json \
-  apps/axonwall-satellite/Makefile \
-  apps/axonwall-satellite/main.go \
   apps/eluvixd/main.go \
   apps/eluvixd/engine/watchdog.go \
   packaging/debian/build-deb.sh \
