@@ -76,6 +76,8 @@ describe('DeckNexus Stateful Port-Knocking & Stealth WAN Rules', () => {
       identity: { domain: 'example.org', backend: 'openldap' },
     });
     const envFile = files?.files.find((f) => f.path.endsWith('decknexus.env'));
+    expect(envFile?.path).toBe('/etc/eluvixos/decknexus/decknexus.env');
+    expect(envFile?.content).not.toContain('/etc/axonwall/');
     expect(envFile?.content).toContain('DECKNEXUS_PORT_KNOCK_ENABLED=true');
     expect(envFile?.content).toContain(
       'AXONWALL_RESET_REDEEM_URL=http://127.0.0.1:8080/v1/system/directory/reset-links/redeem',
