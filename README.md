@@ -60,7 +60,7 @@ Run EluvixOS as a lean perimeter router/firewall (`core-firewall` only), deploy 
 | **`core-nas`** | Opt-in | OpenZFS Stripe/Mirror/RAIDZ1-3/dRAID pools with Special NVMe VDEVs, SLOG/L2ARC/hot-spares, Checkpoints & NVMe TRIM, `/proc/spl/kstat/zfs` ARC/L2ARC/ZIL SPL kstat telemetry, Native AES-256-GCM encrypted datasets & ZVOLs, Samba SMB3 + VSS shadow copies + Time Machine mDNS + WSDD2, NFSv4, iSCSI targets, S.M.A.R.T. tests, `rclone` Cloud Sync, SeaweedFS S3 WORM Vault, and incremental HA `zfs send/recv` |
 | **`core-k3s`** | Opt-in | Embedded single-node or 2-node HA K3s Kubernetes with selectable **Cilium eBPF CNI (`kubeProxyReplacement` + Hubble)** or WireGuard Flannel mesh (`k3s`/`k9s` downloaded on demand outside `k3s-storage`), **Browser K9s Live Explorer (`/k3s/explorer`)** with Capacity Rings, live Pulse charts, Node Bin-Packing heatmap & barycenter SVG Topology Map, **HA Quorum, OpenEBS Storage & Workloads visualizers**, **Node Roles & Taints Modal (`/k3s/cluster`)**, Embedded Etcd local & S3 snapshots/restore, Linux 6.9+ `UserNamespacesSupport` (`hostUsers: false`) + `BPF_TOKEN` Pod/DaemonSet profiles, OpenEBS ZFS-LocalPV & replicated Mayastor NVMe-oF storage |
 | **`core-virt`** | Opt-in | Type-1 KVM/QEMU hypervisor (OVMF UEFI, Secure Boot, `swtpm` TPM 2.0, VirtioFS ZFS directory shares, CPU pinning/NUMA/Hugepages, ZFS zero-copy linked clones, QMP + ZFS live migration, canonical Libvirt Domain XML compiler, per-VM `nftables` security groups, HTML5 `noVNC` console), unprivileged LXC containers with Linux 6.9+ `BPF_TOKEN` delegation, PCIe VFIO & SR-IOV passthrough, VXLAN SDN, Hosted Virtual Edge UKI, and ZFS/S3/PBS backups |
-| **`core-vigilante`** | Opt-in | Autonomous Cyber Defense & SOAR (`vigilante-soc` on K3s): 12 modular security stacks (VigilSOC, OpenSearch, Wazuh, Falco, Zeek, BloodHound, OpenVAS, kCTF, etc.), priority `-10` kernel nftables SOAR auto-containment, ransomware entropy freeze, honeytoken deception mesh, Merkle-chained ZFS forensic vault, and 106-tool Vigilante MCP |
+| **`core-vigilante`** | Opt-in | Autonomous Cyber Defense & SOAR (`vigilante-soc` on K3s): 12 modular security stacks (VigilSOC, OpenSearch, Wazuh, Falco, Zeek, BloodHound, OpenVAS, kCTF, etc.), priority `-10` kernel nftables SOAR auto-containment, ransomware entropy freeze, honeytoken deception mesh, Merkle-chained ZFS forensic vault, and 78-tool Vigilante MCP |
 
 ### Opt-In Extension Plugins (59) & Curated Starter Packs (5)
 - **All 59 Built-In Extensions Default to Opt-In (`defaultEnabled: false`):**
@@ -133,7 +133,7 @@ eluvixos/
 ├── packages/
 │   ├── axonwall_lib/                 # Universal TS schemas (Zod), nftables/service compilers, 7x importers, linter
 │   ├── nastymap/                     # Interactive Nmap XML topology, GeoIP world map & scan diff engine (v1.0.2)
-│   └── vigilante_lib/                # Vigilante Cyber Defense charts, SOAR playbooks, & 106-tool SOC MCP server
+│   └── vigilante_lib/                # Vigilante Cyber Defense charts, SOAR playbooks, & 78-tool SOC MCP server
 ├── packaging/
 │   ├── iso/                          # Debian 13 Trixie live-build unified NGFW, Vault & K3s-Storage ISO + ZBM pipeline
 │   ├── kernel/                       # Universal KSPP + k3s + ZFS + nftables + eBPF kernel pipeline & localmodconfig builder
