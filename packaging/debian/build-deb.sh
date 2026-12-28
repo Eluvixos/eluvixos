@@ -926,6 +926,29 @@ for _cdist in axonwallctl.js axonwall-mcp.js axonwall-tui.js eluvixctl.js eluvix
     cp "${ROOT_DIR}/apps/eluvixos-controller/dist/${_cdist}" "${WORK_DIR}/opt/eluvixos/apps/eluvixos-controller/dist/"
   fi
 done
+# Stage opt-in unprivileged EluvixProviderAgent worker, unit, sysusers & env template (disabled by default)
+if [[ -f "${ROOT_DIR}/apps/eluvixos-controller/dist/provider-agent.mjs" ]]; then
+  mkdir -p "${WORK_DIR}/usr/lib/eluvixos/provider-agent" \
+           "${WORK_DIR}/lib/systemd/system" \
+           "${WORK_DIR}/usr/lib/sysusers.d" \
+           "${WORK_DIR}/etc/eluvixos"
+  cp "${ROOT_DIR}/apps/eluvixos-controller/dist/provider-agent.mjs" "${WORK_DIR}/usr/lib/eluvixos/provider-agent/agent.mjs"
+  chmod 0755 "${WORK_DIR}/usr/lib/eluvixos/provider-agent/agent.mjs"
+  cp "${SCRIPT_DIR}/eluvix-provider-agent.service" "${WORK_DIR}/lib/systemd/system/eluvix-provider-agent.service"
+  chmod 0644 "${WORK_DIR}/lib/systemd/system/eluvix-provider-agent.service"
+  cp "${SCRIPT_DIR}/eluvix-provider-agent.sysusers" "${WORK_DIR}/usr/lib/sysusers.d/eluvix-provider-agent.conf"
+  chmod 0644 "${WORK_DIR}/usr/lib/sysusers.d/eluvix-provider-agent.conf"
+  cp "${SCRIPT_DIR}/provider-agent.env.example" "${WORK_DIR}/etc/eluvixos/provider-agent.env.example"
+  chmod 0640 "${WORK_DIR}/etc/eluvixos/provider-agent.env.example"
+  _pa_exec_script="$(awk -F= '/^ExecStart=/{print $2}' "${WORK_DIR}/lib/systemd/system/eluvix-provider-agent.service" | awk '{print $2}')"
+  if [[ -z "${_pa_exec_script}" || ! -f "${WORK_DIR}${_pa_exec_script}" ]]; then
+    echo "[!] ERROR: eluvix-provider-agent.service ExecStart script '${_pa_exec_script}' is missing from staged deb tree." >&2
+    exit 1
+  fi
+else
+  echo "[!] ERROR: apps/eluvixos-controller/dist/provider-agent.mjs is missing (run the controller build first)." >&2
+  exit 1
+fi
 # Stage bundled Vigilante Helm charts locally so K3s HelmChart deployments never rely on external charts.vigilante.local DNS
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   for _vchart in "${ROOT_DIR}"/packages/vigilante_lib/src/modules/*/charts/*; do

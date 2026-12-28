@@ -923,6 +923,29 @@ for _cdist in axonwallctl.js axonwall-mcp.js axonwall-tui.js eluvixctl.js eluvix
     cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/${_cdist}" config/includes.chroot/opt/eluvixos/apps/eluvixos-controller/dist/
   fi
 done
+# Stage opt-in unprivileged EluvixProviderAgent worker, unit, sysusers & env template (disabled by default)
+if [[ -f "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/provider-agent.mjs" ]]; then
+  mkdir -p config/includes.chroot/usr/lib/eluvixos/provider-agent \
+           config/includes.chroot/etc/systemd/system \
+           config/includes.chroot/usr/lib/sysusers.d \
+           config/includes.chroot/etc/eluvixos
+  cp "${SCRIPT_DIR}/../../apps/eluvixos-controller/dist/provider-agent.mjs" config/includes.chroot/usr/lib/eluvixos/provider-agent/agent.mjs
+  chmod 0755 config/includes.chroot/usr/lib/eluvixos/provider-agent/agent.mjs
+  cp "${SCRIPT_DIR}/../debian/eluvix-provider-agent.service" config/includes.chroot/etc/systemd/system/eluvix-provider-agent.service
+  chmod 0644 config/includes.chroot/etc/systemd/system/eluvix-provider-agent.service
+  cp "${SCRIPT_DIR}/../debian/eluvix-provider-agent.sysusers" config/includes.chroot/usr/lib/sysusers.d/eluvix-provider-agent.conf
+  chmod 0644 config/includes.chroot/usr/lib/sysusers.d/eluvix-provider-agent.conf
+  cp "${SCRIPT_DIR}/../debian/provider-agent.env.example" config/includes.chroot/etc/eluvixos/provider-agent.env.example
+  chmod 0640 config/includes.chroot/etc/eluvixos/provider-agent.env.example
+  _pa_exec_script="$(awk -F= '/^ExecStart=/{print $2}' config/includes.chroot/etc/systemd/system/eluvix-provider-agent.service | awk '{print $2}')"
+  if [[ -z "${_pa_exec_script}" || ! -f "config/includes.chroot${_pa_exec_script}" ]]; then
+    echo "[!] ERROR: eluvix-provider-agent.service ExecStart script '${_pa_exec_script}' is missing from staged ISO tree." >&2
+    exit 1
+  fi
+else
+  echo "[!] ERROR: apps/eluvixos-controller/dist/provider-agent.mjs is missing (run the controller build first)." >&2
+  exit 1
+fi
 if [[ -f config/includes.chroot/usr/local/bin/axonwallctl ]]; then
   chmod +x config/includes.chroot/usr/local/bin/axonwallctl
 fi
