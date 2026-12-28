@@ -6,10 +6,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, it, expect } from 'vitest';
 import {
   importTruenasConfig,
-  importTruenasSqliteFile,
   isDatasetEncrypted,
-  extractFreenasDbFromTar,
 } from './index.js';
+import {
+  importTruenasSqliteFile,
+  extractFreenasDbFromTar,
+} from './sqlite.js';
 import { DesiredStateSchema } from '../../schemas/index.js';
 
 function createTarHeader(name: string, size: number, typeFlag = '0'): Buffer {

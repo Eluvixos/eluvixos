@@ -12,21 +12,6 @@ import {
   type NvmeofSubsystem,
 } from '../../schemas/index.js';
 import type { ImportReport, ImportReviewItem } from '../types.js';
-import {
-  assertSafeInputPath,
-  extractFreenasDbFromTar,
-  isSqliteFile,
-  loadTruenasSqliteSource,
-  readTruenasSqliteDb,
-} from './sqlite-reader.js';
-
-export {
-  assertSafeInputPath,
-  extractFreenasDbFromTar,
-  isSqliteFile,
-  loadTruenasSqliteSource,
-  readTruenasSqliteDb,
-};
 
 const FALSY_ENCRYPTION_TOKENS = new Set(['false', '0', 'no', 'off', 'none', '']);
 const TRUTHY_ENCRYPTION_TOKENS = new Set(['true', '1', 'yes', 'on']);
@@ -202,7 +187,7 @@ function detectUnmappedSids(entries: Array<Record<string, unknown>>): string[] {
   return sids;
 }
 
-function buildTruenasReport(
+export function buildTruenasReport(
   data: Record<string, unknown> | null,
   rawText: string | null,
   sourceFormat: string,
@@ -879,20 +864,4 @@ export function importTruenasConfig(content: string): ImportReport {
     return buildTruenasReport(data, null, 'TrueNAS SCALE JSON Export');
   }
   return buildTruenasReport(null, content, 'Samba smb.conf / NFS exports');
-}
-
-/**
- * Import a TrueNAS `freenas-v1.db` SQLite database file (or a `.tar`/`.tar.gz`
- * backup archive containing `freenas-v1.db`) strictly read-only into an
- * `ImportReport` with typed `core-nas` `DesiredState`.
- */
-export function importTruenasSqliteFile(filePath: string): ImportReport {
-  const data = loadTruenasSqliteSource(filePath);
-  const lower = filePath.toLowerCase();
-  const isArchive = lower.endsWith('.tar') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz');
-  return buildTruenasReport(
-    data,
-    null,
-    isArchive ? 'TrueNAS Backup Archive (freenas-v1.db)' : 'TrueNAS SQLite Database (freenas-v1.db)',
-  );
 }

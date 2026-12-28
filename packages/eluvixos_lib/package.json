@@ -263,6 +263,10 @@
       "types": "./dist/import/truenas/index.d.ts",
       "default": "./dist/import/truenas/index.js"
     },
+    "./import/truenas/sqlite": {
+      "types": "./dist/import/truenas/sqlite.d.ts",
+      "default": "./dist/import/truenas/sqlite.js"
+    },
     "./compile/records": {
       "types": "./dist/compile/records/index.d.ts",
       "default": "./dist/compile/records/index.js"
