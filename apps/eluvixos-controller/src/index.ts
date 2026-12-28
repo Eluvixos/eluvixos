@@ -19,6 +19,66 @@ export {
   pullDecryptedBundleFromVault,
   pushEncryptedBundleToVault,
 };
+import {
+  DEFAULT_ORG_ID,
+  DEFAULT_SITE_ID,
+  FLEET_ROLE_RANK,
+  ROLLOUT_RINGS,
+  FleetCentralStore,
+  StagedRolloutEngine,
+  authorizeFleetAccess,
+  isValidFleetRole,
+  isValidScopeId,
+  migrateLegacyNodeScope,
+  normalizeOrgId,
+  normalizeSiteId,
+  resolveFleetPrincipal,
+  secureFleetTokenEquals,
+  type CreateRolloutInput,
+  type FleetDesiredRevision,
+  type FleetDriftEntry,
+  type FleetDriftReport,
+  type FleetDriftStatus,
+  type FleetNodeScope,
+  type FleetOrganization,
+  type FleetPairingSession,
+  type FleetPrincipal,
+  type FleetRole,
+  type FleetScopedTokenRecord,
+  type FleetSite,
+  type RolloutRingName,
+  type StagedRollout,
+} from './fleet-central.js';
+export {
+  DEFAULT_ORG_ID,
+  DEFAULT_SITE_ID,
+  FLEET_ROLE_RANK,
+  ROLLOUT_RINGS,
+  FleetCentralStore,
+  StagedRolloutEngine,
+  authorizeFleetAccess,
+  isValidFleetRole,
+  isValidScopeId,
+  migrateLegacyNodeScope,
+  normalizeOrgId,
+  normalizeSiteId,
+  resolveFleetPrincipal,
+  secureFleetTokenEquals,
+  type CreateRolloutInput,
+  type FleetDesiredRevision,
+  type FleetDriftEntry,
+  type FleetDriftReport,
+  type FleetDriftStatus,
+  type FleetNodeScope,
+  type FleetOrganization,
+  type FleetPairingSession,
+  type FleetPrincipal,
+  type FleetRole,
+  type FleetScopedTokenRecord,
+  type FleetSite,
+  type RolloutRingName,
+  type StagedRollout,
+};
 import type { EdgeVaultTier, VaultTransportFn } from '@eluvixos/lib/edge-vault';
 import * as crypto from 'node:crypto';
 
@@ -2672,6 +2732,49 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
   const certPath = controllerDirs.certPath;
   const keyPath = controllerDirs.keyPath;
   const caPath = controllerDirs.caPath;
+  const fleetTokenFilePaths = [
+    path.join(controllerDirs.varDir, 'fleet-tokens.json'),
+    path.join(controllerDirs.etcDir, 'fleet-tokens.json'),
+  ];
+  const fleetCentralStore = new FleetCentralStore(
+    path.join(controllerDirs.varDir, 'fleet-central.json')
+  );
+  const stagedRolloutEngine = new StagedRolloutEngine(fleetCentralStore, {
+    dispatchRevision: async (dispatch) => {
+      const sat = activeSatellites.get(dispatch.nodeId);
+      if (sat && sat.ws && sat.ws.readyState === WebSocket.OPEN) {
+        const cmdId = sendToSatellite(sat, 'SYNC_REVISION', {
+          revision: dispatch.revision,
+          configDigest: dispatch.configDigest,
+          subsystemHashes: dispatch.subsystemHashes,
+          isRollback: dispatch.isRollback,
+          rolloutId: dispatch.rolloutId,
+          ring: dispatch.ring,
+        });
+        return { ok: cmdId !== null, ...(cmdId === null ? { error: 'Satellite dispatch failed' } : {}) };
+      }
+      const scope = fleetCentralStore.getNodeScope(dispatch.nodeId);
+      if (scope) {
+        return { ok: true };
+      }
+      return { ok: false, error: `Node "${dispatch.nodeId}" is not connected or registered` };
+    },
+    checkNodeHealth: async (nodeId, targetDigest, targetRevision) => {
+      const scope = fleetCentralStore.getNodeScope(nodeId);
+      if (!scope) {
+        return { converged: false, healthy: false, error: `Node "${nodeId}" not found` };
+      }
+      const healthy = scope.health !== 'unhealthy';
+      const digestMatch = scope.activeConfigDigest === targetDigest;
+      const revMatch = scope.activeRevision === undefined || scope.activeRevision === targetRevision;
+      return {
+        converged: healthy && digestMatch && revMatch,
+        healthy,
+        activeDigest: scope.activeConfigDigest,
+        activeRevision: scope.activeRevision,
+      };
+    },
+  });
 
   const uiPort = opts?.uiPort ?? parseInt(process.env.UI_PORT || '3000', 10);
   const port = opts?.port ?? parseInt(process.env.CONTROLLER_PORT || '2966', 10);
@@ -2716,64 +2819,58 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
 
     
     
-    const verifyFleetAuth = (req: any, res: any): boolean => {
+    const resolveFleetAuthPrincipal = (
+      req: any,
+      res: any,
+      requiredRole: FleetRole = 'viewer',
+      targetOrgId?: string,
+      targetSiteId?: string
+    ): FleetPrincipal | null => {
       const clientIp = (req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/i, '');
-      // Audit B10: per-client-IP auth-failure limiter (same 15
-      // failures / 60 s sliding window as the MCP limiter).
-      // Successes are never counted.
       if (fleetAuthFailureLimiter.isBlocked(clientIp)) {
         console.warn(`[EluvixOS Controller] Fleet auth rate-limited for ${clientIp}: too many failed attempts`);
         res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
         res.end(JSON.stringify({ error: 'Too many failed fleet authentication attempts; rate limited' }));
-        return false;
+        return null;
       }
-      // Audit B9: when a fleet mTLS CA is configured, a valid client
-      // certificate is mandatory on fleet-admin routes; token-only
-      // is not enough. Fail closed, no opt-in fallback.
       if (tlsState.hasFleetMtlsCa) {
         const tlsSocket = req.socket as any;
         if (!tlsSocket || tlsSocket.authorized !== true) {
           fleetAuthFailureLimiter.recordFailure(clientIp, 401);
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Unauthorized: valid fleet mTLS client certificate required' }));
-          return false;
+          return null;
         }
       }
-      // Hunt2 S2-16: the fleet-admin token is accepted ONLY as a
-      // Bearer credential. It used to also be accepted in the
-      // x-axonwall-ztp-token header, conflating the enrollment
-      // credential channel with fleet-admin (and that header is
-      // now stripped before the UI proxy, below).
-      const token = req.headers['authorization']?.replace(/^Bearer\s+/i, '') as string;
-      // Audit B1: fleet-admin routes use AXONWALL_FLEET_ADMIN_TOKEN,
-      // a separate credential from the AXONWALL_ZTP_TOKEN
-      // satellite-enrollment token. Operators must provision the
-      // fleet-admin token separately; there is no fallback to the
-      // ZTP token. (The ZTP token is now only accepted on
-      // /ws/satellite enrollment.)
-      const expectedToken = process.env.AXONWALL_FLEET_ADMIN_TOKEN;
-      if (!expectedToken) {
-        // Fail closed in every environment: there is no hardcoded
-        // fallback token and no fallback to AXONWALL_ZTP_TOKEN.
-        console.error('[EluvixOS Controller] Fleet admin authentication unconfigured: AXONWALL_FLEET_ADMIN_TOKEN is not set; refusing fleet-admin request (no fallback to the ZTP enrollment token).');
-        res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Fleet management authentication unconfigured' }));
-        return false;
-      }
-      // B2-H1: compare byte lengths, never string lengths (see
-      // secureTokenEquals): a multibyte token with the same UTF-16
-      // length as the expected token must be a 401, never a throw.
-      const isValid = secureTokenEquals(token, expectedToken);
-      if (!isValid) {
-        const limitOutcome = fleetAuthFailureLimiter.recordFailure(clientIp, 401);
-        if (limitOutcome.shouldAudit) {
-          console.warn(`[EluvixOS Controller] Fleet auth failures from ${clientIp}${limitOutcome.coalescedNotice ? ' (further failures coalesced/rate-limited)' : ''}`);
+      const token = req.headers['authorization']?.replace(/^Bearer\s+/i, '') as string | undefined;
+      const resolved = resolveFleetPrincipal(token, process.env, fleetTokenFilePaths);
+      if (!resolved.authenticated || !resolved.principal) {
+        const status = resolved.status ?? 401;
+        if (status === 401) {
+          const limitOutcome = fleetAuthFailureLimiter.recordFailure(clientIp, 401);
+          if (limitOutcome.shouldAudit) {
+            console.warn(`[EluvixOS Controller] Fleet auth failures from ${clientIp}${limitOutcome.coalescedNotice ? ' (further failures coalesced/rate-limited)' : ''}`);
+          }
+        } else {
+          console.error('[EluvixOS Controller] Fleet admin authentication unconfigured: AXONWALL_FLEET_ADMIN_TOKEN is not set; refusing fleet-admin request (no fallback to the ZTP enrollment token).');
         }
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized: Valid fleet admin token required' }));
-        return false;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: resolved.error || 'Unauthorized: Valid fleet bearer token required' }));
+        return null;
       }
-      return true;
+      const principal = resolved.principal;
+      const effOrg = targetOrgId ? normalizeOrgId(targetOrgId) : principal.orgId;
+      const authz = authorizeFleetAccess(principal, requiredRole, effOrg, targetSiteId);
+      if (!authz.ok) {
+        res.writeHead(authz.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: authz.error }));
+        return null;
+      }
+      return principal;
+    };
+
+    const verifyFleetAuth = (req: any, res: any, requiredRole: FleetRole = 'operator'): boolean => {
+      return resolveFleetAuthPrincipal(req, res, requiredRole) !== null;
     };
 
     const requireFleetPluginEnabled = (res: any): boolean => {
@@ -2898,8 +2995,403 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
       return;
     }
 
+    // --- D26: Eluvixos Fleet Central GA Routes (/api/fleet/*) ---
+    if (pathname.startsWith('/api/fleet/')) {
+      const readJsonBody = (maxBytes = 131072): Promise<any> =>
+        new Promise((resolve, reject) => {
+          let body = '';
+          let aborted = false;
+          req.on('data', (chunk: any) => {
+            if (aborted) return;
+            body += chunk.toString();
+            if (body.length > maxBytes) {
+              aborted = true;
+              res.writeHead(413, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Payload too large' }));
+              req.destroy();
+              reject(new Error('payload_too_large'));
+            }
+          });
+          req.on('end', () => {
+            if (aborted) return;
+            try {
+              resolve(body.trim() ? JSON.parse(body) : {});
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Invalid JSON' }));
+              reject(new Error('invalid_json'));
+            }
+          });
+        });
+
+      let reqUrl: URL;
+      try {
+        reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Bad Request' }));
+        return;
+      }
+      const qOrg = reqUrl.searchParams.get('org') || reqUrl.searchParams.get('orgId') || undefined;
+      const qSite = reqUrl.searchParams.get('site') || reqUrl.searchParams.get('siteId') || undefined;
+
+      const syncLiveSatellitesIntoStore = () => {
+        const localNodes = loadLocalDesiredState()?.fleet?.nodes ?? [];
+        for (const [id, sat] of activeSatellites.entries()) {
+          const cfgNode = localNodes.find((n: any) => n.id?.toLowerCase() === id.toLowerCase()) as any;
+          if (!fleetCentralStore.getNodeScope(id)) {
+            fleetCentralStore.registerNodeScope({
+              nodeId: sat.id,
+              orgId: normalizeOrgId(cfgNode?.orgId),
+              siteId: normalizeSiteId(cfgNode?.siteId),
+              clusterId: cfgNode?.clusterId,
+              ring: cfgNode?.ring,
+              lastHeartbeatAt: sat.lastSeen,
+              health: sat.ws && sat.ws.readyState === WebSocket.OPEN ? 'healthy' : 'unknown',
+            });
+          } else {
+            const existing = fleetCentralStore.getNodeScope(id)!;
+            existing.lastHeartbeatAt = sat.lastSeen || existing.lastHeartbeatAt;
+            if (sat.ws && sat.ws.readyState === WebSocket.OPEN && existing.health === 'unknown') {
+              existing.health = 'healthy';
+            }
+          }
+        }
+      };
+
+      if (pathname === '/api/fleet/orgs' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer');
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        const orgs = Array.from(fleetCentralStore.organizations.values()).filter(
+          (o) => principal.isGlobalAdmin || o.id === principal.orgId
+        );
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ organizations: orgs }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/orgs' && req.method === 'POST') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'owner');
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        try {
+          const payload = await readJsonBody();
+          const orgId = normalizeOrgId(payload.id ?? payload.orgId);
+          if (!isValidScopeId(orgId)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid org id' }));
+            return;
+          }
+          if (!principal.isGlobalAdmin && orgId !== principal.orgId) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Forbidden: cross-organization access denied' }));
+            return;
+          }
+          const org = fleetCentralStore.ensureOrg(orgId, payload.name);
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ organization: org }));
+        } catch {
+          // Response already written
+        }
+        return;
+      }
+
+      if (pathname === '/api/fleet/sites' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+        const sites = Array.from(fleetCentralStore.sites.values()).filter((s) => {
+          if (s.orgId !== effOrg && !(principal.isGlobalAdmin && !qOrg)) return false;
+          if (!principal.isGlobalAdmin && principal.siteIds?.length && !principal.siteIds.includes(s.id)) return false;
+          return true;
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ sites }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/sites' && req.method === 'POST') {
+        let payload: any;
+        try {
+          payload = await readJsonBody();
+        } catch {
+          return;
+        }
+        const orgId = normalizeOrgId(payload.orgId ?? payload.org ?? qOrg);
+        const siteId = normalizeSiteId(payload.id ?? payload.siteId ?? payload.site);
+        const principal = resolveFleetAuthPrincipal(req, res, 'admin', orgId);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        if (!isValidScopeId(orgId) || !isValidScopeId(siteId)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid orgId or siteId' }));
+          return;
+        }
+        const site = fleetCentralStore.ensureSite(orgId, siteId, payload.name);
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ site }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/nodes' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        syncLiveSatellitesIntoStore();
+        const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+        const nodes = fleetCentralStore
+          .listNodes({ orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg, siteId: qSite })
+          .filter((n) => principal.isGlobalAdmin || !principal.siteIds?.length || principal.siteIds.includes(n.siteId));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ nodes }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/nodes' && req.method === 'POST') {
+        let payload: any;
+        try {
+          payload = await readJsonBody();
+        } catch {
+          return;
+        }
+        const orgId = normalizeOrgId(payload.orgId ?? payload.org ?? qOrg);
+        const siteId = normalizeSiteId(payload.siteId ?? payload.site ?? qSite);
+        const principal = resolveFleetAuthPrincipal(req, res, 'operator', orgId, siteId);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        if (!payload.nodeId || typeof payload.nodeId !== 'string') {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'nodeId is required' }));
+          return;
+        }
+        const existing = fleetCentralStore.getNodeScope(payload.nodeId);
+        if (existing && !principal.isGlobalAdmin && existing.orgId !== principal.orgId) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Forbidden: node belongs to another organization' }));
+          return;
+        }
+        const node = fleetCentralStore.registerNodeScope({
+          nodeId: payload.nodeId.trim(),
+          orgId,
+          siteId,
+          clusterId: payload.clusterId,
+          ring: payload.ring,
+          activeConfigDigest: payload.activeConfigDigest,
+          subsystemHashes: payload.subsystemHashes,
+          activeRevision: typeof payload.activeRevision === 'number' ? payload.activeRevision : undefined,
+          lastHeartbeatAt: payload.lastHeartbeatAt || new Date().toISOString(),
+          health: payload.health,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ node }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/pairings' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+        const pairings = fleetCentralStore.listPairingSessions({
+          orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
+          siteId: qSite,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ pairings }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/pairings' && req.method === 'POST') {
+        let payload: any;
+        try {
+          payload = await readJsonBody();
+        } catch {
+          return;
+        }
+        const orgId = normalizeOrgId(payload.orgId ?? payload.org ?? qOrg);
+        const siteId = normalizeSiteId(payload.siteId ?? payload.site ?? qSite);
+        const principal = resolveFleetAuthPrincipal(req, res, 'operator', orgId, siteId);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        const pairing = fleetCentralStore.createPairingSession({
+          orgId,
+          siteId,
+          createdBy: principal.id,
+          ttlSeconds: typeof payload.ttlSeconds === 'number' ? payload.ttlSeconds : undefined,
+          label: typeof payload.label === 'string' ? payload.label : undefined,
+        });
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ pairing }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/revisions' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+        const effSite = qSite ? normalizeSiteId(qSite) : DEFAULT_SITE_ID;
+        const nodeId = reqUrl.searchParams.get('nodeId') || undefined;
+        const desired = fleetCentralStore.getEffectiveDesiredRevision(effOrg, effSite, nodeId) ?? null;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ desired }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/revisions' && req.method === 'POST') {
+        let payload: any;
+        try {
+          payload = await readJsonBody();
+        } catch {
+          return;
+        }
+        const orgId = normalizeOrgId(payload.orgId ?? payload.org ?? qOrg);
+        const siteId = normalizeSiteId(payload.siteId ?? payload.site ?? qSite);
+        const principal = resolveFleetAuthPrincipal(req, res, 'admin', orgId, siteId);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        if (typeof payload.revision !== 'number' || !payload.configDigest) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'revision (number) and configDigest (string) are required' }));
+          return;
+        }
+        const desired = fleetCentralStore.setDesiredRevision({
+          orgId,
+          siteId,
+          nodeId: typeof payload.nodeId === 'string' ? payload.nodeId : undefined,
+          revision: payload.revision,
+          configDigest: String(payload.configDigest),
+          subsystemHashes: payload.subsystemHashes,
+          updatedBy: principal.id,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ desired }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/drift' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        syncLiveSatellitesIntoStore();
+        const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+        const staleParam = reqUrl.searchParams.get('staleThresholdMs');
+        const staleThresholdMs = staleParam && Number.isFinite(Number(staleParam)) ? Number(staleParam) : undefined;
+        const report = fleetCentralStore.computeFleetDrift({
+          orgId: effOrg,
+          siteId: qSite,
+          staleThresholdMs,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(report));
+        return;
+      }
+
+      if (pathname === '/api/fleet/rollouts' && req.method === 'GET') {
+        const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+        const rollouts = stagedRolloutEngine.listRollouts({
+          orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
+          siteId: qSite,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ rollouts }));
+        return;
+      }
+
+      if (pathname === '/api/fleet/rollouts' && req.method === 'POST') {
+        let payload: any;
+        try {
+          payload = await readJsonBody();
+        } catch {
+          return;
+        }
+        const orgId = normalizeOrgId(payload.orgId ?? payload.org ?? qOrg);
+        const siteId = normalizeSiteId(payload.siteId ?? payload.site ?? qSite);
+        const principal = resolveFleetAuthPrincipal(req, res, 'operator', orgId, siteId);
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        if (typeof payload.targetRevision !== 'number' || !payload.targetDigest || !payload.rings) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'targetRevision, targetDigest, and rings are required' }));
+          return;
+        }
+        const rollout = stagedRolloutEngine.createRollout({
+          id: payload.id,
+          orgId,
+          siteId,
+          targetRevision: payload.targetRevision,
+          targetDigest: String(payload.targetDigest),
+          targetSubsystemHashes: payload.targetSubsystemHashes,
+          previousVerifiedRevision: payload.previousVerifiedRevision,
+          previousConfigDigest: payload.previousConfigDigest,
+          previousSubsystemHashes: payload.previousSubsystemHashes,
+          rings: payload.rings,
+          healthGateTimeoutMs: payload.healthGateTimeoutMs,
+          pollIntervalMs: payload.pollIntervalMs,
+          maxFailureCount: payload.maxFailureCount,
+          maxFailureRatio: payload.maxFailureRatio,
+          createdBy: principal.id,
+        });
+        if (payload.autoRun !== false) {
+          const result = await stagedRolloutEngine.runRollout(rollout.id);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ rollout: result }));
+          return;
+        }
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ rollout }));
+        return;
+      }
+
+      const rolloutMatch = pathname.match(/^\/api\/fleet\/rollouts\/([^/]+)(?:\/(pause|rollback))?$/);
+      if (rolloutMatch) {
+        const rolloutId = decodeURIComponent(rolloutMatch[1]);
+        const action = rolloutMatch[2];
+        const existing = stagedRolloutEngine.getRollout(rolloutId);
+        const requiredRole: FleetRole = action ? 'operator' : 'viewer';
+        const principal = resolveFleetAuthPrincipal(
+          req,
+          res,
+          requiredRole,
+          existing?.orgId ?? qOrg,
+          existing?.siteId ?? qSite
+        );
+        if (!principal || !requireFleetPluginEnabled(res)) return;
+        if (!existing) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: `Rollout "${rolloutId}" not found` }));
+          return;
+        }
+        if (!action && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ rollout: existing }));
+          return;
+        }
+        if (action === 'pause' && req.method === 'POST') {
+          let payload: any = {};
+          try {
+            payload = await readJsonBody();
+          } catch {
+            return;
+          }
+          const updated = stagedRolloutEngine.pauseRollout(rolloutId, payload.reason);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ rollout: updated }));
+          return;
+        }
+        if (action === 'rollback' && req.method === 'POST') {
+          let payload: any = {};
+          try {
+            payload = await readJsonBody();
+          } catch {
+            return;
+          }
+          const updated = await stagedRolloutEngine.abortAndRollbackRollout(rolloutId, payload.reason);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ rollout: updated }));
+          return;
+        }
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not Found' }));
+      return;
+    }
+
     if (pathname === '/api/v1/fleet/flows' && req.method === 'GET') {
-      if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
+      if (!verifyFleetAuth(req, res, 'viewer') || !requireFleetPluginEnabled(res)) return;
       const nodesData: Record<string, { flows: any[]; firewallLogs: any[]; lastSeen: string }> = {};
       for (const [id, sat] of activeSatellites.entries()) {
         nodesData[id] = {
@@ -3041,7 +3533,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
     }
 
     if (pathname === '/api/v1/fleet/satellites' && req.method === 'GET') {
-      if (!verifyFleetAuth(req, res) || !requireFleetPluginEnabled(res)) return;
+      if (!verifyFleetAuth(req, res, 'viewer') || !requireFleetPluginEnabled(res)) return;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       // Exclude ws and wgPrivateKey from JSON
       const satellitesData = Array.from(activeSatellites.values()).map(s => {

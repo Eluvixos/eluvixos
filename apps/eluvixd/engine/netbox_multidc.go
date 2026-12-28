@@ -3,7 +3,10 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
+	"math/rand"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -648,4 +651,670 @@ func (m *NetBoxManager) SyncMultiDcNetBoxSource(
 	}
 
 	return res, nil
+}
+
+// =============================================================================
+// D26: Bi-Directional Multi-DC NetBox Reconciliation
+// =============================================================================
+
+// NetBoxFieldAuthority defines the winning source-of-truth for a reconciled field.
+type NetBoxFieldAuthority string
+
+const (
+	AuthorityNetBox  NetBoxFieldAuthority = "netbox-authoritative"
+	AuthorityEluvixd NetBoxFieldAuthority = "eluvixd-authoritative"
+)
+
+// NetBoxAuthorityPolicy controls per-field conflict resolution during 2-way reconciliation.
+type NetBoxAuthorityPolicy struct {
+	Site     NetBoxFieldAuthority `json:"site,omitempty"`
+	Rack     NetBoxFieldAuthority `json:"rack,omitempty"`
+	Tags     NetBoxFieldAuthority `json:"tags,omitempty"`
+	Prefix   NetBoxFieldAuthority `json:"prefix,omitempty"`
+	IfaceUp  NetBoxFieldAuthority `json:"ifaceUp,omitempty"`
+	IfaceMTU NetBoxFieldAuthority `json:"ifaceMtu,omitempty"`
+	VrrpVIP  NetBoxFieldAuthority `json:"vrrpVip,omitempty"`
+	HaState  NetBoxFieldAuthority `json:"haState,omitempty"`
+}
+
+// DefaultNetBoxAuthorityPolicy returns the D26 canonical per-field authority policy:
+// NetBox owns site/rack/IPAM metadata; eluvixd owns live runtime interface/link/HA state.
+func DefaultNetBoxAuthorityPolicy() NetBoxAuthorityPolicy {
+	return NetBoxAuthorityPolicy{
+		Site:     AuthorityNetBox,
+		Rack:     AuthorityNetBox,
+		Tags:     AuthorityNetBox,
+		Prefix:   AuthorityNetBox,
+		IfaceUp:  AuthorityEluvixd,
+		IfaceMTU: AuthorityEluvixd,
+		VrrpVIP:  AuthorityEluvixd,
+		HaState:  AuthorityEluvixd,
+	}
+}
+
+func (p NetBoxAuthorityPolicy) normalize() NetBoxAuthorityPolicy {
+	def := DefaultNetBoxAuthorityPolicy()
+	if p.Site == "" {
+		p.Site = def.Site
+	}
+	if p.Rack == "" {
+		p.Rack = def.Rack
+	}
+	if p.Tags == "" {
+		p.Tags = def.Tags
+	}
+	if p.Prefix == "" {
+		p.Prefix = def.Prefix
+	}
+	if p.IfaceUp == "" {
+		p.IfaceUp = def.IfaceUp
+	}
+	if p.IfaceMTU == "" {
+		p.IfaceMTU = def.IfaceMTU
+	}
+	if p.VrrpVIP == "" {
+		p.VrrpVIP = def.VrrpVIP
+	}
+	if p.HaState == "" {
+		p.HaState = def.HaState
+	}
+	return p
+}
+
+// ReconcileNodeState describes an eluvixd node's local runtime + metadata state for 2-way sync.
+type ReconcileNodeState struct {
+	Name       string                   `json:"name"`
+	Site       string                   `json:"site,omitempty"`
+	Rack       string                   `json:"rack,omitempty"`
+	Role       string                   `json:"role,omitempty"`
+	PrimaryIP  string                   `json:"primaryIp,omitempty"`
+	Status     string                   `json:"status,omitempty"`
+	Tags       []string                 `json:"tags,omitempty"`
+	Interfaces []ReconcileInterfaceSpec `json:"interfaces,omitempty"`
+}
+
+// ReconcileInterfaceSpec describes a live runtime interface reported by eluvixd.
+type ReconcileInterfaceSpec struct {
+	Name       string `json:"name"`
+	Enabled    bool   `json:"enabled"`
+	MTU        int    `json:"mtu,omitempty"`
+	MACAddress string `json:"macAddress,omitempty"`
+}
+
+// ReconcileVrrpVIP describes a VRRP virtual IP owned by a site/node.
+type ReconcileVrrpVIP struct {
+	Address string `json:"address"`
+	VRID    int    `json:"vrid"`
+	Site    string `json:"site,omitempty"`
+	Master  string `json:"master,omitempty"`
+	Role    string `json:"role,omitempty"`
+}
+
+// ReconcileLocalState represents eluvixd's authoritative desired/runtime snapshot for reconciliation.
+type ReconcileLocalState struct {
+	Sites    []string           `json:"sites,omitempty"`
+	Nodes    []ReconcileNodeState `json:"nodes,omitempty"`
+	Prefixes []string           `json:"prefixes,omitempty"`
+	VrrpVIPs []ReconcileVrrpVIP `json:"vrrpVips,omitempty"`
+}
+
+// ReconcileRetryConfig configures bounded jittered exponential backoff for 429/5xx NetBox calls.
+type ReconcileRetryConfig struct {
+	MaxRetries int           `json:"maxRetries,omitempty"`
+	BaseDelay  time.Duration `json:"baseDelay,omitempty"`
+	MaxDelay   time.Duration `json:"maxDelay,omitempty"`
+}
+
+func (c ReconcileRetryConfig) normalize() ReconcileRetryConfig {
+	if c.MaxRetries <= 0 {
+		c.MaxRetries = 3
+	}
+	if c.BaseDelay <= 0 {
+		c.BaseDelay = 25 * time.Millisecond
+	}
+	if c.MaxDelay <= 0 {
+		c.MaxDelay = 2 * time.Second
+	}
+	return c
+}
+
+// ReconcileDiffEntry describes one idempotent change or conflict decision computed during reconciliation.
+type ReconcileDiffEntry struct {
+	Resource   string               `json:"resource"` // site, device, interface, prefix, vrrp_vip
+	Key        string               `json:"key"`
+	Field      string               `json:"field"`
+	Action     string               `json:"action"` // create-netbox, update-netbox, pull-eluvixd, noop
+	Authority  NetBoxFieldAuthority `json:"authority"`
+	LocalVal   string               `json:"localVal,omitempty"`
+	NetBoxVal  string               `json:"netboxVal,omitempty"`
+	AppliedVal string               `json:"appliedVal,omitempty"`
+}
+
+// ReconcileSourceResult holds the reconciliation result for a single NetBox DC source.
+type ReconcileSourceResult struct {
+	SourceID          string               `json:"sourceId"`
+	Name              string               `json:"name"`
+	Datacenter        string               `json:"datacenter"`
+	DryRun            bool                 `json:"dryRun"`
+	Available         bool                 `json:"available"`
+	RetriesPerformed  int                  `json:"retriesPerformed"`
+	HTTPMutations     int                  `json:"httpMutations"`
+	InboundPulls      []ReconcileDiffEntry `json:"inboundPulls"`
+	OutboundPushes    []ReconcileDiffEntry `json:"outboundPushes"`
+	Diff              []ReconcileDiffEntry `json:"diff"`
+	Error             string               `json:"error,omitempty"`
+}
+
+// MultiDcReconcileReport aggregates 2-way reconciliation across multiple NetBox DC sources.
+type MultiDcReconcileReport struct {
+	Timestamp string                  `json:"timestamp"`
+	DryRun    bool                    `json:"dryRun"`
+	Policy    NetBoxAuthorityPolicy   `json:"policy"`
+	Sources   []ReconcileSourceResult `json:"sources"`
+}
+
+// ReconcileMultiDcOptions controls ReconcileMultiDcNetBox execution.
+type ReconcileMultiDcOptions struct {
+	DryRun        bool
+	Policy        NetBoxAuthorityPolicy
+	Retry         ReconcileRetryConfig
+	ClientBuilder func(TopologyNetBoxSourcePayload) (*http.Client, error)
+}
+
+func isRetryableNetBoxStatus(statusCode int) bool {
+	return statusCode == http.StatusTooManyRequests || (statusCode >= 500 && statusCode <= 599)
+}
+
+// doJSONWithRetry executes a NetBox JSON request with bounded jittered exponential backoff on 429/5xx.
+func (c *netBoxAPIClient) doJSONWithRetry(
+	ctx context.Context,
+	method, path string,
+	body any,
+	retryCfg ReconcileRetryConfig,
+) (statusCode int, result map[string]any, retries int, err error) {
+	cfg := retryCfg.normalize()
+	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
+		statusCode, result, err = c.doJSON(ctx, method, path, body)
+		retryable := isRetryableNetBoxStatus(statusCode)
+		if !retryable && err != nil {
+			errMsg := err.Error()
+			if strings.Contains(errMsg, "HTTP 429") ||
+				strings.Contains(errMsg, "HTTP 500") ||
+				strings.Contains(errMsg, "HTTP 502") ||
+				strings.Contains(errMsg, "HTTP 503") ||
+				strings.Contains(errMsg, "HTTP 504") {
+				retryable = true
+			}
+		}
+		if !retryable || attempt == cfg.MaxRetries {
+			return statusCode, result, retries, err
+		}
+		retries++
+		exp := float64(cfg.BaseDelay) * math.Pow(2, float64(attempt))
+		if exp > float64(cfg.MaxDelay) {
+			exp = float64(cfg.MaxDelay)
+		}
+		// Add bounded jitter in [0.5, 1.0) of the computed backoff delay
+		jitter := 0.5 + rand.Float64()*0.5
+		wait := time.Duration(exp * jitter)
+		select {
+		case <-ctx.Done():
+			return statusCode, nil, retries, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return statusCode, result, retries, err
+}
+
+func (c *netBoxAPIClient) listAllResultsWithRetry(
+	ctx context.Context,
+	endpoint string,
+	retryCfg ReconcileRetryConfig,
+) ([]map[string]any, int, error) {
+	sep := "?"
+	if strings.Contains(endpoint, "?") {
+		sep = "&"
+	}
+	sc, payload, retries, err := c.doJSONWithRetry(ctx, http.MethodGet, endpoint+sep+"limit=500", nil, retryCfg)
+	if err != nil {
+		return nil, retries, err
+	}
+	if sc >= 400 {
+		return nil, retries, fmt.Errorf("HTTP %d", sc)
+	}
+	rawResults, ok := payload["results"].([]any)
+	if !ok {
+		return []map[string]any{}, retries, nil
+	}
+	out := make([]map[string]any, 0, len(rawResults))
+	for _, item := range rawResults {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out, retries, nil
+}
+
+// ReconcileMultiDcNetBox performs concurrent inbound pull + 2-way idempotent reconciliation
+// across multiple NetBox DC sources with per-field authority policy, dry-run safety,
+// and bounded jittered exponential backoff on 429/5xx responses.
+func (m *NetBoxManager) ReconcileMultiDcNetBox(
+	ctx context.Context,
+	sources []TopologyNetBoxSourcePayload,
+	tokens map[string]string,
+	local ReconcileLocalState,
+	opts ReconcileMultiDcOptions,
+) *MultiDcReconcileReport {
+	policy := opts.Policy.normalize()
+	retryCfg := opts.Retry.normalize()
+
+	report := &MultiDcReconcileReport{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		DryRun:    opts.DryRun,
+		Policy:    policy,
+		Sources:   make([]ReconcileSourceResult, len(sources)),
+	}
+
+	var wg sync.WaitGroup
+	for i, src := range sources {
+		wg.Add(1)
+		go func(idx int, s TopologyNetBoxSourcePayload) {
+			defer wg.Done()
+			res := ReconcileSourceResult{
+				SourceID:       s.ID,
+				Name:           s.Name,
+				Datacenter:     s.Datacenter,
+				DryRun:         opts.DryRun,
+				InboundPulls:   []ReconcileDiffEntry{},
+				OutboundPushes: []ReconcileDiffEntry{},
+				Diff:           []ReconcileDiffEntry{},
+			}
+
+			var hc *http.Client
+			if opts.ClientBuilder != nil && !s.IsLocal && strings.TrimSpace(s.APIURL) != "" {
+				var bErr error
+				hc, bErr = opts.ClientBuilder(s)
+				if bErr != nil {
+					res.Error = bErr.Error()
+					report.Sources[idx] = res
+					return
+				}
+			}
+			client, cErr := m.resolveMultiDcClient(ctx, s, tokens[s.ID], hc)
+			if cErr != nil {
+				res.Error = cErr.Error()
+				report.Sources[idx] = res
+				return
+			}
+
+			// Inbound pull with bounded jittered exponential backoff
+			sitesRaw, rSites, err := client.listAllResultsWithRetry(ctx, "/api/dcim/sites/", retryCfg)
+			res.RetriesPerformed += rSites
+			if err != nil {
+				res.Error = fmt.Sprintf("pull sites failed: %v", err)
+				report.Sources[idx] = res
+				return
+			}
+			res.Available = true
+
+			devsRaw, rDevs, dErr := client.listAllResultsWithRetry(ctx, "/api/dcim/devices/", retryCfg)
+			res.RetriesPerformed += rDevs
+			if dErr != nil {
+				res.Error = fmt.Sprintf("pull devices failed: %v", dErr)
+				report.Sources[idx] = res
+				return
+			}
+			ifacesRaw, rIfs, iErr := client.listAllResultsWithRetry(ctx, "/api/dcim/interfaces/", retryCfg)
+			res.RetriesPerformed += rIfs
+			if iErr != nil {
+				res.Error = fmt.Sprintf("pull interfaces failed: %v", iErr)
+				report.Sources[idx] = res
+				return
+			}
+			prefixesRaw, rPfx, pErr := client.listAllResultsWithRetry(ctx, "/api/ipam/prefixes/", retryCfg)
+			res.RetriesPerformed += rPfx
+			if pErr != nil {
+				res.Error = fmt.Sprintf("pull prefixes failed: %v", pErr)
+				report.Sources[idx] = res
+				return
+			}
+			ipsRaw, rIPs, ipErr := client.listAllResultsWithRetry(ctx, "/api/ipam/ip-addresses/", retryCfg)
+			res.RetriesPerformed += rIPs
+			if ipErr != nil {
+				// Older NetBox fixtures may omit ip-addresses; treat as empty list.
+				ipsRaw = []map[string]any{}
+			}
+
+			// Index pulled NetBox state
+			nbSites := map[string]bool{}
+			for _, sr := range sitesRaw {
+				if name, _ := sr["name"].(string); name != "" {
+					nbSites[strings.ToLower(name)] = true
+				}
+			}
+			nbDevs := map[string]map[string]any{}
+			for _, dr := range devsRaw {
+				if name, _ := dr["name"].(string); name != "" {
+					nbDevs[strings.ToLower(name)] = dr
+				}
+			}
+			nbIfaces := map[string]map[string]any{}
+			for _, ir := range ifacesRaw {
+				devName := nestedMapName(ir, "device")
+				ifName, _ := ir["name"].(string)
+				if devName != "" && ifName != "" {
+					nbIfaces[strings.ToLower(devName)+":"+strings.ToLower(ifName)] = ir
+				}
+			}
+			nbPrefixes := map[string]bool{}
+			for _, pr := range prefixesRaw {
+				if pfx, _ := pr["prefix"].(string); pfx != "" {
+					nbPrefixes[strings.ToLower(pfx)] = true
+				}
+			}
+			nbIPs := map[string]map[string]any{}
+			for _, ipr := range ipsRaw {
+				if addr, _ := ipr["address"].(string); addr != "" {
+					nbIPs[strings.ToLower(addr)] = ipr
+				}
+			}
+
+			recordEntry := func(entry ReconcileDiffEntry) {
+				res.Diff = append(res.Diff, entry)
+				switch entry.Action {
+				case "pull-eluvixd":
+					res.InboundPulls = append(res.InboundPulls, entry)
+				case "create-netbox", "update-netbox":
+					res.OutboundPushes = append(res.OutboundPushes, entry)
+				}
+			}
+
+			// 1. Sites reconciliation
+			localSites := append([]string{}, local.Sites...)
+			if len(localSites) == 0 && strings.TrimSpace(s.Datacenter) != "" {
+				localSites = []string{s.Datacenter}
+			}
+			for _, siteName := range localSites {
+				siteKey := strings.ToLower(strings.TrimSpace(siteName))
+				if siteKey == "" {
+					continue
+				}
+				if !nbSites[siteKey] {
+					entry := ReconcileDiffEntry{
+						Resource:   "site",
+						Key:        siteName,
+						Field:      "name",
+						Action:     "create-netbox",
+						Authority:  policy.Site,
+						LocalVal:   siteName,
+						AppliedVal: siteName,
+					}
+					recordEntry(entry)
+					if !opts.DryRun {
+						slug := toNetBoxSlug(siteName)
+						if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPost, "/api/dcim/sites/", map[string]any{
+							"name":   siteName,
+							"slug":   slug,
+							"status": "active",
+						}, retryCfg); mErr == nil {
+							res.HTTPMutations++
+						}
+					}
+				}
+			}
+
+			// 2. Devices/Nodes reconciliation (site & rack -> netbox-authoritative; status/HA -> eluvixd-authoritative)
+			for _, node := range local.Nodes {
+				key := strings.ToLower(strings.TrimSpace(node.Name))
+				if key == "" {
+					continue
+				}
+				nbDev, exists := nbDevs[key]
+				if !exists {
+					entry := ReconcileDiffEntry{
+						Resource:   "device",
+						Key:        node.Name,
+						Field:      "device",
+						Action:     "create-netbox",
+						Authority:  policy.HaState,
+						LocalVal:   node.Name,
+						AppliedVal: node.Name,
+					}
+					recordEntry(entry)
+					if !opts.DryRun {
+						payload := map[string]any{
+							"name":   node.Name,
+							"status": firstNonEmpty(node.Status, "active"),
+						}
+						if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPost, "/api/dcim/devices/", payload, retryCfg); mErr == nil {
+							res.HTTPMutations++
+						}
+					}
+					continue
+				}
+
+				devID := int(toFloat64(nbDev["id"]))
+				// Compare site (default: netbox-authoritative)
+				nbSite := nestedMapName(nbDev, "site")
+				if node.Site != "" && nbSite != "" && !strings.EqualFold(node.Site, nbSite) {
+					if policy.Site == AuthorityNetBox {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "device",
+							Key:        node.Name,
+							Field:      "site",
+							Action:     "pull-eluvixd",
+							Authority:  AuthorityNetBox,
+							LocalVal:   node.Site,
+							NetBoxVal:  nbSite,
+							AppliedVal: nbSite,
+						})
+					} else {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "device",
+							Key:        node.Name,
+							Field:      "site",
+							Action:     "update-netbox",
+							Authority:  AuthorityEluvixd,
+							LocalVal:   node.Site,
+							NetBoxVal:  nbSite,
+							AppliedVal: node.Site,
+						})
+					}
+				}
+
+				// Compare rack (default: netbox-authoritative)
+				nbRack := nestedMapName(nbDev, "rack")
+				if node.Rack != "" && nbRack != "" && !strings.EqualFold(node.Rack, nbRack) {
+					if policy.Rack == AuthorityNetBox {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "device",
+							Key:        node.Name,
+							Field:      "rack",
+							Action:     "pull-eluvixd",
+							Authority:  AuthorityNetBox,
+							LocalVal:   node.Rack,
+							NetBoxVal:  nbRack,
+							AppliedVal: nbRack,
+						})
+					} else {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "device",
+							Key:        node.Name,
+							Field:      "rack",
+							Action:     "update-netbox",
+							Authority:  AuthorityEluvixd,
+							LocalVal:   node.Rack,
+							NetBoxVal:  nbRack,
+							AppliedVal: node.Rack,
+						})
+					}
+				}
+
+				// Compare runtime status (default: eluvixd-authoritative)
+				nbStatus := nestedMapName(nbDev, "status")
+				if node.Status != "" && nbStatus != "" && !strings.EqualFold(node.Status, nbStatus) {
+					if policy.HaState == AuthorityEluvixd {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "device",
+							Key:        node.Name,
+							Field:      "status",
+							Action:     "update-netbox",
+							Authority:  AuthorityEluvixd,
+							LocalVal:   node.Status,
+							NetBoxVal:  nbStatus,
+							AppliedVal: node.Status,
+						})
+						if !opts.DryRun && devID > 0 {
+							if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPatch, fmt.Sprintf("/api/dcim/devices/%d/", devID), map[string]any{
+								"status": node.Status,
+							}, retryCfg); mErr == nil {
+								res.HTTPMutations++
+							}
+						}
+					} else {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "device",
+							Key:        node.Name,
+							Field:      "status",
+							Action:     "pull-eluvixd",
+							Authority:  AuthorityNetBox,
+							LocalVal:   node.Status,
+							NetBoxVal:  nbStatus,
+							AppliedVal: nbStatus,
+						})
+					}
+				}
+
+				// 3. Interfaces reconciliation (enabled/mtu -> eluvixd-authoritative)
+				for _, ifc := range node.Interfaces {
+					ifKey := key + ":" + strings.ToLower(strings.TrimSpace(ifc.Name))
+					nbIf, ifExists := nbIfaces[ifKey]
+					if !ifExists {
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "interface",
+							Key:        node.Name + ":" + ifc.Name,
+							Field:      "interface",
+							Action:     "create-netbox",
+							Authority:  policy.IfaceUp,
+							LocalVal:   fmt.Sprintf("enabled=%v mtu=%d", ifc.Enabled, ifc.MTU),
+							AppliedVal: fmt.Sprintf("enabled=%v mtu=%d", ifc.Enabled, ifc.MTU),
+						})
+						if !opts.DryRun && devID > 0 {
+							if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPost, "/api/dcim/interfaces/", map[string]any{
+								"device":  devID,
+								"name":    ifc.Name,
+								"type":    "1000base-t",
+								"enabled": ifc.Enabled,
+								"mtu":     ifc.MTU,
+							}, retryCfg); mErr == nil {
+								res.HTTPMutations++
+							}
+						}
+						continue
+					}
+					ifID := int(toFloat64(nbIf["id"]))
+					nbEnabled, _ := nbIf["enabled"].(bool)
+					if nbEnabled != ifc.Enabled {
+						action := "update-netbox"
+						applied := fmt.Sprintf("%v", ifc.Enabled)
+						if policy.IfaceUp == AuthorityNetBox {
+							action = "pull-eluvixd"
+							applied = fmt.Sprintf("%v", nbEnabled)
+						}
+						recordEntry(ReconcileDiffEntry{
+							Resource:   "interface",
+							Key:        node.Name + ":" + ifc.Name,
+							Field:      "enabled",
+							Action:     action,
+							Authority:  policy.IfaceUp,
+							LocalVal:   fmt.Sprintf("%v", ifc.Enabled),
+							NetBoxVal:  fmt.Sprintf("%v", nbEnabled),
+							AppliedVal: applied,
+						})
+						if !opts.DryRun && action == "update-netbox" && ifID > 0 {
+							if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPatch, fmt.Sprintf("/api/dcim/interfaces/%d/", ifID), map[string]any{
+								"enabled": ifc.Enabled,
+							}, retryCfg); mErr == nil {
+								res.HTTPMutations++
+							}
+						}
+					}
+				}
+			}
+
+			// 4. Prefixes reconciliation (default: netbox-authoritative)
+			for _, pfx := range local.Prefixes {
+				pTrim := strings.TrimSpace(pfx)
+				if pTrim == "" {
+					continue
+				}
+				if !nbPrefixes[strings.ToLower(pTrim)] {
+					recordEntry(ReconcileDiffEntry{
+						Resource:   "prefix",
+						Key:        pTrim,
+						Field:      "prefix",
+						Action:     "create-netbox",
+						Authority:  policy.Prefix,
+						LocalVal:   pTrim,
+						AppliedVal: pTrim,
+					})
+					if !opts.DryRun {
+						if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPost, "/api/ipam/prefixes/", map[string]any{
+							"prefix": pTrim,
+							"status": "active",
+						}, retryCfg); mErr == nil {
+							res.HTTPMutations++
+						}
+					}
+				}
+			}
+
+			// 5. VRRP VIPs reconciliation (default: eluvixd-authoritative)
+			for _, vip := range local.VrrpVIPs {
+				addrKey := strings.ToLower(strings.TrimSpace(vip.Address))
+				if addrKey == "" {
+					continue
+				}
+				_, exists := nbIPs[addrKey]
+				if !exists {
+					recordEntry(ReconcileDiffEntry{
+						Resource:   "vrrp_vip",
+						Key:        vip.Address,
+						Field:      "address",
+						Action:     "create-netbox",
+						Authority:  policy.VrrpVIP,
+						LocalVal:   fmt.Sprintf("%s (vrid=%d master=%s)", vip.Address, vip.VRID, vip.Master),
+						AppliedVal: vip.Address,
+					})
+					if !opts.DryRun {
+						if _, _, _, mErr := client.doJSONWithRetry(ctx, http.MethodPost, "/api/ipam/ip-addresses/", map[string]any{
+							"address":     vip.Address,
+							"role":        "vrrp",
+							"status":      "active",
+							"description": fmt.Sprintf("eluvixd vrid=%d master=%s", vip.VRID, vip.Master),
+						}, retryCfg); mErr == nil {
+							res.HTTPMutations++
+						}
+					}
+				}
+			}
+
+			// Stable ordering for deterministic, idempotent diff output
+			sort.Slice(res.Diff, func(a, b int) bool {
+				ka := res.Diff[a].Resource + "|" + res.Diff[a].Key + "|" + res.Diff[a].Field
+				kb := res.Diff[b].Resource + "|" + res.Diff[b].Key + "|" + res.Diff[b].Field
+				return ka < kb
+			})
+			report.Sources[idx] = res
+		}(i, src)
+	}
+	wg.Wait()
+	return report
+}
+
+func toFloat64(v any) float64 {
+	if f, ok := v.(float64); ok {
+		return f
+	}
+	return 0
 }
