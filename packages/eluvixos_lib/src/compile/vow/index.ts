@@ -1704,3 +1704,52 @@ export function compileVowBundle(state: DesiredState): CompiledVowBundle {
     authzYaml: compileVowAuthzYaml(vowConfig, baseDn, shape),
   };
 }
+
+export const VOW_OCI_REGISTRY = 'oci://ghcr.io/deploycoop/charts';
+
+/**
+ * Build a version- or digest-pinned OCI Helm chart reference for VOW bundles.
+ */
+export function compileVowOciChartRef(
+  chartName: string,
+  version: string,
+  digest?: string,
+): string {
+  const safeName = chartName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  const safeVersion = version.trim();
+  if (digest && /^sha256:[0-9a-f]{64}$/.test(digest)) {
+    return `${VOW_OCI_REGISTRY}/${safeName}:${safeVersion}@${digest}`;
+  }
+  return `${VOW_OCI_REGISTRY}/${safeName}:${safeVersion}`;
+}
+
+/**
+ * Emit an ExternalSecrets Operator (ESO) ExternalSecret stub referencing an
+ * OpenBao ClusterSecretStore instead of embedding inline plaintext secrets.
+ */
+export function compileVowExternalSecretStub(
+  name: string,
+  namespace: string,
+  openbaoKey: string,
+  storeName = 'openbao-backend',
+): string {
+  return [
+    'apiVersion: external-secrets.io/v1beta1',
+    'kind: ExternalSecret',
+    'metadata:',
+    `  name: ${name}`,
+    `  namespace: ${namespace}`,
+    'spec:',
+    '  refreshInterval: 1h',
+    '  secretStoreRef:',
+    `    name: ${storeName}`,
+    '    kind: ClusterSecretStore',
+    '  target:',
+    `    name: ${name}`,
+    '    creationPolicy: Owner',
+    '  dataFrom:',
+    '    - extract:',
+    `        key: ${openbaoKey}`,
+    '',
+  ].join('\n');
+}
