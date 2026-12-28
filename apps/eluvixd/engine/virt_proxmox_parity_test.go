@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -211,5 +212,91 @@ cores: 2
 	}, "admin")
 	if err == nil || !strings.Contains(err.Error(), "outside permitted directories") {
 		t.Fatalf("expected path containment error for /etc/shadow, got %v", err)
+	}
+}
+
+func TestProxmoxParseSizeGbEdgeCases(t *testing.T) {
+	cases := []struct {
+		spec string
+		want int
+	}{
+		{"local-zfs:vm-100-disk-0,size=64G", 64},
+		{"local-zfs:vm-100-disk-0,size=32.5G", 33},
+		{"local-zfs:vm-100-disk-0,size=1T", 1024},
+		{"local-zfs:vm-100-disk-0,size=1.5T", 1536},
+		{"local-zfs:vm-100-disk-0,size=512M", 1},
+		{"local-zfs:vm-100-disk-0,size=2048M", 2},
+		{"local-zfs:vm-100-disk-0,size=1024K", 1},
+		{"local-zfs:vm-100-disk-0,size=0G", 32},
+		{"local-zfs:vm-100-disk-0", 32},
+	}
+	for _, tc := range cases {
+		if got := parsePveSizeGb(tc.spec); got != tc.want {
+			t.Errorf("parsePveSizeGb(%q) = %d, want %d", tc.spec, got, tc.want)
+		}
+	}
+}
+
+func TestProxmoxVerifyRegularNoFollowRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.raw")
+	link := filepath.Join(dir, "link.raw")
+	if err := os.WriteFile(target, []byte("ok"), 0o600); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if err := verifyRegularNoFollowFile(target); err != nil {
+		t.Fatalf("expected regular file to pass, got %v", err)
+	}
+	if err := verifyRegularNoFollowFile(link); err == nil {
+		t.Fatal("expected symlink to be rejected by O_NOFOLLOW")
+	}
+}
+
+func TestProxmoxValidateQemuImageMetadataMismatchAndBacking(t *testing.T) {
+	binDir := t.TempDir()
+	shim := filepath.Join(binDir, "qemu-img")
+	script := "#!/bin/sh\necho \"$MOCK_QEMU_IMG_JSON\"\n"
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatalf("write qemu-img shim: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	src := filepath.Join(t.TempDir(), "disk.qcow2")
+	t.Setenv("MOCK_QEMU_IMG_JSON", `{"format":"raw"}`)
+	if err := validateQemuImageMetadata(src, "qcow2"); err == nil || !strings.Contains(err.Error(), "format mismatch") {
+		t.Fatalf("expected format mismatch error, got %v", err)
+	}
+
+	t.Setenv("MOCK_QEMU_IMG_JSON", `{"format":"qcow2","backing-filename":"/etc/passwd"}`)
+	if err := validateQemuImageMetadata(src, "qcow2"); err == nil || !strings.Contains(err.Error(), "backing file") {
+		t.Fatalf("expected backing file rejection, got %v", err)
+	}
+
+	t.Setenv("MOCK_QEMU_IMG_JSON", `{"format":"qcow2"}`)
+	if err := validateQemuImageMetadata(src, "qcow2"); err != nil {
+		t.Fatalf("expected clean qcow2 metadata to pass, got %v", err)
+	}
+}
+
+func TestProxmoxFixtureParity100And101(t *testing.T) {
+	qm100 := "name: edge-fw-100\ncores: 4\nsockets: 2\nmemory: 8192\nbios: ovmf\nagent: 1\nonboot: 1\nnet0: virtio=BC:24:11:AA:BB:CC,bridge=vmbr0,tag=20\nscsi0: local-zfs:vm-100-disk-0,size=64G\nvirtio1: tank:vm-100-disk-1,size=1T\n"
+	p100, err := ParseProxmoxQmConf(qm100)
+	if err != nil {
+		t.Fatalf("100.conf: %v", err)
+	}
+	if p100.Name != "edge-fw-100" || p100.Bios != "ovmf" || len(p100.Disks) != 2 || p100.Disks[1].SizeGb != 1024 {
+		t.Fatalf("100.conf mismatch: %+v", p100)
+	}
+
+	qm101 := "name: legacy-app-101\ncores: 2\nmemory: 4096\nbios: seabios\nnet0: virtio=BC:24:11:11:22:33,bridge=vmbr0\nsata0: local-zfs:vm-101-disk-0,size=32.5G\n"
+	p101, err := ParseProxmoxQmConf(qm101)
+	if err != nil {
+		t.Fatalf("101.conf: %v", err)
+	}
+	if p101.Name != "legacy-app-101" || p101.Bios != "seabios" || len(p101.Disks) != 1 || p101.Disks[0].SizeGb != 33 {
+		t.Fatalf("101.conf mismatch: %+v", p101)
 	}
 }
