@@ -192,6 +192,19 @@ case "$1" in
         gpasswd -d axonwall-vault axonwall-api >/dev/null 2>&1 || true
         fi
 
+        # Ensure unprivileged eluvixos-provider account exists on in-place .deb upgrades
+        if [ -f /usr/lib/sysusers.d/eluvix-provider-agent.conf ] && command -v systemd-sysusers >/dev/null 2>&1; then
+            systemd-sysusers /usr/lib/sysusers.d/eluvix-provider-agent.conf >/dev/null 2>&1 || true
+        fi
+        if ! getent group eluvixos-provider >/dev/null 2>&1; then
+            groupadd --system eluvixos-provider 2>/dev/null || true
+        fi
+        if ! getent passwd eluvixos-provider >/dev/null 2>&1; then
+            useradd --system --gid eluvixos-provider --home-dir /var/lib/eluvixos-provider \
+                --no-create-home --shell /usr/sbin/nologin \
+                --comment "EluvixOS Zero-Idle Provider Agent" eluvixos-provider 2>/dev/null || true
+        fi
+
         # 2. Ensure directories exist with strict permissions
         # D-M9: the shared directories are created for all editions.
         # The NGFW-only trees (LDAP, Headscale, /opt/eluvixos, the

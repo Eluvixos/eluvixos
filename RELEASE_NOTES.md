@@ -6,6 +6,16 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.36.0` (2026-12-27) — Feature Release: Fleet Central GA, TrueNAS 25.10/26 SQLite Importer & Provider Agent Waterfall
+
+Ships multi-tenant Fleet Central GA with staged rollout rings and bi-directional Multi-DC NetBox reconciliation, full read-only SQLite + archive import for TrueNAS SCALE 24.10/25.10/26, the opt-in unprivileged Zero-Idle Provider Agent worker, Cosign-signed VOW `v0.2.0` OCI chart integration, and Billama 4.1 app entitlement wiring.
+
+### Highlights
+
+- **Eluvixos Fleet Central GA & Bi-Directional Multi-DC NetBox Sync (`eluvixos-controller`, `eluvixd`)**: Multi-tenant `Organization -> Site -> Cluster/Node` RBAC isolation, `eluvixctl fleet drift` + read-only `fleet_get_drift` MCP tool, deterministic `canary -> pilot -> fleet` rollout rings with `PAUSED_HEALTH_FAILURE` auto-rollback, and concurrent 2-way `ReconcileMultiDcNetBox` reconciliation with per-field authority boundaries and `--dry-run`.
+- **TrueNAS SCALE 25.10/26 Read-Only SQLite & DesiredState Importer (`packages/eluvixos_lib`)**: Added Node-isolated `@eluvixos/lib/import/truenas/sqlite` (`node:sqlite` `readOnly: true` + pure-Node `.tar`/`.tar.gz` extraction), falsy `"OFF"`/`"NONE"` encryption guard, recursive key redaction, and typed `DesiredState` compilation for OpenBao ZFS key refs, ACL policies, replication tasks, and NVMe-oF targets.
+- **Zero-Idle Provider Agent & Branch HA Hardening (`eluvixos-controller`, `packaging/debian`)**: Bundled `/usr/lib/eluvixos/provider-agent/agent.mjs` running under unprivileged `User=eluvixos-provider` (`disabled` by default) with local `:3588`/`eluvixd` sovereign preemption and Ed25519 Proof-of-Telemetry signing, plus `eluvixd` Branch-in-a-Box HA fencing qualification.
+
 ## `v0.25.0` (2026-12-20) — Feature Release: Multi-DC NetBox Topology, Hosted Edge UKI Hardening & ACME DNS-01
 
 Introduces the Bi-Directional Multi-DC NetBox Topology Manager, native Cloudflare and deSEC RFC 8555 ACME DNS-01 solvers, automatic HAProxy + K3s Traefik `ClusterIP` coexistence, predictable MAC-pinned interface naming, and comprehensive Hosted Edge UKI cutover and rollback hardening.

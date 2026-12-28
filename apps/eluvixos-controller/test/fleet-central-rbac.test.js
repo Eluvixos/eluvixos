@@ -88,6 +88,7 @@ test('D26 HTTP RBAC: cross-org reads/writes return 403 and viewer tokens cannot 
   process.env.AXONWALL_FLEET_TOKENS_JSON = JSON.stringify([
     { token: 'tok-a-admin', id: 'a-admin', name: 'A Admin', orgId: 'org-a', role: 'admin' },
     { token: 'tok-a-viewer', id: 'a-viewer', name: 'A Viewer', orgId: 'org-a', role: 'viewer' },
+    { token: 'tok-a-site1', id: 'a-site1', name: 'A Site1 Viewer', orgId: 'org-a', siteIds: ['site-1'], role: 'viewer' },
     { token: 'tok-b-admin', id: 'b-admin', name: 'B Admin', orgId: 'org-b', role: 'admin' },
   ]);
 
@@ -160,6 +161,70 @@ test('D26 HTTP RBAC: cross-org reads/writes return 403 and viewer tokens cannot 
       body: JSON.stringify({ orgId: 'org-a', siteId: 'hq', revision: 2, configDigest: 'sha256:2' }),
     });
     assert.equal(r.status, 403);
+
+    // Seed site-1 and site-2 nodes, pairings, revisions, and rollouts in org-a
+    for (const [siteId, nodeId, digest] of [
+      ['site-1', 'node-s1', 'sha256:s1'],
+      ['site-2', 'node-s2', 'sha256:s2'],
+    ]) {
+      r = await fetch(`${base}/api/fleet/nodes`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-a-admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nodeId, orgId: 'org-a', siteId, activeConfigDigest: digest }),
+      });
+      assert.equal(r.status, 200);
+      r = await fetch(`${base}/api/fleet/pairings`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-a-admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orgId: 'org-a', siteId }),
+      });
+      assert.equal(r.status, 201);
+      r = await fetch(`${base}/api/fleet/revisions`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-a-admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orgId: 'org-a', siteId, revision: 1, configDigest: digest }),
+      });
+      assert.equal(r.status, 200);
+      r = await fetch(`${base}/api/fleet/rollouts`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-a-admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orgId: 'org-a', siteId, targetRevision: 1, targetDigest: digest, rings: { canary: [nodeId] } }),
+      });
+      assert.equal(r.status, 200);
+    }
+
+    // Site-restricted principal omitting ?site= sees ONLY site-1 across pairings/drift/rollouts/revisions
+    r = await fetch(`${base}/api/fleet/pairings`, {
+      headers: { Authorization: 'Bearer tok-a-site1' },
+    });
+    assert.equal(r.status, 200);
+    const pairingsBody = await r.json();
+    assert.ok(pairingsBody.pairings.length >= 1);
+    assert.ok(pairingsBody.pairings.every((p) => p.siteId === 'site-1'));
+
+    r = await fetch(`${base}/api/fleet/drift`, {
+      headers: { Authorization: 'Bearer tok-a-site1' },
+    });
+    assert.equal(r.status, 200);
+    const driftBody = await r.json();
+    assert.equal(driftBody.summary.total, 1);
+    assert.equal(driftBody.nodes[0].siteId, 'site-1');
+
+    r = await fetch(`${base}/api/fleet/rollouts`, {
+      headers: { Authorization: 'Bearer tok-a-site1' },
+    });
+    assert.equal(r.status, 200);
+    const rolloutsBody = await r.json();
+    assert.ok(rolloutsBody.rollouts.length >= 1);
+    assert.ok(rolloutsBody.rollouts.every((ro) => ro.siteId === 'site-1'));
+
+    r = await fetch(`${base}/api/fleet/revisions`, {
+      headers: { Authorization: 'Bearer tok-a-site1' },
+    });
+    assert.equal(r.status, 200);
+    const revBody = await r.json();
+    assert.equal(revBody.desired.siteId, 'site-1');
+    assert.equal(revBody.desired.configDigest, 'sha256:s1');
   } finally {
     await handle.close();
     for (const [k, v] of Object.entries(prev)) {
