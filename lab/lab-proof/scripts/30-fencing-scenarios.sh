@@ -125,7 +125,7 @@ kill_scenario() {
   if [[ -n "$LAB_KILL_CMD" ]]; then
     lab_hypervisor_cmd "$LAB_KILL_CMD" a
   else
-    lab_ssh "$(lab_node_host a)" 'sudo -n systemctl stop axonwalld'
+    lab_ssh "$(lab_node_host a)" 'sudo -n systemctl stop eluvixd'
     printf 'limitation=kill scenario stopped daemon, not VM; set LAB_KILL_CMD for VM death\n' >>"$LAB_EVIDENCE_DIR/summary.txt"
   fi
   # Majority B/C remains: authority should move without promotion timeout.
@@ -141,7 +141,7 @@ kill_scenario() {
   if [[ -n "$LAB_START_CMD" ]]; then
     lab_hypervisor_cmd "$LAB_START_CMD" a
   else
-    lab_ssh "$(lab_node_host a)" 'sudo -n systemctl start axonwalld'
+    lab_ssh "$(lab_node_host a)" 'sudo -n systemctl start eluvixd'
   fi
   sleep 15
   authority="$(status_field b effectiveAuthorityNodeId 2>/dev/null || true)"
@@ -190,10 +190,10 @@ break_glass() {
   wait_fenced c true 180 || true
   assert_write c refused
   lab_capture break-glass-start lab_ssh "$(lab_node_host c)" \
-    "sudo -n axonwalld -ha-break-glass -ha-break-glass-actor lab-proof -ha-break-glass-reason 'lab scenario' -ha-break-glass-confirm 'ENABLE BREAK-GLASS WRITES'" || true
+    "sudo -n eluvixd -ha-break-glass -ha-break-glass-actor lab-proof -ha-break-glass-reason 'lab scenario' -ha-break-glass-confirm 'ENABLE BREAK-GLASS WRITES'" || true
   assert_write c allowed
   lab_capture break-glass-end lab_ssh "$(lab_node_host c)" \
-    "sudo -n axonwalld -ha-break-glass-end -ha-break-glass-actor lab-proof" || true
+    "sudo -n eluvixd -ha-break-glass-end -ha-break-glass-actor lab-proof" || true
   assert_write c refused
   lab_capture break-glass-audit lab_ssh "$(lab_node_host c)" \
     'sudo -n tail -20 /var/lib/eluvixos/ha-fencing-audit.jsonl' || true
