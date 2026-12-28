@@ -4548,20 +4548,62 @@ async function cmdK3s(args: string[]) {
 }
 
 async function cmdImport(args: string[]) {
-  const { positionals, flags } = parseCliArgs(args, ['vendor']);
+  const { positionals, flags } = parseCliArgs(args, ['vendor', 'from', 'format']);
   const filePath = positionals[0];
   if (!filePath || !fs.existsSync(filePath)) {
     console.error(
-      `${cRed}Usage: axonwallctl import <config-file> [--vendor <proxmox|truenas|opnsense|pfsense|vyos|mikrotik|cisco|iptables|firewalld>] [--stage] [--apply]${cReset}`,
+      `${cRed}Usage: eluvixctl import <config-file> [--vendor|--from <proxmox|truenas|opnsense|pfsense|vyos|mikrotik|cisco|iptables|firewalld>] [--dry-run] [--format json] [--stage] [--apply]${cReset}`,
     );
     process.exit(1);
   }
-  const forcedVendor = typeof flags.vendor === 'string' ? (flags.vendor as FirewallVendor) : undefined;
+  const forcedVendor = (typeof flags.from === 'string'
+    ? flags.from
+    : typeof flags.vendor === 'string'
+      ? flags.vendor
+      : undefined) as FirewallVendor | undefined;
+  const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'text';
+  const doDryRun = Boolean(flags['dry-run']);
   const doApply = Boolean(flags.apply);
-  const doStage = Boolean(flags.stage) || doApply;
+  if (doDryRun && doApply) {
+    console.error(`${cRed}Error: --dry-run cannot be combined with --apply.${cReset}`);
+    process.exit(1);
+  }
+  const doStage = !doDryRun && (Boolean(flags.stage) || doApply);
 
   const rawContent = fs.readFileSync(filePath, 'utf8');
   const report = importFirewallConfig(rawContent, forcedVendor);
+
+  if (format === 'json' && !doStage) {
+    console.log(
+      JSON.stringify(
+        {
+          success: report.success,
+          vendor: report.vendor,
+          version: report.version,
+          sourceFormat: report.sourceFormat,
+          dryRun: true,
+          interfacesCount: report.interfacesCount,
+          vlansCount: report.vlansCount,
+          aliasesCount: report.aliasesCount,
+          rulesCount: report.rulesCount,
+          natRulesCount: report.natRulesCount,
+          dhcpSubnetsCount: report.dhcpSubnetsCount,
+          dnsOverridesCount: report.dnsOverridesCount,
+          routesCount: report.routesCount,
+          vmsCount: report.vmsCount ?? 0,
+          containersCount: report.containersCount ?? 0,
+          zfsPoolsCount: report.zfsPoolsCount ?? 0,
+          datasetsCount: report.datasetsCount ?? 0,
+          sharesCount: report.sharesCount ?? 0,
+          warnings: report.warnings,
+          reviewItems: report.reviewItems ?? [],
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
 
   console.log(`${cCyan}${cBold}=== EluvixOS Competitor Configuration Import (${report.vendor.toUpperCase()}) ===${cReset}`);
   console.log(
