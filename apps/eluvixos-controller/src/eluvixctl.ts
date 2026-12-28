@@ -32,7 +32,13 @@ import {
   enableStarterPack,
 } from '@eluvixos/lib/plugins';
 import { getMcpServerStatus, saveMcpSettings, validateVirtWorkloadSafety, type SaveMcpSettingsResult } from '@eluvixos/lib/mcp';
-import { importFirewallConfig, mergeFirewallConfigs, type FirewallVendor } from '@eluvixos/lib/import';
+import {
+  importFirewallConfig,
+  importTruenasSqliteFile,
+  isSqliteFile,
+  mergeFirewallConfigs,
+  type FirewallVendor,
+} from '@eluvixos/lib/import';
 import { isValidDevice } from '@eluvixos/lib/util';
 import { acquireMcpLockFile, desiredStateLockPath } from './mcp/lockfile.js';
 import { reanchorLegacySha256AuditLog } from './mcp/audit.js';
@@ -4570,8 +4576,13 @@ async function cmdImport(args: string[]) {
   }
   const doStage = !doDryRun && (Boolean(flags.stage) || doApply);
 
-  const rawContent = fs.readFileSync(filePath, 'utf8');
-  const report = importFirewallConfig(rawContent, forcedVendor);
+  const lowerFile = filePath.toLowerCase();
+  const isTruenasArchive =
+    lowerFile.endsWith('.tar') || lowerFile.endsWith('.tar.gz') || lowerFile.endsWith('.tgz');
+  const report =
+    forcedVendor === 'truenas' && (isTruenasArchive || isSqliteFile(filePath))
+      ? importTruenasSqliteFile(filePath)
+      : importFirewallConfig(fs.readFileSync(filePath, 'utf8'), forcedVendor);
 
   if (format === 'json' && !doStage) {
     console.log(
@@ -4597,6 +4608,7 @@ async function cmdImport(args: string[]) {
           sharesCount: report.sharesCount ?? 0,
           warnings: report.warnings,
           reviewItems: report.reviewItems ?? [],
+          desiredState: report.state,
         },
         null,
         2,
