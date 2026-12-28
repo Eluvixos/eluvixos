@@ -108,4 +108,25 @@ describe('TrueNAS SCALE / CORE Importer', () => {
     expect(confReport.warnings.length).toBe(2);
     expect(() => DesiredStateSchema.parse(confReport.state)).not.toThrow();
   });
+
+  it('redacts encrypted dataset keys and captures ACL, replication, and NVMe-oF in reviewItems [D25]', () => {
+    const rawSecret = 'SUPER_SECRET_HEX_KEY_DO_NOT_LEAK_9999';
+    const jsonCfg = JSON.stringify({
+      'pool.dataset': [
+        { name: 'tank/vault', encrypted: true, keyformat: 'HEX', key: rawSecret },
+      ],
+      'filesystem.acltemplate': [{ name: 'corp-nfsv4', acltype: 'NFS4' }],
+      'replication.query': [{ source_datasets: ['tank/data'], target_dataset: 'backup/data', transport: 'SSH' }],
+      'nvmet.subsys': [{ name: 'nvme-sub0', subnqn: 'nqn.2026-01.com.eluvix:sub0' }],
+    });
+    const report = importTruenasConfig(jsonCfg);
+    const serialized = JSON.stringify(report);
+    expect(serialized).not.toContain(rawSecret);
+    const ids = (report.reviewItems ?? []).map((r) => r.ruleId);
+    expect(ids).toContain('truenas-enc-tank_vault');
+    expect(ids).toContain('truenas-acl-templates');
+    expect(ids).toContain('truenas-repl-0');
+    expect(ids).toContain('truenas-nvmeof-0');
+    expect(() => DesiredStateSchema.parse(report.state)).not.toThrow();
+  });
 });
