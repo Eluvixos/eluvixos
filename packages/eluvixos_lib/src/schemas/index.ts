@@ -2542,6 +2542,83 @@ export const ZfsPoolSchema = z.object({
 });
 export type ZfsPool = z.infer<typeof ZfsPoolSchema>;
 
+export const ZfsDatasetEncryptionObjectSchema = z.object({
+  enabled: z.boolean(),
+  algorithm: z.string().default('aes-256-gcm'),
+  keyFormat: z.enum(['passphrase', 'hex', 'raw']).optional(),
+  externalSecretRef: z.string().optional(),
+});
+export type ZfsDatasetEncryptionObject = z.infer<typeof ZfsDatasetEncryptionObjectSchema>;
+
+export const ZfsAclEntrySchema = z.object({
+  tag: z.string().min(1),
+  qualifier: z.string().optional(),
+  perms: z.string().optional(),
+  flags: z.string().optional(),
+  type: z.enum(['ALLOW', 'DENY', 'allow', 'deny']).optional(),
+});
+export type ZfsAclEntry = z.infer<typeof ZfsAclEntrySchema>;
+
+export const NasAclPolicySchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1),
+  dataset: z.string().optional(),
+  aclMode: z.enum(['passthrough', 'restricted', 'discard', 'groupmask']).default('passthrough'),
+  aclType: z.enum(['POSIX', 'NFS4', 'POSIXACL', 'NFSV4', 'OFF']).default('NFS4'),
+  entries: z.array(ZfsAclEntrySchema).default([]),
+  unmappedSids: z.array(z.string()).default([]),
+  builtin: z.boolean().optional(),
+});
+export type NasAclPolicy = z.infer<typeof NasAclPolicySchema>;
+
+export const ZfsReplicationTaskSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1),
+  sourceDatasets: z.array(z.string().min(1)).default([]),
+  targetDataset: z.string().min(1),
+  transport: z.enum(['SSH', 'LOCAL']).default('SSH'),
+  scheduleCron: z.string().default('0 0 * * *'),
+  retentionPolicy: z
+    .object({
+      policy: z.enum(['SOURCE', 'CUSTOM', 'NONE']).default('SOURCE'),
+      lifetimeValue: z.number().int().min(0).optional(),
+      lifetimeUnit: z.string().optional(),
+    })
+    .default({ policy: 'SOURCE' }),
+  credentialsSecretRef: z.string().optional(),
+  recursive: z.boolean().default(true).optional(),
+  enabled: z.boolean().default(true),
+});
+export type ZfsReplicationTask = z.infer<typeof ZfsReplicationTaskSchema>;
+
+export const NvmeofNamespaceSchema = z.object({
+  nsid: z.number().int().min(1).default(1),
+  devicePath: z.string().min(1),
+  deviceType: z.enum(['ZVOL', 'FILE']).default('ZVOL'),
+  enabled: z.boolean().default(true),
+});
+export type NvmeofNamespace = z.infer<typeof NvmeofNamespaceSchema>;
+
+export const NvmeofPortSchema = z.object({
+  id: z.string().optional(),
+  transport: z.enum(['TCP', 'RDMA', 'FC']).default('TCP'),
+  addr: z.string().default('0.0.0.0'),
+  port: z.number().int().min(1).max(65535).default(4420),
+});
+export type NvmeofPort = z.infer<typeof NvmeofPortSchema>;
+
+export const NvmeofSubsystemSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1),
+  nqn: z.string().min(1),
+  serial: z.string().default(''),
+  namespaces: z.array(NvmeofNamespaceSchema).default([]),
+  ports: z.array(NvmeofPortSchema).default([]),
+  allowedHosts: z.array(z.string()).default([]),
+  enabled: z.boolean().default(false),
+});
+export type NvmeofSubsystem = z.infer<typeof NvmeofSubsystemSchema>;
+
 export const ZfsDatasetSchema = z.object({
   id: z.string().optional(),
   name: z.string().min(1),
@@ -2557,13 +2634,27 @@ export const ZfsDatasetSchema = z.object({
   atime: z.enum(['on', 'off']).default('off').optional(),
   sync: z.enum(['standard', 'always', 'disabled']).default('standard').optional(),
   volSizeGb: z.number().nonnegative().default(10),
-  encryption: z.enum(['off', 'aes-256-gcm', 'aes-256-ccm']).default('off'),
+  encryption: z
+    .union([
+      z.enum([
+        'off',
+        'aes-256-gcm',
+        'aes-256-ccm',
+        'aes-128-gcm',
+        'aes-128-ccm',
+        'aes-192-gcm',
+        'aes-192-ccm',
+      ]),
+      ZfsDatasetEncryptionObjectSchema,
+    ])
+    .default('off'),
   keyFormat: z.enum(['passphrase', 'hex', 'raw']).default('hex').optional(),
   keyLocation: z
     .string()
     .regex(/^(prompt|file:\/\/\/etc\/(?:eluvixos|axonwall)\/zfs-keys\/[a-zA-Z0-9._-]+)$/, 'Key location must be prompt or file:///etc/eluvixos/zfs-keys/<id>')
     .optional(),
-  aclMode: z.enum(['passthrough', 'restricted']).default('passthrough'),
+  aclMode: z.enum(['passthrough', 'restricted', 'discard', 'groupmask']).default('passthrough'),
+  aclType: z.enum(['POSIX', 'NFS4', 'POSIXACL', 'NFSV4', 'OFF']).optional(),
   replicateToHaPeer: z.boolean().default(true),
   description: z.string().max(255).default(''),
 });
@@ -2697,6 +2788,9 @@ export const NasConfigSchema = z.object({
   iscsiTargets: z.array(IscsiTargetSchema).default([]),
   s3: S3ServerConfigSchema.optional(),
   cloudSyncTasks: z.array(CloudSyncTaskSchema).default([]).optional(),
+  aclPolicies: z.array(NasAclPolicySchema).default([]).optional(),
+  replicationTasks: z.array(ZfsReplicationTaskSchema).default([]).optional(),
+  nvmeofSubsystems: z.array(NvmeofSubsystemSchema).default([]).optional(),
   smartSchedule: SmartScheduleSchema.optional(),
 });
 export type NasConfig = z.infer<typeof NasConfigSchema>;

@@ -135,13 +135,23 @@ export function compileZfsDatasetCommands(dataset: ZfsDataset): string[] {
   const safeFullName = shellSafeZfsArg(fullName);
 
   const encOpts: string[] = [];
-  if (dataset.encryption && dataset.encryption !== 'off') {
+  const encAlg =
+    typeof dataset.encryption === 'object' && dataset.encryption !== null
+      ? dataset.encryption.enabled
+        ? dataset.encryption.algorithm || 'aes-256-gcm'
+        : 'off'
+      : dataset.encryption;
+  const encKeyFormat =
+    typeof dataset.encryption === 'object' && dataset.encryption !== null && dataset.encryption.keyFormat
+      ? dataset.encryption.keyFormat
+      : dataset.keyFormat || 'hex';
+  if (encAlg && encAlg !== 'off') {
     const keyLoc = dataset.keyLocation || 'prompt';
     if (keyLoc !== 'prompt' && (!/^file:\/\/\/[a-zA-Z0-9_./-]+$/.test(keyLoc) || keyLoc.includes('..'))) {
       throw new Error(`Invalid ZFS keyLocation: ${keyLoc}`);
     }
-    encOpts.push(`-o encryption=${assertSafeZfsToken(dataset.encryption, 'encryption')}`);
-    encOpts.push(`-o keyformat=${assertSafeZfsToken(dataset.keyFormat || 'hex', 'keyFormat')}`);
+    encOpts.push(`-o encryption=${assertSafeZfsToken(encAlg, 'encryption')}`);
+    encOpts.push(`-o keyformat=${assertSafeZfsToken(encKeyFormat, 'keyFormat')}`);
     encOpts.push(`-o keylocation=${shellSafeZfsArg(keyLoc)}`);
   }
 
