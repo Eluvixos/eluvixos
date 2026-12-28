@@ -5348,6 +5348,127 @@ function deriveLanIpsFromCidr(cidr: string): { edgeCidr: string; hostCidr: strin
   };
 }
 
+async function cmdFleet(args: string[]): Promise<void> {
+  const sub = (args[0] || 'drift').toLowerCase();
+  const getFlag = (flag: string): string | undefined => {
+    const idx = args.indexOf(flag);
+    if (idx >= 0 && idx + 1 < args.length) return args[idx + 1];
+    const eq = args.find((a) => a.startsWith(`${flag}=`));
+    return eq ? eq.slice(flag.length + 1) : undefined;
+  };
+  const base = (getFlag('--url') || process.env.AXONWALL_CONTROLLER_URL || 'https://127.0.0.1:2966').replace(/\/$/, '');
+  const token = process.env.AXONWALL_FLEET_TOKEN || process.env.AXONWALL_FLEET_ADMIN_TOKEN || '';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  if (sub === 'drift') {
+    const orgId = getFlag('--org') || getFlag('--orgId');
+    const siteId = getFlag('--site') || getFlag('--siteId');
+    const format = (getFlag('--format') || 'table').toLowerCase();
+    const qs = new URLSearchParams();
+    if (orgId) qs.set('org', orgId);
+    if (siteId) qs.set('site', siteId);
+    const url = `${base}/api/fleet/drift${qs.toString() ? `?${qs.toString()}` : ''}`;
+    const res = await fetch(url, { method: 'GET', headers });
+    const data: any = await res.json();
+    if (!res.ok) {
+      console.error(JSON.stringify(data, null, 2));
+      process.exit(1);
+    }
+    if (format === 'json') {
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    const nodes: any[] = Array.isArray(data.nodes) ? data.nodes : [];
+    console.log(
+      `Fleet Drift Report (org=${data.orgId}${data.siteId ? `, site=${data.siteId}` : ''}) — total=${data.summary?.total ?? 0} inSync=${data.summary?.inSync ?? 0} drifted=${data.summary?.drifted ?? 0} stale=${data.summary?.staleHeartbeat ?? 0} rollingOut=${data.summary?.rollingOut ?? 0}`
+    );
+    if (nodes.length === 0) {
+      console.log('No nodes found in scope.');
+      return;
+    }
+    console.log('NODE\tORG\tSITE\tRING\tSTATUS\tDESIRED_REV\tACTIVE_REV\tDIFF');
+    for (const n of nodes) {
+      console.log(
+        `${n.nodeId}\t${n.orgId}\t${n.siteId}\t${n.ring}\t${n.status}\t${n.desiredRevision ?? '-'}\t${n.activeRevision ?? '-'}\t${(n.diffSummary || []).join('; ') || '-'}`
+      );
+    }
+    return;
+  }
+
+  if (sub === 'rollout') {
+    const action = (args[1] || 'list').toLowerCase();
+    const orgId = getFlag('--org') || getFlag('--orgId');
+    const siteId = getFlag('--site') || getFlag('--siteId');
+    if (action === 'list') {
+      const qs = new URLSearchParams();
+      if (orgId) qs.set('org', orgId);
+      if (siteId) qs.set('site', siteId);
+      const res = await fetch(`${base}/api/fleet/rollouts${qs.toString() ? `?${qs.toString()}` : ''}`, { method: 'GET', headers });
+      const data: any = await res.json();
+      console.log(JSON.stringify(data, null, 2));
+      if (!res.ok) process.exit(1);
+      return;
+    }
+    if (action === 'status') {
+      const id = args[2];
+      if (!id) {
+        console.error(`${cRed}Usage: eluvixctl fleet rollout status <rolloutId>${cReset}`);
+        process.exit(1);
+      }
+      const res = await fetch(`${base}/api/fleet/rollouts/${encodeURIComponent(id)}`, { method: 'GET', headers });
+      const data: any = await res.json();
+      console.log(JSON.stringify(data, null, 2));
+      if (!res.ok) process.exit(1);
+      return;
+    }
+    if (action === 'pause' || action === 'rollback') {
+      const id = args[2];
+      if (!id) {
+        console.error(`${cRed}Usage: eluvixctl fleet rollout ${action} <rolloutId> [--reason <text>]${cReset}`);
+        process.exit(1);
+      }
+      const reason = getFlag('--reason');
+      const res = await fetch(`${base}/api/fleet/rollouts/${encodeURIComponent(id)}/${action}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(reason ? { reason } : {}),
+      });
+      const data: any = await res.json();
+      console.log(JSON.stringify(data, null, 2));
+      if (!res.ok) process.exit(1);
+      return;
+    }
+    if (action === 'create') {
+      const file = getFlag('--file');
+      const body = file ? JSON.parse(fs.readFileSync(file, 'utf-8')) : {
+        orgId,
+        siteId,
+        targetRevision: Number(getFlag('--revision') || 0),
+        targetDigest: getFlag('--digest') || '',
+        rings: {
+          canary: (getFlag('--canary') || '').split(',').map((s) => s.trim()).filter(Boolean),
+          pilot: (getFlag('--pilot') || '').split(',').map((s) => s.trim()).filter(Boolean),
+          fleet: (getFlag('--fleet') || '').split(',').map((s) => s.trim()).filter(Boolean),
+        },
+        autoRun: !args.includes('--no-run'),
+      };
+      const res = await fetch(`${base}/api/fleet/rollouts`, { method: 'POST', headers, body: JSON.stringify(body) });
+      const data: any = await res.json();
+      console.log(JSON.stringify(data, null, 2));
+      if (!res.ok) process.exit(1);
+      return;
+    }
+    console.error(`${cRed}Usage: eluvixctl fleet rollout <list|create|status <id>|pause <id>|rollback <id>>${cReset}`);
+    process.exit(1);
+  }
+
+  console.error(`${cRed}Usage: eluvixctl fleet <drift [--org <id>] [--site <id>] [--format json|table]|rollout <list|create|status|pause|rollback>>${cReset}`);
+  process.exit(1);
+}
+
 async function cmdUki(args: string[]): Promise<void> {
   const sub = (args[0] || 'status').toLowerCase();
   const getFlag = (flag: string): string | undefined => {
@@ -5912,6 +6033,9 @@ async function main() {
       break;
     case 'edge':
       await cmdEdge(args.slice(1));
+      break;
+    case 'fleet':
+      await cmdFleet(args.slice(1));
       break;
     case 'uki':
       await cmdUki(args.slice(1));

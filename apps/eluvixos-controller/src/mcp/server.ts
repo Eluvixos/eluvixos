@@ -2070,6 +2070,19 @@ export const MCP_TOOLS_CATALOG = [
       required: ['targetIp', 'reason'],
     },
   },
+  {
+    name: 'fleet_get_drift',
+    description:
+      'Read-only fleet configuration drift report comparing reported node active config digests and subsystem hashes against desired revisions, optionally filtered by organization and site. Requires scope: mcp:telemetry:read.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        orgId: { type: 'string', description: 'Optional organization ID filter (defaults to principal org or "default")' },
+        siteId: { type: 'string', description: 'Optional site ID filter' },
+        staleThresholdMs: { type: 'number', description: 'Optional heartbeat staleness threshold in milliseconds' },
+      },
+    },
+  },
 ];
 
 // ============================================================================
@@ -5676,6 +5689,57 @@ async function handleMcpCallToolInner(
         isError: !res.ok,
         content: [{ type: 'text', text: JSON.stringify(res.data, null, 2) }],
       };
+    }
+
+    case 'fleet_get_drift': {
+      const scopeErr = requireScope('mcp:telemetry:read');
+      if (scopeErr) return scopeErr;
+      const orgId = typeof args.orgId === 'string' && args.orgId.trim() ? args.orgId.trim() : undefined;
+      const siteId = typeof args.siteId === 'string' && args.siteId.trim() ? args.siteId.trim() : undefined;
+      const staleThresholdMs =
+        typeof args.staleThresholdMs === 'number' && Number.isFinite(args.staleThresholdMs)
+          ? Math.max(1000, args.staleThresholdMs)
+          : undefined;
+
+      const qs = new URLSearchParams();
+      if (orgId) qs.set('org', orgId);
+      if (siteId) qs.set('site', siteId);
+      if (staleThresholdMs !== undefined) qs.set('staleThresholdMs', String(staleThresholdMs));
+
+      const base = (process.env.AXONWALL_CONTROLLER_URL || 'https://127.0.0.1:2966').replace(/\/$/, '');
+      const token = process.env.AXONWALL_FLEET_TOKEN || process.env.AXONWALL_FLEET_ADMIN_TOKEN || '';
+      try {
+        const resp = await fetch(`${base}/api/fleet/drift${qs.toString() ? `?${qs.toString()}` : ''}`, {
+          method: 'GET',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        const data = await resp.json();
+        const auditEntry = recordMcpAuditEntry({
+          keyId: env.key.id,
+          keyName: env.key.name,
+          agentType: env.key.agentType,
+          clientIp: env.clientIp,
+          toolName,
+          requiredScope: 'mcp:telemetry:read',
+          decision: resp.ok ? 'allowed' : 'denied',
+          paramsSummary: { orgId: orgId ?? 'default', siteId: siteId ?? null },
+        });
+        if (!auditEntry.recorded) return auditFailureError();
+        return {
+          isError: !resp.ok,
+          content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+        };
+      } catch (err: any) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ error: `Failed to query fleet drift endpoint: ${err?.message || err}` }),
+            },
+          ],
+        };
+      }
     }
 
     default:
