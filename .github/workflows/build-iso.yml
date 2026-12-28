@@ -390,6 +390,9 @@ jobs:
       - name: Compute Checksums
         run: |
           sudo bash -c 'cd packaging/iso/output && sha256sum eluvixos-debian13-amd64.iso > eluvixos-debian13-amd64.iso.sha256 && chmod 644 eluvixos-debian13-amd64.iso.sha256'
+          if [ -f packaging/iso/output/eluvixos-debian13-amd64.iso ] && [ ! -f packaging/iso/output/eluvixos-server.manifest.yaml ]; then
+            ./scripts/stamp-myelin-manifests.sh packaging/iso/output/eluvixos-debian13-amd64.iso packaging/iso/output
+          fi
           sudo bash -c 'if [ -d packaging/cloud-image/output ]; then cd packaging/cloud-image/output && sha256sum eluvixos-debian13-amd64-cloud.qcow2 > eluvixos-debian13-amd64-cloud.qcow2.sha256 && chmod 644 eluvixos-debian13-amd64-cloud.qcow2.sha256; fi'
           sudo bash -c 'if [ -d packaging/alpine/output ]; then cd packaging/alpine/output && for iso in *.iso; do if [ -f "$iso" ] && [ ! -s "${iso}.sha256" ]; then sha256sum "$iso" > "${iso}.sha256" && chmod 644 "${iso}.sha256"; fi; done; fi'
           sudo chown -R $USER:$USER packaging/iso/output packaging/debian/output packaging/cloud-image/output packaging/alpine/output 2>/dev/null || true

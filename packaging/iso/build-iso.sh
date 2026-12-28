@@ -1510,6 +1510,9 @@ if [[ -f live-image-amd64.hybrid.iso ]]; then
   chmod 0755 "${OUTPUT_DIR}"
   chmod 0644 "${OUTPUT_DIR}/${ISO_NAME}"
   (cd "${OUTPUT_DIR}" && sha256sum "${ISO_NAME}" > "${ISO_NAME}.sha256")
+  if [[ -x "${REPO_ROOT}/scripts/stamp-myelin-manifests.sh" && -f binary/live/filesystem.squashfs ]]; then
+    "${REPO_ROOT}/scripts/stamp-myelin-manifests.sh" binary/live/filesystem.squashfs "${OUTPUT_DIR}"
+  fi
   # Audit M-09: record the snapshot timestamp (and flavor) the ISO payload
   # was built from, so any ISO can be traced back to its package set.
   {
