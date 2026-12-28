@@ -336,15 +336,15 @@ export default function ZfsDatasetsPage() {
                       <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${d.replicateToHaPeer ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-400'}`}>
                         {d.replicateToHaPeer ? 'Active ZFS Send/Recv' : 'Local Only'}
                       </span>
-                      {d.encryption && d.encryption !== 'off' && (
+                      {d.encryption && d.encryption !== 'off' && (typeof d.encryption === 'string' || d.encryption.enabled) && (
                         <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 uppercase">
-                          {d.encryption}
+                          {typeof d.encryption === 'string' ? d.encryption : d.encryption.algorithm}
                         </span>
                       )}
                     </div>
                   </td>
                   <td className="py-3.5 px-4 text-right space-x-2">
-                    {d.encryption && d.encryption !== 'off' && (
+                    {d.encryption && d.encryption !== 'off' && (typeof d.encryption === 'string' || d.encryption.enabled) && (
                       <>
                         <button
                           onClick={() => handleEncryptionKey(`${d.pool}/${d.name}`, 'load-key')}

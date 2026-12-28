@@ -34,11 +34,13 @@ import {
 import { getMcpServerStatus, saveMcpSettings, validateVirtWorkloadSafety, type SaveMcpSettingsResult } from '@eluvixos/lib/mcp';
 import {
   importFirewallConfig,
-  importTruenasSqliteFile,
-  isSqliteFile,
   mergeFirewallConfigs,
   type FirewallVendor,
 } from '@eluvixos/lib/import';
+import {
+  importTruenasSqliteFile,
+  isSqliteFile,
+} from '@eluvixos/lib/import/truenas/sqlite';
 import { isValidDevice } from '@eluvixos/lib/util';
 import { acquireMcpLockFile, desiredStateLockPath } from './mcp/lockfile.js';
 import { reanchorLegacySha256AuditLog } from './mcp/audit.js';
