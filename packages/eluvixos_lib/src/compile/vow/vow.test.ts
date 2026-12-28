@@ -224,4 +224,19 @@ spec:
     const { compileVowAuthzYaml } = await import('./index.js');
     expect(compileVowAuthzYaml(vowDefaults)).toContain('defaultRole: viewer');
   });
+
+  it('builds OCI chart references and ExternalSecret stubs (D20)', async () => {
+    const { compileVowOciChartRef, compileVowExternalSecretStub, VOW_OCI_REGISTRY } = await import('./index.js');
+    expect(compileVowOciChartRef('authelia', '1.2.0')).toBe(`${VOW_OCI_REGISTRY}/authelia:1.2.0`);
+    const digest = `sha256:${'a'.repeat(64)}`;
+    expect(compileVowOciChartRef('Supabase', '2.0.0', digest)).toBe(
+      `${VOW_OCI_REGISTRY}/supabase:2.0.0@${digest}`,
+    );
+    expect(compileVowOciChartRef('supabase', '2.0.0', 'invalid')).toBe(`${VOW_OCI_REGISTRY}/supabase:2.0.0`);
+
+    const stub = compileVowExternalSecretStub('supabase-secrets', 'supabase', 'apps/supabase');
+    expect(stub).toContain('kind: ExternalSecret');
+    expect(stub).toContain('name: openbao-backend');
+    expect(stub).toContain('key: apps/supabase');
+  });
 });
