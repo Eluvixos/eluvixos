@@ -12,85 +12,7 @@ import type {
   Gateway,
 } from '../../schemas/index.js';
 import type { ImportReport, ImportReviewItem } from '../types.js';
-
-function isXmlFlagSet(val: unknown): boolean {
-  return val === '' || val === '1' || val === 1 || val === true || val === 'true' || val === 'yes';
-}
-
-function normalizeXmlPort(raw: unknown, aliasMap: Map<string, string>): string {
-  const s = String(raw ?? '').trim();
-  if (!s) return '';
-  const alias = aliasMap.get(s);
-  if (alias) return `$${alias}`;
-  const lower = s.toLowerCase();
-  const named: Record<string, string> = {
-    http: '80',
-    https: '443',
-    ssh: '22',
-    telnet: '23',
-    smtp: '25',
-    domain: '53',
-    dns: '53',
-    bootps: '67',
-    bootpc: '68',
-    tftp: '69',
-    ntp: '123',
-    snmp: '161',
-    ldap: '389',
-    ldaps: '636',
-    rdp: '3389',
-    'ms-wbt-server': '3389',
-  };
-  if (named[lower]) return named[lower];
-  return s.replace(/:/g, '-');
-}
-
-function parseXmlEndpoint(
-  endpoint: any,
-  aliasMap: Map<string, string>,
-  defaultAddr: string,
-  mapWanIp = false,
-): { addr: string; port: string; negated: boolean } {
-  let addr = defaultAddr;
-  let port = '';
-  let negated = false;
-
-  if (typeof endpoint === 'string') {
-    const rawAddr = endpoint.trim();
-    if (rawAddr) {
-      const aliasMatch = aliasMap.get(rawAddr);
-      addr = aliasMatch ? `$${aliasMatch}` : rawAddr;
-    }
-    return { addr, port, negated };
-  }
-
-  if (endpoint && typeof endpoint === 'object') {
-    if (endpoint.any !== undefined) {
-      addr = defaultAddr;
-    } else if (endpoint.network) {
-      const rawNet = String(endpoint.network).trim();
-      if (rawNet === '(self)') {
-        addr = 'self';
-      } else if (mapWanIp && (rawNet.toLowerCase() === 'wanip' || rawNet.toLowerCase() === 'wan_ip')) {
-        addr = 'wan_ip';
-      } else {
-        addr = `$${rawNet.replace(/[^a-zA-Z0-9_]/g, '_')}`;
-      }
-    } else if (endpoint.address) {
-      const rawAddr = String(endpoint.address).trim();
-      const aliasMatch = aliasMap.get(rawAddr);
-      addr = aliasMatch ? `$${aliasMatch}` : rawAddr;
-    }
-    if (endpoint.not !== undefined && addr !== 'any' && addr !== 'wan_ip') {
-      negated = true;
-    }
-    if (endpoint.port) {
-      port = normalizeXmlPort(endpoint.port, aliasMap);
-    }
-  }
-
-  return { addr, port, negated };
-}
+import { isXmlFlagSet, normalizeXmlPort, parseXmlEndpoint, toXmlArray } from '../shared/xml-helpers.js';
 
 export function importPfsenseConfig(xmlContent: string): ImportReport {
   const warnings: string[] = [];
@@ -522,6 +444,175 @@ export function importPfsenseConfig(xmlContent: string): ImportReport {
         });
       }
     }
+  }
+
+  // 10. Advanced Subsystems Parity (9 subsystems: WireGuard, OpenVPN, DynDNS,
+  // ACME/TLS, HAProxy, Mail Gateway, Host Malware Defense, Observability
+  // Offload, Caching/Reverse Proxy). Unmapped pfSense-only fields are recorded
+  // in reviewItems rather than silently dropped.
+  const installed = root.installedpackages || {};
+  const addReview = (id: string, summary: string, explanation: string, resolution: string) => {
+    reviewItems.push({
+      ruleId: id,
+      ruleIndex: reviewItems.length,
+      reason: 'manual_review',
+      originalMatchSummary: summary,
+      explanation,
+      suggestedResolution: resolution,
+    });
+  };
+
+  // 10a. WireGuard (<installedpackages><wireguard>)
+  const wgTunnels = toXmlArray(installed.wireguard?.tunnels?.item);
+  const wgPeers = toXmlArray(installed.wireguard?.peers?.item);
+  if (wgTunnels.length > 0 || wgPeers.length > 0) {
+    warnings.push(
+      `Imported metadata for ${wgTunnels.length} pfSense WireGuard tunnel(s) and ${wgPeers.length} peer(s); private keys must be rotated or re-supplied.`,
+    );
+    wgTunnels.forEach((t: any, idx: number) => {
+      addReview(
+        `pfsense-wg-${idx}`,
+        `WireGuard tunnel ${t?.name || `tun_wg${idx}`} (${t?.listenport || '51820'})`,
+        'pfSense stores WireGuard tunnel private keys separately; review tunnel addresses, listen port, and peer allowed IPs.',
+        'Enable the WireGuard section in DesiredState and supply the tunnel private key via secrets store.',
+      );
+    });
+  }
+
+  // 10b. OpenVPN (<openvpn><openvpn-server> / <openvpn-client>)
+  const ovpnServers = toXmlArray(root.openvpn?.['openvpn-server']);
+  const ovpnClients = toXmlArray(root.openvpn?.['openvpn-client']);
+  if (ovpnServers.length > 0 || ovpnClients.length > 0) {
+    warnings.push(
+      `Detected ${ovpnServers.length} OpenVPN server(s) and ${ovpnClients.length} OpenVPN client(s); review TLS keys and tunnel CIDRs.`,
+    );
+    ovpnServers.forEach((s: any, idx: number) => {
+      addReview(
+        `pfsense-ovpn-srv-${idx}`,
+        `OpenVPN server ${s?.description || s?.vpnid || idx} (${s?.protocol || 'UDP4'}:${s?.local_port || '1194'})`,
+        'OpenVPN server config requires CA/certificate binding and TLS auth key review.',
+        'Map to EluvixOS OpenVPN extension or migrate peers to WireGuard.',
+      );
+    });
+    ovpnClients.forEach((c: any, idx: number) => {
+      addReview(
+        `pfsense-ovpn-cli-${idx}`,
+        `OpenVPN client ${c?.description || c?.vpnid || idx} -> ${c?.server_addr || 'unknown'}:${c?.server_port || '1194'}`,
+        'OpenVPN client config requires credentials/certificates before activation.',
+        'Import client cert/key into secrets and re-verify tunnel routing.',
+      );
+    });
+  }
+
+  // 10c. DynDNS (<dyndnses><dyndns>)
+  const dyndnsEntries = toXmlArray(root.dyndnses?.dyndns);
+  if (dyndnsEntries.length > 0) {
+    warnings.push(`Detected ${dyndnsEntries.length} pfSense DynDNS record(s); API tokens must be re-entered.`);
+    dyndnsEntries.forEach((d: any, idx: number) => {
+      addReview(
+        `pfsense-dyndns-${idx}`,
+        `DynDNS ${d?.type || 'unknown'} ${d?.host || ''}${d?.domainname ? `.${d.domainname}` : ''}`.trim(),
+        'DynDNS provider passwords/API tokens are not imported automatically for security.',
+        'Configure the DynDNS provider credential in EluvixOS secrets and enable the record.',
+      );
+    });
+  }
+
+  // 10d. ACME & TLS Certificates (<ca>, <cert>, <installedpackages><acme>)
+  const cas = toXmlArray(root.ca);
+  const certs = toXmlArray(root.cert);
+  const acmeCerts = toXmlArray(installed.acme?.certificates?.item);
+  if (cas.length > 0 || certs.length > 0 || acmeCerts.length > 0) {
+    warnings.push(
+      `Detected ${cas.length} CA(s), ${certs.length} certificate(s), and ${acmeCerts.length} ACME certificate entry/entries.`,
+    );
+    acmeCerts.forEach((a: any, idx: number) => {
+      addReview(
+        `pfsense-acme-${idx}`,
+        `ACME cert ${a?.name || idx} (${a?.status || 'active'})`,
+        'ACME challenge credentials (DNS-01 API tokens / account keys) require manual re-binding.',
+        'Configure ACME DNS-01/HTTP-01 profile in EluvixOS quick-certs.',
+      );
+    });
+  }
+
+  // 10e. HAProxy (<installedpackages><haproxy>)
+  const haproxyFrontends = toXmlArray(installed.haproxy?.ha_backends?.item);
+  const haproxyPools = toXmlArray(installed.haproxy?.ha_pools?.item);
+  if (haproxyFrontends.length > 0 || haproxyPools.length > 0) {
+    warnings.push(
+      `Detected ${haproxyFrontends.length} HAProxy frontend(s) and ${haproxyPools.length} backend pool(s).`,
+    );
+    haproxyFrontends.forEach((f: any, idx: number) => {
+      addReview(
+        `pfsense-haproxy-${idx}`,
+        `HAProxy frontend ${f?.name || idx} (${f?.status || 'active'})`,
+        'Verify ACL rules, TLS certificate bindings, and health check endpoints after import.',
+        'Map frontend/backend definitions to EluvixOS HAProxy config.',
+      );
+    });
+  }
+
+  // 10f. Mail Gateway (<postfix>, <rspamd>)
+  if (installed.postfix || installed.rspamd) {
+    warnings.push('Detected pfSense mail gateway package(s) (Postfix/Rspamd); review relay domains and DKIM keys.');
+    addReview(
+      'pfsense-mail-gateway',
+      'Mail Gateway (Postfix/Rspamd)',
+      'Mail relay policies, TLS certs, and DKIM private keys require manual review.',
+      'Enable the mail-gateway plugin and verify relay/anti-spam rules.',
+    );
+  }
+
+  // 10g. Host Malware Defense (<clamav>, <snort>, <suricata>)
+  if (installed.clamav || installed.snort || installed.suricata) {
+    const detected = [
+      installed.clamav ? 'ClamAV' : null,
+      installed.snort ? 'Snort' : null,
+      installed.suricata ? 'Suricata' : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    warnings.push(`Detected host malware/IDS package(s): ${detected}.`);
+    addReview(
+      'pfsense-malware-ids',
+      `Security packages (${detected})`,
+      'IDS/IPS rule sets and ClamAV schedules do not translate 1:1 from pfSense XML.',
+      'Map Snort/Suricata rules to EluvixOS Suricata/CrowdSec/ClamAV extensions.',
+    );
+  }
+
+  // 10h. Observability Offload (<syslog>, <snmpd>, <softflowd>)
+  const hasSyslog = Boolean(root.syslog && (root.syslog.enable !== undefined || root.syslog.remoteserver));
+  const hasSnmp = Boolean(root.snmpd && (root.snmpd.enable !== undefined || root.snmpd.rocommunity));
+  const hasNetflow = Boolean(installed.softflowd?.config?.length || installed.softflowd?.config);
+  if (hasSyslog || hasSnmp || hasNetflow) {
+    const obs = [
+      hasSyslog ? `syslog(${root.syslog?.remoteserver || 'configured'})` : null,
+      hasSnmp ? 'snmpd' : null,
+      hasNetflow ? 'softflowd(NetFlow)' : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    warnings.push(`Detected observability offload configuration: ${obs}.`);
+    addReview(
+      'pfsense-observability',
+      `Observability offload (${obs})`,
+      'Review remote collector endpoints and SNMP community strings (prefer SNMPv3).',
+      'Configure EluvixOS monitoring/syslog/NetFlow offload targets.',
+    );
+  }
+
+  // 10i. Caching Proxy / Reverse Proxy (<squid>, <nginx>)
+  if (installed.squid || installed.nginx) {
+    const proxies = [installed.squid ? 'Squid' : null, installed.nginx ? 'Nginx' : null].filter(Boolean).join(', ');
+    warnings.push(`Detected proxy package(s): ${proxies}.`);
+    addReview(
+      'pfsense-proxy',
+      `Proxy packages (${proxies})`,
+      'Squid ACLs and Nginx reverse-proxy vhosts require manual verification.',
+      'Enable caching-proxy and/or reverse-proxy-waf plugins and migrate rules.',
+    );
   }
 
   const state: DesiredState = {
