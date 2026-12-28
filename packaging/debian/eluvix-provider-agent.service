@@ -1,0 +1,22 @@
+[Unit]
+Description=EluvixProviderAgent Zero-Idle GPU Waterfall Worker (Opt-In)
+After=network-online.target eluvixd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Disabled by default; operator must explicitly run:
+#   systemctl enable --now eluvix-provider-agent.service
+Environment=ENABLE_ZERO_IDLE_YIELD=1
+Environment=SIGN_POT_TELEMETRY=1
+EnvironmentFile=-/etc/eluvixos/provider-agent.env
+ExecStart=/usr/bin/env node /opt/billama/daemon/agent.js
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
