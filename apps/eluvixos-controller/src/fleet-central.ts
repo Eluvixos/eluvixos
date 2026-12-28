@@ -745,16 +745,22 @@ export class FleetCentralStore {
   computeFleetDrift(opts: {
     orgId?: string;
     siteId?: string;
+    allowedSiteIds?: string[];
     staleThresholdMs?: number;
     nowMs?: number;
   } = {}): FleetDriftReport {
     const orgId = normalizeOrgId(opts.orgId);
     const siteId = opts.siteId ? normalizeSiteId(opts.siteId) : null;
+    const allowedSites = opts.allowedSiteIds?.length
+      ? new Set(opts.allowedSiteIds.map((s) => normalizeSiteId(s)))
+      : null;
     const staleThresholdMs = opts.staleThresholdMs ?? 5 * 60 * 1000;
     const nowMs = opts.nowMs ?? Date.now();
     const activeRolloutNodes = this.getActiveRolloutNodeIds();
 
-    const scopedNodes = this.listNodes({ orgId, siteId: siteId ?? undefined });
+    const scopedNodes = this.listNodes({ orgId, siteId: siteId ?? undefined }).filter(
+      (n) => !allowedSites || allowedSites.has(n.siteId),
+    );
     const entries: FleetDriftEntry[] = [];
     let inSync = 0;
     let drifted = 0;

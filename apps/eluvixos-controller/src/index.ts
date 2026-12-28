@@ -3187,10 +3187,12 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
         if (!principal || !requireFleetPluginEnabled(res)) return;
         const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
-        const pairings = fleetCentralStore.listPairingSessions({
-          orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
-          siteId: qSite,
-        });
+        const pairings = fleetCentralStore
+          .listPairingSessions({
+            orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
+            siteId: qSite,
+          })
+          .filter((p) => principal.isGlobalAdmin || !principal.siteIds?.length || principal.siteIds.includes(p.siteId));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ pairings }));
         return;
@@ -3223,7 +3225,11 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
         if (!principal || !requireFleetPluginEnabled(res)) return;
         const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
-        const effSite = qSite ? normalizeSiteId(qSite) : DEFAULT_SITE_ID;
+        const fallbackSite =
+          !principal.isGlobalAdmin && principal.siteIds?.length
+            ? normalizeSiteId(principal.siteIds[0])
+            : DEFAULT_SITE_ID;
+        const effSite = qSite ? normalizeSiteId(qSite) : fallbackSite;
         const nodeId = reqUrl.searchParams.get('nodeId') || undefined;
         const desired = fleetCentralStore.getEffectiveDesiredRevision(effOrg, effSite, nodeId) ?? null;
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -3271,6 +3277,8 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         const report = fleetCentralStore.computeFleetDrift({
           orgId: effOrg,
           siteId: qSite,
+          allowedSiteIds:
+            !principal.isGlobalAdmin && principal.siteIds?.length ? principal.siteIds : undefined,
           staleThresholdMs,
         });
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -3282,10 +3290,12 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
         const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
         if (!principal || !requireFleetPluginEnabled(res)) return;
         const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
-        const rollouts = stagedRolloutEngine.listRollouts({
-          orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
-          siteId: qSite,
-        });
+        const rollouts = stagedRolloutEngine
+          .listRollouts({
+            orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
+            siteId: qSite,
+          })
+          .filter((r) => principal.isGlobalAdmin || !principal.siteIds?.length || principal.siteIds.includes(r.siteId));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ rollouts }));
         return;
