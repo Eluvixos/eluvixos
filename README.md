@@ -125,13 +125,13 @@ Every subsystem compiles deterministically from 14 human-readable, Git-friendly 
 ```text
 eluvixos/
 ├── apps/
-│   ├── axonwall/                     # Next.js 16 + React 19 Web Console & OpenAPI v3.1 gateway (:2966)
-│   ├── axonwall-controller/          # TypeScript control plane, axonwallctl, axonwall-tui (Ink), & axonwall-mcp
-│   ├── axonwalld/                    # Privileged Go 1.26 daemon, eBPF/XDP/BPF-LSM, HA mTLS, ZFS, K3s, KVM/LXC, OpenLDAP
-│   ├── axonwall-console/             # Physical/serial console menu & 5-step BubbleTea bare-metal/Vault installer
+│   ├── eluvixos/                     # Next.js 16 + React 19 Web Console & OpenAPI v3.1 gateway (:2966)
+│   ├── eluvixos-controller/          # TypeScript control plane, eluvixctl, eluvix-tui (Ink), & eluvix-mcp
+│   ├── eluvixd/                      # Privileged Go 1.26 daemon, eBPF/XDP/BPF-LSM, HA mTLS, ZFS, K3s, KVM/LXC, OpenLDAP
+│   ├── eluvixos-console/             # Physical/serial console menu & 5-step BubbleTea bare-metal/Vault installer
 │   └── terraform-provider-axonwall/  # Official Terraform / OpenTofu provider (DesiredState & Cloud-Init)
 ├── packages/
-│   ├── axonwall_lib/                 # Universal TS schemas (Zod), nftables/service compilers, 7x importers, linter
+│   ├── eluvixos_lib/                 # Universal TS schemas (Zod), nftables/service compilers, 7x importers, linter
 │   ├── nastymap/                     # Interactive Nmap XML topology, GeoIP world map & scan diff engine (v1.0.2)
 │   └── vigilante_lib/                # Vigilante Cyber Defense charts, SOAR playbooks, & 78-tool SOC MCP server
 ├── packaging/
