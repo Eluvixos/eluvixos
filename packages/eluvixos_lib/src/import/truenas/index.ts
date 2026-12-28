@@ -438,12 +438,88 @@ export function importTruenasConfig(content: string): ImportReport {
     },
   });
 
+  // D25: TrueNAS 25.10 / 26 extended metadata (encryption redaction, ACL
+  // templates, replication tasks, NVMe-oF targets). Never embed raw hex keys
+  // or passphrases — emit OpenBao/ExternalSecret placeholders in reviewItems.
+  const reviewItems: import('../types.js').ImportReviewItem[] = [];
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const addReview = (id: string, summary: string, explanation: string, resolution: string) => {
+        reviewItems.push({
+          ruleId: id,
+          ruleIndex: reviewItems.length,
+          reason: 'manual_review',
+          originalMatchSummary: summary,
+          explanation,
+          suggestedResolution: resolution,
+        });
+      };
+
+      const rawEnc = parsed['pool.dataset'] || parsed['dataset.encryption'];
+      if (Array.isArray(rawEnc)) {
+        for (const ds of rawEnc as Record<string, unknown>[]) {
+          if (ds?.encrypted || ds?.encryption || ds?.key || ds?.passphrase) {
+            const name = String(ds.name || ds.id || 'dataset');
+            warnings.push(`Dataset '${name}' uses encryption; raw keys/passphrases redacted (bind via OpenBao/ExternalSecret).`);
+            addReview(
+              `truenas-enc-${name.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              `Encrypted dataset ${name}`,
+              'Raw ZFS encryption keys/passphrases are never emitted in DesiredState manifests.',
+              'Bind dataset key via OpenBao/ExternalSecret placeholder before applying.',
+            );
+          }
+        }
+      }
+
+      const rawAcl = parsed['filesystem.acltemplate'] || parsed['acl.templates'];
+      if (Array.isArray(rawAcl) && rawAcl.length > 0) {
+        warnings.push(`Detected ${rawAcl.length} TrueNAS POSIX/NFSv4 ACL template(s); review AD/LDAP SID mappings.`);
+        addReview(
+          'truenas-acl-templates',
+          `${rawAcl.length} ACL template(s)`,
+          'AD/LDAP SIDs in POSIX/NFSv4 ACL templates may require manual mapping on EluvixOS.',
+          'Review and map ACL principals to local/FreeIPA groups.',
+        );
+      }
+
+      const rawRepl = parsed['replication.query'] || parsed['replication'];
+      if (Array.isArray(rawRepl) && rawRepl.length > 0) {
+        for (const [idx, r] of (rawRepl as Record<string, unknown>[]).entries()) {
+          const src = String(r.source_datasets ?? r.source ?? 'unknown');
+          const tgt = String(r.target_dataset ?? r.target ?? 'unknown');
+          addReview(
+            `truenas-repl-${idx}`,
+            `Replication ${src} -> ${tgt}`,
+            `Transport: ${String(r.transport ?? 'SSH')}; schedule/retention must be verified against target ZFS pool.`,
+            'Configure corresponding ZFS send/recv task in core-nas.',
+          );
+        }
+      }
+
+      const rawNvme = parsed['nvmet.subsys'] || parsed['nvmeof.targets'];
+      if (Array.isArray(rawNvme) && rawNvme.length > 0) {
+        warnings.push(`Detected ${rawNvme.length} TrueNAS NVMe-oF subsystem(s); review initiator ACLs before enabling.`);
+        for (const [idx, n] of (rawNvme as Record<string, unknown>[]).entries()) {
+          addReview(
+            `truenas-nvmeof-${idx}`,
+            `NVMe-oF subsystem ${String(n.name ?? n.subnqn ?? idx)}`,
+            'Verify allowed initiator NQNs and RDMA/TCP listener binding.',
+            'Enable NVMe-oF target manually after confirming initiator ACLs.',
+          );
+        }
+      }
+    } catch {
+      // handled above during primary JSON parse
+    }
+  }
+
   const totalShares = smbShares.length + nfsExports.length + iscsiTargets.length;
 
   return {
     success: true,
     vendor: 'truenas',
-    version: 'TrueNAS SCALE 24.10+',
+    version: 'TrueNAS SCALE 24.10 / 25.10 / 26',
     sourceFormat: trimmed.startsWith('{') ? 'TrueNAS SCALE JSON Export' : 'Samba smb.conf / NFS exports',
     interfacesCount: baseState.interfaces.length,
     vlansCount: 0,
@@ -457,6 +533,7 @@ export function importTruenasConfig(content: string): ImportReport {
     datasetsCount: datasets.length,
     sharesCount: totalShares,
     warnings,
+    reviewItems,
     state: baseState,
   };
 }
