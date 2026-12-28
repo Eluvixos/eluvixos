@@ -298,4 +298,62 @@ describe('pfSense XML Importer', () => {
     const report = importPfsenseConfig(xxeXml);
     expect(report.state.system.hostname).not.toBe('EXPANDED_ENTITY_VALUE');
   });
+
+  it('records all 9 advanced pfSense subsystems in warnings and reviewItems (D14)', () => {
+    const xml = `<pfsense>
+  <version>23.3</version>
+  <system><hostname>pf-edge</hostname><domain>example.com</domain></system>
+  <openvpn>
+    <openvpn-server><vpnid>1</vpnid><description>Remote Access</description><protocol>UDP4</protocol><local_port>1194</local_port></openvpn-server>
+    <openvpn-client><vpnid>2</vpnid><description>DC Link</description><server_addr>203.0.113.10</server_addr><server_port>1195</server_port></openvpn-client>
+  </openvpn>
+  <dyndnses>
+    <dyndns><type>cloudflare</type><host>edge</host><domainname>example.com</domainname></dyndns>
+  </dyndnses>
+  <ca><refid>ca1</refid><descr>Internal CA</descr></ca>
+  <cert><refid>c1</refid><descr>WebGUI Cert</descr></cert>
+  <syslog><enable/><remoteserver>10.0.0.50:514</remoteserver></syslog>
+  <snmpd><enable/><rocommunity>public</rocommunity></snmpd>
+  <installedpackages>
+    <wireguard>
+      <tunnels><item><name>tun_wg0</name><listenport>51820</listenport></item></tunnels>
+      <peers><item><descr>peer-a</descr></item></peers>
+    </wireguard>
+    <acme>
+      <certificates><item><name>wildcard</name><status>active</status></item></certificates>
+    </acme>
+    <haproxy>
+      <ha_backends><item><name>fe-https</name><status>active</status></item></ha_backends>
+      <ha_pools><item><name>be-app</name></item></ha_pools>
+    </haproxy>
+    <postfix><enable/></postfix>
+    <clamav><enable/></clamav>
+    <suricata><enable/></suricata>
+    <softflowd><config><interface>lan</interface></config></softflowd>
+    <squid><enable/></squid>
+    <nginx><enable/></nginx>
+  </installedpackages>
+</pfsense>`;
+    const report = importPfsenseConfig(xml);
+    const ids = (report.reviewItems ?? []).map((r) => r.ruleId);
+    expect(ids).toContain('pfsense-wg-0');
+    expect(ids).toContain('pfsense-ovpn-srv-0');
+    expect(ids).toContain('pfsense-ovpn-cli-0');
+    expect(ids).toContain('pfsense-dyndns-0');
+    expect(ids).toContain('pfsense-acme-0');
+    expect(ids).toContain('pfsense-haproxy-0');
+    expect(ids).toContain('pfsense-mail-gateway');
+    expect(ids).toContain('pfsense-malware-ids');
+    expect(ids).toContain('pfsense-observability');
+    expect(ids).toContain('pfsense-proxy');
+    expect(report.warnings.length).toBeGreaterThanOrEqual(9);
+    expect(() => DesiredStateSchema.parse(report.state)).not.toThrow();
+  });
+
+  it('handles empty/minimal pfSense XML without crashing', () => {
+    const report = importPfsenseConfig('<pfsense><system><hostname>bare</hostname></system></pfsense>');
+    expect(report.success).toBe(true);
+    expect(report.reviewItems ?? []).toHaveLength(0);
+    expect(() => DesiredStateSchema.parse(report.state)).not.toThrow();
+  });
 });
