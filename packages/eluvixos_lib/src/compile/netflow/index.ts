@@ -1,5 +1,6 @@
 import {
   NetFlowConfigSchema,
+  rewriteLegacyAxonwallVarLibPath,
   type DesiredState,
   type NetFlowConfig,
 } from '../../schemas/index.js';
@@ -373,7 +374,7 @@ export function compileNetFlowBundle(state?: Partial<DesiredState> | null): Comp
     buffer: {
       maxMemoryMB: offload?.buffer?.maxMemoryMB ?? 24,
       diskSpoolEnabled: Boolean(offload?.buffer?.diskSpoolEnabled),
-      diskSpoolDir: offload?.buffer?.diskSpoolDir || '/var/lib/eluvixos/telemetry-spool',
+      diskSpoolDir: rewriteLegacyAxonwallVarLibPath(offload?.buffer?.diskSpoolDir || '/var/lib/eluvixos/telemetry-spool'),
       diskSpoolMaxMB: offload?.buffer?.diskSpoolMaxMB ?? 256,
     },
     config,

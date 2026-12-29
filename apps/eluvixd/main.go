@@ -914,6 +914,27 @@ var testBundleAllowedPrefixes []string
 // re-convergence was skipped as superseded, and any re-apply error.
 var testOrphanReconverged func(name string, skipped bool, err error)
 
+// legacyBundlePathMigrations maps the exact pre-rename DeckNexus
+// bundle destinations to their current /etc/eluvixos equivalents.
+// The compiler emits the new paths (DECKNEXUS_ENV_PATH /
+// DECKNEXUS_CADDY_PATH); this exists so a bundle compiled before
+// the rename still applies after the daemon upgrade instead of
+// poisoning every ApplyBundle with PermissionDenied.
+var legacyBundlePathMigrations = map[string]string{
+	"/etc/axonwall/decknexus/decknexus.env": "/etc/eluvixos/decknexus/decknexus.env",
+	"/etc/axonwall/caddy.d/decknexus.caddy": "/etc/eluvixos/caddy.d/decknexus.caddy",
+}
+
+// rewriteLegacyDecknexusContentRefs rewrites pre-rename DeckNexus
+// path references inside a migrated file's content (secret-file
+// paths in decknexus.env, include paths in the caddy snippet) to
+// the /etc/eluvixos tree the migrated files now live in.
+func rewriteLegacyDecknexusContentRefs(content string) string {
+	content = strings.ReplaceAll(content, "/etc/axonwall/decknexus/", "/etc/eluvixos/decknexus/")
+	content = strings.ReplaceAll(content, "/etc/axonwall/caddy.d/decknexus.caddy", "/etc/eluvixos/caddy.d/decknexus.caddy")
+	return content
+}
+
 // validateBundleFiles checks every file in a bundle — allowed prefix,
 // protected credential/PKI paths, leaf and intermediate symlinks, and
 // the sanitized mode — without writing anything. ApplyBundle runs
@@ -975,6 +996,18 @@ func validateBundleFiles(files []*pb.BundleFile) ([]validatedBundleFile, error) 
 	out := make([]validatedBundleFile, 0, len(files))
 	for _, f := range files {
 		cleanPath := filepath.Clean(f.Path)
+		// Legacy pre-rename bundles (compiled before the DeckNexus
+		// path migration, e.g. the bundle radagast kept re-applying
+		// after its 0.34.1 upgrade) emit exactly two files under
+		// /etc/axonwall/. Migrate those exact paths — and only
+		// those — to their /etc/eluvixos equivalents so the apply
+		// converges instead of failing PermissionDenied forever.
+		// Arbitrary /etc/axonwall/* stays denied below.
+		if migrated, ok := legacyBundlePathMigrations[cleanPath]; ok {
+			log.Printf("[Agent] Migrating legacy bundle path %s -> %s", cleanPath, migrated)
+			cleanPath = migrated
+			f.Content = rewriteLegacyDecknexusContentRefs(f.Content)
+		}
 		allowed := allowedExactFiles[cleanPath]
 		// Lab 2026-12-15: monitoring plugins (gatus-ntfy,
 		// alert-stack, glitchtip) compile k3s manifests into the
