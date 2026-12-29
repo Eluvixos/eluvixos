@@ -47,6 +47,13 @@ func TestLsmGuardManager_ConcurrentLifecycleRace(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("LsmGuardManager.Stop() deadlocked during concurrent lifecycle stress")
 	}
+	// The timed Stop above races the workers' Start calls: a Start that
+	// lands after it legitimately repopulates objs, so asserting nil
+	// here without a final Stop flakes under scheduling stalls. All
+	// Start callers have finished (wg.Wait), so this Stop is the
+	// deterministic last lifecycle transition; Stop idempotence is
+	// already exercised by the double Stop in the goroutine above.
+	mgr.Stop()
 	mgr.SetBpfTokenPolicy(false, false)
 	if mgr.objs.PolicyConfig != nil {
 		t.Fatal("expected LsmGuardManager.objs.PolicyConfig == nil after Stop()")

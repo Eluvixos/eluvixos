@@ -1,0 +1,100 @@
+name: PR Unit, Race & Packaging Preflight
+
+on:
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: pr-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-code-and-preflight:
+    name: JS/TS, Go (-race + arm64) & Packaging Preflight
+    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check 40_axonwall_ab copies are in sync
+        run: bash scripts/check-40-axonwall-ab-sync.sh
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+
+      - name: Setup PNPM
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Compute pnpm lock hash
+        id: pnpm-lock-hash
+        run: |
+          set -euo pipefail
+          if ! git ls-files 'pnpm-lock.yaml' '**/pnpm-lock.yaml' | grep -q .; then
+            echo "hash=nopnpmlock" >> "$GITHUB_OUTPUT"
+          else
+            sha=$(git ls-files -z 'pnpm-lock.yaml' '**/pnpm-lock.yaml' | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+            echo "hash=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pnpm-store
+          key: ${{ runner.os }}-pnpm-${{ steps.pnpm-lock-hash.outputs.hash }}
+
+      - name: Install JS deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Run JavaScript/TypeScript tests
+        timeout-minutes: 10
+        run: pnpm --if-present test
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: 'true'
+          cache-dependency-path: |
+            go.sum
+            apps/**/go.sum
+
+      - name: Pin Go toolchain to local installation
+        run: echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+
+      - name: Run Go tests & arm64 cross-compile check
+        run: |
+          set -e
+          if [ -d apps/eluvixd ]; then
+            cd apps/eluvixd
+            CGO_ENABLED=0 go test ./... -v
+            go test -race ./ebpf/...
+            go test -race -run "Test(EBPF|Batch7_EBPF|LsmGuard|ThreatHarvester|KernelDev|ResolveExecutable|EmbeddedLsmGuard|EmbeddedFlowTracker|DecodeLsmEvent|BpfToken|XdpBlock|SummarizeXdp|SummarizeBpf|FormatBpf|GetDataplane|TlsUprobe|ScrubThreat|CryptoPan)" ./engine/...
+            CGO_ENABLED=0 GOARCH=arm64 go build ./...
+            cd - >/dev/null
+          fi
+          if [ -d apps/eluvixos-console ]; then
+            cd apps/eluvixos-console
+            CGO_ENABLED=0 go test ./... -v
+            cd - >/dev/null
+          fi
+
+      - name: Build EluvixOS Artifacts
+        run: pnpm build
+
+      - name: Run CI & Packaging Preflight
+        run: ./scripts/ci-preflight.sh --require-build

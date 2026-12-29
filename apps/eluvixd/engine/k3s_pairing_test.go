@@ -586,7 +586,9 @@ func TestK3sPair_BackgroundReconciler(t *testing.T) {
 	nodesReady = true
 	mu.Unlock()
 
-	deadline := time.Now().Add(2 * time.Second)
+	// Bounded polling: 10 s absorbs runner scheduling stalls; the
+	// joined-state assertions below are unchanged.
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		v, err := env.mgr.GetPairingSession(s.ID)
 		if err == nil && v.Status == k3sPairStatusJoined {

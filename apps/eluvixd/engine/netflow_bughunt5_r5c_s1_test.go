@@ -259,12 +259,22 @@ func TestR5C_S1_FloodDoesNotStarveLegitIngest(t *testing.T) {
 	// round-robin workers need before reaching them.
 	deadline := start.Add(2 * time.Second)
 	for {
-		if mgr.totalFlowsIngest.Load() >= 5 {
+		// Poll the legit exporter specifically: the aggregate counter
+		// can reach 5 on flood-derived flows before all 5 legit flows
+		// land, which would fail the exact-count assertion below on a
+		// slow runner even though the legit flows arrive in time.
+		var legitSoFar uint64
+		for _, exp := range mgr.GetExporters() {
+			if exp.ExporterIP == "10.0.0.5" {
+				legitSoFar = exp.FlowsReceived
+			}
+		}
+		if legitSoFar >= 5 {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("legit flows starved: %d of 5 ingested after 2 s under a %d-packet template flood (flood pkts processed: %d)",
-				mgr.totalFlowsIngest.Load(), floodN, mgr.totalPktsRecv.Load())
+				legitSoFar, floodN, mgr.totalPktsRecv.Load())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -362,10 +372,17 @@ func TestR5C_S1_SustainedFloodDistinctIPs(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	close(stop)
 	// Drain: let the workers finish what is queued before judging.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	// Bounded polling with a generous deadline for contended runners;
+	// judging a still-queued backlog would undercount ingested legit
+	// flows and flake the throughput assertion below.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
 		if d, _ := rt.ingestStats(); d == 0 {
 			break
+		}
+		if time.Now().After(deadline) {
+			d, _ := rt.ingestStats()
+			t.Fatalf("ingest queue did not drain within 10 s after sustained flood (%d datagrams still queued)", d)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

@@ -224,14 +224,19 @@ func TestConfirmRejectsOnForwardingProbeFailure(t *testing.T) {
 	}
 
 	// Drain background auto-rollback goroutine spawned by Confirm rejection before TempDir cleanup.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	// Bounded polling with a generous deadline; silently expiring here
+	// lets cleanup race the rollback goroutine on a contended runner.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
 		srv.mu.Lock()
 		pending := srv.pendingConfirm
 		inProg := srv.rollbackInProgress
 		srv.mu.Unlock()
 		if !pending && !inProg {
 			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("auto-rollback did not drain within 10 s (pendingConfirm=%v rollbackInProgress=%v)", pending, inProg)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
