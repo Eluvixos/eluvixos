@@ -135,9 +135,23 @@ func TestBatch7TaskRetentionNeverEvictsRunningTasks(t *testing.T) {
 		<-release
 		return nil
 	})
-	// Give the goroutine a moment to start so the record is
-	// "running" before the flood of inserts.
-	time.Sleep(50 * time.Millisecond)
+	// Wait (bounded polling, not a fixed sleep) until the record is
+	// "running" before the flood of inserts, so a scheduling stall
+	// cannot let pruning judge it as not-yet-running.
+	runningDeadline := time.Now().Add(5 * time.Second)
+	for {
+		task, err := m.GetTask(blocking)
+		if err != nil {
+			t.Fatalf("blocking task disappeared before inserts: %v", err)
+		}
+		if task.Status == "running" {
+			break
+		}
+		if time.Now().After(runningDeadline) {
+			t.Fatalf("blocking task never reached running status (last status %q)", task.Status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	for i := 0; i < 8; i++ {
 		m.StartTask("test", "target", "root@axonwall", func(log func(string, ...any)) error {

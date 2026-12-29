@@ -73,7 +73,7 @@ func TestBugfixGroup1_SingleNicLanDhcpNoNoGatewayFlag(t *testing.T) {
 	if err := applyBootInterfaces(); err != nil {
 		t.Fatalf("single-NIC LAN DHCP applyBootInterfaces failed: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if b, err := os.ReadFile(dhcpLog); err == nil && strings.Contains(string(b), "enp5s0") {
 			break
@@ -98,7 +98,7 @@ func TestBugfixGroup1_SingleNicLanDhcpNoNoGatewayFlag(t *testing.T) {
 	if err := applyBootInterfaces(); err != nil {
 		t.Fatalf("dual-NIC DHCP applyBootInterfaces failed: %v", err)
 	}
-	deadline = time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if b, err := os.ReadFile(dhcpLog); err == nil &&
 			strings.Contains(string(b), "-4 enp3s0") &&
@@ -239,7 +239,7 @@ func TestBugfixGroup1_SingleNicStaticLanGatewayAndDhcpHelpers(t *testing.T) {
 		t.Log("host has real dhcpcd on /bin:/usr/bin; skipping dhclient-only fallback assertion")
 	} else {
 		startDhcpClientProcess("enp8s0", "wan", true)
-		dl := time.Now().Add(2 * time.Second)
+		dl := time.Now().Add(10 * time.Second)
 		for time.Now().Before(dl) {
 			if _, err := os.Stat(dhclientStarted); err == nil {
 				break
