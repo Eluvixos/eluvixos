@@ -194,6 +194,7 @@ var hostScopedPlugins = map[string]bool{
 	"cli-emacs":            true,
 	"cli-emacs-doom":       true,
 	"cli-emacs-spacemacs":  true,
+	"smartmontools":        true,
 }
 
 var (

@@ -343,7 +343,7 @@ export async function getAgentStatus(): Promise<AgentStatus> {
   const mockState = getMockApplyState();
   return {
     nodeId: `axonwall-${os.hostname()}`,
-    version: '0.37.1',
+    version: '0.37.2',
     uptimeSeconds: Math.floor(os.uptime()),
     activeBundleHash: mockState.activeBundleHash,
     pendingConfirm: mockState.pendingConfirm,
@@ -1462,6 +1462,7 @@ export async function getSystemServicesStatus(): Promise<SystemServiceInfo[]> {
     { name: 'FreeRADIUS Server', unit: 'freeradius.service', description: 'RADIUS authentication, authorization, and accounting server', pluginId: 'freeradius' },
     { name: 'SNMP Telemetry Agent', unit: 'snmpd.service', description: 'SNMPv3 telemetry and MIB exporter daemon', pluginId: 'snmp' },
     { name: 'Network UPS Tools (NUT)', unit: 'nut-server.service', description: 'UPS hardware monitoring and shutdown supervisor', pluginId: 'nut-ups' },
+    { name: 'S.M.A.R.T. Disk Monitor', unit: 'smartmontools.service', description: 'S.M.A.R.T. disk health daemon (smartd)', pluginId: 'smartmontools' },
     { name: 'Coroot eBPF Node Agent', unit: 'coroot-node-agent.service', description: 'Kernel eBPF APM and service-map collector', pluginId: 'coroot-ebpf-apm' },
     { name: 'ntopng Flow Monitor', unit: 'ntopng.service', description: 'High-speed deep packet inspection and flow monitor', pluginId: 'ntopng' },
     { name: 'Samba File Server', unit: 'smbd.service', description: 'SMB/CIFS enterprise file sharing service', pluginId: 'core-nas' },
@@ -2876,7 +2877,7 @@ function getCurrentInstalledVersion(): string {
       }
     } catch {}
   }
-  return '0.37.1';
+  return '0.37.2';
 }
 
 function compareSemver(v1: string, v2: string): number {
@@ -3837,7 +3838,7 @@ export async function applySystemFirmwareUpdate(targetSlot: 'A' | 'B'): Promise<
 
     const currentVersion = getCurrentInstalledVersion();
     const release = await getReleaseInfo(true);
-    const targetVersion = (release.latestVersion || '0.37.1').replace(/[^0-9a-zA-Z._-]/g, '');
+    const targetVersion = (release.latestVersion || '0.37.2').replace(/[^0-9a-zA-Z._-]/g, '');
 
     // 1. Delegate privileged firmware update to root daemon (axonwalld) first
     const daemonResp = await callAgentApi<any>(

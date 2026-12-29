@@ -96,10 +96,22 @@ func buildSSSDConfigForShape(shape DirectoryProviderShape, peerLDAPURI, bindDN, 
 		ldapURI = "ldap://127.0.0.1:389"
 	}
 	caCertPath := ""
-	if _, err := os.Stat("/etc/eluvixos/pki/ca.crt"); err == nil {
-		caCertPath = "/etc/eluvixos/pki/ca.crt"
-	} else if _, err := os.Stat(HAPKICACertPath); err == nil {
-		caCertPath = HAPKICACertPath
+	if shape.TLSCaFile != "" {
+		if _, err := os.Stat(shape.TLSCaFile); err == nil {
+			caCertPath = shape.TLSCaFile
+		}
+	}
+	if caCertPath == "" {
+		for _, cand := range []string{"/etc/eluvixos/pki/ldap-ca.crt", "/etc/eluvixos/pki/ca.crt", HAPKICACertPath} {
+			if _, err := os.Stat(cand); err == nil {
+				caCertPath = cand
+				break
+			}
+		}
+	}
+	startTLS := "False"
+	if caCertPath != "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(ldapURI)), "ldap://") && !isLoopbackLDAPURI(ldapURI) {
+		startTLS = "True"
 	}
 
 	var tlsBlock string
@@ -143,9 +155,9 @@ ldap_tls_reqcert = never`
 			return "", fmt.Errorf("refusing to emit SSSD config: peer LDAP URI %s is configured but no CA certificate exists (/etc/eluvixos/pki/ca.crt or %s); the bind password would cross the sync network over unverified TLS — enroll HA PKI first, or set AXONWALL_SSSD_ALLOW_UNVERIFIED_PEER_TLS=1 explicitly for a lab peer", peerLDAPURI, HAPKICACertPath)
 		}
 	} else if caCertPath != "" {
-		tlsBlock = fmt.Sprintf(`ldap_id_use_start_tls = False
+		tlsBlock = fmt.Sprintf(`ldap_id_use_start_tls = %s
 ldap_tls_reqcert = demand
-ldap_tls_cacert = %s`, caCertPath)
+ldap_tls_cacert = %s`, startTLS, caCertPath)
 	} else {
 		// Audit 2026-12-14 (L-36): `ldap_tls_reqcert = never` is
 		// only safe when the URI is loopback (the bind password

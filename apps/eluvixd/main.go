@@ -5102,7 +5102,20 @@ func main() {
 	if err := directoryManager.SetBackend(pluginManager.ResolveIdentityBackend()); err != nil {
 		log.Printf("[Directory] ERROR: %v; directory consumers will report unbound", err)
 	}
-	if runtimeMode == engine.ModeAppliance && directoryManager.Backend() == engine.DirectoryBackendFreeIPA {
+	if runtimeMode == engine.ModeAppliance {
+		go func() {
+			if err := engine.ApplyPendingLocalGitHubKeys(); err != nil {
+				log.Printf("[Directory] Warning applying pending local GitHub SSH keys: %v", err)
+			}
+		}()
+	}
+	if runtimeMode == engine.ModeAppliance && directoryManager.HasExternalLDAPConfig() {
+		go func() {
+			if err := directoryManager.BootstrapExternalLDAP(); err != nil {
+				log.Printf("[Directory] Warning during external LDAP bootstrap: %v", err)
+			}
+		}()
+	} else if runtimeMode == engine.ModeAppliance && directoryManager.Backend() == engine.DirectoryBackendFreeIPA {
 		// Explicit, not silent: OpenLDAP bootstrap is skipped; the
 		// FreeIPA provider (slice 4.8, spike-gated live) is
 		// configured from the applied freeipa bundle below, and
@@ -6350,6 +6363,263 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"success": true,
 				"output":  output,
+			})
+		})
+		mux.HandleFunc("/v1/smart/status", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if !requirePluginEnabled(w, "smartmontools") {
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(engine.CollectSmartFleetSummary())
+		})
+		mux.HandleFunc("/v1/smart/test", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if !requirePluginEnabled(w, "smartmontools") {
+				return
+			}
+			var req struct {
+				Device   string `json:"device"`
+				TestType string `json:"testType"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			output, err := engine.RunSmartSelfTest(req.Device, req.TestType)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"output":  output,
+			})
+		})
+		mux.HandleFunc("/v1/zfs/overview", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(nasManager.GetZfsManagementOverview())
+		})
+		mux.HandleFunc("/v1/zfs/pools/import", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.ZfsImportRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			out, err := nasManager.ImportZfsPool(req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Imported ZFS pool %s", req.PoolOrID),
+				"output":  out,
+			})
+		})
+		mux.HandleFunc("/v1/zfs/pools/export", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Pool  string `json:"pool"`
+				Force bool   `json:"force"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			out, err := nasManager.ExportZfsPool(req.Pool, req.Force)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Exported ZFS pool %s", req.Pool),
+				"output":  out,
+			})
+		})
+		mux.HandleFunc("/v1/zfs/pools/scrub", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Pool string `json:"pool"`
+				Stop bool   `json:"stop"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			out, err := nasManager.ScrubZfsPoolAdvanced(req.Pool, req.Stop)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			action := "Started"
+			if req.Stop {
+				action = "Stopped"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("%s scrub on pool %s", action, req.Pool),
+				"output":  out,
+			})
+		})
+		mux.HandleFunc("/v1/zfs/pools/trim", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Pool string `json:"pool"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if err := nasManager.TrimPool(req.Pool); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Started TRIM on pool %s", req.Pool),
+			})
+		})
+		mux.HandleFunc("/v1/zfs/pools/clear", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Pool string `json:"pool"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			out, err := nasManager.ClearZfsPoolErrors(req.Pool)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Cleared errors on pool %s", req.Pool),
+				"output":  out,
+			})
+		})
+		mux.HandleFunc("/v1/zfs/pools/property", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req struct {
+				Pool     string `json:"pool"`
+				Property string `json:"property"`
+				Value    string `json:"value"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if err := nasManager.SetZfsPoolProperty(req.Pool, req.Property, req.Value); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Set %s=%s on pool %s", req.Property, req.Value, req.Pool),
+			})
+		})
+		mux.HandleFunc("/v1/zfs/pools/create", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.ZfsCreatePoolRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			out, err := nasManager.CreateZfsPoolDirect(req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Created ZFS pool %s", req.Name),
+				"output":  out,
+			})
+		})
+		mux.HandleFunc("/v1/zfs/datasets/create", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req engine.ZfsCreateDatasetRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if err := nasManager.CreateZfsDatasetDirect(req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Created ZFS dataset %s", req.Name),
+			})
+		})
+		mux.HandleFunc("/v1/zfs/datasets", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodDelete {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			ds := strings.TrimSpace(r.URL.Query().Get("name"))
+			if ds == "" {
+				var req struct {
+					Name string `json:"name"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				ds = strings.TrimSpace(req.Name)
+			}
+			if err := nasManager.DestroyZfsDatasetDirect(ds); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"message": fmt.Sprintf("Destroyed ZFS dataset %s", ds),
 			})
 		})
 		handleCloudSync := func(w http.ResponseWriter, r *http.Request) {
@@ -8437,7 +8707,7 @@ func main() {
 		}
 
 		mux.HandleFunc("/v1/system/users", func(w http.ResponseWriter, r *http.Request) {
-			ldapEnabled := pluginManager != nil && pluginManager.IsPluginEnabled("directory-ldap")
+			ldapEnabled := directoryManager.IsDirectoryActive(pluginManager)
 			switch r.Method {
 			case http.MethodGet:
 				var (
@@ -8498,7 +8768,7 @@ func main() {
 				return
 			}
 			var resp engine.AuthUserResponse
-			if pluginManager != nil && pluginManager.IsPluginEnabled("directory-ldap") {
+			if directoryManager.IsDirectoryActive(pluginManager) {
 				resp = directoryManager.Authenticate(req)
 			} else {
 				resp = userManager.Authenticate(req)
@@ -8525,7 +8795,7 @@ func main() {
 				return
 			}
 			var chErr error
-			if pluginManager != nil && pluginManager.IsPluginEnabled("directory-ldap") {
+			if directoryManager.IsDirectoryActive(pluginManager) {
 				chErr = directoryManager.ChangeOwnPassword(req.Username, req.CurrentPassword, req.NewPassword)
 			} else {
 				authResp := userManager.Authenticate(engine.AuthUserRequest{
@@ -8561,7 +8831,7 @@ func main() {
 				writeDirError(w, "Username required in path", http.StatusBadRequest)
 				return
 			}
-			ldapEnabled := pluginManager != nil && pluginManager.IsPluginEnabled("directory-ldap")
+			ldapEnabled := directoryManager.IsDirectoryActive(pluginManager)
 
 			switch r.Method {
 			case http.MethodPut:
@@ -8608,7 +8878,7 @@ func main() {
 		})
 
 		mux.HandleFunc("/v1/system/groups", func(w http.ResponseWriter, r *http.Request) {
-			ldapEnabled := pluginManager != nil && pluginManager.IsPluginEnabled("directory-ldap")
+			ldapEnabled := directoryManager.IsDirectoryActive(pluginManager)
 			switch r.Method {
 			case http.MethodGet:
 				var (

@@ -37,6 +37,7 @@ import {
   MapPin,
   Building2,
   HardDrive,
+  Thermometer,
   RefreshCw,
   ChevronDown,
   ChevronRight,
@@ -99,6 +100,8 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: 'Plugin Store & Roles', href: '/system/plugins', icon: Boxes, badge: 'Core' },
       { name: 'MCP Security AI Control', href: '/system/mcp', icon: KeyRound, badge: 'AuthZ', pluginId: 'mcp-ai-control' },
       { name: 'UPS Battery (NUT)', href: '/system/ups', icon: BatteryCharging, pluginId: 'nut-ups' },
+      { name: 'S.M.A.R.T. Disk Health', href: '/system/smart', icon: Thermometer, badge: 'SMART', pluginId: 'smartmontools' },
+      { name: 'ZFS Pool Manager', href: '/system/zfs', icon: Database, badge: 'ZFS' },
       { name: 'Firewall Importer', href: '/system/import', icon: FileText, pluginId: 'firewall-importer' },
       { name: 'Web Shell & Sensors', href: '/system/terminal', icon: Terminal, pluginId: 'web-terminal' },
       { name: 'Power & Reboot', href: '/system/power', icon: Power },
@@ -187,6 +190,8 @@ export const NAV_SECTIONS: NavSection[] = [
     capability: 'nas',
     items: [
       { name: 'Disks & RAID Inventory', href: '/storage/disks', icon: HardDrive },
+      { name: 'S.M.A.R.T. Disk Health', href: '/system/smart', icon: Thermometer, badge: 'SMART', pluginId: 'smartmontools' },
+      { name: 'ZFS Live Pool Manager', href: '/system/zfs', icon: Database, badge: 'Live' },
       { name: 'ZFS Pools & RAID-Z', href: '/storage/pools', icon: Database, badge: 'ZFS' },
       { name: 'Datasets & Zvols', href: '/storage/datasets', icon: Layers },
       { name: 'Shares (SMB / NFS / iSCSI)', href: '/storage/shares', icon: FolderKanban },
@@ -627,7 +632,7 @@ export function ConsoleSidebar() {
 
       {/* Footer Info */}
       <div className="p-3 border-t border-slate-800 text-[11px] text-slate-500 flex items-center justify-between shrink-0">
-        <span className="font-mono">EluvixOS v0.37.1</span>
+        <span className="font-mono">EluvixOS v0.37.2</span>
         <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
           Active

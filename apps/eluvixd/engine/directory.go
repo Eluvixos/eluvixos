@@ -451,7 +451,13 @@ func (d *DirectoryManager) Bootstrap(domain string, serverID int) error {
 		log.Printf("[Directory] Migrated local human users into OpenLDAP: %v", migrated)
 	}
 
-	// Ensure at least one admin user exists in LDAP; if not, seed initial break-glass 'admin'
+	// Apply any installer-staged first admin user & GitHub SSH public keys straight into OpenLDAP
+	// before seeding the fallback break-glass admin account.
+	if err := d.applyEmbeddedFirstAdminSeed(); err != nil {
+		log.Printf("[Directory] Warning applying first-admin LDAP seed: %v", err)
+	}
+
+	// Ensure at least one admin user exists in LDAP; if not, seed initial break-glass admin
 	seedErr := d.ensureBreakGlassAdmin()
 
 	if err := d.EnsureLDAPUserEmails(); err != nil {
@@ -542,8 +548,9 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 		return nil
 	}
 
+	adminUser := d.readConfiguredLocalAdminUser()
 	adminPass, hasExistingScrypt := d.readInitialAdminPasswordWithState()
-	log.Printf("[Directory] No active admin user found in LDAP; seeding default 'admin' account...")
+	log.Printf("[Directory] No active admin user found in LDAP; seeding default '%s' account...", adminUser)
 	var savedEnv map[string][]byte
 	if hasExistingScrypt {
 		savedEnv = make(map[string][]byte)
@@ -556,7 +563,7 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 	adminShell := defaultInteractiveAdminShell()
 	for attempt := 0; attempt < 3; attempt++ {
 		err = d.CreateUser(CreateUserRequest{
-			Username:      "admin",
+			Username:      adminUser,
 			Comment:       "EluvixOS Break-Glass Administrator",
 			Password:      adminPass,
 			ApplianceRole: "admin",
@@ -565,7 +572,7 @@ func (d *DirectoryManager) ensureBreakGlassAdmin() error {
 		if err == nil {
 			break
 		}
-		log.Printf("[Directory] ERROR: failed to seed break-glass 'admin' account (attempt %d/3): %v", attempt+1, err)
+		log.Printf("[Directory] ERROR: failed to seed break-glass '%s' account (attempt %d/3): %v", adminUser, attempt+1, err)
 		if attempt < 2 {
 			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 		}
@@ -1427,7 +1434,7 @@ loginShell: %s
 	// Pre-create home directory on persistent /var/lib/eluvixos/home (bind-mounted at /home) and seed .zshrc
 	seedUserZshrc(homeDir, uid, gid)
 
-	if username == "admin" && req.Password != "" {
+	if username == d.readConfiguredLocalAdminUser() && req.Password != "" {
 		d.syncBreakGlassPasswordFile(req.Password)
 	}
 
@@ -1625,7 +1632,7 @@ func (d *DirectoryManager) UpdateUser(username string, req UpdateUserRequest) er
 		}
 	}
 
-	if username == "admin" && req.Password != nil && *req.Password != "" {
+	if username == d.readConfiguredLocalAdminUser() && req.Password != nil && *req.Password != "" {
 		d.syncBreakGlassPasswordFile(*req.Password)
 	}
 

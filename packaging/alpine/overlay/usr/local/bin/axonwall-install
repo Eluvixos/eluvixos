@@ -96,7 +96,8 @@ cleanup_secrets() {
   K3S_PAIR_CODE=""
   LUKS_PASSPHRASE=""
   ADMIN_PASSWORD=""
-  unset K3S_JOIN_TOKEN K3S_PAIR_CODE K3S_PAIR_CODE_FILE K3S_PAIR_BUNDLE_PATH K3S_PAIR_SERVER K3S_PAIR_TLS_SHA256 UKI_PAIR_BUNDLE_PATH UKI_STAGED_TEMP LUKS_PASSPHRASE ADMIN_PASSWORD
+  LDAP_BIND_PASSWORD=""
+  unset K3S_JOIN_TOKEN K3S_PAIR_CODE K3S_PAIR_CODE_FILE K3S_PAIR_BUNDLE_PATH K3S_PAIR_SERVER K3S_PAIR_TLS_SHA256 UKI_PAIR_BUNDLE_PATH UKI_STAGED_TEMP LUKS_PASSPHRASE ADMIN_PASSWORD LDAP_BIND_PASSWORD
 }
 
 on_install_exit() {
@@ -883,8 +884,131 @@ LUKS_TPM2=0
 LUKS_PASSPHRASE=""
 ADMIN_USER="admin"
 ADMIN_PASSWORD=""
+ADMIN_GITHUB_USER=""
+ADMIN_SSH_KEYS=""
+ADMIN_SSH_KEYS_B64=""
+LDAP_PROVISION_ENABLED=0
+LDAP_MODE="embedded"
+LDAP_DOMAIN="axonwall.local"
+LDAP_URI=""
+LDAP_BASE_DN=""
+LDAP_SCHEMA="rfc2307"
+LDAP_BIND_DN=""
+LDAP_BIND_PASSWORD=""
+LDAP_CA_CERT_PATH=""
 HOSTNAME_OVERRIDE=""
 REBOOT_AFTER_INSTALL=0
+
+validate_admin_username() {
+  _vu="$1"
+  printf '%s' "$_vu" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$' || return 1
+  case "$_vu" in
+    root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|gnats|nobody|systemd-network|systemd-resolve|messagebus|sshd|openldap|ldap|axonwall|axonwall-controller|axonwall-api|axonwall-headscale|axonwall-vault|unbound)
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+validate_github_username() {
+  _gh="$1"
+  printf '%s' "$_gh" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$' || return 1
+  case "$_gh" in
+    *--*) return 1 ;;
+  esac
+  return 0
+}
+
+validate_and_filter_ssh_keys() {
+  _raw_keys="$1"
+  [ -n "$_raw_keys" ] || return 0
+  printf '%s\n' "$_raw_keys" | awk '
+    {
+      sub(/\r$/, "")
+      if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+      low = tolower($0)
+      if (low ~ /^[[:space:]]*(<!doctype|<html|<head|<body)/) next
+      if (NF < 2) next
+      algo = $1
+      if (algo != "ssh-ed25519" &&
+          algo != "ecdsa-sha2-nistp256" &&
+          algo != "ecdsa-sha2-nistp384" &&
+          algo != "ecdsa-sha2-nistp521" &&
+          algo != "sk-ssh-ed25519@openssh.com" &&
+          algo != "sk-ecdsa-sha2-nistp256@openssh.com" &&
+          algo != "ssh-rsa") next
+      b64 = $2
+      if (b64 !~ /^[A-Za-z0-9+\/=]+$/ || length(b64) < 32) next
+      dedup = algo " " b64
+      if (seen[dedup]++) next
+      comment = ""
+      for (i = 3; i <= NF; i++) {
+        comment = comment (comment ? " " : "") $i
+      }
+      if (length(comment) > 128) comment = substr(comment, 1, 128)
+      gsub(/[^ -~]/, "", comment)
+      if (comment != "") {
+        print dedup " " comment
+      } else {
+        print dedup
+      }
+    }
+  '
+}
+
+fetch_github_ssh_keys() {
+  _gh_u="$1"
+  validate_github_username "$_gh_u" || return 1
+  _gh_raw=""
+  if command -v curl >/dev/null 2>&1; then
+    _gh_raw="$(curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 15 --max-filesize 65536 "https://github.com/${_gh_u}.keys" 2>/dev/null || true)"
+  elif command -v wget >/dev/null 2>&1; then
+    _gh_raw="$(wget -qO- --timeout=15 "https://github.com/${_gh_u}.keys" 2>/dev/null | head -c 65536 || true)"
+  fi
+  [ -n "$_gh_raw" ] || return 2
+  validate_and_filter_ssh_keys "$_gh_raw"
+}
+
+derive_ldap_base_dn() {
+  _dom="$(printf '%s' "${1:-axonwall.local}" | tr '[:upper:]' '[:lower:]' | sed 's/^\.*//;s/\.*$//')"
+  [ -z "$_dom" ] && _dom="axonwall.local"
+  case "$_dom" in
+    *.*) ;;
+    *) _dom="${_dom}.local" ;;
+  esac
+  printf '%s' "$_dom" | awk -F. '{ for (i=1; i<=NF; i++) if ($i != "") printf "%sdc=%s", (n++?",":""), $i }'
+}
+
+# Derive an OpenLDAP-compatible {SSHA} hash reading the password from a 0600 file.
+hash_ssha_from_file() {
+  _pw_file="$1"
+  if command -v node >/dev/null 2>&1; then
+    node -e '
+      const crypto = require("crypto");
+      const fs = require("fs");
+      try {
+        const pw = fs.readFileSync(process.argv[1]);
+        const salt = crypto.randomBytes(16);
+        const h = crypto.createHash("sha1");
+        h.update(pw);
+        h.update(salt);
+        console.log("{SSHA}" + Buffer.concat([h.digest(), salt]).toString("base64"));
+      } catch (e) { process.exit(1); }
+    ' "$_pw_file" 2>/dev/null || true
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import base64, hashlib, os, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        pw = f.read().rstrip(b"\r\n")
+    salt = os.urandom(16)
+    digest = hashlib.sha1(pw + salt).digest() + salt
+    print("{SSHA}" + base64.b64encode(digest).decode("ascii"))
+except Exception:
+    sys.exit(1)
+' "$_pw_file" 2>/dev/null || true
+  fi
+}
 
 # Helper: discover first suitable non-removable system disk
 discover_default_disk() {
@@ -1029,6 +1153,50 @@ if [ "$MODE" = "apply-config" ]; then
     agent|worker) K3S_ROLE="agent" ;;
     *) K3S_ROLE="server" ;;
   esac
+  if [ -n "${ADMIN_USER:-}" ] && ! validate_admin_username "$ADMIN_USER"; then
+    echo "[!] ERROR: invalid ADMIN_USER '${ADMIN_USER}' in '${CONFIG_FILE}'." >&2
+    exit 1
+  fi
+  ADMIN_USER="${ADMIN_USER:-admin}"
+  if [ -n "${ADMIN_SSH_KEYS_B64:-}" ]; then
+    _decoded_keys="$(printf '%s' "$ADMIN_SSH_KEYS_B64" | base64 -d 2>/dev/null || true)"
+    ADMIN_SSH_KEYS="$(validate_and_filter_ssh_keys "$_decoded_keys")"
+  fi
+  if [ -z "${ADMIN_SSH_KEYS:-}" ] && [ -n "${ADMIN_GITHUB_USER:-}" ]; then
+    if validate_github_username "$ADMIN_GITHUB_USER"; then
+      ADMIN_SSH_KEYS="$(fetch_github_ssh_keys "$ADMIN_GITHUB_USER" || true)"
+    else
+      echo "[!] Warning: invalid ADMIN_GITHUB_USER '${ADMIN_GITHUB_USER}' (skipping GitHub SSH key import)." >&2
+      ADMIN_GITHUB_USER=""
+    fi
+  fi
+  if [ "${LDAP_PROVISION_ENABLED:-0}" = "1" ]; then
+    LDAP_MODE="$(printf '%s' "${LDAP_MODE:-embedded}" | tr '[:upper:]' '[:lower:]')"
+    LDAP_SCHEMA="$(printf '%s' "${LDAP_SCHEMA:-rfc2307}" | tr '[:upper:]' '[:lower:]')"
+    case "$LDAP_MODE" in
+      embedded|external) ;;
+      *) echo "[!] ERROR: invalid LDAP_MODE '${LDAP_MODE}' (expected embedded or external)." >&2; exit 1 ;;
+    esac
+    case "$LDAP_SCHEMA" in
+      rfc2307|freeipa) ;;
+      *) echo "[!] ERROR: invalid LDAP_SCHEMA '${LDAP_SCHEMA}' (expected rfc2307 or freeipa)." >&2; exit 1 ;;
+    esac
+    if [ "$LDAP_MODE" = "embedded" ]; then
+      case "${INSTALL_EDITION:-axonwall}" in
+        vault|k3s-storage|edge-uki)
+          echo "[!] ERROR: embedded OpenLDAP is not supported on ${INSTALL_EDITION} edition; use LDAP_MODE='external'." >&2
+          exit 1
+          ;;
+      esac
+      [ -z "${LDAP_DOMAIN:-}" ] && LDAP_DOMAIN="axonwall.local"
+      [ -z "${LDAP_BASE_DN:-}" ] && LDAP_BASE_DN="$(derive_ldap_base_dn "$LDAP_DOMAIN")"
+    else
+      if [ -z "${LDAP_URI:-}" ] || [ -z "${LDAP_BASE_DN:-}" ]; then
+        echo "[!] ERROR: LDAP_MODE='external' requires LDAP_URI and LDAP_BASE_DN." >&2
+        exit 1
+      fi
+    fi
+  fi
   validate_install_starter_packs
 elif [ "$MODE" = "unattended" ]; then
   echo "================================================================================"
@@ -1212,6 +1380,66 @@ elif [ "$MODE" = "unattended" ]; then
     esac
     if [ -n "$ci_pw" ]; then
       ADMIN_PASSWORD="$ci_pw"
+    fi
+
+    ci_admin_user="$(grep -A 10 "auth:" "$CI_FILE" 2>/dev/null | grep -E "admin_username:|admin_user:" | head -n1 | sed -e 's/.*:[[:space:]]*//' -e 's/^["'\'']//' -e 's/["'\'']$//' -e 's/[[:space:]]*$//' || true)"
+    if [ -n "$ci_admin_user" ] && validate_admin_username "$ci_admin_user"; then
+      ADMIN_USER="$ci_admin_user"
+    fi
+
+    ci_gh_user="$(grep -E '^[[:space:]]*github_ssh_user:' "$CI_FILE" 2>/dev/null | head -n1 | sed -e 's/.*github_ssh_user:[[:space:]]*//' -e 's/^["'\'']//' -e 's/["'\'']$//' -e 's/[[:space:]]*$//' || true)"
+    if [ -n "$ci_gh_user" ] && validate_github_username "$ci_gh_user"; then
+      ADMIN_GITHUB_USER="$ci_gh_user"
+    fi
+
+    _ci_ssh_raw="$(awk '
+      /^[[:space:]]*ssh_authorized_keys:[[:space:]]*$/ { in_k=1; indent=match($0, /[^[:space:]]/); next }
+      in_k {
+        if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+        cur_indent = match($0, /[^[:space:]]/)
+        if (cur_indent <= indent && $0 !~ /^[[:space:]]*-/) { in_k=0; next }
+        if ($0 ~ /^[[:space:]]*-[[:space:]]+/) {
+          sub(/^[[:space:]]*-[[:space:]]+/, ""); gsub(/^["'\'']|["'\'']$/, ""); print
+        }
+      }
+    ' "$CI_FILE" 2>/dev/null || true)"
+    if [ -n "$_ci_ssh_raw" ]; then
+      ADMIN_SSH_KEYS="$(validate_and_filter_ssh_keys "$_ci_ssh_raw")"
+    elif [ -n "$ADMIN_GITHUB_USER" ]; then
+      ADMIN_SSH_KEYS="$(fetch_github_ssh_keys "$ADMIN_GITHUB_USER" || true)"
+    fi
+
+    if grep -qE '^[[:space:]]*ldap:[[:space:]]*$' "$CI_FILE" 2>/dev/null; then
+      _ldap_block="$(awk '
+        /^[[:space:]]*ldap:[[:space:]]*$/ { in_blk=1; indent=match($0, /[^[:space:]]/); next }
+        in_blk {
+          if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) next
+          cur_indent = match($0, /[^[:space:]]/)
+          if (cur_indent <= indent) { in_blk=0; next }
+          print
+        }
+      ' "$CI_FILE" 2>/dev/null || true)"
+      if [ -n "$_ldap_block" ]; then
+        _ci_ldap_en="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*enabled:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n1)"
+        case "$_ci_ldap_en" in true|1|yes|YES) LDAP_PROVISION_ENABLED=1 ;; esac
+        _ci_ldap_mode="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*mode:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n1)"
+        [ -n "$_ci_ldap_mode" ] && LDAP_MODE="$_ci_ldap_mode"
+        _ci_ldap_dom="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*domain:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
+        [ -n "$_ci_ldap_dom" ] && LDAP_DOMAIN="$_ci_ldap_dom"
+        _ci_ldap_uri="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*uri:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
+        [ -n "$_ci_ldap_uri" ] && LDAP_URI="$_ci_ldap_uri"
+        _ci_ldap_bdn="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*base_dn:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
+        [ -n "$_ci_ldap_bdn" ] && LDAP_BASE_DN="$_ci_ldap_bdn"
+        _ci_ldap_sch="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*schema:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n1)"
+        [ -n "$_ci_ldap_sch" ] && LDAP_SCHEMA="$_ci_ldap_sch"
+        _ci_ldap_binddn="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*bind_dn:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
+        [ -n "$_ci_ldap_binddn" ] && LDAP_BIND_DN="$_ci_ldap_binddn"
+        _ci_ldap_bindpw="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*bind_password:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
+        [ -n "$_ci_ldap_bindpw" ] && LDAP_BIND_PASSWORD="$_ci_ldap_bindpw"
+        _ci_ldap_ca="$(printf '%s\n' "$_ldap_block" | sed -nE 's/^[[:space:]]*ca_cert_path:[[:space:]]*//p' | head -n1 | sed -e 's/[[:space:]]*$//' -e 's/^["'\'']//;s/["'\'']$//' | tr -d '\r')"
+        [ -n "$_ci_ldap_ca" ] && LDAP_CA_CERT_PATH="$_ci_ldap_ca"
+        [ -z "$LDAP_BASE_DN" ] && [ "$LDAP_MODE" = "embedded" ] && LDAP_BASE_DN="$(derive_ldap_base_dn "${LDAP_DOMAIN:-axonwall.local}")"
+      fi
     fi
 
     _ci_packs="$(awk '
@@ -1531,39 +1759,85 @@ else
     fi
   fi
 
-  if [ "${INSTALL_EDITION:-axonwall}" != "vault" ] && [ "${INSTALL_EDITION:-axonwall}" != "edge-uki" ] && [ "${INSTALL_MODE:-ab}" != "uki-compact" ] && [ "${INSTALL_MODE:-ab}" != "uki-dual-esp" ]; then
+  if [ "${INSTALL_EDITION:-axonwall}" != "edge-uki" ] && [ "${INSTALL_MODE:-ab}" != "uki-compact" ] && [ "${INSTALL_MODE:-ab}" != "uki-dual-esp" ]; then
     echo ""
     printf "Enter the first admin username [admin]: "
     read -r ADMIN_USER_IN || ADMIN_USER_IN=""
     ADMIN_USER_IN="$(printf '%s' "$ADMIN_USER_IN" | tr -d '[:space:]')"
     if [ -n "$ADMIN_USER_IN" ]; then
-      if printf '%s' "$ADMIN_USER_IN" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$'; then
+      if validate_admin_username "$ADMIN_USER_IN"; then
         ADMIN_USER="$ADMIN_USER_IN"
       else
-        echo "[!] Invalid username '${ADMIN_USER_IN}' (must match ^[a-z_][a-z0-9_-]{0,31}$); defaulting to 'admin'."
+        echo "[!] Invalid or reserved username '${ADMIN_USER_IN}' (must match ^[a-z_][a-z0-9_-]{0,31}$); defaulting to 'admin'."
         ADMIN_USER="admin"
       fi
     else
       ADMIN_USER="admin"
     fi
+    echo ""
+    echo "Provision first admin user via:"
+    echo "  [1] Local POSIX account (SSH keys -> ~/.ssh/authorized_keys) [Default]"
+    if [ "${INSTALL_EDITION:-axonwall}" != "vault" ] && [ "${INSTALL_EDITION:-axonwall}" != "k3s-storage" ]; then
+      echo "  [2] Embedded OpenLDAP + SSSD (SSH keys -> straight into LDAP)"
+    fi
+    echo "  [3] External OpenLDAP / FreeIPA (SSH keys -> straight into LDAP)"
+    printf "Identity backend choice [1]: "
+    read -r LDAP_CHOICE || LDAP_CHOICE="1"
+    case "${LDAP_CHOICE:-1}" in
+      2)
+        if [ "${INSTALL_EDITION:-axonwall}" != "vault" ] && [ "${INSTALL_EDITION:-axonwall}" != "k3s-storage" ]; then
+          LDAP_PROVISION_ENABLED=1
+          LDAP_MODE="embedded"
+          LDAP_SCHEMA="rfc2307"
+          printf "Enter Embedded OpenLDAP domain [axonwall.local]: "
+          read -r _ld_dom || _ld_dom=""
+          LDAP_DOMAIN="${_ld_dom:-axonwall.local}"
+          LDAP_BASE_DN="$(derive_ldap_base_dn "$LDAP_DOMAIN")"
+        fi
+        ;;
+      3)
+        LDAP_PROVISION_ENABLED=1
+        LDAP_MODE="external"
+        printf "Enter External LDAP URI (e.g. ldaps://ipa.corp.example:636): "
+        read -r LDAP_URI || LDAP_URI=""
+        printf "Enter LDAP Base DN (e.g. dc=corp,dc=example): "
+        read -r LDAP_BASE_DN || LDAP_BASE_DN=""
+        printf "LDAP schema [1=rfc2307 (sshPublicKey), 2=freeipa (ipaSshPubKey)] (default 1): "
+        read -r _ld_sch || _ld_sch="1"
+        if [ "$_ld_sch" = "2" ]; then LDAP_SCHEMA="freeipa"; else LDAP_SCHEMA="rfc2307"; fi
+        printf "Optional Bind DN (for writing user/SSH keys into LDAP): "
+        read -r LDAP_BIND_DN || LDAP_BIND_DN=""
+        if [ -n "$LDAP_BIND_DN" ]; then
+          printf "Enter Bind Password: "
+          stty -echo 2>/dev/null || true
+          read -r LDAP_BIND_PASSWORD || LDAP_BIND_PASSWORD=""
+          stty echo 2>/dev/null || true
+          echo ""
+        fi
+        printf "Optional CA certificate file path (empty for system roots): "
+        read -r LDAP_CA_CERT_PATH || LDAP_CA_CERT_PATH=""
+        ;;
+      *)
+        LDAP_PROVISION_ENABLED=0
+        ;;
+    esac
     ADMIN_SSH_KEYS=""
     printf "Download SSH public keys from a GitHub profile for '%s'? (GitHub username, or leave empty to skip): " "${ADMIN_USER}"
     read -r GITHUB_SSH_USER || GITHUB_SSH_USER=""
-    GITHUB_SSH_USER="$(printf '%s' "$GITHUB_SSH_USER" | tr -d '[:space:]')"
+    GITHUB_SSH_USER="$(printf '%s' "$GITHUB_SSH_USER" | tr -d '[:space:]' | sed 's/^@//')"
     if [ -n "$GITHUB_SSH_USER" ]; then
-      if printf '%s' "$GITHUB_SSH_USER" | grep -qE '^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$'; then
-        _gh_keys=""
-        if command -v curl >/dev/null 2>&1; then
-          _gh_keys="$(curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 20 "https://github.com/${GITHUB_SSH_USER}.keys" 2>/dev/null || true)"
-        elif command -v wget >/dev/null 2>&1; then
-          _gh_keys="$(wget -qO- --timeout=20 "https://github.com/${GITHUB_SSH_USER}.keys" 2>/dev/null || true)"
-        fi
-        ADMIN_SSH_KEYS="$(printf '%s\n' "$_gh_keys" | grep -E '^(ssh-|ecdsa-sha2-|sk-)' || true)"
+      if validate_github_username "$GITHUB_SSH_USER"; then
+        ADMIN_GITHUB_USER="$GITHUB_SSH_USER"
+        ADMIN_SSH_KEYS="$(fetch_github_ssh_keys "$GITHUB_SSH_USER" || true)"
         if [ -n "$ADMIN_SSH_KEYS" ]; then
           _key_count="$(printf '%s\n' "$ADMIN_SSH_KEYS" | wc -l | tr -d ' ')"
-          echo "[+] Fetched ${_key_count} SSH public key(s) from https://github.com/${GITHUB_SSH_USER}.keys"
+          if [ "${LDAP_PROVISION_ENABLED:-0}" = "1" ]; then
+            echo "[+] Fetched ${_key_count} verified SSH public key(s) from https://github.com/${GITHUB_SSH_USER}.keys (will be written straight into LDAP)"
+          else
+            echo "[+] Fetched ${_key_count} verified SSH public key(s) from https://github.com/${GITHUB_SSH_USER}.keys (will be written to ~${ADMIN_USER}/.ssh/authorized_keys)"
+          fi
         else
-          echo "[!] Warning: no valid SSH public keys found at https://github.com/${GITHUB_SSH_USER}.keys (continuing without SSH keys)."
+          echo "[!] Warning: could not fetch valid SSH keys from https://github.com/${GITHUB_SSH_USER}.keys; queued for first-boot retry."
         fi
       else
         echo "[!] Warning: invalid GitHub username '${GITHUB_SSH_USER}' (skipping SSH key import)."
@@ -3447,10 +3721,12 @@ if [ "${INSTALL_EDITION:-axonwall}" = "vault" ]; then
   done
   if [ "$OS_FAMILY" = "debian" ] && [ -x /mnt/slot_a/usr/bin/dpkg ]; then
     ui_echo "[+] Purging firewall packages from Vault target..."
+    _vault_ldap_pkgs="ldap-utils sssd-ldap sssd-common sssd-tools libnss-sss libpam-sss"
+    [ "${LDAP_PROVISION_ENABLED:-0}" = "1" ] && _vault_ldap_pkgs=""
     purge_debian_packages /mnt/slot_a \
       suricata kea-dhcp4-server kea-common unbound frr strongswan strongswan-charon strongswan-starter charon-systemd strongswan-swanctl \
       openvpn conntrackd keepalived wireguard-tools samba samba-common-bin nfs-kernel-server open-iscsi \
-      slapd ldap-utils sssd-ldap sssd-common sssd-tools libnss-sss libpam-sss nodejs node-acorn node-corepack \
+      slapd $_vault_ldap_pkgs nodejs node-acorn node-corepack \
       qemu-system-x86 qemu-utils ovmf xorriso bridge-utils
   fi
   rm -rf /mnt/slot_a/opt/eluvixos \
@@ -3672,10 +3948,12 @@ elif [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
   done
   if [ "$OS_FAMILY" = "debian" ] && [ -x /mnt/slot_a/usr/bin/dpkg ]; then
     ui_echo "[+] Purging NGFW/router/UI packages from K3s Storage Host target..."
+    _k3s_ldap_pkgs="ldap-utils sssd-ldap sssd-common sssd-tools libnss-sss libpam-sss"
+    [ "${LDAP_PROVISION_ENABLED:-0}" = "1" ] && _k3s_ldap_pkgs=""
     purge_debian_packages /mnt/slot_a \
       suricata kea-dhcp4-server kea-common unbound frr strongswan strongswan-charon strongswan-starter charon-systemd strongswan-swanctl \
       openvpn conntrackd keepalived samba samba-common-bin nfs-kernel-server open-iscsi \
-      slapd ldap-utils sssd-ldap sssd-common sssd-tools libnss-sss libpam-sss nodejs node-acorn node-corepack \
+      slapd $_k3s_ldap_pkgs nodejs node-acorn node-corepack \
       qemu-system-x86 qemu-utils ovmf xorriso
   fi
   rm -rf /mnt/slot_a/opt/eluvixos \
@@ -4218,6 +4496,7 @@ if [ -n "$ADMIN_PASSWORD" ]; then
     chmod 0600 "$PW_TMP"
   )
   SCRYPT_HASH=""
+  SSHA_HASH=""
   case "$ADMIN_PASSWORD" in
     scrypt\$*)
       SCRYPT_HASH="$ADMIN_PASSWORD"
@@ -4246,6 +4525,9 @@ try:
 except Exception:
     sys.exit(1)
 ' "$PW_TMP" 2>/dev/null || true)"
+      fi
+      if [ "${LDAP_PROVISION_ENABLED:-0}" = "1" ]; then
+        SSHA_HASH="$(hash_ssha_from_file "$PW_TMP")"
       fi
       ;;
   esac
@@ -4294,26 +4576,269 @@ except Exception:
     ui_echo "[+] Provisioned random initial administrator credentials for '${ADMIN_USER:-admin}' (see /etc/eluvixos/initial-admin-password — password change required on first login)."
   fi
 
+  TARGET_ADMIN_USER="${ADMIN_USER:-admin}"
+  if ! validate_admin_username "$TARGET_ADMIN_USER"; then
+    TARGET_ADMIN_USER="admin"
+  fi
   if [ -n "${ADMIN_SSH_KEYS:-}" ]; then
-    mkdir -p /mnt/slot_a/root/.ssh 2>/dev/null || true
-    chmod 0700 /mnt/slot_a/root/.ssh 2>/dev/null || true
-    printf '%s\n' "$ADMIN_SSH_KEYS" >> /mnt/slot_a/root/.ssh/authorized_keys
-    chown root:root /mnt/slot_a/root/.ssh/authorized_keys 2>/dev/null || true
-    chmod 0600 /mnt/slot_a/root/.ssh/authorized_keys 2>/dev/null || true
-    if [ -d "/mnt/slot_a/home/${ADMIN_USER:-admin}" ]; then
-      mkdir -p "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh" 2>/dev/null || true
-      chmod 0700 "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh" 2>/dev/null || true
-      printf '%s\n' "$ADMIN_SSH_KEYS" >> "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh/authorized_keys"
-      chroot /mnt/slot_a chown -R "${ADMIN_USER:-admin}:${ADMIN_USER:-admin}" "/home/${ADMIN_USER:-admin}/.ssh" 2>/dev/null || true
-      chmod 0600 "/mnt/slot_a/home/${ADMIN_USER:-admin}/.ssh/authorized_keys" 2>/dev/null || true
+    ADMIN_SSH_KEYS="$(validate_and_filter_ssh_keys "$ADMIN_SSH_KEYS")"
+  fi
+
+  if [ "${LDAP_PROVISION_ENABLED:-0}" = "1" ]; then
+    # LDAP provisioning mode: do NOT create a duplicate local POSIX account or ~/.ssh/authorized_keys.
+    # Stage directory config + first-admin seed with SSH public keys straight for LDAP.
+    _must_change_json="false"
+    [ "$CUSTOM_PW_SET" -eq 0 ] && _must_change_json="true"
+    mkdir -p /mnt/slot_a/etc/sudoers.d 2>/dev/null || true
+    if [ -f /mnt/slot_a/etc/sudoers.d/axonwall ] && ! grep -q '^%admins ' /mnt/slot_a/etc/sudoers.d/axonwall 2>/dev/null; then
+      printf '\n%%admins ALL=(ALL:ALL) NOPASSWD: ALL\n' >> /mnt/slot_a/etc/sudoers.d/axonwall
+      chmod 0440 /mnt/slot_a/etc/sudoers.d/axonwall 2>/dev/null || true
     fi
-    ui_echo "[+] Installed GitHub SSH public keys into authorized_keys for root/${ADMIN_USER:-admin}."
+
+    mkdir -p /mnt/slot_a/var/lib/eluvixos/secrets/ldap /mnt/data/secrets/ldap \
+             /mnt/slot_a/var/lib/eluvixos/ldap /mnt/data/ldap 2>/dev/null || true
+    chmod 0700 /mnt/slot_a/var/lib/eluvixos/secrets /mnt/slot_a/var/lib/eluvixos/secrets/ldap \
+               /mnt/data/secrets /mnt/data/secrets/ldap 2>/dev/null || true
+
+    _seed_json=""
+    if [ "$LDAP_MODE" = "embedded" ]; then
+      _ld_domain="${LDAP_DOMAIN:-axonwall.local}"
+      _ld_basedn="${LDAP_BASE_DN:-$(derive_ldap_base_dn "$_ld_domain")}"
+      printf '%s\n' "$_ld_basedn" > /mnt/slot_a/var/lib/eluvixos/ldap/BASE_DN
+      printf '%s\n' "$_ld_basedn" > /mnt/data/ldap/BASE_DN 2>/dev/null || true
+      chmod 0644 /mnt/slot_a/var/lib/eluvixos/ldap/BASE_DN /mnt/data/ldap/BASE_DN 2>/dev/null || true
+
+      # Enable directory-ldap plugin in plugins.json (and remove from plugins-disabled.json if present)
+      _enable_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "2026-01-01T00:00:00Z")"
+      for _pdir in /mnt/slot_a/var/lib/eluvixos /mnt/data; do
+        [ -d "$_pdir" ] || continue
+        if command -v node >/dev/null 2>&1; then
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const dir = process.argv[1];
+            const ts = process.argv[2];
+            const pFile = path.join(dir, "plugins.json");
+            const dFile = path.join(dir, "plugins-disabled.json");
+            let p = {};
+            try { p = JSON.parse(fs.readFileSync(pFile, "utf8")); } catch {}
+            p["directory-ldap"] = ts;
+            fs.writeFileSync(pFile, JSON.stringify(p, null, 2) + "\n", { mode: 0o644 });
+            try {
+              const d = JSON.parse(fs.readFileSync(dFile, "utf8"));
+              if (d["directory-ldap"]) { delete d["directory-ldap"]; fs.writeFileSync(dFile, JSON.stringify(d, null, 2) + "\n", { mode: 0o644 }); }
+            } catch {}
+          ' "$_pdir" "$_enable_ts" 2>/dev/null || true
+        elif command -v python3 >/dev/null 2>&1; then
+          python3 -c '
+import json, os, sys
+pdir, ts = sys.argv[1], sys.argv[2]
+pfile = os.path.join(pdir, "plugins.json")
+dfile = os.path.join(pdir, "plugins-disabled.json")
+try:
+    with open(pfile) as f: p = json.load(f)
+except Exception:
+    p = {}
+p["directory-ldap"] = ts
+with open(pfile, "w") as f: json.dump(p, f, indent=2); f.write("\n")
+try:
+    with open(dfile) as f: d = json.load(f)
+    if "directory-ldap" in d:
+        del d["directory-ldap"]
+        with open(dfile, "w") as f: json.dump(d, f, indent=2); f.write("\n")
+except Exception:
+    pass
+' "$_pdir" "$_enable_ts" 2>/dev/null || true
+        fi
+      done
+      ui_echo "[+] Enabled Embedded OpenLDAP + SSSD (directory-ldap, baseDN=${_ld_basedn}) for '${TARGET_ADMIN_USER}'."
+    else
+      _ld_domain="${LDAP_DOMAIN:-}"
+      _ld_basedn="${LDAP_BASE_DN}"
+      _ld_ca_dst=""
+      if [ -n "${LDAP_CA_CERT_PATH:-}" ] && [ -r "${LDAP_CA_CERT_PATH}" ]; then
+        mkdir -p /mnt/slot_a/etc/eluvixos/pki /mnt/data/etc-axonwall/pki 2>/dev/null || true
+        cp -f "$LDAP_CA_CERT_PATH" /mnt/slot_a/etc/eluvixos/pki/ldap-ca.crt
+        cp -f "$LDAP_CA_CERT_PATH" /mnt/data/etc-axonwall/pki/ldap-ca.crt 2>/dev/null || true
+        chmod 0644 /mnt/slot_a/etc/eluvixos/pki/ldap-ca.crt /mnt/data/etc-axonwall/pki/ldap-ca.crt 2>/dev/null || true
+        _ld_ca_dst="/etc/eluvixos/pki/ldap-ca.crt"
+        if [ "${LDAP_SCHEMA:-rfc2307}" = "freeipa" ]; then
+          mkdir -p /mnt/slot_a/etc/eluvixos/freeipa /mnt/data/etc-axonwall/freeipa 2>/dev/null || true
+          cp -f "$LDAP_CA_CERT_PATH" /mnt/slot_a/etc/eluvixos/freeipa/ca.crt
+          cp -f "$LDAP_CA_CERT_PATH" /mnt/data/etc-axonwall/freeipa/ca.crt 2>/dev/null || true
+          chmod 0644 /mnt/slot_a/etc/eluvixos/freeipa/ca.crt /mnt/data/etc-axonwall/freeipa/ca.crt 2>/dev/null || true
+        fi
+      fi
+      if [ -n "${LDAP_BIND_PASSWORD:-}" ]; then
+        (
+          umask 077
+          printf '%s' "$LDAP_BIND_PASSWORD" > /mnt/slot_a/var/lib/eluvixos/secrets/ldap/external-bind.pw
+          printf '%s' "$LDAP_BIND_PASSWORD" > /mnt/data/secrets/ldap/external-bind.pw 2>/dev/null || true
+          chmod 0600 /mnt/slot_a/var/lib/eluvixos/secrets/ldap/external-bind.pw /mnt/data/secrets/ldap/external-bind.pw 2>/dev/null || true
+        )
+      fi
+      if command -v node >/dev/null 2>&1; then
+        _ext_cfg="$(LDAP_URI_E="$LDAP_URI" LDAP_BDN_E="$_ld_basedn" LDAP_SCH_E="${LDAP_SCHEMA:-rfc2307}" LDAP_BINDDN_E="${LDAP_BIND_DN:-}" LDAP_CA_E="$_ld_ca_dst" node -e '
+          console.log(JSON.stringify({
+            enabled: true,
+            uri: process.env.LDAP_URI_E,
+            baseDn: process.env.LDAP_BDN_E,
+            schema: process.env.LDAP_SCH_E,
+            bindDn: process.env.LDAP_BINDDN_E,
+            bindPassFile: process.env.LDAP_BINDDN_E ? "/var/lib/eluvixos/secrets/ldap/external-bind.pw" : "",
+            tlsCaFile: process.env.LDAP_CA_E
+          }, null, 2));
+        ' 2>/dev/null || true)"
+      elif command -v python3 >/dev/null 2>&1; then
+        _ext_cfg="$(LDAP_URI_E="$LDAP_URI" LDAP_BDN_E="$_ld_basedn" LDAP_SCH_E="${LDAP_SCHEMA:-rfc2307}" LDAP_BINDDN_E="${LDAP_BIND_DN:-}" LDAP_CA_E="$_ld_ca_dst" python3 -c '
+import json, os
+print(json.dumps({
+    "enabled": True,
+    "uri": os.environ["LDAP_URI_E"],
+    "baseDn": os.environ["LDAP_BDN_E"],
+    "schema": os.environ["LDAP_SCH_E"],
+    "bindDn": os.environ["LDAP_BINDDN_E"],
+    "bindPassFile": "/var/lib/eluvixos/secrets/ldap/external-bind.pw" if os.environ["LDAP_BINDDN_E"] else "",
+    "tlsCaFile": os.environ["LDAP_CA_E"],
+}, indent=2))
+' 2>/dev/null || true)"
+      fi
+      if [ -n "$_ext_cfg" ]; then
+        printf '%s\n' "$_ext_cfg" > /mnt/slot_a/etc/eluvixos/ldap-external.json
+        printf '%s\n' "$_ext_cfg" > /mnt/data/etc-axonwall/ldap-external.json 2>/dev/null || true
+        chmod 0640 /mnt/slot_a/etc/eluvixos/ldap-external.json /mnt/data/etc-axonwall/ldap-external.json 2>/dev/null || true
+      fi
+      ui_echo "[+] Configured External LDAP (${LDAP_SCHEMA:-rfc2307}, ${LDAP_URI}) for '${TARGET_ADMIN_USER}'."
+    fi
+
+    if command -v node >/dev/null 2>&1; then
+      _seed_json="$(SM_MODE="${LDAP_MODE:-embedded}" SM_DOM="${_ld_domain:-}" SM_BDN="${_ld_basedn:-}" SM_URI="${LDAP_URI:-}" SM_SCH="${LDAP_SCHEMA:-rfc2307}" SM_BINDDN="${LDAP_BIND_DN:-}" SM_CA="${_ld_ca_dst:-}" SM_USER="$TARGET_ADMIN_USER" SM_SSHA="${SSHA_HASH:-}" SM_MUST="$_must_change_json" SM_GH="${ADMIN_GITHUB_USER:-}" SM_KEYS="${ADMIN_SSH_KEYS:-}" node -e '
+        const keys = (process.env.SM_KEYS || "").split("\n").map(s => s.trim()).filter(Boolean);
+        console.log(JSON.stringify({
+          mode: process.env.SM_MODE,
+          domain: process.env.SM_DOM,
+          baseDn: process.env.SM_BDN,
+          uri: process.env.SM_URI,
+          schema: process.env.SM_SCH,
+          bindDn: process.env.SM_BINDDN,
+          tlsCaFile: process.env.SM_CA,
+          username: process.env.SM_USER,
+          comment: "EluvixOS First Administrator",
+          sshaPasswordHash: process.env.SM_SSHA,
+          mustChangePassword: process.env.SM_MUST === "true",
+          githubUsername: process.env.SM_GH,
+          sshKeys: keys
+        }, null, 2));
+      ' 2>/dev/null || true)"
+    elif command -v python3 >/dev/null 2>&1; then
+      _seed_json="$(SM_MODE="${LDAP_MODE:-embedded}" SM_DOM="${_ld_domain:-}" SM_BDN="${_ld_basedn:-}" SM_URI="${LDAP_URI:-}" SM_SCH="${LDAP_SCHEMA:-rfc2307}" SM_BINDDN="${LDAP_BIND_DN:-}" SM_CA="${_ld_ca_dst:-}" SM_USER="$TARGET_ADMIN_USER" SM_SSHA="${SSHA_HASH:-}" SM_MUST="$_must_change_json" SM_GH="${ADMIN_GITHUB_USER:-}" SM_KEYS="${ADMIN_SSH_KEYS:-}" python3 -c '
+import json, os
+keys = [s.strip() for s in os.environ.get("SM_KEYS", "").splitlines() if s.strip()]
+print(json.dumps({
+    "mode": os.environ["SM_MODE"],
+    "domain": os.environ["SM_DOM"],
+    "baseDn": os.environ["SM_BDN"],
+    "uri": os.environ["SM_URI"],
+    "schema": os.environ["SM_SCH"],
+    "bindDn": os.environ["SM_BINDDN"],
+    "tlsCaFile": os.environ["SM_CA"],
+    "username": os.environ["SM_USER"],
+    "comment": "EluvixOS First Administrator",
+    "sshaPasswordHash": os.environ["SM_SSHA"],
+    "mustChangePassword": os.environ["SM_MUST"] == "true",
+    "githubUsername": os.environ["SM_GH"],
+    "sshKeys": keys,
+}, indent=2))
+' 2>/dev/null || true)"
+    fi
+    if [ -n "$_seed_json" ]; then
+      (
+        umask 077
+        printf '%s\n' "$_seed_json" > /mnt/slot_a/var/lib/eluvixos/secrets/ldap/first-admin.seed.json
+        printf '%s\n' "$_seed_json" > /mnt/data/secrets/ldap/first-admin.seed.json 2>/dev/null || true
+        chmod 0600 /mnt/slot_a/var/lib/eluvixos/secrets/ldap/first-admin.seed.json /mnt/data/secrets/ldap/first-admin.seed.json 2>/dev/null || true
+      )
+      ui_echo "[+] Staged first-admin LDAP seed (keys queued straight into LDAP, not local homedir)."
+    fi
+  else
+    # Local POSIX mode: ensure first admin user exists with sudo/axonwall-admin groups and install SSH keys into homedir.
+    if [ -x /mnt/slot_a/usr/sbin/groupadd ] || [ -x /mnt/slot_a/sbin/groupadd ]; then
+      grep -q '^axonwall-admin:' /mnt/slot_a/etc/group 2>/dev/null || chroot /mnt/slot_a groupadd -r axonwall-admin 2>/dev/null || true
+    elif command -v addgroup >/dev/null 2>&1; then
+      grep -q '^axonwall-admin:' /mnt/slot_a/etc/group 2>/dev/null || chroot /mnt/slot_a addgroup -S axonwall-admin 2>/dev/null || true
+    fi
+    _admin_shell="/bin/sh"
+    if [ "${INSTALL_EDITION:-axonwall}" != "minimal" ] && [ -x /mnt/slot_a/usr/bin/zsh ]; then
+      _admin_shell="/usr/bin/zsh"
+    elif [ -x /mnt/slot_a/bin/bash ]; then
+      _admin_shell="/bin/bash"
+    elif [ -x /mnt/slot_a/bin/ash ]; then
+      _admin_shell="/bin/ash"
+    fi
+    if ! grep -q "^${TARGET_ADMIN_USER}:" /mnt/slot_a/etc/passwd 2>/dev/null; then
+      if [ -x /mnt/slot_a/usr/sbin/useradd ] || [ -x /mnt/slot_a/sbin/useradd ]; then
+        chroot /mnt/slot_a useradd -m -s "$_admin_shell" "$TARGET_ADMIN_USER" 2>/dev/null || true
+      else
+        chroot /mnt/slot_a adduser -D -s "$_admin_shell" "$TARGET_ADMIN_USER" 2>/dev/null || true
+      fi
+    fi
+    for _agrp in axonwall-admin sudo wheel adm axonwall-api; do
+      if grep -q "^${_agrp}:" /mnt/slot_a/etc/group 2>/dev/null; then
+        chroot /mnt/slot_a usermod -a -G "$_agrp" "$TARGET_ADMIN_USER" 2>/dev/null || \
+          chroot /mnt/slot_a addgroup "$TARGET_ADMIN_USER" "$_agrp" 2>/dev/null || true
+      fi
+    done
+
+    _admin_uid="$(awk -F: -v u="$TARGET_ADMIN_USER" '$1 == u {print $3; exit}' /mnt/slot_a/etc/passwd 2>/dev/null || true)"
+    _admin_gid="$(awk -F: -v u="$TARGET_ADMIN_USER" '$1 == u {print $4; exit}' /mnt/slot_a/etc/passwd 2>/dev/null || true)"
+    if [ -n "${ADMIN_SSH_KEYS:-}" ]; then
+      for _hroot in /mnt/slot_a/home /mnt/data/home; do
+        [ -d "$(dirname "$_hroot")" ] || continue
+        mkdir -p "${_hroot}/${TARGET_ADMIN_USER}/.ssh" 2>/dev/null || true
+        chmod 0700 "${_hroot}/${TARGET_ADMIN_USER}/.ssh" 2>/dev/null || true
+        _ak_file="${_hroot}/${TARGET_ADMIN_USER}/.ssh/authorized_keys"
+        touch "$_ak_file"
+        printf '%s\n' "$ADMIN_SSH_KEYS" | while IFS= read -r _kline; do
+          [ -n "$_kline" ] || continue
+          grep -qxF "$_kline" "$_ak_file" 2>/dev/null || printf '%s\n' "$_kline" >> "$_ak_file"
+        done
+        chmod 0600 "$_ak_file" 2>/dev/null || true
+        if [ -n "$_admin_uid" ] && [ -n "$_admin_gid" ]; then
+          chown -R "${_admin_uid}:${_admin_gid}" "${_hroot}/${TARGET_ADMIN_USER}/.ssh" 2>/dev/null || true
+        else
+          chroot /mnt/slot_a chown -R "${TARGET_ADMIN_USER}:${TARGET_ADMIN_USER}" "/home/${TARGET_ADMIN_USER}/.ssh" 2>/dev/null || true
+        fi
+      done
+      if [ "${INSTALL_EDITION:-axonwall}" = "vault" ] || [ "${INSTALL_EDITION:-axonwall}" = "k3s-storage" ]; then
+        mkdir -p /mnt/slot_a/root/.ssh 2>/dev/null || true
+        chmod 0700 /mnt/slot_a/root/.ssh 2>/dev/null || true
+        printf '%s\n' "$ADMIN_SSH_KEYS" >> /mnt/slot_a/root/.ssh/authorized_keys
+        chown root:root /mnt/slot_a/root/.ssh/authorized_keys 2>/dev/null || true
+        chmod 0600 /mnt/slot_a/root/.ssh/authorized_keys 2>/dev/null || true
+      fi
+      ui_echo "[+] Installed verified SSH public keys into /home/${TARGET_ADMIN_USER}/.ssh/authorized_keys."
+    elif [ -n "${ADMIN_GITHUB_USER:-}" ]; then
+      if command -v node >/dev/null 2>&1; then
+        _pend_json="$(PK_U="$TARGET_ADMIN_USER" PK_GH="$ADMIN_GITHUB_USER" node -e 'console.log(JSON.stringify({username: process.env.PK_U, githubUsername: process.env.PK_GH}, null, 2));' 2>/dev/null || true)"
+      elif command -v python3 >/dev/null 2>&1; then
+        _pend_json="$(PK_U="$TARGET_ADMIN_USER" PK_GH="$ADMIN_GITHUB_USER" python3 -c 'import json, os; print(json.dumps({"username": os.environ["PK_U"], "githubUsername": os.environ["PK_GH"]}, indent=2))' 2>/dev/null || true)"
+      else
+        _pend_json="{\"username\":\"${TARGET_ADMIN_USER}\",\"githubUsername\":\"${ADMIN_GITHUB_USER}\"}"
+      fi
+      (
+        umask 077
+        printf '%s\n' "$_pend_json" > /mnt/slot_a/etc/eluvixos/github-keys-pending.json
+        printf '%s\n' "$_pend_json" > /mnt/data/etc-axonwall/github-keys-pending.json 2>/dev/null || true
+        chmod 0600 /mnt/slot_a/etc/eluvixos/github-keys-pending.json /mnt/data/etc-axonwall/github-keys-pending.json 2>/dev/null || true
+      )
+      ui_echo "[+] Queued GitHub SSH key retrieval (@${ADMIN_GITHUB_USER}) for '${TARGET_ADMIN_USER}' on first boot."
+    fi
   fi
 
   case "$ADMIN_PASSWORD" in
     scrypt\$*)
       if [ -f /etc/eluvixos/.password_changed ] && [ -f /etc/shadow ] && [ -f /mnt/slot_a/etc/shadow ]; then
-        for _u in root admin; do
+        for _u in root "$TARGET_ADMIN_USER"; do
           _live_hash="$(awk -F: -v u="$_u" '$1 == u {print $2; exit}' /etc/shadow 2>/dev/null || true)"
           case "$_live_hash" in
             ''|'!'|'*'|'!*'|'!!') continue ;;
@@ -4342,12 +4867,13 @@ except Exception:
       _chpw_bin="$(chroot /mnt/slot_a which chpasswd 2>/dev/null || true)"
       [ -z "$_chpw_bin" ] && _chpw_bin="/usr/sbin/chpasswd"
       printf 'root:%s\n' "$ADMIN_PASSWORD" | chroot /mnt/slot_a "$_chpw_bin" 2>/dev/null || true
-      if grep -q '^admin:' /mnt/slot_a/etc/passwd 2>/dev/null; then
-        printf 'admin:%s\n' "$ADMIN_PASSWORD" | chroot /mnt/slot_a "$_chpw_bin" 2>/dev/null || true
+      if [ "${LDAP_PROVISION_ENABLED:-0}" != "1" ] && grep -q "^${TARGET_ADMIN_USER}:" /mnt/slot_a/etc/passwd 2>/dev/null; then
+        printf '%s:%s\n' "$TARGET_ADMIN_USER" "$ADMIN_PASSWORD" | chroot /mnt/slot_a "$_chpw_bin" 2>/dev/null || true
       fi
       ;;
   esac
   ADMIN_PASSWORD=""
+  LDAP_BIND_PASSWORD=""
 fi
 
 # Ensure stable kernel & initrd symlinks in /mnt/slot_a/boot

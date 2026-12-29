@@ -1987,6 +1987,49 @@ func GetExtensionPluginDefinitions() []PluginDefinition {
 			RequiredBinaries: []string{"etckeeper", "git"},
 		},
 		{
+			ID:               "smartmontools",
+			Name:             "S.M.A.R.T. Disk Health Monitor (smartmontools)",
+			Version:          "7.4.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{},
+			Description:      "Hardware NVMe, SATA, SAS, and USB-SAT S.M.A.R.T. telemetry inspector, attribute & wear-level monitor, smartd supervisor, and short/long self-test runner.",
+			Author:           "smartmontools / EluvixOS Core",
+			SystemdUnits:     []string{"smartmontools.service"},
+			Privileges:       []string{"system.hardware", "system.status.read"},
+			DebianPackages:   []string{"smartmontools"},
+			AlpinePackages:   []string{"smartmontools"},
+			ArchPackages:     []string{"smartmontools"},
+			RequiredBinaries: []string{"smartctl"},
+		},
+		{
+			ID:               "fclones",
+			Name:             "Fclones Duplicate File Finder & Deduplicator",
+			Version:          "0.35.0",
+			Category:         "extension",
+			DefaultEnabled:   false,
+			Dependencies:     []string{},
+			Description:      "Fast parallel duplicate file finder and deduplicator (https://github.com/pkolaczk/fclones). Scans directories for identical files and safely removes, hard-links, soft-links, or reflinks duplicates to reclaim disk space on ZFS, ext4, XFS, and Btrfs.",
+			Author:           "Piotr Kołaczkowski / EluvixOS Core",
+			SystemdUnits:     []string{},
+			Privileges:       []string{"system.hardware", "system.status.read"},
+			DebianPackages:   []string{},
+			AlpinePackages:   []string{},
+			ArchPackages:     []string{},
+			RequiredBinaries: []string{"fclones"},
+			Binaries: []PluginBundledBinary{
+				{
+					Kind:          "archive",
+					Name:          "fclones",
+					SHA256:        "9eae0466e5b78871cf25822e503ee9efbfa28dc36cc167060c4a4920306389ac",
+					URL:           "https://github.com/pkolaczk/fclones/releases/download/v0.35.0/fclones-0.35.0-linux-musl-x86_64.tar.gz",
+					Format:        "tar.gz",
+					PathInArchive: "target/x86_64-unknown-linux-musl/release/fclones",
+				},
+			},
+			BinDirs: []string{"bin"},
+		},
+		{
 			ID:               "web-terminal",
 			Name:             "Browser Web Shell & PTY Console",
 			Version:          "1.0.0",
@@ -7701,6 +7744,35 @@ func (pm *PluginManager) reconfigurePluginLocked(pluginID string) PluginActionRe
 		return PluginActionResponse{
 			Success: true,
 			Message: "Etckeeper (/etc Git audit) plugin enabled.",
+		}
+	}
+	if pluginID == "smartmontools" {
+		if _, err := exec.LookPath("systemctl"); err == nil {
+			_ = exec.Command("systemctl", "enable", "--now", "smartmontools.service").Run()
+		}
+		pm.mu.Lock()
+		delete(pm.disabledMap, pluginID)
+		if pm.installedMap[pluginID] == "" {
+			pm.installedMap[pluginID] = time.Now().UTC().Format(time.RFC3339)
+		}
+		pm.saveState()
+		pm.mu.Unlock()
+		return PluginActionResponse{
+			Success: true,
+			Message: "S.M.A.R.T. Disk Health Monitor (smartmontools) plugin enabled.",
+		}
+	}
+	if pluginID == "fclones" {
+		pm.mu.Lock()
+		delete(pm.disabledMap, pluginID)
+		if pm.installedMap[pluginID] == "" {
+			pm.installedMap[pluginID] = time.Now().UTC().Format(time.RFC3339)
+		}
+		pm.saveState()
+		pm.mu.Unlock()
+		return PluginActionResponse{
+			Success: true,
+			Message: "Fclones duplicate file finder & deduplicator plugin enabled.",
 		}
 	}
 	switch pluginID {
