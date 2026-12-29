@@ -1643,6 +1643,17 @@ func (s *AgentServer) ApplyBundle(ctx context.Context, req *pb.ApplyBundleReques
 			dirPerm = 0700
 		}
 		file, err := openFileNoSymlinkParents(cleanPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode, dirPerm)
+		if err != nil && errors.Is(err, os.ErrPermission) {
+			// Under fs.protected_regular, root cannot open an existing file with
+			// O_CREAT inside a sticky group-writable dir (e.g. /etc/eluvixos) if
+			// the file is owned by another UID. Unlink non-symlink targets and
+			// recreate safely with O_EXCL.
+			if fi, lerr := os.Lstat(cleanPath); lerr == nil && fi.Mode().IsRegular() {
+				if rerr := os.Remove(cleanPath); rerr == nil {
+					file, err = openFileNoSymlinkParents(cleanPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode, dirPerm)
+				}
+			}
+		}
 		if err != nil {
 			log.Printf("[Agent] Failed to open file %s safely: %v; rolling back", cleanPath, err)
 			_ = s.rollbackUnlocked("bundle file write failed", &muHeld)
