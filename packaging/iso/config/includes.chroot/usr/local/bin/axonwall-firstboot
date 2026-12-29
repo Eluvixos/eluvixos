@@ -1287,7 +1287,7 @@ if [[ "$TARGET_EDITION" == "minimal" ]]; then
 else
   echo "  WAN Inbound Access    : BLOCKED by default"
 fi
-echo "  Default Administrator : admin"
+echo "  Default Administrator : ${ADMIN_USER:-admin}"
 echo "  Appliance Console     : Login authentication enabled"
 echo "================================================================================"
 

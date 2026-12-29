@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -108,10 +110,21 @@ type InstallerConfig struct {
 	LuksEnabled    bool     // LUKS2 AES-XTS-512 encryption on /var/lib/eluvixos
 	LuksTPM2       bool     // hardware TPM 2.0 PCR 0+2+7 auto-unlock
 	LuksPassphrase string   // passphrase for LUKS2 volume
-	Hostname       string   // appliance hostname
-	AdminUser      string   // default "admin"
-	AdminPassword  string   // plaintext or scrypt hash for installed appliance
-	KeepPartitions bool     // preserve pre-partitioned disk layout created in root shell
+	Hostname         string   // appliance hostname
+	AdminUser        string   // default "admin"
+	AdminPassword    string   // plaintext or scrypt hash for installed appliance
+	AdminGitHubUser  string   // optional GitHub username for https://github.com/<user>.keys
+	AdminSSHKeys     []string // validated OpenSSH public keys for first admin
+	LDAPEnabled      bool     // provision first admin + SSH keys straight into LDAP
+	LDAPMode         string   // "embedded" (OpenLDAP+SSSD) or "external" (OpenLDAP/FreeIPA)
+	LDAPDomain       string   // DNS domain for embedded OpenLDAP Base DN (default axonwall.local)
+	LDAPURI          string   // external LDAP URI (ldaps://... or ldap://...)
+	LDAPBaseDN       string   // external LDAP Base DN (e.g. dc=corp,dc=example)
+	LDAPSchema       string   // "rfc2307" (sshPublicKey) or "freeipa" (ipaSshPubKey)
+	LDAPBindDN       string   // optional external LDAP bind DN for user/key provisioning
+	LDAPBindPassword string   // optional external LDAP bind password (never logged)
+	LDAPCACertPath   string   // optional CA cert file path for external LDAP TLS
+	KeepPartitions   bool     // preserve pre-partitioned disk layout created in root shell
 	// Selective-partition (dual-boot) install: erase only SelectiveTargets,
 	// preserve the partition table and every other partition (see
 	// selective_partition.go). Implies KeepPartitions in the emitted config.
@@ -354,6 +367,8 @@ func defaultInstallerConfigFrom(editionPath, markerDir, cmdlinePath string) Inst
 		Hostname:      hostname,
 		AdminUser:     "admin",
 		AdminPassword: adminPass,
+		LDAPMode:      "embedded",
+		LDAPSchema:    "rfc2307",
 		K3sRole:       k3sRole,
 		ZfsArcMaxMB:   0,
 		UkiSku:        "sku-vm-virtio",
@@ -429,6 +444,11 @@ func cycleEdition(cfg *InstallerConfig) {
 	}
 	if cfg.Edition != "edge-uki" && (cfg.InstallMode == "uki-compact" || cfg.InstallMode == "uki-dual-esp") {
 		cfg.InstallMode = "ab"
+	}
+	if cfg.Edition == "edge-uki" {
+		cfg.LDAPEnabled = false
+	} else if (cfg.Edition == "vault" || cfg.Edition == "k3s-storage") && cfg.LDAPEnabled && cfg.LDAPMode == "embedded" {
+		cfg.LDAPMode = "external"
 	}
 }
 
@@ -2477,6 +2497,34 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 		fmt.Sprintf("SWAP_SIZE_GB=%d", cfg.SwapGB),
 		fmt.Sprintf("TAIL_POOL_MODE=%s", shellQuote(normalizeTailPoolMode(cfg.TailMode))),
 	}
+	if cfg.AdminGitHubUser != "" {
+		lines = append(lines, fmt.Sprintf("ADMIN_GITHUB_USER=%s", shellQuote(cfg.AdminGitHubUser)))
+	}
+	if len(cfg.AdminSSHKeys) > 0 {
+		encodedKeys := base64.StdEncoding.EncodeToString([]byte(strings.Join(cfg.AdminSSHKeys, "\n") + "\n"))
+		lines = append(lines, fmt.Sprintf("ADMIN_SSH_KEYS_B64=%s", shellQuote(encodedKeys)))
+	}
+	if cfg.LDAPEnabled {
+		ldapMode := strings.ToLower(strings.TrimSpace(cfg.LDAPMode))
+		if ldapMode == "" {
+			ldapMode = "embedded"
+		}
+		ldapSchema := strings.ToLower(strings.TrimSpace(cfg.LDAPSchema))
+		if ldapSchema == "" {
+			ldapSchema = "rfc2307"
+		}
+		lines = append(lines,
+			"LDAP_PROVISION_ENABLED=1",
+			fmt.Sprintf("LDAP_MODE=%s", shellQuote(ldapMode)),
+			fmt.Sprintf("LDAP_DOMAIN=%s", shellQuote(cfg.LDAPDomain)),
+			fmt.Sprintf("LDAP_URI=%s", shellQuote(cfg.LDAPURI)),
+			fmt.Sprintf("LDAP_BASE_DN=%s", shellQuote(cfg.LDAPBaseDN)),
+			fmt.Sprintf("LDAP_SCHEMA=%s", shellQuote(ldapSchema)),
+			fmt.Sprintf("LDAP_BIND_DN=%s", shellQuote(cfg.LDAPBindDN)),
+			fmt.Sprintf("LDAP_BIND_PASSWORD=%s", shellQuote(cfg.LDAPBindPassword)),
+			fmt.Sprintf("LDAP_CA_CERT_PATH=%s", shellQuote(cfg.LDAPCACertPath)),
+		)
+	}
 	if cfg.HostRAMMB > 0 {
 		lines = append(lines, fmt.Sprintf("HOST_RAM_MB=%d", cfg.HostRAMMB))
 	}
@@ -2549,7 +2597,7 @@ func FormatInstallerConfig(cfg InstallerConfig) string {
 // redactDiagnosticsSecrets ensures plaintext passphrases, passwords, and cluster join tokens
 // never leak into exported or HTTP-shipped installer diagnostics bundles.
 func redactDiagnosticsSecrets(s string, cfg InstallerConfig) string {
-	for _, secret := range []string{cfg.AdminPassword, cfg.LuksPassphrase, cfg.K3sJoinToken} {
+	for _, secret := range []string{cfg.AdminPassword, cfg.LuksPassphrase, cfg.K3sJoinToken, cfg.LDAPBindPassword} {
 		if secret != "" {
 			s = strings.ReplaceAll(s, secret, "[REDACTED]")
 			s = strings.ReplaceAll(s, shellQuote(secret), "'[REDACTED]'")
@@ -2989,7 +3037,14 @@ func collectHardwareAndStorageProbeLines(cfg InstallerConfig, eval HardwareEvalu
 	if cfg.LuksPassphrase != "" {
 		luksPassDiag = "[REDACTED]"
 	}
-	lines = append(lines, fmt.Sprintf("  Auth & LUKS2      : AdminPass=%s | LUKS2=%v (Passphrase=%s)", adminPassDiag, cfg.LuksEnabled, luksPassDiag))
+	lines = append(lines, fmt.Sprintf("  Auth & LUKS2      : AdminUser=%s | AdminPass=%s | SSHKeys=%d (GitHub=%s) | LUKS2=%v (Passphrase=%s)", cfg.AdminUser, adminPassDiag, len(cfg.AdminSSHKeys), cfg.AdminGitHubUser, cfg.LuksEnabled, luksPassDiag))
+	if cfg.LDAPEnabled {
+		bindPassDiag := "(none)"
+		if cfg.LDAPBindPassword != "" {
+			bindPassDiag = "[REDACTED]"
+		}
+		lines = append(lines, fmt.Sprintf("  LDAP Provisioning : Mode=%s | Domain=%s | URI=%s | BaseDN=%s | Schema=%s | BindPass=%s", cfg.LDAPMode, cfg.LDAPDomain, cfg.LDAPURI, cfg.LDAPBaseDN, cfg.LDAPSchema, bindPassDiag))
+	}
 	if cfg.Edition == "k3s-storage" || cfg.K3sJoinToken != "" || cfg.K3sServerURL != "" {
 		role := cfg.K3sRole
 		if role == "" {
@@ -3612,6 +3667,378 @@ func runStarterPacksSelector(cfg *InstallerConfig) {
 	}
 }
 
+func formatSSHKeysTarget(cfg InstallerConfig) string {
+	if cfg.LDAPEnabled {
+		if strings.EqualFold(cfg.LDAPSchema, "freeipa") && cfg.LDAPMode == "external" {
+			return "LDAP (ipaSshPubKey)"
+		}
+		return "LDAP (sshPublicKey)"
+	}
+	user := cfg.AdminUser
+	if user == "" {
+		user = "admin"
+	}
+	return fmt.Sprintf("~/.ssh/authorized_keys (%s)", user)
+}
+
+func formatFirstAdminSummary(cfg InstallerConfig) string {
+	user := cfg.AdminUser
+	if user == "" {
+		user = "admin"
+	}
+	pwTag := "default"
+	if cfg.AdminPassword != "" {
+		pwTag = "custom"
+	}
+	keyTag := "no SSH keys"
+	if len(cfg.AdminSSHKeys) > 0 {
+		src := "manual"
+		if cfg.AdminGitHubUser != "" {
+			src = "@" + cfg.AdminGitHubUser
+		}
+		keyTag = fmt.Sprintf("%d key(s) from %s -> %s", len(cfg.AdminSSHKeys), src, formatSSHKeysTarget(cfg))
+	} else if cfg.AdminGitHubUser != "" {
+		keyTag = fmt.Sprintf("GitHub @%s (first-boot retry) -> %s", cfg.AdminGitHubUser, formatSSHKeysTarget(cfg))
+	}
+	modeTag := "Local POSIX"
+	if cfg.LDAPEnabled {
+		if cfg.LDAPMode == "external" {
+			modeTag = fmt.Sprintf("External LDAP (%s)", cfg.LDAPSchema)
+		} else {
+			dom := cfg.LDAPDomain
+			if dom == "" {
+				dom = "axonwall.local"
+			}
+			modeTag = fmt.Sprintf("Embedded OpenLDAP (%s)", dom)
+		}
+	}
+	return fmt.Sprintf("%s | %s | %s | %s", user, pwTag, modeTag, keyTag)
+}
+
+func promptAdminUsername(cfg *InstallerConfig, reader *bufio.Reader) {
+	cur := cfg.AdminUser
+	if cur == "" {
+		cur = "admin"
+	}
+	fmt.Printf("\n Enter first administrator username [%s]: ", cur)
+	line, _ := reader.ReadString('\n')
+	line = strings.TrimSpace(line)
+	if line == "" {
+		cfg.AdminUser = cur
+		return
+	}
+	clean, err := ValidateAdminUsername(line)
+	if err != nil {
+		fmt.Printf(" %s[!] %v%s\n", colorRed, err, colorReset)
+		time.Sleep(1500 * time.Millisecond)
+		return
+	}
+	cfg.AdminUser = clean
+}
+
+func promptAdminPassword(cfg *InstallerConfig, reader *bufio.Reader) {
+	pw1, _ := readPassword(reader, "\n Enter new Administrator & Root password (min 8 chars, or empty for default): ")
+	if pw1 == "" {
+		cfg.AdminPassword = ""
+		return
+	}
+	if len(pw1) < 8 {
+		fmt.Printf(" %s[!] Password must be at least 8 characters.%s\n", colorRed, colorReset)
+		time.Sleep(1200 * time.Millisecond)
+		return
+	}
+	pw2, _ := readPassword(reader, " Confirm new Administrator & Root password: ")
+	if pw1 == pw2 {
+		cfg.AdminPassword = pw1
+	} else {
+		fmt.Printf(" %s[!] Passwords did not match.%s\n", colorRed, colorReset)
+		time.Sleep(1200 * time.Millisecond)
+	}
+}
+
+func runGitHubKeysPrompt(cfg *InstallerConfig, reader *bufio.Reader) {
+	targetDesc := formatSSHKeysTarget(*cfg)
+	fmt.Printf("\n%s%s── SSH Public Keys for '%s' (target: %s) ──%s\n", colorEmerald, colorBold, cfg.AdminUser, targetDesc, colorReset)
+	fmt.Printf("   [1] Retrieve from GitHub (https://github.com/<username>.keys)\n")
+	fmt.Printf("   [2] Paste OpenSSH public key manually\n")
+	fmt.Printf("   [3] Clear configured SSH keys (%d loaded)\n", len(cfg.AdminSSHKeys))
+	fmt.Printf(" Choice [1-3, Enter=1]: ")
+	choiceLine, _ := reader.ReadString('\n')
+	choice := strings.TrimSpace(choiceLine)
+	if choice == "" {
+		choice = "1"
+	}
+	switch choice {
+	case "1":
+		suggested := cfg.AdminGitHubUser
+		if suggested == "" && cfg.AdminUser != "" && cfg.AdminUser != "admin" {
+			suggested = cfg.AdminUser
+		}
+		if suggested != "" {
+			fmt.Printf(" Enter GitHub username [%s]: ", suggested)
+		} else {
+			fmt.Print(" Enter GitHub username (empty to cancel): ")
+		}
+		ghLine, _ := reader.ReadString('\n')
+		ghUser := strings.TrimSpace(ghLine)
+		if ghUser == "" {
+			ghUser = suggested
+		}
+		if ghUser == "" {
+			return
+		}
+		cleanGH, err := ValidateGitHubUsername(ghUser)
+		if err != nil {
+			fmt.Printf(" %s[!] %v%s\n", colorRed, err, colorReset)
+			time.Sleep(1500 * time.Millisecond)
+			return
+		}
+		fmt.Printf(" %sFetching https://github.com/%s.keys ...%s\n", colorCyan, cleanGH, colorReset)
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		keys, skipped, fetchErr := FetchGitHubSSHKeys(ctx, nil, DefaultGitHubKeysBaseURL, cleanGH)
+		if fetchErr != nil {
+			if IsTransportOfflineError(fetchErr) {
+				fmt.Printf(" %s[!] Network/GitHub unreachable (%v).%s\n", colorYellow, fetchErr, colorReset)
+				fmt.Printf(" Queue '@%s' to fetch automatically on first boot into %s? (Y/n): ", cleanGH, targetDesc)
+				ans, _ := reader.ReadString('\n')
+				if a := strings.ToLower(strings.TrimSpace(ans)); a == "" || a == "y" || a == "yes" {
+					cfg.AdminGitHubUser = cleanGH
+					cfg.AdminSSHKeys = nil
+					fmt.Printf(" %s[✓] Queued https://github.com/%s.keys for first-boot retrieval.%s\n", colorGreen, cleanGH, colorReset)
+				}
+			} else {
+				fmt.Printf(" %s[!] %v%s\n", colorRed, fetchErr, colorReset)
+			}
+			pause(reader)
+			return
+		}
+		if len(keys) == 0 {
+			fmt.Printf(" %s[!] No supported SSH public keys found at https://github.com/%s.keys (skipped %d legacy).%s\n", colorYellow, cleanGH, skipped, colorReset)
+			pause(reader)
+			return
+		}
+		cfg.AdminGitHubUser = cleanGH
+		cfg.AdminSSHKeys = make([]string, 0, len(keys))
+		fmt.Printf(" %s[✓] Retrieved %d verified SSH public key(s) from @%s:%s\n", colorEmerald+colorBold, len(keys), cleanGH, colorReset)
+		for i, k := range keys {
+			cfg.AdminSSHKeys = append(cfg.AdminSSHKeys, k.Canonical)
+			fmt.Printf("     %d. %-24s %s\n", i+1, k.Algorithm, k.Fingerprint)
+		}
+		if skipped > 0 {
+			fmt.Printf("     %s(Skipped %d legacy ssh-dss key(s))%s\n", colorDim, skipped, colorReset)
+		}
+		fmt.Printf("     Destination: %s%s%s\n", colorCyan, targetDesc, colorReset)
+		pause(reader)
+	case "2":
+		fmt.Print(" Paste OpenSSH public key line (ed25519/ecdsa/rsa>=2048): ")
+		line, _ := reader.ReadString('\n')
+		keys, _, err := ParseAndValidateSSHPublicKeys(line, cfg.AdminUser)
+		if err != nil {
+			fmt.Printf(" %s[!] %v%s\n", colorRed, err, colorReset)
+			pause(reader)
+			return
+		}
+		if len(keys) == 0 {
+			return
+		}
+		cfg.AdminSSHKeys = append(cfg.AdminSSHKeys, keys[0].Canonical)
+		fmt.Printf(" %s[✓] Added %s (%s) -> %s%s\n", colorEmerald, keys[0].Algorithm, keys[0].Fingerprint, targetDesc, colorReset)
+		pause(reader)
+	case "3":
+		cfg.AdminGitHubUser = ""
+		cfg.AdminSSHKeys = nil
+		fmt.Printf(" %s[✓] Cleared configured SSH public keys.%s\n", colorYellow, colorReset)
+		time.Sleep(1000 * time.Millisecond)
+	}
+}
+
+func runLDAPProvisionWizard(cfg *InstallerConfig, reader *bufio.Reader) {
+	if cfg.Edition == "edge-uki" {
+		fmt.Printf("\n %s[!] LDAP provisioning is not supported on edge-uki edition.%s\n", colorYellow, colorReset)
+		time.Sleep(1400 * time.Millisecond)
+		return
+	}
+	embeddedAllowed := cfg.Edition != "vault" && cfg.Edition != "k3s-storage"
+	for {
+		clearScreen()
+		fmt.Printf("%s%s╔══════════════════════════════════════════════════════════════════════════════╗%s\n", colorEmerald, colorBold, colorReset)
+		fmt.Printf("%s%s║  IDENTITY & LDAP PROVISIONING                                                ║%s\n", colorEmerald, colorBold, colorReset)
+		fmt.Printf("%s%s╚══════════════════════════════════════════════════════════════════════════════╝%s\n\n", colorEmerald, colorBold, colorReset)
+		modeLabel := "Local POSIX account (SSH keys -> ~/.ssh/authorized_keys)"
+		if cfg.LDAPEnabled && cfg.LDAPMode == "embedded" {
+			modeLabel = "Embedded OpenLDAP + SSSD (SSH keys -> straight into LDAP)"
+		} else if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+			modeLabel = fmt.Sprintf("External LDAP / FreeIPA (%s, SSH keys -> straight into LDAP)", cfg.LDAPSchema)
+		}
+		fmt.Printf(" Active Mode: %s%s%s\n\n", colorCyan+colorBold, modeLabel, colorReset)
+		fmt.Printf("   [1] Local POSIX Account (no LDAP; keys -> ~/.ssh/authorized_keys)\n")
+		if embeddedAllowed {
+			fmt.Printf("   [2] Embedded OpenLDAP + SSSD (auto-bootstrapped; keys -> LDAP sshPublicKey)\n")
+		} else {
+			fmt.Printf("   %s[2] Embedded OpenLDAP + SSSD (unavailable on %s edition)%s\n", colorDim, cfg.Edition, colorReset)
+		}
+		fmt.Printf("   [3] External OpenLDAP / FreeIPA (keys -> LDAP sshPublicKey / ipaSshPubKey)\n")
+		if cfg.LDAPEnabled && cfg.LDAPMode == "embedded" {
+			dom := cfg.LDAPDomain
+			if dom == "" {
+				dom = "axonwall.local"
+			}
+			fmt.Printf("\n   [4] LDAP Domain : %s%s%s (Base DN: %s)\n", colorEmerald, dom, colorReset, DeriveLDAPBaseDNFromDomain(dom))
+		} else if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+			bindPassTag := "(none)"
+			if cfg.LDAPBindPassword != "" {
+				bindPassTag = "[REDACTED]"
+			}
+			fmt.Printf("\n   [4] URI      : %s%s%s\n", colorCyan, cfg.LDAPURI, colorReset)
+			fmt.Printf("   [5] Base DN  : %s%s%s\n", colorCyan, cfg.LDAPBaseDN, colorReset)
+			fmt.Printf("   [6] Schema   : %s%s%s (toggle rfc2307 / freeipa)\n", colorCyan, cfg.LDAPSchema, colorReset)
+			fmt.Printf("   [7] Bind DN  : %s%s%s  (Pass: %s)\n", colorCyan, cfg.LDAPBindDN, colorReset, bindPassTag)
+			fmt.Printf("   [8] CA Cert  : %s%s%s\n", colorCyan, cfg.LDAPCACertPath, colorReset)
+		}
+		fmt.Println("\n────────────────────────────────────────────────────────────────────────────────")
+		fmt.Printf(" %sControls:%s Select option number, or [Enter / Q] Done\n", colorDim, colorReset)
+		key := readRawKey()
+		switch key {
+		case "1":
+			cfg.LDAPEnabled = false
+		case "2":
+			if embeddedAllowed {
+				cfg.LDAPEnabled = true
+				cfg.LDAPMode = "embedded"
+				cfg.LDAPSchema = "rfc2307"
+				if cfg.LDAPDomain == "" {
+					cfg.LDAPDomain = "axonwall.local"
+				}
+			}
+		case "3":
+			cfg.LDAPEnabled = true
+			cfg.LDAPMode = "external"
+			if cfg.LDAPSchema == "" {
+				cfg.LDAPSchema = "rfc2307"
+			}
+			if cfg.LDAPURI == "" {
+				fmt.Print("\n Enter External LDAP URI (e.g. ldaps://ipa.corp.example:636): ")
+				line, _ := reader.ReadString('\n')
+				cfg.LDAPURI = strings.TrimSpace(line)
+			}
+			if cfg.LDAPBaseDN == "" {
+				fmt.Print(" Enter LDAP Base DN (e.g. dc=corp,dc=example): ")
+				line, _ := reader.ReadString('\n')
+				cfg.LDAPBaseDN = strings.TrimSpace(line)
+			}
+			if err := ValidateExternalLDAPConfig(cfg.LDAPURI, cfg.LDAPBaseDN, cfg.LDAPSchema, cfg.LDAPBindDN); err != nil {
+				fmt.Printf(" %s[!] %v%s\n", colorRed, err, colorReset)
+				pause(reader)
+			}
+		case "4":
+			if cfg.LDAPEnabled && cfg.LDAPMode == "embedded" {
+				fmt.Printf("\n Enter Embedded OpenLDAP domain [%s]: ", cfg.LDAPDomain)
+				line, _ := reader.ReadString('\n')
+				if strings.TrimSpace(line) != "" {
+					if d, err := ValidateLDAPDomain(line); err != nil {
+						fmt.Printf(" %s[!] %v%s\n", colorRed, err, colorReset)
+						pause(reader)
+					} else {
+						cfg.LDAPDomain = d
+					}
+				}
+			} else if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+				fmt.Printf("\n Enter External LDAP URI [%s]: ", cfg.LDAPURI)
+				line, _ := reader.ReadString('\n')
+				if strings.TrimSpace(line) != "" {
+					cfg.LDAPURI = strings.TrimSpace(line)
+				}
+			}
+		case "5":
+			if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+				fmt.Printf("\n Enter LDAP Base DN [%s]: ", cfg.LDAPBaseDN)
+				line, _ := reader.ReadString('\n')
+				if strings.TrimSpace(line) != "" {
+					cfg.LDAPBaseDN = strings.TrimSpace(line)
+				}
+			}
+		case "6":
+			if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+				if cfg.LDAPSchema == "freeipa" {
+					cfg.LDAPSchema = "rfc2307"
+				} else {
+					cfg.LDAPSchema = "freeipa"
+				}
+			}
+		case "7":
+			if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+				fmt.Printf("\n Enter LDAP Bind DN [%s]: ", cfg.LDAPBindDN)
+				line, _ := reader.ReadString('\n')
+				cfg.LDAPBindDN = strings.TrimSpace(line)
+				if cfg.LDAPBindDN != "" {
+					pw, _ := readPassword(reader, " Enter LDAP Bind Password (masked, empty to keep/clear): ")
+					cfg.LDAPBindPassword = pw
+				} else {
+					cfg.LDAPBindPassword = ""
+				}
+			}
+		case "8":
+			if cfg.LDAPEnabled && cfg.LDAPMode == "external" {
+				fmt.Printf("\n Enter CA Certificate Path (empty for system roots) [%s]: ", cfg.LDAPCACertPath)
+				line, _ := reader.ReadString('\n')
+				cfg.LDAPCACertPath = strings.TrimSpace(line)
+			}
+		case "ENTER", "Q", "ESC", "EOF":
+			return
+		}
+	}
+}
+
+func runFirstAdminWizard(cfg *InstallerConfig, reader *bufio.Reader) {
+	for {
+		clearScreen()
+		fmt.Printf("%s%s╔══════════════════════════════════════════════════════════════════════════════╗%s\n", colorEmerald, colorBold, colorReset)
+		fmt.Printf("%s%s║  FIRST ADMIN USER, GITHUB SSH KEYS & LDAP PROVISIONING                       ║%s\n", colorEmerald, colorBold, colorReset)
+		fmt.Printf("%s%s╚══════════════════════════════════════════════════════════════════════════════╝%s\n\n", colorEmerald, colorBold, colorReset)
+		pwDisp := colorYellow + "Default / Generated on install" + colorReset
+		if cfg.AdminPassword != "" {
+			pwDisp = colorEmerald + colorBold + "Custom Password Set (scrypt + SSHA)" + colorReset
+		}
+		keyDisp := colorDim + "None (press [3] to fetch from GitHub or paste)" + colorReset
+		if len(cfg.AdminSSHKeys) > 0 {
+			keyDisp = fmt.Sprintf("%s%d key(s) -> %s%s", colorEmerald+colorBold, len(cfg.AdminSSHKeys), formatSSHKeysTarget(*cfg), colorReset)
+		} else if cfg.AdminGitHubUser != "" {
+			keyDisp = fmt.Sprintf("%sGitHub @%s queued for first boot -> %s%s", colorYellow, cfg.AdminGitHubUser, formatSSHKeysTarget(*cfg), colorReset)
+		}
+		ldapDisp := colorCyan + "Disabled (Local POSIX user + ~/.ssh/authorized_keys)" + colorReset
+		if cfg.LDAPEnabled {
+			if cfg.LDAPMode == "external" {
+				ldapDisp = fmt.Sprintf("%sExternal %s (%s)%s", colorEmerald+colorBold, cfg.LDAPSchema, cfg.LDAPURI, colorReset)
+			} else {
+				dom := cfg.LDAPDomain
+				if dom == "" {
+					dom = "axonwall.local"
+				}
+				ldapDisp = fmt.Sprintf("%sEmbedded OpenLDAP + SSSD (domain=%s)%s", colorEmerald+colorBold, dom, colorReset)
+			}
+		}
+		fmt.Printf("   [1] First Admin Username : %s%s%s\n", colorCyan+colorBold, cfg.AdminUser, colorReset)
+		fmt.Printf("   [2] Admin & Root Pass    : %s\n", pwDisp)
+		fmt.Printf("   [3] GitHub / SSH Keys    : %s\n", keyDisp)
+		fmt.Printf("   [4] LDAP Provisioning    : %s\n", ldapDisp)
+		fmt.Println("\n────────────────────────────────────────────────────────────────────────────────")
+		fmt.Printf(" %sControls:%s [1-4] Configure   [Enter / Q] Done\n", colorDim, colorReset)
+		switch readRawKey() {
+		case "1":
+			promptAdminUsername(cfg, reader)
+		case "2":
+			promptAdminPassword(cfg, reader)
+		case "3":
+			runGitHubKeysPrompt(cfg, reader)
+		case "4":
+			runLDAPProvisionWizard(cfg, reader)
+		case "ENTER", "Q", "ESC", "EOF":
+			return
+		}
+	}
+}
+
 // RunNextGenInstallerTUI launches the interactive multi-step EluvixOS Next-Gen Installer TUI.
 func RunNextGenInstallerTUI(reader *bufio.Reader) {
 	suppressConsoleNoise()
@@ -3772,6 +4199,9 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 					fmt.Printf("   • %-22s : %s\n", "Cluster Pairing  [B]", pairDisp)
 				}
 				fmt.Printf("   • %-22s : %s\n", "Data Encryption [L]", luksSummary)
+				if cfg.Edition != "edge-uki" {
+					fmt.Printf("   • %-22s : %s%s%s\n", "First Admin     [A]", colorCyan+colorBold, formatFirstAdminSummary(cfg), colorReset)
+				}
 				fmt.Printf("   • %-22s : %s\n\n", "Admin Password  [P]", pwSummary)
 				fmt.Println(RenderPartitionBar(layout, cfg, 64))
 			}
@@ -3803,13 +4233,13 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 			}
 			if cfg.Edition == "k3s-storage" {
-				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [B] Pair w/ 6-Digit Code  [G] K3s Role  [1-4/↑/↓] Arch  [P] Pass  [L] LUKS2  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
+				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [B] Pair w/ 6-Digit Code  [G] K3s Role  [A] Admin/Keys/LDAP  [P] Pass  [L] LUKS2  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
 					colorDim, colorReset, colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset)
 			} else if cfg.Edition == "edge-uki" {
 				fmt.Printf(" %sControls:%s %s[Enter / I] Install UKI%s  [E] Ed  [B] Pair w/ 6-Digit Code  [U] UKI Source  [S] SKU  [1-2/↑/↓] Layout  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
 					colorDim, colorReset, colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset)
 			} else {
-				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [1-4/↑/↓] Arch  [P] Pass  [L] LUKS2  [X] KeepParts  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
+				fmt.Printf(" %sControls:%s %s[Enter / I] Express Install%s  [E] Ed  [1-4/↑/↓] Arch  [A] Admin/Keys/LDAP  [P] Pass  [L] LUKS2  [X] KeepParts  [C] Custom  %s[V] Logs%s  [Q] CLI\n",
 					colorDim, colorReset, colorEmerald+colorBold, colorReset, colorCyan+colorBold, colorReset)
 			}
 
@@ -3887,22 +4317,12 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 			case "X":
 				cfg.KeepPartitions = !cfg.KeepPartitions
-			case "P":
-				pw1, _ := readPassword(reader, "\n Enter new Administrator & Root password (min 8 chars, or empty for default): ")
-				if pw1 == "" {
-					cfg.AdminPassword = ""
-				} else if len(pw1) < 8 {
-					fmt.Printf(" %s[!] Password must be at least 8 characters.%s\n", colorRed, colorReset)
-					time.Sleep(1200 * time.Millisecond)
-				} else {
-					pw2, _ := readPassword(reader, " Confirm new Administrator & Root password: ")
-					if pw1 == pw2 {
-						cfg.AdminPassword = pw1
-					} else {
-						fmt.Printf(" %s[!] Passwords did not match.%s\n", colorRed, colorReset)
-						time.Sleep(1200 * time.Millisecond)
-					}
+			case "A":
+				if cfg.Edition != "edge-uki" {
+					runFirstAdminWizard(&cfg, reader)
 				}
+			case "P":
+				promptAdminPassword(&cfg, reader)
 			case "L":
 				cfg.LuksEnabled = !cfg.LuksEnabled
 				if cfg.LuksEnabled && cfg.LuksPassphrase == "" {
@@ -4712,9 +5132,27 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				}
 			}
 
-			pwStatus := colorYellow + "Default (admin / axonwall — forced change on first web login)" + colorReset
+			pwStatus := colorYellow + "Default (generated on install — forced change on first web login)" + colorReset
 			if cfg.AdminPassword != "" {
 				pwStatus = colorEmerald + colorBold + "Custom Administrator Password Configured (scrypt)" + colorReset
+			}
+			keysStatus := colorDim + "None (Enter/Space to retrieve from GitHub or paste)" + colorReset
+			if len(cfg.AdminSSHKeys) > 0 {
+				keysStatus = fmt.Sprintf("%s%d verified key(s) -> %s%s", colorEmerald+colorBold, len(cfg.AdminSSHKeys), formatSSHKeysTarget(cfg), colorReset)
+			} else if cfg.AdminGitHubUser != "" {
+				keysStatus = fmt.Sprintf("%sGitHub @%s (first-boot retry) -> %s%s", colorYellow, cfg.AdminGitHubUser, formatSSHKeysTarget(cfg), colorReset)
+			}
+			ldapStatus := colorCyan + "Local POSIX Account (keys -> ~/.ssh/authorized_keys)" + colorReset
+			if cfg.LDAPEnabled {
+				if cfg.LDAPMode == "external" {
+					ldapStatus = fmt.Sprintf("%sExternal LDAP/%s (%s)%s", colorEmerald+colorBold, cfg.LDAPSchema, cfg.LDAPURI, colorReset)
+				} else {
+					dom := cfg.LDAPDomain
+					if dom == "" {
+						dom = "axonwall.local"
+					}
+					ldapStatus = fmt.Sprintf("%sEmbedded OpenLDAP + SSSD (%s)%s", colorEmerald+colorBold, dom, colorReset)
+				}
 			}
 
 			type secMenuItem struct {
@@ -4725,53 +5163,50 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				{"[1] LUKS2 Persistent Data Encryption", luksBadge},
 				{"[2] Hardware TPM 2.0 PCR Binding", tpmBadge},
 				{"[3] Appliance Hostname", colorCyan + colorBold + cfg.Hostname + colorReset},
-				{"[4] Administrator & Root Password", pwStatus},
+				{"[4] First Admin Username", colorCyan + colorBold + cfg.AdminUser + colorReset},
+				{"[5] Administrator & Root Password", pwStatus},
+				{"[6] GitHub / SSH Public Keys", keysStatus},
+				{"[7] Identity & LDAP Provisioning", ldapStatus},
 			}
 			if cfg.Edition == "k3s-storage" {
-				roleBadge := colorEmerald + colorBold + "server (Standalone SQLite + OpenEBS ZFS-LocalPV)" + colorReset
+				roleBadge := colorEmerald + colorBold + "server" + colorReset
 				if cfg.K3sRole == "agent" {
-					roleBadge = colorBrightCya + colorBold + "agent (Cluster Storage Worker Node)" + colorReset
-				}
-				srvURLBadge := colorDim + "(none — standalone server)" + colorReset
-				if cfg.K3sServerURL != "" {
-					srvURLBadge = colorCyan + colorBold + cfg.K3sServerURL + colorReset
-				}
-				tokBadge := colorDim + "(not set — auto-generated on server)" + colorReset
-				if cfg.K3sJoinToken != "" {
-					tokBadge = colorEmerald + colorBold + "Configured [REDACTED]" + colorReset
+					roleBadge = colorBrightCya + colorBold + "agent" + colorReset
 				}
 				autoArc := ComputeDefaultZfsArcMaxMB(eval.TotalRAMMB)
-				arcBadge := fmt.Sprintf("%sAuto (%d MiB)%s", colorCyan+colorBold, autoArc, colorReset)
+				arcBadge := fmt.Sprintf("Auto (%d MiB)", autoArc)
 				if cfg.ZfsArcMaxMB > 0 {
-					arcBadge = fmt.Sprintf("%s%d MiB (Custom)%s", colorEmerald+colorBold, cfg.ZfsArcMaxMB, colorReset)
+					arcBadge = fmt.Sprintf("%d MiB (Custom)", cfg.ZfsArcMaxMB)
+				}
+				srvDisp := cfg.K3sServerURL
+				if srvDisp == "" {
+					srvDisp = "(standalone)"
+				}
+				tokDisp := "(auto)"
+				if cfg.K3sJoinToken != "" {
+					tokDisp = "[REDACTED]"
 				}
 				secItems = append(secItems,
-					secMenuItem{"[5] K3s Node Role", roleBadge},
-					secMenuItem{"[6] K3s Control-Plane URL", srvURLBadge},
-					secMenuItem{"[7] K3s Cluster Join Token", tokBadge},
-					secMenuItem{"[8] ZFS ARC Memory Cap", arcBadge},
+					secMenuItem{"[8] K3s Node Role & ARC Cap", fmt.Sprintf("%s%s%s | ARC: %s", colorCyan+colorBold, roleBadge, colorReset, arcBadge)},
+					secMenuItem{"[9] K3s Server URL & Join Token", fmt.Sprintf("%s | Token: %s", srvDisp, tokDisp)},
 				)
 			}
 			if secCursor >= len(secItems) {
 				secCursor = len(secItems) - 1
 			}
 
-			spacing := "\n"
-			if len(secItems) > 4 {
-				spacing = ""
-			}
 			for i, item := range secItems {
 				cursor := "  "
 				if i == secCursor {
 					cursor = colorEmerald + colorBold + "➜ " + colorReset
 				}
-				fmt.Printf(" %s%-38s : %s\n%s", cursor, colorBold+item.title+colorReset, item.val, spacing)
+				fmt.Printf(" %s%-38s : %s\n", cursor, colorBold+item.title+colorReset, item.val)
 			}
 
 			fmt.Println("────────────────────────────────────────────────────────────────────────────────")
-			maxKeyHint := "1-4"
-			if len(secItems) > 4 {
-				maxKeyHint = "1-8"
+			maxKeyHint := "1-7"
+			if len(secItems) > 7 {
+				maxKeyHint = "1-9"
 			}
 			fmt.Printf(" %sControls:%s [↑/↓] Move  [Space/%s] Toggle/Edit  [V] Logs & Diagnostics  [B] Back  [Enter] Review & Install\n", colorDim, colorReset, maxKeyHint)
 
@@ -4787,7 +5222,7 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				if secCursor < len(secItems)-1 {
 					secCursor++
 				}
-			case "1", "2", "3", "4", "5", "6", "7", "8", "SPACE":
+			case "1", "2", "3", "4", "5", "6", "7", "8", "9", "SPACE":
 				if key != "SPACE" {
 					idx, _ := strconv.Atoi(key)
 					if idx < 1 || idx > len(secItems) {
@@ -4823,40 +5258,19 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 						cfg.Hostname = line
 					}
 				case 3:
-					pw1, _ := readPassword(reader, "\n Enter new Administrator & Root password (min 8 chars, or empty for default): ")
-					if pw1 == "" {
-						cfg.AdminPassword = ""
-					} else if len(pw1) < 8 {
-						fmt.Printf(" %s[!] Password must be at least 8 characters.%s\n", colorRed, colorReset)
-						time.Sleep(1200 * time.Millisecond)
-					} else {
-						pw2, _ := readPassword(reader, " Confirm new Administrator & Root password: ")
-						if pw1 == pw2 {
-							cfg.AdminPassword = pw1
-						} else {
-							fmt.Printf(" %s[!] Passwords did not match.%s\n", colorRed, colorReset)
-							time.Sleep(1200 * time.Millisecond)
-						}
-					}
+					promptAdminUsername(&cfg, reader)
 				case 4:
+					promptAdminPassword(&cfg, reader)
+				case 5:
+					runGitHubKeysPrompt(&cfg, reader)
+				case 6:
+					runLDAPProvisionWizard(&cfg, reader)
+				case 7:
 					if cfg.K3sRole == "agent" {
 						cfg.K3sRole = "server"
 					} else {
 						cfg.K3sRole = "agent"
 					}
-				case 5:
-					fmt.Printf("\n Enter K3s Control-Plane URL (e.g. https://10.0.0.1:6443, empty to clear) [%s]: ", cfg.K3sServerURL)
-					line, _ := reader.ReadString('\n')
-					line = strings.TrimSpace(line)
-					if line == "" {
-						cfg.K3sServerURL = ""
-					} else if !strings.ContainsAny(line, " \t\n\r\"'") {
-						cfg.K3sServerURL = line
-					}
-				case 6:
-					tok, _ := readPassword(reader, "\n Enter K3s Cluster Join Token (empty to clear): ")
-					cfg.K3sJoinToken = tok
-				case 7:
 					autoArc := ComputeDefaultZfsArcMaxMB(eval.TotalRAMMB)
 					fmt.Printf("\n Enter OpenZFS ARC Memory Cap in MiB (0 for Auto = %d MiB) [%d]: ", autoArc, cfg.ZfsArcMaxMB)
 					line, _ := reader.ReadString('\n')
@@ -4866,6 +5280,17 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 							cfg.ZfsArcMaxMB = val
 						}
 					}
+				case 8:
+					fmt.Printf("\n Enter K3s Control-Plane URL (e.g. https://10.0.0.1:6443, empty to clear) [%s]: ", cfg.K3sServerURL)
+					line, _ := reader.ReadString('\n')
+					line = strings.TrimSpace(line)
+					if line == "" {
+						cfg.K3sServerURL = ""
+					} else if !strings.ContainsAny(line, " \t\n\r\"'") {
+						cfg.K3sServerURL = line
+					}
+					tok, _ := readPassword(reader, " Enter K3s Cluster Join Token (empty to clear): ")
+					cfg.K3sJoinToken = tok
 				}
 			case "B", "BACKSPACE", "LEFT":
 				step = 3
@@ -4955,6 +5380,27 @@ func RunNextGenInstallerTUI(reader *bufio.Reader) {
 				fmt.Printf("   • %-24s : %s%s%s\n", "OpenZFS ARC Memory Cap", colorGreen+colorBold, arcNote, colorReset)
 			}
 			fmt.Printf("   • %-24s : %s%s%s\n", "Data Volume Encryption", colorMagenta+colorBold, luksSummary, colorReset)
+			fmt.Printf("   • %-24s : %s%s%s\n", "First Admin Account", colorCyan+colorBold, cfg.AdminUser, colorReset)
+			if len(cfg.AdminSSHKeys) > 0 {
+				fmt.Printf("   • %-24s : %s%d verified key(s) -> %s%s\n", "Admin SSH Public Keys", colorEmerald+colorBold, len(cfg.AdminSSHKeys), formatSSHKeysTarget(cfg), colorReset)
+			} else if cfg.AdminGitHubUser != "" {
+				fmt.Printf("   • %-24s : %sGitHub @%s (first-boot retry) -> %s%s\n", "Admin SSH Public Keys", colorYellow, cfg.AdminGitHubUser, formatSSHKeysTarget(cfg), colorReset)
+			} else {
+				fmt.Printf("   • %-24s : %s(none)%s\n", "Admin SSH Public Keys", colorDim, colorReset)
+			}
+			if cfg.LDAPEnabled {
+				if cfg.LDAPMode == "external" {
+					fmt.Printf("   • %-24s : %sExternal LDAP (%s, %s)%s\n", "Identity Directory", colorEmerald+colorBold, cfg.LDAPSchema, cfg.LDAPURI, colorReset)
+				} else {
+					dom := cfg.LDAPDomain
+					if dom == "" {
+						dom = "axonwall.local"
+					}
+					fmt.Printf("   • %-24s : %sEmbedded OpenLDAP + SSSD (%s)%s\n", "Identity Directory", colorEmerald+colorBold, dom, colorReset)
+				}
+			} else {
+				fmt.Printf("   • %-24s : %sLocal POSIX Account%s\n", "Identity Directory", colorCyan, colorReset)
+			}
 			fmt.Printf("   • %-24s : %s%s%s\n", "Network Interfaces", colorCyan+colorBold, formatPreInstallNetworkSummary(), colorReset)
 			if cfg.KeepPartitions {
 				fmt.Printf("   • %-24s : %sKeep Existing Pre-Partitioned Disk Layout%s\n", "Partition Table Mode", colorYellow+colorBold, colorReset)
