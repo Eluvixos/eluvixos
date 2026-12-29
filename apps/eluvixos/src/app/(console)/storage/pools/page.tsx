@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { Database, Plus, Trash2, RefreshCw, ShieldCheck, HardDrive } from 'lucide-react';
+import Link from 'next/link';
 import {
   getCurrentDesiredState,
   getNasDisksInventory,
@@ -192,6 +193,12 @@ export default function ZfsPoolsPage() {
             </p>
           </div>
         </div>
+        <Link
+          href="/system/zfs"
+          className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition"
+        >
+          Live ZFS Pool Manager →
+        </Link>
       </div>
 
       {statusMsg && (

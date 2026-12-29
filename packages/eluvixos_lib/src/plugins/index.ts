@@ -1730,6 +1730,30 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     },
   },
   {
+    id: 'smartmontools',
+    name: 'S.M.A.R.T. Disk Health Monitor (smartmontools)',
+    version: '7.4.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: [],
+    description:
+      'Hardware NVMe, SATA, SAS, and USB-SAT S.M.A.R.T. telemetry inspector, attribute & wear-level monitor, smartd supervisor, and short/long self-test runner.',
+    author: 'smartmontools / EluvixOS Core',
+    systemdUnits: ['smartmontools.service'],
+    privileges: ['system.hardware', 'system.status.read'],
+    packages: {
+      debian: ['smartmontools'],
+      alpine: ['smartmontools'],
+      arch: ['smartmontools'],
+    },
+    cliBinaries: ['smartctl'],
+    menuEntry: {
+      title: 'S.M.A.R.T. Disk Health',
+      path: '/system/smart',
+      icon: 'HardDrive',
+    },
+  },
+  {
     id: 'web-terminal',
     name: 'Browser Web Shell & PTY Console',
     version: '1.0.0',

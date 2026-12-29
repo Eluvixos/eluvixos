@@ -104,6 +104,7 @@ const PLUGIN_GROUP_MAP: Record<string, Exclude<PluginFilterGroup, 'all' | 'activ
   librenms: 'observability',
   'topology-studio': 'observability',
   'packet-diagnostics': 'observability',
+  smartmontools: 'observability',
   'cli-workstation': 'cli',
   'cli-emacs': 'cli',
   'cli-emacs-doom': 'cli',

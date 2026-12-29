@@ -88,6 +88,7 @@ export const HOST_SCOPED_PLUGINS = [
   'cli-emacs',
   'cli-emacs-doom',
   'cli-emacs-spacemacs',
+  'smartmontools',
 ] as const;
 
 /**

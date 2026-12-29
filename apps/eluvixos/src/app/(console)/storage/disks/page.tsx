@@ -77,6 +77,12 @@ export default function StorageDisksPage() {
             Rescan Bus
           </button>
           <Link
+            href="/system/smart"
+            className="px-3.5 py-2 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/30 text-xs font-semibold text-cyan-300 transition"
+          >
+            S.M.A.R.T. Console →
+          </Link>
+          <Link
             href="/storage/pools"
             className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition"
           >
