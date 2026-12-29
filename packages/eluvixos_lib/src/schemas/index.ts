@@ -5494,7 +5494,14 @@ export function validateCapabilityBackends(
     }
   };
   checkUnique(['interfaces'], 'interface name', (state.interfaces ?? []).map((i) => i.name), true);
-  checkUnique(['interfaces'], 'interface device', (state.interfaces ?? []).map((i) => i.device), false);
+  checkUnique(
+    ['interfaces'],
+    'interface device',
+    (state.interfaces ?? []).map((i) =>
+      i.device && i.device.toLowerCase() !== 'none' ? i.device : undefined,
+    ),
+    false,
+  );
   checkUnique(['aliases'], 'alias name', (state.aliases ?? []).map((a) => a.name), true);
   checkUnique(['rules'], 'rule id', (state.rules ?? []).map((r) => r.id), false);
   checkUnique(['plugins'], 'plugin id', (state.plugins ?? []).map((p) => p.id), false);
