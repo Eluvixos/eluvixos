@@ -21,6 +21,21 @@ export function isSafeFetchUrl(val: string): boolean {
   }
 }
 
+// Pre-rename configs carry spool dirs under /var/lib/axonwall/.
+// The daemon rejects those roots at startup (spoolDir must reside
+// under /var/lib/eluvixos, /mnt, or a temp dir) and silently
+// remaps, so the stored config never converges. Rewrite the
+// legacy root at schema parse; custom roots (/mnt/...) pass
+// through untouched.
+export function rewriteLegacyAxonwallVarLibPath(p: string): string {
+  if (p === '/var/lib/axonwall') return '/var/lib/eluvixos';
+  if (p.startsWith('/var/lib/axonwall/')) return `/var/lib/eluvixos/${p.slice('/var/lib/axonwall/'.length)}`;
+  return p;
+}
+
+const legacySpoolDir = (fallback: string) =>
+  z.string().transform(rewriteLegacyAxonwallVarLibPath).default(fallback);
+
 export const InterfaceTypeSchema = z.enum([
   'static',
   'dhcp',
@@ -1295,7 +1310,7 @@ export const ObservabilityOffloadSchema = z.object({
     .object({
       maxMemoryMB: z.number().int().min(4).max(256).default(24),
       diskSpoolEnabled: z.boolean().default(false),
-      diskSpoolDir: z.string().default('/var/lib/eluvixos/telemetry-spool'),
+      diskSpoolDir: legacySpoolDir('/var/lib/eluvixos/telemetry-spool'),
       diskSpoolMaxMB: z.number().int().min(16).max(4096).default(256),
     })
     .prefault({}),
@@ -3530,7 +3545,7 @@ export const ThreatHarvesterConfigSchema = z.object({
   maxPayloadBytes: z.number().int().min(256).max(65536).default(4096),
   correlationWindowSec: z.number().int().min(5).max(300).default(45),
   benignSampleRate: z.number().min(0).max(1).default(0.005),
-  spoolDir: z.string().default('/var/lib/eluvixos/threat-corpus'),
+  spoolDir: legacySpoolDir('/var/lib/eluvixos/threat-corpus'),
   maxSpoolGb: z.number().int().min(1).max(10000).default(10),
   pinGoldEpisodes: z.boolean().default(true),
   enableTlsUprobes: z.boolean().default(false),
@@ -6293,7 +6308,7 @@ export const BeaverIngestConfigSchema = z.object({
   certFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/hub.crt'),
   keyFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/hub.key'),
   caFile: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/etc/eluvixos/certs/ca.crt'),
-  spoolDir: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').default('/var/lib/eluvixos/beaver/spool'),
+  spoolDir: z.string().min(1).max(512).regex(/^\/[A-Za-z0-9._\/-]+$/).refine((p) => !p.split('/').includes('..'), 'Invalid filesystem path').transform(rewriteLegacyAxonwallVarLibPath).default('/var/lib/eluvixos/beaver/spool'),
   maxMessageSize: z.string().regex(/^[0-9]+[kKmMgG]?$/).default('64k'),
 });
 export type BeaverIngestConfig = z.infer<typeof BeaverIngestConfigSchema>;
