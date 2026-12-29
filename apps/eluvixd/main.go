@@ -5023,6 +5023,9 @@ func main() {
 	etckeeperManager := engine.NewEtckeeperManager("/etc")
 	userManager := engine.NewUserManager(etckeeperManager)
 	directoryManager := engine.NewDirectoryManager(userManager, etckeeperManager)
+	if data, err := readManagedOrRootConfig(etcDir, "ha_config.json"); err == nil && len(data) > 0 {
+		SeedDirectoryHAStateFromJSON(directoryManager, data)
+	}
 	if err := directoryManager.EnsureDaemonBind(); err != nil {
 		log.Printf("[Directory] Startup daemon bind check warning: %v", err)
 	}
@@ -5117,6 +5120,11 @@ func main() {
 				}
 			}
 		}
+		if data, err := readManagedOrRootConfig(etcDir, "ha_config.json"); err == nil && len(data) > 0 {
+			if err := haEngine.ApplyFromJSON(data); err != nil {
+				log.Printf("[Agent] Startup HA config load warning: %v", err)
+			}
+		}
 		sdwanPath := filepath.Join(etcDir, "managed", "sdwan_config.json")
 		if _, err := os.Stat(sdwanPath); err != nil {
 			sdwanPath = filepath.Join(etcDir, "sdwan_config.json")
@@ -5184,11 +5192,6 @@ func main() {
 		if data, err := readManagedOrRootConfig(etcDir, "topology_config.json"); err == nil {
 			if err := topologyManager.ApplyConfig(data); err != nil {
 				log.Printf("[Agent] Startup Topology Studio config load warning: %v", err)
-			}
-		}
-		if data, err := readManagedOrRootConfig(etcDir, "ha_config.json"); err == nil {
-			if err := haEngine.ApplyFromJSON(data); err != nil {
-				log.Printf("[Agent] Startup HA config load warning: %v", err)
 			}
 		}
 	}()

@@ -140,9 +140,10 @@ type SqliteSyncManager struct {
 	effectiveTransport string // transport the master server is actually serving ("token-http" or "mtls")
 	peerSignsPayloads  bool   // capability from the peer's latest sync status (D-04 P4b); set by the poller each round before any payload fetch
 	roundPeer          string // HA Config Master selected as the active writer for the current poll round
-	pluginManager      *PluginManager
-	lastPluginSyncSha  string
-	replicaSha         string
+	pluginManager         *PluginManager
+	lastPluginSyncSha     string
+	lastServiceSecretsSha string
+	replicaSha            string
 	replicaPeer        string
 	replicaAt          time.Time
 	pluginSyncAt       time.Time
@@ -517,6 +518,7 @@ func (m *SqliteSyncManager) syncMux() *http.ServeMux {
 	mux.HandleFunc("/api/v1/sync/db", m.requireMTLSClientCert(m.handleDownloadDb))
 	mux.HandleFunc("/api/v1/sync/state", m.requireMTLSClientCert(m.handleDownloadState))
 	mux.HandleFunc("/api/v1/sync/plugins", m.requireMTLSClientCert(m.handleSyncPlugins))
+	mux.HandleFunc("/api/v1/sync/service-secrets", m.requireMTLSClientCert(m.handleSyncServiceSecrets))
 	mux.HandleFunc("/api/v1/sync/zfs", m.requireMTLSClientCert(m.handleZfsSendStream))
 	mux.HandleFunc("/api/v1/sync/k3s-token", m.requireMTLSClientCert(m.handleK3sToken))
 	mux.HandleFunc("/api/v1/sync/pki-enroll", m.handlePkiEnroll)
@@ -1867,6 +1869,13 @@ func (m *SqliteSyncManager) pollAndSync(stopCh <-chan struct{}, pollerCtx contex
 
 	// Synchronize cluster-scoped plugin enablement from active master
 	m.syncPluginsFromPeer(peerPort, client, scheme, stopCh, pollerCtx)
+
+	if pollerStopped(stopCh) {
+		return
+	}
+
+	// Synchronize HA-shared LDAP plugin secrets and app secrets.json over mTLS only
+	m.syncServiceSecretsFromPeer(peerPort, client, scheme, stopCh, pollerCtx)
 
 	if pollerStopped(stopCh) {
 		return

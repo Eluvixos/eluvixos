@@ -258,6 +258,9 @@ func ensureDaemonACLAndLimits(baseDN, daemonDN string) error {
 // file) and reports loudly either way -- a half-rotated state must
 // never read as success.
 func (d *DirectoryManager) RotateDaemonBindCredential() error {
+	if err := d.checkHAWritePermitted(); err != nil {
+		return err
+	}
 	d.mu.RLock()
 	baseDN := d.baseDN
 	d.mu.RUnlock()
@@ -472,6 +475,10 @@ func EnsurePluginServiceLDAPBinds(baseDN string) error {
 // EnsureDaemonBind verifies and heals the runtime daemon LDAP bind identity
 // and any persisted plugin service account bind secrets.
 func (d *DirectoryManager) EnsureDaemonBind() error {
+	if err := d.checkHAWritePermitted(); err != nil {
+		log.Printf("[Directory] Skipping startup LDAP bind auto-heal on non-master node: %v", err)
+		return nil
+	}
 	d.mu.RLock()
 	baseDN := d.baseDN
 	d.mu.RUnlock()
