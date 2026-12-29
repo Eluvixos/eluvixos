@@ -356,4 +356,380 @@ describe('pfSense XML Importer', () => {
     expect(report.reviewItems ?? []).toHaveLength(0);
     expect(() => DesiredStateSchema.parse(report.state)).not.toThrow();
   });
+
+  it('compiles L2/L3 HA, multi-WAN, and Section 10 subsystems into valid DesiredState with zero secret leakage [D14b]', () => {
+    const wgPrivSecret = 'WG_PRIVATE_KEY_DO_NOT_LEAK_1111111111111111=';
+    const wgPskSecret = 'WG_PSK_SECRET_DO_NOT_LEAK_22222222222222222=';
+    const wgPubKey = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789ABCDEFG=';
+    const carpSecret = 'CARP_VIP_PASSWORD_DO_NOT_LEAK_3333';
+    const ddnsSecret = 'DYNDNS_API_TOKEN_DO_NOT_LEAK_4444';
+    const snmpSecret = 'SNMP_RO_COMMUNITY_DO_NOT_LEAK_5555';
+    const acmeDnsSecret = 'ACME_DNS_CF_KEY_DO_NOT_LEAK_6666';
+
+    const fullXml = `<?xml version="1.0"?>
+<pfsense>
+  <version>24.03</version>
+  <system>
+    <hostname>pf-ha-edge</hostname>
+    <domain>corp.example.com</domain>
+    <dnsserver>1.1.1.1</dnsserver>
+  </system>
+  <bridges>
+    <bridged>
+      <bridgeif>bridge0</bridgeif>
+      <members>opt1,opt2</members>
+      <enablestp>1</enablestp>
+      <descr>DMZ Bridge</descr>
+    </bridged>
+  </bridges>
+  <laggs>
+    <lagg>
+      <laggif>lagg0</laggif>
+      <members>ix0,ix1</members>
+      <proto>lacp</proto>
+      <descr>Core LACP Uplink</descr>
+    </lagg>
+    <lagg>
+      <laggif>lagg1</laggif>
+      <members>em0,em1</members>
+      <proto>failover</proto>
+      <descr>Mgmt Failover</descr>
+    </lagg>
+    <lagg>
+      <laggif>lagg2</laggif>
+      <members>igb0,igb1</members>
+      <proto>loadbalance</proto>
+      <descr>Load Balanced Trunk</descr>
+    </lagg>
+  </laggs>
+  <vip>
+    <vip>
+      <interface>wan</interface>
+      <mode>carp</mode>
+      <subnet>203.0.113.10</subnet>
+      <subnet_bits>29</subnet_bits>
+      <vhid>10</vhid>
+      <password>${carpSecret}</password>
+      <descr>WAN CARP VIP</descr>
+    </vip>
+    <vip>
+      <interface>lan</interface>
+      <mode>ipalias</mode>
+      <subnet>192.168.10.250</subnet>
+      <subnet_bits>32</subnet_bits>
+      <descr>LAN Alias VIP</descr>
+    </vip>
+  </vip>
+  <gateways>
+    <gateway_item>
+      <name>WAN_FIBER</name>
+      <interface>wan</interface>
+      <gateway>203.0.113.1</gateway>
+      <weight>2</weight>
+      <defaultgw/>
+    </gateway_item>
+    <gateway_item>
+      <name>WAN_LTE</name>
+      <interface>opt1</interface>
+      <gateway>198.51.100.1</gateway>
+      <weight>1</weight>
+    </gateway_item>
+    <gateway_group>
+      <name>WAN_FAILOVER</name>
+      <item>WAN_FIBER|1|2</item>
+      <item>WAN_LTE|2|1</item>
+      <item>WAN_OLD|0|1</item>
+      <trigger>downlosslatency</trigger>
+      <descr>Primary Fiber with LTE Backup</descr>
+    </gateway_group>
+  </gateways>
+  <openvpn>
+    <openvpn-server>
+      <vpnid>1</vpnid>
+      <description>Remote Access VPN</description>
+      <protocol>UDP4</protocol>
+      <local_port>1194</local_port>
+      <tunnel_network>10.8.0.0/24</tunnel_network>
+      <crypto>AES-256-GCM</crypto>
+    </openvpn-server>
+  </openvpn>
+  <dyndnses>
+    <dyndns>
+      <type>cloudflare</type>
+      <host>gw</host>
+      <domainname>example.com</domainname>
+      <interface>wan</interface>
+      <password>${ddnsSecret}</password>
+      <ttl>600</ttl>
+    </dyndns>
+  </dyndnses>
+  <ca><refid>ca1</refid><descr>Corp Root CA</descr></ca>
+  <cert><refid>cert1</refid><descr>Edge TLS</descr></cert>
+  <syslog><enable/><remoteserver>10.0.0.50:514</remoteserver></syslog>
+  <snmpd>
+    <enable/>
+    <rocommunity>${snmpSecret}</rocommunity>
+    <syslocation>DC-1</syslocation>
+    <syscontact>noc@example.com</syscontact>
+  </snmpd>
+  <installedpackages>
+    <wireguard>
+      <tunnels>
+        <item>
+          <name>tun_wg0</name>
+          <listenport>51820</listenport>
+          <mtu>1420</mtu>
+          <privatekey>${wgPrivSecret}</privatekey>
+          <addresses>
+            <row><address>10.200.0.1</address><mask>24</mask></row>
+          </addresses>
+        </item>
+        <item>
+          <name>tun_wg1</name>
+          <listenport>51821</listenport>
+          <addresses>
+            <row><address>10.201.0.1/24</address></row>
+          </addresses>
+        </item>
+      </tunnels>
+      <peers>
+        <item>
+          <tun>tun_wg0</tun>
+          <descr>branch-a</descr>
+          <publickey>${wgPubKey}</publickey>
+          <presharedkey>${wgPskSecret}</presharedkey>
+          <endpoint>198.51.100.55:51820</endpoint>
+          <persistentkeepalive>15</persistentkeepalive>
+          <allowedips>
+            <row><address>10.200.0.2</address><mask>32</mask></row>
+          </allowedips>
+        </item>
+      </peers>
+    </wireguard>
+    <acme>
+      <accountkeys>
+        <item>
+          <name>le-prod</name>
+          <email>ops@example.com</email>
+          <acmeserver>letsencrypt-production-2</acmeserver>
+        </item>
+      </accountkeys>
+      <certificates>
+        <item>
+          <name>edge-wildcard</name>
+          <acmeaccount>le-prod</acmeaccount>
+          <renewafter>21</renewafter>
+          <a_domainlist>
+            <item>
+              <name>*.example.com</name>
+              <method>dns_cf</method>
+              <dns_cf><key>${acmeDnsSecret}</key></dns_cf>
+            </item>
+            <item>
+              <name>example.com</name>
+              <method>dns_cf</method>
+            </item>
+          </a_domainlist>
+        </item>
+      </certificates>
+    </acme>
+    <haproxy>
+      <ha_backends>
+        <item>
+          <name>fe_https</name>
+          <backend_serverpool>be_web</backend_serverpool>
+          <a_extaddr>
+            <item><extaddr_port>443</extaddr_port><extaddr_ssl>yes</extaddr_ssl></item>
+          </a_extaddr>
+        </item>
+      </ha_backends>
+      <ha_pools>
+        <item>
+          <name>be_web</name>
+          <balance>leastconn</balance>
+          <ha_servers>
+            <item><name>web1</name><address>192.168.10.20</address><port>8443</port><ssl>yes</ssl></item>
+          </ha_servers>
+        </item>
+      </ha_pools>
+    </haproxy>
+    <softflowd>
+      <config>
+        <interface>lan</interface>
+        <host>10.0.0.99</host>
+        <port>2055</port>
+        <version>9</version>
+      </config>
+    </softflowd>
+    <suricata>
+      <rule><item><interface>wan</interface></item></rule>
+    </suricata>
+    <postfix>
+      <enable/>
+      <myhostname>mx.corp.example.com</myhostname>
+      <mydomain>corp.example.com</mydomain>
+    </postfix>
+  </installedpackages>
+</pfsense>`;
+
+    const report = importPfsenseConfig(fullXml);
+    const parsed = DesiredStateSchema.safeParse(report.state);
+    expect(parsed.success).toBe(true);
+
+    // Zero secret leakage across entire serialized report
+    const serialized = JSON.stringify(report);
+    for (const secret of [wgPrivSecret, wgPskSecret, carpSecret, ddnsSecret, snmpSecret, acmeDnsSecret]) {
+      expect(serialized).not.toContain(secret);
+    }
+
+    // L2/L3 HA & multi-WAN constructs
+    expect(report.state.bridges).toHaveLength(1);
+    expect(report.state.bridges[0]).toMatchObject({
+      name: 'bridge0',
+      stp: true,
+      description: 'DMZ Bridge',
+    });
+    expect(report.state.bridges[0]!.members.map((m) => m.interface)).toEqual(['opt1', 'opt2']);
+
+    expect(report.state.bonds).toHaveLength(3);
+    expect(report.state.bonds[0]).toMatchObject({ name: 'lagg0', mode: '802.3ad', members: ['ix0', 'ix1'] });
+    expect(report.state.bonds[1]).toMatchObject({ name: 'lagg1', mode: 'active-backup', members: ['em0', 'em1'] });
+    expect(report.state.bonds[2]).toMatchObject({ name: 'lagg2', mode: 'balance-xor', members: ['igb0', 'igb1'] });
+
+    expect(report.state.virtualIps).toHaveLength(2);
+    expect(report.state.virtualIps[0]).toMatchObject({
+      interface: 'wan',
+      ip: '203.0.113.10',
+      subnetBits: 29,
+      type: 'carp',
+      vhid: 10,
+    });
+    expect(report.state.virtualIps[0]!.password).toBeUndefined();
+    expect(report.state.virtualIps[1]).toMatchObject({
+      interface: 'lan',
+      ip: '192.168.10.250',
+      subnetBits: 32,
+      type: 'alias',
+    });
+
+    expect(report.state.gatewayGroups).toHaveLength(1);
+    expect(report.state.gatewayGroups[0]).toMatchObject({
+      name: 'WAN_FAILOVER',
+      trigger: 'both',
+      members: [
+        { gatewayName: 'WAN_FIBER', tier: 1, weight: 2 },
+        { gatewayName: 'WAN_LTE', tier: 2, weight: 1 },
+      ],
+    });
+
+    // Section 10 subsystems (all secret-bearing blocks disabled by default)
+    expect(report.state.wireguard?.enabled).toBe(false);
+    expect(report.state.wireguard?.listenPort).toBe(51820);
+    expect(report.state.wireguard?.address).toBe('10.200.0.1/24');
+    expect(report.state.wireguard?.mtu).toBe(1420);
+    expect(report.state.wireguard?.privateKey).toBeUndefined();
+    expect(report.state.wireguard?.peers[0]).toMatchObject({
+      name: 'branch-a',
+      publicKey: wgPubKey,
+      allowedIps: ['10.200.0.2/32'],
+      endpoint: '198.51.100.55:51820',
+      persistentKeepalive: 15,
+    });
+    expect(report.state.wireguard?.peers[0]!.presharedKey).toBeUndefined();
+    expect(report.state.wireguard?.additionalInstances).toHaveLength(1);
+    expect(report.state.wireguard?.additionalInstances?.[0]).toMatchObject({
+      name: 'wg1',
+      listenPort: 51821,
+      address: '10.201.0.1/24',
+      enabled: false,
+    });
+
+    expect(report.state.openvpn?.enabled).toBe(false);
+    expect(report.state.openvpn?.servers[0]).toMatchObject({
+      port: 1194,
+      protocol: 'udp',
+      tunnelNetwork: '10.8.0.0/24',
+      enabled: false,
+    });
+
+    expect(report.state.ddns?.enabled).toBe(false);
+    expect(report.state.ddns?.entries[0]).toMatchObject({
+      provider: 'cloudflare',
+      hostname: 'gw.example.com',
+      interface: 'wan',
+      enabled: false,
+    });
+    expect(report.state.ddns?.entries[0]!.apiToken).toBeUndefined();
+
+    expect(report.state.acme?.enabled).toBe(false);
+    expect(report.state.acme?.accounts[0]).toMatchObject({ name: 'le-prod', email: 'ops@example.com', enabled: false });
+    expect(report.state.acme?.certificates[0]).toMatchObject({
+      name: 'edge-wildcard',
+      domain: '*.example.com',
+      altNames: ['example.com'],
+      challengeType: 'dns-01',
+      dnsProvider: 'cf',
+      accountName: 'le-prod',
+    });
+    expect(report.state.acme?.certificates[0]!.dnsApiToken).toBeUndefined();
+
+    expect(report.state.haproxy?.enabled).toBe(false);
+    expect(report.state.haproxy?.frontends[0]).toMatchObject({
+      name: 'fe_https',
+      bindPort: 443,
+      ssl: true,
+      defaultBackend: 'be_web',
+    });
+    expect(report.state.haproxy?.backends[0]).toMatchObject({
+      name: 'be_web',
+      balance: 'leastconn',
+      servers: [{ name: 'web1', address: '192.168.10.20', port: 8443, ssl: true, check: true }],
+    });
+
+    expect(report.state.snmp).toMatchObject({
+      enabled: false,
+      version: 'v3',
+      community: '',
+      sysLocation: 'DC-1',
+      sysContact: 'noc@example.com',
+    });
+
+    expect(report.state.netflow?.enabled).toBe(false);
+    expect(report.state.netflow?.selfExport.targets[0]).toMatchObject({
+      host: '10.0.0.99',
+      port: 2055,
+      version: 'netflow9',
+      interfaces: ['lan'],
+      enabled: false,
+    });
+
+    expect(report.state.observability?.metrics.enabled).toBe(false);
+    expect(report.state.observability?.flowExport).toMatchObject({
+      enabled: false,
+      version: 'netflow9',
+      collectorHost: '10.0.0.99',
+      collectorPort: 2055,
+      interfaces: ['lan'],
+    });
+
+    expect(report.state.suricata).toMatchObject({ enabled: false, mode: 'ids', interfaces: ['wan'] });
+    expect(report.state.mailGateway).toMatchObject({
+      enabled: false,
+      myhostname: 'mx.corp.example.com',
+      mydomain: 'corp.example.com',
+    });
+
+    // Review items preserved for secret/key re-binding
+    const reviewIds = (report.reviewItems ?? []).map((r) => r.ruleId);
+    expect(reviewIds).toContain('pfsense-vip-carp-0');
+    expect(reviewIds).toContain('pfsense-wg-0');
+    expect(reviewIds).toContain('pfsense-wg-1');
+    expect(reviewIds).toContain('pfsense-ovpn-srv-0');
+    expect(reviewIds).toContain('pfsense-dyndns-0');
+    expect(reviewIds).toContain('pfsense-acme-0');
+    expect(reviewIds).toContain('pfsense-haproxy-0');
+    expect(reviewIds).toContain('pfsense-mail-gateway');
+    expect(reviewIds).toContain('pfsense-malware-ids');
+    expect(reviewIds).toContain('pfsense-observability');
+  });
 });

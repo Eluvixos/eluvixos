@@ -11,10 +11,37 @@ const BIN = path.resolve(import.meta.dirname, '..', 'dist', 'eluvixctl.js');
 const PFSENSE_SAMPLE = `<pfsense>
   <version>23.3</version>
   <system><hostname>pf-test</hostname><domain>example.com</domain></system>
+  <bridges>
+    <bridged><bridgeif>bridge0</bridgeif><members>opt1,opt2</members><enablestp>1</enablestp><descr>LAN Bridge</descr></bridged>
+  </bridges>
+  <laggs>
+    <lagg><laggif>lagg0</laggif><members>ix0,ix1</members><proto>lacp</proto><descr>Core LACP</descr></lagg>
+  </laggs>
+  <vip>
+    <vip><interface>wan</interface><mode>carp</mode><subnet>203.0.113.10</subnet><subnet_bits>29</subnet_bits><vhid>7</vhid><password>CLI_CARP_SECRET_NO_LEAK</password></vip>
+  </vip>
+  <gateways>
+    <gateway_group><name>WAN_GRP</name><item>GW1|1|1</item><trigger>downloss</trigger></gateway_group>
+  </gateways>
+  <openvpn>
+    <openvpn-server><vpnid>1</vpnid><description>VPN1</description><protocol>UDP4</protocol><local_port>1194</local_port><tunnel_network>10.8.0.0/24</tunnel_network></openvpn-server>
+  </openvpn>
+  <dyndnses>
+    <dyndns><type>cloudflare</type><host>fw</host><domainname>example.com</domainname><password>CLI_DDNS_SECRET_NO_LEAK</password></dyndns>
+  </dyndnses>
+  <snmpd><enable/><rocommunity>CLI_SNMP_SECRET_NO_LEAK</rocommunity></snmpd>
   <installedpackages>
     <wireguard>
-      <tunnels><item><name>tun_wg0</name><listenport>51820</listenport></item></tunnels>
+      <tunnels><item><name>tun_wg0</name><listenport>51820</listenport><privatekey>CLI_WG_PRIV_SECRET_NO_LEAK_0000000000000=</privatekey></item></tunnels>
     </wireguard>
+    <acme>
+      <certificates><item><name>wc</name><a_domainlist><item><name>*.example.com</name><method>dns_cf</method></item></a_domainlist></item></certificates>
+    </acme>
+    <haproxy>
+      <ha_backends><item><name>fe1</name><backend_serverpool>be1</backend_serverpool></item></ha_backends>
+      <ha_pools><item><name>be1</name><ha_servers><item><name>s1</name><address>10.0.0.10</address><port>8080</port></item></ha_servers></item></ha_pools>
+    </haproxy>
+    <softflowd><config><interface>lan</interface><host>10.0.0.99</host><port>2055</port><version>9</version></config></softflowd>
     <postfix><enable/></postfix>
   </installedpackages>
 </pfsense>`;
@@ -59,7 +86,30 @@ test('eluvixctl import --from pfsense --dry-run --format json outputs valid JSON
     assert.equal(parsed.dryRun, true);
     assert.ok(Array.isArray(parsed.reviewItems));
     assert.ok(parsed.reviewItems.some((r) => r.ruleId === 'pfsense-wg-0'));
+    assert.ok(parsed.reviewItems.some((r) => r.ruleId === 'pfsense-vip-carp-0'));
     assert.ok(parsed.reviewItems.some((r) => r.ruleId === 'pfsense-mail-gateway'));
+    assert.equal(parsed.desiredState.bridges.length, 1);
+    assert.equal(parsed.desiredState.bonds.length, 1);
+    assert.equal(parsed.desiredState.virtualIps.length, 1);
+    assert.equal(parsed.desiredState.virtualIps[0].password, undefined);
+    assert.equal(parsed.desiredState.gatewayGroups.length, 1);
+    assert.equal(parsed.desiredState.gatewayGroups[0].trigger, 'loss');
+    assert.equal(parsed.desiredState.wireguard.enabled, false);
+    assert.equal(parsed.desiredState.openvpn.enabled, false);
+    assert.equal(parsed.desiredState.ddns.enabled, false);
+    assert.equal(parsed.desiredState.acme.enabled, false);
+    assert.equal(parsed.desiredState.haproxy.enabled, false);
+    assert.equal(parsed.desiredState.snmp.enabled, false);
+    assert.equal(parsed.desiredState.snmp.community, '');
+    assert.equal(parsed.desiredState.netflow.enabled, false);
+    for (const secret of [
+      'CLI_CARP_SECRET_NO_LEAK',
+      'CLI_DDNS_SECRET_NO_LEAK',
+      'CLI_SNMP_SECRET_NO_LEAK',
+      'CLI_WG_PRIV_SECRET_NO_LEAK_0000000000000=',
+    ]) {
+      assert.equal(out.includes(secret), false, `Secret leaked in CLI JSON output: ${secret}`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
