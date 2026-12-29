@@ -1014,6 +1014,35 @@ func (e *HAEngine) ApplyFromJSON(content []byte) error {
 	return e.Apply(cfg)
 }
 
+// SeedDirectoryHAStateFromJSON sets the DirectoryManager's initial HA role,
+// server ID, and peer URI from persisted ha_config.json before startup bind
+// checks or OpenLDAP bootstrap run, so a BACKUP node never performs directory
+// mutations during the window before HAEngine.Apply completes.
+func SeedDirectoryHAStateFromJSON(dm *engine.DirectoryManager, content []byte) {
+	if dm == nil || len(content) == 0 {
+		return
+	}
+	var cfg HAConfig
+	if err := json.Unmarshal(content, &cfg); err != nil || !cfg.Enabled {
+		return
+	}
+	serverID := 1
+	haState := "MASTER"
+	if strings.EqualFold(cfg.Role, "secondary") || strings.EqualFold(cfg.Role, "backup") {
+		serverID = 2
+		haState = "BACKUP"
+	}
+	if topology, err := engine.ResolveHaTopology(cfg.Enabled, cfg.NodeId, cfg.Nodes, cfg.PeerAddress, cfg.PeerIp); err == nil && topology.Declared {
+		serverID = topology.ServerID
+		if strings.EqualFold(topology.Local.Role, "backup") {
+			haState = "BACKUP"
+		} else {
+			haState = "MASTER"
+		}
+	}
+	dm.SetHAState(true, haState, serverID, formatLdapsPeerURI(cfg.PeerIp))
+}
+
 func (e *HAEngine) generateKeepalived(cfg HAConfig) error {
 	// Declared topology (4.13) is the source of truth for role and
 	// default priority, and switches >2-node instances to unicast

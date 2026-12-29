@@ -132,6 +132,9 @@ func (d *DirectoryManager) RotatePluginBindingSecret(pluginID string, spec Plugi
 	if !isValidPluginLDAPID(pluginID) {
 		return nil, fmt.Errorf("invalid plugin LDAP identifier %q", pluginID)
 	}
+	if err := d.checkHAWritePermitted(); err != nil {
+		return nil, err
+	}
 	provider, err := d.Provider()
 	if err != nil {
 		return nil, err

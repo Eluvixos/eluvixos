@@ -840,12 +840,9 @@ func (d *DirectoryManager) SetHAState(enabled bool, role string, serverID int, p
 	d.peerURI = peerURI
 }
 
-func (d *DirectoryManager) checkWritePermitted() error {
+func (d *DirectoryManager) checkHAWritePermitted() error {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.readOnly {
-		return fmt.Errorf("directory is frozen read-only for FreeIPA migration (slice 4.10); mutations resume at cutover or rollback")
-	}
 	if d.fenceGateActive {
 		if !d.fenceWritesAllowed {
 			return fmt.Errorf("directory writes are fenced by quorum write fencing (%s); reads continue, writes resume at quorum/authority or via local break-glass", d.fenceReason)
@@ -867,6 +864,16 @@ func (d *DirectoryManager) checkWritePermitted() error {
 		return fmt.Errorf("appliance is currently in HA %s state; identity directory mutations must be performed on the active MASTER node", d.haRole)
 	}
 	return nil
+}
+
+func (d *DirectoryManager) checkWritePermitted() error {
+	d.mu.RLock()
+	readOnly := d.readOnly
+	d.mu.RUnlock()
+	if readOnly {
+		return fmt.Errorf("directory is frozen read-only for FreeIPA migration (slice 4.10); mutations resume at cutover or rollback")
+	}
+	return d.checkHAWritePermitted()
 }
 
 // ParseLDIFEntries parses ldapsearch -LLL output (including line continuations and :: base64 values)
@@ -2762,13 +2769,46 @@ func (d *DirectoryManager) GetStatus() DirectoryStatus {
 	return status
 }
 
-// ldapPluginClientsDir and ldapPluginSecretsDir mirror the
-// LDAPPlugin* constants but are variables so tests can redirect the
-// binding and secret files at fixtures.
+const defaultDecknexusBindSecretPath = "/etc/eluvixos/decknexus/ldap-bind.secret"
+
+// ldapPluginClientsDir, ldapPluginSecretsDir, and decknexusBindSecretPath
+// mirror the canonical paths but are variables so tests can redirect them.
 var (
-	ldapPluginClientsDir = LDAPPluginClientsDir
-	ldapPluginSecretsDir = LDAPPluginSecretsDir
+	ldapPluginClientsDir    = LDAPPluginClientsDir
+	ldapPluginSecretsDir    = LDAPPluginSecretsDir
+	decknexusBindSecretPath = defaultDecknexusBindSecretPath
 )
+
+// resolvePluginLDAPSecret resolves the persisted bind secret for pluginID.
+// For decknexus, an existing /etc/eluvixos/decknexus/ldap-bind.secret is the
+// single source of truth so EnsurePluginLDAPIntegration never mints a
+// conflicting random password against K8s Secret/decknexus-secrets.
+func resolvePluginLDAPSecret(pluginID string) (string, error) {
+	secretFile := filepath.Join(ldapPluginSecretsDir, pluginID+".pw")
+	if pluginID == "decknexus" && (ldapPluginSecretsDir == LDAPPluginSecretsDir || decknexusBindSecretPath != defaultDecknexusBindSecretPath) {
+		if raw, err := os.ReadFile(decknexusBindSecretPath); err == nil {
+			trimmed := strings.TrimSpace(string(raw))
+			if len(trimmed) >= 16 {
+				if err := normalizeSecretFileNoNewlineKeepMode(decknexusBindSecretPath); err != nil {
+					return "", fmt.Errorf("normalize decknexus bind secret: %w", err)
+				}
+				cur, rerr := os.ReadFile(secretFile)
+				if rerr != nil || string(cur) != trimmed {
+					if err := writeSecretFile(secretFile, []byte(trimmed), 0600); err != nil {
+						return "", fmt.Errorf("mirror decknexus bind secret: %w", err)
+					}
+				}
+				return trimmed, nil
+			}
+		}
+	}
+	return ensureRandomSecretFile(secretFile)
+}
+
+func pluginLDAPBindAlreadyValid(svcDN, secretFile string) bool {
+	cmd := exec.Command("ldapwhoami", "-x", "-H", "ldap://127.0.0.1:389", "-D", svcDN, "-y", secretFile)
+	return cmd.Run() == nil
+}
 
 func isValidPluginLDAPID(id string) bool {
 	if len(id) == 0 || len(id) > 64 {
@@ -2827,17 +2867,6 @@ func (d *DirectoryManager) EnsurePluginLDAPIntegration(pluginID string, spec Plu
 	_ = os.MkdirAll(ldapPluginClientsDir, 0755)
 	_ = os.MkdirAll(ldapPluginSecretsDir, 0700)
 
-	// Ensure ou=services,<baseDN> exists
-	ouLdif := fmt.Sprintf("dn: ou=services,%s\nobjectClass: top\nobjectClass: organizationalUnit\nou: services\n", baseDN)
-	ouCmd, cmdErr := d.ldapCommand("ldapadd", "-c")
-	if cmdErr != nil {
-		return nil, cmdErr
-	}
-	ouCmd.Stdin = strings.NewReader(ouLdif)
-	if ouOut, ouErr := ouCmd.CombinedOutput(); ouErr != nil && !strings.Contains(string(ouOut), "Already exists") {
-		return nil, fmt.Errorf("failed to ensure ou=services,%s: %s (%w)", baseDN, strings.TrimSpace(string(ouOut)), ouErr)
-	}
-
 	svcCN := spec.ServiceAccountCN
 	if svcCN == "" {
 		svcCN = "svc-" + pluginID
@@ -2849,18 +2878,31 @@ func (d *DirectoryManager) EnsurePluginLDAPIntegration(pluginID string, spec Plu
 	svcDN := fmt.Sprintf("cn=%s,%s", svcCN, shape.ServiceAccountBase)
 
 	secretFile := filepath.Join(ldapPluginSecretsDir, pluginID+".pw")
-	secret, err := ensureRandomSecretFile(secretFile)
+	secret, err := resolvePluginLDAPSecret(pluginID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate plugin LDAP secret: %w", err)
 	}
 
-	sshaHash, err := HashSSHA(secret)
-	if err != nil {
-		return nil, fmt.Errorf("failed to hash plugin LDAP secret: %w", err)
-	}
+	canMutateDir := d.checkHAWritePermitted() == nil
+	if canMutateDir {
+		// Ensure ou=services,<baseDN> exists
+		ouLdif := fmt.Sprintf("dn: ou=services,%s\nobjectClass: top\nobjectClass: organizationalUnit\nou: services\n", baseDN)
+		ouCmd, cmdErr := d.ldapCommand("ldapadd", "-c")
+		if cmdErr != nil {
+			return nil, cmdErr
+		}
+		ouCmd.Stdin = strings.NewReader(ouLdif)
+		if ouOut, ouErr := ouCmd.CombinedOutput(); ouErr != nil && !strings.Contains(string(ouOut), "Already exists") {
+			return nil, fmt.Errorf("failed to ensure ou=services,%s: %s (%w)", baseDN, strings.TrimSpace(string(ouOut)), ouErr)
+		}
 
-	// Ensure service account exists
-	addLdif := fmt.Sprintf(`dn: %s
+		sshaHash, err := HashSSHA(secret)
+		if err != nil {
+			return nil, fmt.Errorf("failed to hash plugin LDAP secret: %w", err)
+		}
+
+		// Ensure service account exists
+		addLdif := fmt.Sprintf(`dn: %s
 objectClass: top
 objectClass: simpleSecurityObject
 objectClass: organizationalRole
@@ -2868,28 +2910,31 @@ cn: %s
 description: EluvixOS Dedicated LDAP Service Account for %s
 userPassword: %s
 `, svcDN, svcCN, pluginID, sshaHash)
-	cmd, cmdErr := d.ldapCommand("ldapadd", "-c")
-	if cmdErr != nil {
-		return nil, cmdErr
-	}
-	cmd.Stdin = strings.NewReader(addLdif)
-	out, addErr := cmd.CombinedOutput()
-	if addErr != nil && strings.Contains(string(out), "Already exists") {
-		modLdif := fmt.Sprintf("dn: %s\nchangetype: modify\nreplace: userPassword\nuserPassword: %s\n", svcDN, sshaHash)
-		mCmd, cmdErr := d.ldapCommand("ldapmodify")
+		cmd, cmdErr := d.ldapCommand("ldapadd", "-c")
 		if cmdErr != nil {
 			return nil, cmdErr
 		}
-		mCmd.Stdin = strings.NewReader(modLdif)
-		// A-L32: the password rotation was discarded. If the
-		// service-account entry exists without a userPassword, a
-		// failed rotation leaves the binding's password wrong
-		// while the function reports success.
-		if modOut, modErr := mCmd.CombinedOutput(); modErr != nil {
-			return nil, fmt.Errorf("failed to rotate plugin LDAP service account password for %s: %s (%w)", pluginID, string(modOut), modErr)
+		cmd.Stdin = strings.NewReader(addLdif)
+		out, addErr := cmd.CombinedOutput()
+		if addErr != nil && strings.Contains(string(out), "Already exists") {
+			if !pluginLDAPBindAlreadyValid(svcDN, secretFile) {
+				modLdif := fmt.Sprintf("dn: %s\nchangetype: modify\nreplace: userPassword\nuserPassword: %s\n", svcDN, sshaHash)
+				mCmd, cmdErr := d.ldapCommand("ldapmodify")
+				if cmdErr != nil {
+					return nil, cmdErr
+				}
+				mCmd.Stdin = strings.NewReader(modLdif)
+				// A-L32: the password rotation was discarded. If the
+				// service-account entry exists without a userPassword, a
+				// failed rotation leaves the binding's password wrong
+				// while the function reports success.
+				if modOut, modErr := mCmd.CombinedOutput(); modErr != nil {
+					return nil, fmt.Errorf("failed to rotate plugin LDAP service account password for %s: %s (%w)", pluginID, string(modOut), modErr)
+				}
+			}
+		} else if addErr != nil {
+			return nil, fmt.Errorf("failed to create plugin LDAP service account %s: %s (%w)", svcCN, strings.TrimSpace(string(out)), addErr)
 		}
-	} else if addErr != nil {
-		return nil, fmt.Errorf("failed to create plugin LDAP service account %s: %s (%w)", svcCN, strings.TrimSpace(string(out)), addErr)
 	}
 
 	roleGroups := make(map[string][]string)
@@ -2899,11 +2944,14 @@ userPassword: %s
 		roleGroups["readonly"] = append(roleGroups["readonly"], "axonwall-readonly")
 	}
 
-	// Ensure groups exist
+	// Ensure groups exist on active MASTER; on BACKUP/fenced nodes only
+	// materialize the local binding metadata.
 	for _, g := range spec.Groups {
 		if g.CN != "" {
-			if _, gErr := d.EnsureLDAPGroupExists(g.CN, g.GIDNumber); gErr != nil {
-				return nil, fmt.Errorf("failed to ensure plugin LDAP group %s for %s: %w", g.CN, pluginID, gErr)
+			if canMutateDir {
+				if _, gErr := d.EnsureLDAPGroupExists(g.CN, g.GIDNumber); gErr != nil {
+					return nil, fmt.Errorf("failed to ensure plugin LDAP group %s for %s: %w", g.CN, pluginID, gErr)
+				}
 			}
 			if g.Role != "" {
 				roleGroups[g.Role] = append(roleGroups[g.Role], g.CN)
@@ -2911,7 +2959,7 @@ userPassword: %s
 		}
 	}
 
-	if pluginID == "core-vigilante" || pluginID == "vigilante" {
+	if canMutateDir && (pluginID == "core-vigilante" || pluginID == "vigilante") {
 		if mailErr := d.EnsureLDAPUserEmails(); mailErr != nil {
 			log.Printf("[Directory] Warning ensuring user mail attributes for %s: %v", pluginID, mailErr)
 		}
@@ -3032,6 +3080,10 @@ userPassword: %s
 // EnsureAllDefaultPluginLDAPIntegrations provisions OpenLDAP service accounts, groups,
 // and binding files for core-vigilante and all extension plugins with EnabledByDefault.
 func (d *DirectoryManager) EnsureAllDefaultPluginLDAPIntegrations() {
+	if err := d.checkHAWritePermitted(); err != nil {
+		log.Printf("[Directory] Skipping default plugin LDAP provisioning on non-master node: %v", err)
+		return
+	}
 	if _, err := d.EnsurePluginLDAPIntegration("core-vigilante", GetCoreVigilanteLDAPSpec()); err != nil {
 		log.Printf("[Directory] Warning provisioning core-vigilante LDAP integration: %v", err)
 	}
