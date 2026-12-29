@@ -1754,6 +1754,20 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     },
   },
   {
+    id: 'fclones',
+    name: 'Fclones Duplicate File Finder & Deduplicator',
+    version: '0.35.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: [],
+    description:
+      'Fast parallel duplicate file finder and deduplicator (https://github.com/pkolaczk/fclones). Scans directories for identical files and safely removes, hard-links, soft-links, or reflinks duplicates to reclaim disk space on ZFS, ext4, XFS, and Btrfs.',
+    author: 'Piotr Kołaczkowski / EluvixOS Core',
+    systemdUnits: [],
+    privileges: ['system.hardware', 'system.status.read'],
+    cliBinaries: ['fclones'],
+  },
+  {
     id: 'web-terminal',
     name: 'Browser Web Shell & PTY Console',
     version: '1.0.0',

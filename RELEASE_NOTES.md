@@ -6,6 +6,18 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.37.2` (2026-12-29) — Patch Release: Fclones & S.M.A.R.T. Plugins, ZFS Pool Manager & First-Admin LDAP/SSH Provisioning
+
+Adds the opt-in `fclones` duplicate file finder & deduplicator plugin (pinned static `musl` binary), the `smartmontools` disk health monitor plugin with `/system/smart` console, the `/system/zfs` pool manager, and installer provisioning for the first admin user with GitHub SSH key import and embedded/external LDAP backend support.
+
+### Highlights
+
+- **Fclones Duplicate File Finder & Deduplicator Plugin (`fclones`, `eluvixd`, `@eluvixos/lib`)**: Added opt-in `fclones` (`v0.35.0`) extension plugin distributed as a SHA-256-verified static `linux-musl-x86_64` tarball compatible with Debian, Alpine, and Arch.
+- **S.M.A.R.T. Disk Health Monitor & ZFS Pool Manager (`smartmontools`, `/system/smart`, `/system/zfs`)**: Added `smartmontools` plugin with NVMe/SATA/SAS telemetry inspection, `smartd` supervision, self-test runner, and interactive ZFS pool management console.
+- **First-Admin Provisioning, GitHub SSH Keys & LDAP Backend (`eluvixos-console`, `eluvixd`, `axonwall-install`, `axonwall-firstboot`)**: Added interactive first-admin user provisioning during installation with optional GitHub SSH public key retrieval (`https://github.com/<username>.keys`) into `~/.ssh/authorized_keys` or LDAP, plus end-to-end embedded OpenLDAP/SSSD and external OpenLDAP/FreeIPA provisioning.
+
+---
+
 ## `v0.36.0` (2026-12-27) — Feature Release: Fleet Central GA, TrueNAS 25.10/26 SQLite Importer & Provider Agent Waterfall
 
 Ships multi-tenant Fleet Central GA with staged rollout rings and bi-directional Multi-DC NetBox reconciliation, full read-only SQLite + archive import for TrueNAS SCALE 24.10/25.10/26, the opt-in unprivileged Zero-Idle Provider Agent worker, Cosign-signed VOW `v0.2.0` OCI chart integration, and Billama 4.1 app entitlement wiring.

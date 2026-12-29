@@ -106,6 +106,7 @@ const PLUGIN_GROUP_MAP: Record<string, Exclude<PluginFilterGroup, 'all' | 'activ
   'packet-diagnostics': 'observability',
   smartmontools: 'observability',
   'cli-workstation': 'cli',
+  fclones: 'cli',
   'cli-emacs': 'cli',
   'cli-emacs-doom': 'cli',
   'cli-emacs-spacemacs': 'cli',
