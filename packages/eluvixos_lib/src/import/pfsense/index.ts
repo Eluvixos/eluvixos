@@ -4,6 +4,7 @@ import {
   MailGatewayConfigSchema,
   NetFlowConfigSchema,
   ObservabilityConfigSchema,
+  DesiredStateSchema,
   SuricataConfigSchema,
   type AcmeAccount,
   type AcmeCertificate,
@@ -169,9 +170,17 @@ function compileWireGuard(
 
   const parsePeer = (p: any, idx: number): WireGuardPeer | undefined => {
     const pubKey = String(p?.publickey ?? p?.pubkey ?? '').trim();
-    if (pubKey.length < 32) return undefined;
-    const allowedIps = extractCidrList(p?.allowedips);
     const peerName = String(p?.descr || p?.name || `peer_${idx + 1}`).trim() || `peer_${idx + 1}`;
+    if (pubKey.length < 32) {
+      warnings.push(`WireGuard peer "${peerName}" skipped: public key missing or shorter than 32 characters.`);
+      return undefined;
+    }
+    const allowedIps = extractCidrList(p?.allowedips);
+    if (allowedIps.length === 0) {
+      warnings.push(
+        `WireGuard peer "${peerName}" has no allowed IPs in pfSense config; imported with allowedIps: [] (no wildcard default) — set explicit allowed IPs before enabling.`,
+      );
+    }
     const rawEndpoint = String(p?.endpoint ?? '').trim();
     const rawPort = String(p?.port ?? '').trim();
     let endpoint: string | undefined;
@@ -189,7 +198,7 @@ function compileWireGuard(
     return {
       name: peerName,
       publicKey: pubKey,
-      allowedIps: allowedIps.length > 0 ? allowedIps : ['0.0.0.0/0'],
+      allowedIps,
       ...(endpoint ? { endpoint } : {}),
       persistentKeepalive: keepalive,
       enabled: false,
@@ -253,9 +262,16 @@ function compileWireGuard(
     });
   }
 
+  if (wgTunnels.length > 100) {
+    warnings.push(
+      `pfSense config has ${wgTunnels.length} WireGuard tunnels; only the first 100 (wg0-wg99) were imported, ${wgTunnels.length - 100} dropped.`,
+    );
+  }
   if (peersByTunnel.size > 0) {
-    const unmatched = Array.from(peersByTunnel.keys()).join(', ');
-    warnings.push(`WireGuard peer(s) reference unmatched tunnel name(s): ${unmatched}.`);
+    const unmatched = Array.from(peersByTunnel.entries())
+      .map(([tun, peers]) => `${tun} (${peers.map((peer) => peer.name).join(', ')})`)
+      .join('; ');
+    warnings.push(`WireGuard peer(s) reference unmatched tunnel name(s) and were dropped: ${unmatched}.`);
   }
 
   // Security: omit <privatekey>; operator must re-bind private key via secrets store before enabling.
@@ -314,7 +330,7 @@ function compileOpenVpn(ovpnServers: any[]): OpenVpnConfig | undefined {
   return { enabled: false, servers };
 }
 
-function compileDdns(dyndnsEntries: any[]): DdnsConfig | undefined {
+function compileDdns(dyndnsEntries: any[], warnings: string[]): DdnsConfig | undefined {
   if (dyndnsEntries.length === 0) return undefined;
   const entries: DdnsEntry[] = [];
   for (let idx = 0; idx < dyndnsEntries.length; idx += 1) {
@@ -326,7 +342,12 @@ function compileDdns(dyndnsEntries: any[]): DdnsConfig | undefined {
         ? `${hostPart}.${domainPart}`
         : hostPart || domainPart || `record-${idx + 1}.invalid`;
     const cleanHost = rawHost.replace(/[^a-zA-Z0-9_.-]/g, '').replace(/^\.+/, '') || `record-${idx + 1}.invalid`;
-    const { provider, isV6 } = mapPfsenseDdnsProvider(d?.type);
+    const { provider, isKnown, isV6 } = mapPfsenseDdnsProvider(d?.type);
+    if (!isKnown) {
+      warnings.push(
+        `pfSense DynDNS entry "${cleanHost}" uses unrecognized provider "${String(d?.type ?? '').trim() || 'missing'}"; imported as provider "custom" (disabled) — verify the provider before enabling.`,
+      );
+    }
     // Security: omit <password>, API tokens, and <username> credentials.
     entries.push({
       provider,
@@ -1079,7 +1100,7 @@ export function importPfsenseConfig(xmlContent: string): ImportReport {
 
   // 10c. DynDNS (<dyndnses><dyndns>)
   const dyndnsEntries = toXmlArray(root.dyndnses?.dyndns);
-  const ddns = compileDdns(dyndnsEntries);
+  const ddns = compileDdns(dyndnsEntries, warnings);
   if (dyndnsEntries.length > 0) {
     warnings.push(`Detected ${dyndnsEntries.length} pfSense DynDNS record(s); API tokens must be re-entered.`);
     dyndnsEntries.forEach((d: any, idx: number) => {
@@ -1138,6 +1159,7 @@ export function importPfsenseConfig(xmlContent: string): ImportReport {
       myhostname: String(installed.postfix?.myhostname || hostname || 'mail.axonwall.local').trim() || 'mail.axonwall.local',
       mydomain: String(installed.postfix?.mydomain || domain || 'axonwall.local').trim() || 'axonwall.local',
       relayDomains: [],
+      mynetworks: ['127.0.0.0/8'],
       rspamdEnabled: Boolean(installed.rspamd),
       smtpPort: parsePortInt(installed.postfix?.smtp_port, 25),
     });
@@ -1162,12 +1184,25 @@ export function importPfsenseConfig(xmlContent: string): ImportReport {
         enabled: false,
         mode: 'ids',
         interfaces: suriIfaces.length > 0 ? Array.from(new Set(suriIfaces)) : ['wan'],
+        // No rule sources armed by import: schema default would fetch
+        // ET Open on enable; operator opts in explicitly.
+        ruleSources: [],
       });
     }
     if (installed.clamav) {
       hostDefense = HostMalwareDefenseConfigSchema.parse({
         enabled: false,
         clamavEnabled: true,
+        // Schema defaults arm every scanner + auto-quarantine; import
+        // only detected ClamAV, so keep the rest off until opted in.
+        rkhunterEnabled: false,
+        chkrootkitEnabled: false,
+        aideEnabled: false,
+        lynisEnabled: false,
+        yaraEnabled: false,
+        unhideEnabled: false,
+        debsumsEnabled: false,
+        autoQuarantineOnCritical: false,
       });
     }
     const detected = [
@@ -1231,10 +1266,17 @@ export function importPfsenseConfig(xmlContent: string): ImportReport {
     netflow = NetFlowConfigSchema.parse({
       enabled: false,
       mode: 'exporter',
+      // Schema defaults arm a 0.0.0.0:2055 collector listener plus
+      // alerting/topology; pfSense softflowd is export-only.
+      listeners: [],
+      exporterProfiles: [],
       selfExport: {
         enabled: false,
         targets,
       },
+      replicator: { enabled: false, targets: [] },
+      alerting: { enabled: false, rules: [] },
+      topologyOverlay: { enabled: false, windowSec: 60 },
     });
   }
   if (hasSyslog || hasNetflow) {
@@ -1341,14 +1383,46 @@ export function importPfsenseConfig(xmlContent: string): ImportReport {
     ...(mailGateway ? { mailGateway } : {}),
   };
 
+  // Dedupe keyed collections (first wins) and re-validate the
+  // assembled DesiredState so schema drift surfaces as warnings
+  // instead of silently shipping an invalid import.
+  const dedupe = <T,>(label: string, items: T[], key: (item: T) => string): T[] => {
+    const seen = new Set<string>();
+    return items.filter((item) => {
+      const k = key(item);
+      if (seen.has(k)) {
+        warnings.push(`Duplicate ${label} "${k}" in pfSense config; kept first occurrence.`);
+        return false;
+      }
+      seen.add(k);
+      return true;
+    });
+  };
+  state.interfaces = dedupe('interface', state.interfaces, (i) => i.name);
+  state.vlans = dedupe('VLAN', state.vlans, (v) => `${v.parentInterface}.${v.tag}`);
+  state.aliases = dedupe('alias', state.aliases, (a) => a.name);
+  state.gateways = dedupe('gateway', state.gateways, (g) => g.name);
+  state.gatewayGroups = dedupe('gateway group', state.gatewayGroups, (g) => g.name);
+  state.bridges = dedupe('bridge', state.bridges, (b) => b.name);
+  state.bonds = dedupe('bond', state.bonds, (b) => b.name);
+  state.virtualIps = dedupe('virtual IP', state.virtualIps, (v) => `${v.interface}/${v.ip}/${v.subnetBits}`);
+  const validation = DesiredStateSchema.safeParse(state);
+  if (!validation.success) {
+    for (const issue of validation.error.issues.slice(0, 20)) {
+      warnings.push(
+        `Imported DesiredState failed schema validation at ${issue.path.join('.') || '(root)'}: ${issue.message}`,
+      );
+    }
+  }
+
   return {
     success: true,
     vendor: 'pfsense',
     version,
     sourceFormat: 'pfSense XML (config.xml)',
-    interfacesCount: interfaces.length,
-    vlansCount: vlans.length,
-    aliasesCount: aliases.length,
+    interfacesCount: state.interfaces.length,
+    vlansCount: state.vlans.length,
+    aliasesCount: state.aliases.length,
     rulesCount: rules.length,
     natRulesCount: nat.length,
     dhcpSubnetsCount: subnets.length,
