@@ -733,3 +733,81 @@ describe('pfSense XML Importer', () => {
     expect(reviewIds).toContain('pfsense-observability');
   });
 });
+
+describe('pfSense compiler review follow-up (#49)', () => {
+  const wgKey = 'A'.repeat(43) + '=';
+
+  it('does not default WireGuard peers to wildcard allowedIps', () => {
+    const report = importPfsenseConfig(`<pfsense><installedpackages><wireguard>
+      <tunnels><item><name>tun_wg0</name><listenport>51820</listenport></item></tunnels>
+      <peers>
+        <item><tun>tun_wg0</tun><descr>no-allowed</descr><publickey>${wgKey}</publickey></item>
+        <item><tun>tun_wg0</tun><descr>short-key</descr><publickey>abc</publickey></item>
+        <item><tun>tun_missing</tun><descr>orphan</descr><publickey>${wgKey}</publickey><allowedips><row><address>10.0.0.2</address><mask>32</mask></row></allowedips></item>
+      </peers></wireguard></installedpackages></pfsense>`);
+    const peers = report.state.wireguard?.peers ?? [];
+    expect(peers).toHaveLength(1);
+    expect(peers[0]).toMatchObject({ name: 'no-allowed', allowedIps: [] });
+    expect(JSON.stringify(report.state)).not.toContain('0.0.0.0/0');
+    const w = report.warnings.join('\n');
+    expect(w).toContain('no wildcard default');
+    expect(w).toContain('short-key');
+    expect(w).toContain('orphan');
+    expect(w).toContain('dropped');
+  });
+
+  it('warns on tunnels beyond wg99 instead of silently dropping', () => {
+    const tunnels = Array.from({ length: 101 }, (_, i) =>
+      `<item><name>tun_wg${i}</name><listenport>${51820 + i}</listenport></item>`).join('');
+    const report = importPfsenseConfig(
+      `<pfsense><installedpackages><wireguard><tunnels>${tunnels}</tunnels></wireguard></installedpackages></pfsense>`);
+    expect(report.state.wireguard?.additionalInstances).toHaveLength(99);
+    expect(report.warnings.join('\n')).toContain('1 dropped');
+  });
+
+  it('warns on unknown DynDNS provider mapped to custom', () => {
+    const report = importPfsenseConfig(`<pfsense><dyndnses><dyndns>
+      <type>namecheap</type><host>gw</host><domainname>example.com</domainname><interface>wan</interface>
+    </dyndns></dyndnses></pfsense>`);
+    expect(report.state.ddns?.entries[0]).toMatchObject({ provider: 'custom', enabled: false });
+    expect(report.warnings.join('\n')).toContain('unrecognized provider "namecheap"');
+  });
+
+  it('does not arm nested schema defaults (netflow listener, suricata sources, scanners, mail mynetworks)', () => {
+    const report = importPfsenseConfig(`<pfsense>
+      <installedpackages>
+        <softflowd><config><host>10.0.0.99</host><port>2055</port><interface>lan</interface><version>9</version></config></softflowd>
+        <suricata><rule><item><interface>wan</interface></item></rule></suricata>
+        <clamav><enable>yes</enable></clamav>
+        <postfix><enable>yes</enable></postfix>
+      </installedpackages></pfsense>`);
+    expect(report.state.netflow?.listeners).toEqual([]);
+    expect(report.state.netflow?.alerting.enabled).toBe(false);
+    expect(report.state.netflow?.alerting.rules).toEqual([]);
+    expect(report.state.suricata?.ruleSources).toEqual([]);
+    expect(report.state.hostDefense).toMatchObject({
+      clamavEnabled: true, rkhunterEnabled: false, aideEnabled: false,
+      yaraEnabled: false, autoQuarantineOnCritical: false,
+    });
+    expect(report.state.mailGateway?.mynetworks).toEqual(['127.0.0.0/8']);
+  });
+
+  it('dedupes keyed collections and re-validates assembled state', () => {
+    const report = importPfsenseConfig(`<pfsense>
+      <aliases>
+        <alias><name>Dup</name><type>host</type><address>10.0.0.1</address></alias>
+        <alias><name>Dup</name><type>host</type><address>10.0.0.2</address></alias>
+      </aliases>
+      <gateways>
+        <gateway_item><name>GW</name><interface>wan</interface><gateway>10.0.0.254</gateway></gateway_item>
+        <gateway_item><name>GW</name><interface>wan</interface><gateway>10.0.0.253</gateway></gateway_item>
+      </gateways></pfsense>`);
+    expect(report.state.aliases).toHaveLength(1);
+    expect(report.state.aliases[0]?.entries).toEqual(['10.0.0.1']);
+    expect(report.state.gateways).toHaveLength(1);
+    expect(report.aliasesCount).toBe(1);
+    expect(report.warnings.join('\n')).toContain('Duplicate alias "Dup"');
+    expect(report.warnings.join('\n')).not.toContain('failed schema validation');
+    expect(DesiredStateSchema.safeParse(report.state).success).toBe(true);
+  });
+});
