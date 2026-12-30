@@ -478,11 +478,11 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   {
     id: 'cli-workstation',
     name: 'Modern Operator Shell & Editor (ZSH, Oh My Zsh, Starship, VIM & Neovim Super Configurator)',
-    version: '1.2.0',
+    version: '1.3.0',
     category: 'extension',
     defaultEnabled: false,
     description:
-      'Opt-in operator shell environment with ZSH, Oh My Zsh (https://ohmyz.sh), Starship cyber-emerald prompt, Neovim Super Configurator (axonwall-config / nui — zero-chrome Lua form TUI with full Vim motions), VIM syntax defaults, Tmux multiplexer, and deep stack autocompletions (kubectl, helm, k3s, zfs/zpool, nftables, wireguard, rosenpass, virsh, lxc, axonwallctl, axonwall-tui, axonwall-config).',
+      'Opt-in operator shell environment with ZSH, Oh My Zsh (https://ohmyz.sh), Starship cyber-emerald prompt, Neovim Super Configurator (axonwall-config / nui — zero-chrome Lua form TUI with full Vim motions), VIM syntax defaults, Tmux & Byobu multiplexers, and deep stack autocompletions (kubectl, helm, k3s, zfs/zpool, nftables, wireguard, rosenpass, virsh, lxc, axonwallctl, axonwall-tui, axonwall-config).',
     author: 'EluvixOS Core',
     systemdUnits: [],
     privileges: ['system.users', 'system.hardware'],
@@ -491,6 +491,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
         'zsh',
         'starship',
         'tmux',
+        'byobu',
         'zsh-autosuggestions',
         'zsh-syntax-highlighting',
         'fzf',
@@ -507,6 +508,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
         'neovim',
         'starship',
         'tmux',
+        'byobu',
         'zsh-vcs',
         'fzf',
         'zoxide',
@@ -522,6 +524,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
         'neovim',
         'starship',
         'tmux',
+        'byobu',
         'zsh-autosuggestions',
         'zsh-syntax-highlighting',
         'fzf',
@@ -534,7 +537,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
         'helm',
       ],
     },
-    cliBinaries: ['zsh', 'vim', 'nvim', 'starship', 'tmux'],
+    cliBinaries: ['zsh', 'vim', 'nvim', 'starship', 'tmux', 'byobu'],
     // VIM + NEOVIM ARE BUNDLED, NOT SYSTEM-INSTALLED — Debian only.
     // vim is DROPPED entirely: vi/vim become symlinks to the bundled
     // nvim in the plugin's bin/ dir, so the vim .deb set is not
