@@ -66,7 +66,7 @@ func run(manifestsDir, ref, out string) error {
 	// community/extension directories (e.g., decknexus) that coexist in
 	// plugins/plugins/ so advancing the submodule does not break generation.
 	// Sorted: the order check below compares against sorted ids.
-	want := []string{"caching-proxy", "dns-authority", "mail-gateway", "netboot-pxe", "reverse-proxy-waf"}
+	want := []string{"caching-proxy", "dns-authority", "mail-gateway", "netboot-pxe", "qemu-guest-agent", "reverse-proxy-waf"}
 	wantSet := make(map[string]bool, len(want))
 	for _, id := range want {
 		wantSet[id] = true

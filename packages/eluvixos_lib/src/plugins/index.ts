@@ -66,6 +66,7 @@ import netbootPxeManifest from './catalog/netboot-pxe.json' with { type: 'json' 
 import reverseProxyWafManifest from './catalog/reverse-proxy-waf.json' with { type: 'json' };
 import decknexusManifest from './catalog/decknexus.json' with { type: 'json' };
 import dnsAuthorityManifest from './catalog/dns-authority.json' with { type: 'json' };
+import qemuGuestAgentManifest from './catalog/qemu-guest-agent.json' with { type: 'json' };
 export type { PluginManifest, PluginStarterPack };
 export { PLUGIN_STARTER_PACKS, findStarterPackById };
 
@@ -1893,6 +1894,7 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
   validatePluginManifest(reverseProxyWafManifest),
   validatePluginManifest(decknexusManifest),
   validatePluginManifest(dnsAuthorityManifest),
+  validatePluginManifest(qemuGuestAgentManifest),
   {
     id: 'gatus-ntfy',
     name: 'Gatus Synthetic Probing + ntfy Push Alerts',
