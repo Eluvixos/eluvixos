@@ -212,8 +212,8 @@ if [[ -z "${AXONWALL_VERSION}" ]]; then
   echo "[!] ERROR: AXONWALL_UKI_VERSION is missing or empty; refusing to build with unpinned Axonwall Edge artifacts." >&2
   exit 1
 fi
-AXONWALL_AMD64_SHA256="08624c5ea9640b901ee18da2648eb274f276f62dee84fdbb7c459d40c090b300"
-AXONWALL_UKI_VIRTIO_SHA256="b7567f5a4fd8049ec33ef5658a3c82a6d23ac5ee9add3b049869e492fe22ef8e"
+AXONWALL_AMD64_SHA256="abb2a7f06712b0af6ac0bcdeccf8cc2e8206e21f32bbbd523ae78f55be7da32c"
+AXONWALL_UKI_VIRTIO_SHA256="4841cb1a2365f2a4ee92598bab8f48a2edef88e4e21d6bcb19889f2c10537e98"
 if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == "k3s-storage" ]]; then
   if [[ -f "${WORK_DIR}/usr/sbin/axonwall-satellite" ]]; then
     :

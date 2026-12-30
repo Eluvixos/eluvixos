@@ -202,7 +202,7 @@ type FleetPairingUpsertNodeInput struct {
 	ClonePortForwardsFrom string
 }
 
-const DefaultAxonwallUkiVersion = "0.30.1"
+const DefaultAxonwallUkiVersion = "0.31.0"
 
 type FleetPairingHooks struct {
 	now                   func() time.Time

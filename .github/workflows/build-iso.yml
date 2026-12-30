@@ -572,6 +572,8 @@ jobs:
       - name: Sign Release Checksums & Verify Signatures
         env:
           AXONWALL_RELEASE_SIGNING_KEY: ${{ secrets.AXONWALL_RELEASE_SIGNING_KEY }}
+          AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
+          AXONWALL_UKI_SIGNING_KEY: ${{ secrets.AXONWALL_UKI_SIGNING_KEY }}
           ALLOWED_RELEASE_KEY_FPS: ${{ vars.ALLOWED_RELEASE_KEY_FPS }}
           LEGACY_RELEASE_KEY_FPS: "638e13c7bc97162b858186f2cc9fb80bd98b3ade939a7f9bc37704b47554f1c7"
         run: |
@@ -840,12 +842,43 @@ jobs:
             fi
           done
 
+          # Extract & re-sign Edge UKI with EluvixOS Secure Boot key + detached binary .efi.sig
+          ngfw_deb="$(ls release-assets/eluvixos_[0-9]*.deb 2>/dev/null | head -n1 || true)"
+          if [ -n "$ngfw_deb" ]; then
+            rm -rf "$keyring_dir/ngfw-extract"
+            dpkg-deb -x "$ngfw_deb" "$keyring_dir/ngfw-extract"
+            if [ -s "$keyring_dir/ngfw-extract/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi" ]; then
+              cp "$keyring_dir/ngfw-extract/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi" release-assets/axonwall-edge-sku-vm-virtio.efi
+              if [ -n "${AXONWALL_UKI_SIGNING_CERT:-}" ] && [ -n "${AXONWALL_UKI_SIGNING_KEY:-}" ]; then
+                sudo apt-get update -y >/dev/null
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sbsigntool >/dev/null
+                uki_cert="$keyring_dir/uki-sign-cert.pem"
+                uki_key="$keyring_dir/uki-sign-key.pem"
+                printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
+                printf '%s\n' "$AXONWALL_UKI_SIGNING_KEY" > "$uki_key"
+                chmod 600 "$uki_key"
+                sbattach --remove release-assets/axonwall-edge-sku-vm-virtio.efi || true
+                sbsign --key "$uki_key" --cert "$uki_cert" \
+                  --output release-assets/axonwall-edge-sku-vm-virtio.efi.signed \
+                  release-assets/axonwall-edge-sku-vm-virtio.efi
+                sbverify --cert "$uki_cert" release-assets/axonwall-edge-sku-vm-virtio.efi.signed
+                mv -f release-assets/axonwall-edge-sku-vm-virtio.efi.signed release-assets/axonwall-edge-sku-vm-virtio.efi
+              fi
+              (cd release-assets && sha256sum axonwall-edge-sku-vm-virtio.efi > axonwall-edge-sku-vm-virtio.efi.sha256)
+              openssl dgst -sha256 -sign "$key_file" -out release-assets/axonwall-edge-sku-vm-virtio.efi.sig release-assets/axonwall-edge-sku-vm-virtio.efi
+              test -s release-assets/axonwall-edge-sku-vm-virtio.efi.sig || { echo "::error::Missing detached UKI signature release-assets/axonwall-edge-sku-vm-virtio.efi.sig"; exit 1; }
+              openssl dgst -sha256 -verify "$matched_pub" -signature release-assets/axonwall-edge-sku-vm-virtio.efi.sig release-assets/axonwall-edge-sku-vm-virtio.efi
+            fi
+            rm -rf "$keyring_dir/ngfw-extract"
+          fi
+
           signed_count=0
           for sha in \
             release-assets/*.deb.sha256 \
             release-assets/*.tar.gz.sha256 \
             release-assets/*.iso.sha256 \
-            release-assets/*.qcow2.sha256; do
+            release-assets/*.qcow2.sha256 \
+            release-assets/*.efi.sha256; do
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
             signed_count=$((signed_count + 1))
           done
@@ -1048,6 +1081,8 @@ jobs:
       - name: Sign Rolling Checksums & Verify Signatures
         env:
           AXONWALL_RELEASE_SIGNING_KEY: ${{ secrets.AXONWALL_RELEASE_SIGNING_KEY }}
+          AXONWALL_UKI_SIGNING_CERT: ${{ secrets.AXONWALL_UKI_SIGNING_CERT }}
+          AXONWALL_UKI_SIGNING_KEY: ${{ secrets.AXONWALL_UKI_SIGNING_KEY }}
           ALLOWED_RELEASE_KEY_FPS: ${{ vars.ALLOWED_RELEASE_KEY_FPS }}
           LEGACY_RELEASE_KEY_FPS: "638e13c7bc97162b858186f2cc9fb80bd98b3ade939a7f9bc37704b47554f1c7"
         run: |
@@ -1313,6 +1348,34 @@ jobs:
               rm -f "$pkg_matched"
             fi
           done
+          ngfw_deb="$(ls release-assets/eluvixos_[0-9]*.deb 2>/dev/null | head -n1 || true)"
+          if [ -n "$ngfw_deb" ]; then
+            rm -rf "$keyring_dir/ngfw-extract"
+            dpkg-deb -x "$ngfw_deb" "$keyring_dir/ngfw-extract"
+            if [ -s "$keyring_dir/ngfw-extract/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi" ]; then
+              cp "$keyring_dir/ngfw-extract/usr/lib/eluvixos/edge/slot-A/axonwall-edge-sku-vm-virtio.efi" release-assets/axonwall-edge-sku-vm-virtio.efi
+              if [ -n "${AXONWALL_UKI_SIGNING_CERT:-}" ] && [ -n "${AXONWALL_UKI_SIGNING_KEY:-}" ]; then
+                sudo apt-get update -y >/dev/null
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sbsigntool >/dev/null
+                uki_cert="$keyring_dir/uki-sign-cert.pem"
+                uki_key="$keyring_dir/uki-sign-key.pem"
+                printf '%s\n' "$AXONWALL_UKI_SIGNING_CERT" > "$uki_cert"
+                printf '%s\n' "$AXONWALL_UKI_SIGNING_KEY" > "$uki_key"
+                chmod 600 "$uki_key"
+                sbattach --remove release-assets/axonwall-edge-sku-vm-virtio.efi || true
+                sbsign --key "$uki_key" --cert "$uki_cert" \
+                  --output release-assets/axonwall-edge-sku-vm-virtio.efi.signed \
+                  release-assets/axonwall-edge-sku-vm-virtio.efi
+                sbverify --cert "$uki_cert" release-assets/axonwall-edge-sku-vm-virtio.efi.signed
+                mv -f release-assets/axonwall-edge-sku-vm-virtio.efi.signed release-assets/axonwall-edge-sku-vm-virtio.efi
+              fi
+              (cd release-assets && sha256sum axonwall-edge-sku-vm-virtio.efi > axonwall-edge-sku-vm-virtio.efi.sha256)
+              openssl dgst -sha256 -sign "$key_file" -out release-assets/axonwall-edge-sku-vm-virtio.efi.sig release-assets/axonwall-edge-sku-vm-virtio.efi
+              test -s release-assets/axonwall-edge-sku-vm-virtio.efi.sig || { echo "::error::Missing detached UKI signature release-assets/axonwall-edge-sku-vm-virtio.efi.sig"; exit 1; }
+              openssl dgst -sha256 -verify "$matched_pub" -signature release-assets/axonwall-edge-sku-vm-virtio.efi.sig release-assets/axonwall-edge-sku-vm-virtio.efi
+            fi
+            rm -rf "$keyring_dir/ngfw-extract"
+          fi
           signed_count=0
           for sha in release-assets/*.sha256; do
             openssl dgst -sha256 -sign "$key_file" -out "${sha}.sig" "$sha"
