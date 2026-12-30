@@ -343,7 +343,7 @@ export async function getAgentStatus(): Promise<AgentStatus> {
   const mockState = getMockApplyState();
   return {
     nodeId: `axonwall-${os.hostname()}`,
-    version: '0.37.2',
+    version: '0.38.0',
     uptimeSeconds: Math.floor(os.uptime()),
     activeBundleHash: mockState.activeBundleHash,
     pendingConfirm: mockState.pendingConfirm,
@@ -2877,7 +2877,7 @@ function getCurrentInstalledVersion(): string {
       }
     } catch {}
   }
-  return '0.37.2';
+  return '0.38.0';
 }
 
 function compareSemver(v1: string, v2: string): number {
@@ -3838,7 +3838,7 @@ export async function applySystemFirmwareUpdate(targetSlot: 'A' | 'B'): Promise<
 
     const currentVersion = getCurrentInstalledVersion();
     const release = await getReleaseInfo(true);
-    const targetVersion = (release.latestVersion || '0.37.2').replace(/[^0-9a-zA-Z._-]/g, '');
+    const targetVersion = (release.latestVersion || '0.38.0').replace(/[^0-9a-zA-Z._-]/g, '');
 
     // 1. Delegate privileged firmware update to root daemon (axonwalld) first
     const daemonResp = await callAgentApi<any>(
