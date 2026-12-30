@@ -11,6 +11,6 @@ describe('Vault Proxmox Backup integration (Spec 007)', () => {
       encoding: 'utf8',
       timeout: 60_000,
     });
-    expect(out).toContain('PASS: all Vault Proxmox Backup checks passed!');
+    expect(out).toContain('PASS: all Vault Proxmox Backup & Permafrost Control Plane checks passed!');
   }, 60_000);
 });
