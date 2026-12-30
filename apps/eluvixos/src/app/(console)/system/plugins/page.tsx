@@ -377,14 +377,7 @@ export default function PluginManagerPage() {
         text: `${id} toggled (${res.message})${autoDisabledNote}`,
       });
     } catch (err: any) {
-      if (err?.message?.includes('Failed to find Server Action')) {
-        window.location.reload();
-        return;
-      }
-      setStatusBanner({
-        type: 'error',
-        text: err?.message || 'Failed to update appliance role',
-      });
+      handlePluginError(err, 'Failed to update appliance role');
     } finally {
       setSavingRole(null);
     }
@@ -520,14 +513,7 @@ export default function PluginManagerPage() {
         text: `${id} is now ${!isCurrentlyEnabled ? 'enabled' : 'disabled'}${depNotice} (${res.message})`,
       });
     } catch (err: any) {
-      if (err?.message?.includes('Failed to find Server Action')) {
-        window.location.reload();
-        return;
-      }
-      setStatusBanner({
-        type: 'error',
-        text: err?.message || `Failed to toggle plugin ${id}`,
-      });
+      handlePluginError(err, `Failed to toggle plugin ${id}`);
     } finally {
       setSavingRole(null);
     }
@@ -593,17 +579,33 @@ export default function PluginManagerPage() {
         text: `${installSummary}Enabled ${pack.name} (${packRes.enabledPlugins.length} plugins). (${applyRes.message})${haNotice}`,
       });
     } catch (err: any) {
-      if (err?.message?.includes('Failed to find Server Action')) {
-        window.location.reload();
-        return;
-      }
-      setStatusBanner({
-        type: 'error',
-        text: err?.message || `Failed to install starter pack ${packId}`,
-      });
+      handlePluginError(err, `Failed to install starter pack ${packId}`);
     } finally {
       setPackLoading(null);
     }
+  };
+
+  const handlePluginError = (err: unknown, fallback: string) => {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (msg.includes('Failed to find Server Action')) {
+      window.location.reload();
+      return;
+    }
+    const isServerTimeout =
+      msg.includes('An unexpected response was received from the server') ||
+      /\b(502|504|timeout|timed out)\b/i.test(msg);
+    if (isServerTimeout) {
+      void refreshLivePlugins();
+      setStatusBanner({
+        type: 'error',
+        text: 'The request timed out while the host daemon was still installing packages in the background. Live plugin status has been refreshed — click Refresh Status in a moment if installation is still in progress.',
+      });
+      return;
+    }
+    setStatusBanner({
+      type: 'error',
+      text: msg || fallback,
+    });
   };
 
   const matchesFilterGroup = (plugin: PluginManifest, group: PluginFilterGroup): boolean => {
