@@ -171,7 +171,7 @@ function loadFleetMtlsOptions(): { cert?: Buffer; key?: Buffer; ca?: Buffer } {
 async function requestControllerJson<T>(
   baseUrl: string,
   token: string,
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   reqPath: string,
   body?: unknown,
   timeoutMs = 4000
