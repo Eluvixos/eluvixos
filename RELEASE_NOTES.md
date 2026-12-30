@@ -6,6 +6,19 @@ Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signa
 
 ---
 
+## `v0.39.0` (2026-12-30) — Feature Release: Eluvix Permafrost GA, Fleet Vault Attestation, Storage/Guest Plugins & Engineering Journal
+
+Consolidates the **Eluvix Permafrost** (`vault` Edition) `:8443` Glass Console and Fleet Central pinned-TLS attestation, expanded storage/guest/operator plugins (`qemu-guest-agent`, `smartmontools`, `/system/zfs`, `fclones`, `byobu`), Node.js `24.24.0` LTS and commit-signed Tri-BOM provenance, and the launch of [`blog.eluvix.com`](https://blog.eluvix.com/posts/eluvixos-v0-39-0-permafrost-glass-console-and-sovereign-ecosystem/).
+
+### Highlights
+
+- **Eluvix Permafrost GA (`:8443`, `axonwall-vault-ui`, `axonwall-vault-ratchet`, `axonwall-vault-firewall`)**: Zero-privilege pure-Go HTTPS Glass Console (`User=axonwall-vault`, empty `CapabilityBoundingSet`, zero S3/PBS admin secrets in memory), turnkey Day-0 client bootstrap snippets, one-way Day-0 sealing, monotonic `1–3650d` `COMPLIANCE` retention ratcheting (`HTTP 409` on decrease), dual-plane VLAN isolation (`:22`/`:8443` vs `:8333`/`:8007`) with dual-stack empty-set closure, and Fleet Central pinned-TLS SHA-256 attestation across `/fleet` and `/compute/backups`.
+- **Storage, Guest & Operator Plugins**: Shipped `qemu-guest-agent` (`fsfreeze` quiescing & IP reporting), `smartmontools` (`/system/smart`), interactive `/system/zfs` pool manager, static `musl` `fclones` (`v0.35.0`) deduplicator, `byobu` in `cli-workstation` (`v1.3.0`), and first-admin LDAP/GitHub SSH key installer provisioning.
+- **Sovereign Runtime & Supply-Chain Provenance**: Standardized on Node.js `24.24.0` LTS via `apt.eluvix.com` and commit-signed Tri-BOM attestation (CycloneDX 1.6 / SPDX 2.3 SBOM, AI-BOM, NIST PQC Crypto-BOM via keyless Sigstore Cosign OIDC).
+- **Public Journal & Security Posture**: Launched [`blog.eluvix.com`](https://blog.eluvix.com) and linked it from `eluvix.com` alongside the Permafrost portal, RFC 9116 `security.txt`, and published PGP public key.
+
+---
+
 ## `v0.38.3` (2026-12-29) — Patch Release: Eluvix Permafrost `:8443` Glass Console, Retention Ratchet & Fleet Attestation
 
 Ships the zero-privilege **Eluvix Permafrost** (`eluvixos-vault`) Glass Console on `:8443`, monotonic WORM retention ratcheting, dual-plane subnet isolation firewalling, periodic status snapshots with console login banner integration, and Fleet Central pinned-TLS attestation across `/fleet` and `/compute/backups`, along with full documentation updates across `Eluvixos/docs`, `README.md`, and `PROXMOX_VAULT_QUICKSTART.md`.

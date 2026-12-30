@@ -14,7 +14,7 @@
 [![Control Plane](https://img.shields.io/badge/Daemon-Go_1.26+%20%26%20TypeScript-00ADD8.svg)](https://golang.org/)
 [![Appliance](https://img.shields.io/badge/Appliance-Debian_13_Trixie_%7C_ZFSBootMenu_&_Btrfs+Snapper-A80030.svg)](https://www.debian.org/)
 
-[Website](https://eluvix.com) • [Documentation (26 Guides)](https://eluvix.com/docs) • [Releases & Checksums](https://eluvix.com/releases) • [Release Notes](RELEASE_NOTES.md) • [2-Host HA Setup Guide](https://eluvix.com/docs/high-availability) • [Proxmox Mini EFI Edge Guide](https://eluvix.com/docs/proxmox-mini-edge) • [Vault Operator Guide](https://eluvix.com/docs/vault-operator-guide) • [Terraform Provider](apps/terraform-provider-axonwall/README.md) • [Business Plan](business-plan.md)
+[Website](https://eluvix.com) • [Blog](https://blog.eluvix.com) • [Documentation (26 Guides)](https://eluvix.com/docs) • [Releases & Checksums](https://eluvix.com/releases) • [Release Notes](RELEASE_NOTES.md) • [2-Host HA Setup Guide](https://eluvix.com/docs/high-availability) • [Proxmox Mini EFI Edge Guide](https://eluvix.com/docs/proxmox-mini-edge) • [Vault Operator Guide](https://eluvix.com/docs/vault-operator-guide) • [Terraform Provider](apps/terraform-provider-axonwall/README.md) • [Business Plan](business-plan.md)
 
 </div>
 
