@@ -1,0 +1,23 @@
+# Multi-stage build for eluvixos-vault-ui (Dual-Mode On-Prem + BaaS Permafrost Glass Console)
+FROM golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS builder
+
+WORKDIR /src
+COPY apps/eluvixos-vault-ui/go.mod ./
+COPY apps/eluvixos-vault-ui/*.go ./
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /bin/axonwall-vault-ui .
+
+FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 1001 permafrost \
+    && useradd --system --uid 1001 --gid 1001 --no-create-home permafrost \
+    && mkdir -p /etc/eluvixos /var/lib/eluvixos/vault/tenants \
+    && chown -R 1001:1001 /etc/eluvixos /var/lib/eluvixos
+
+COPY --from=builder /bin/axonwall-vault-ui /usr/sbin/axonwall-vault-ui
+
+USER 1001:1001
+EXPOSE 8443
+ENTRYPOINT ["/usr/sbin/axonwall-vault-ui"]

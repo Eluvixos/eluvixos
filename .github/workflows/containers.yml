@@ -45,6 +45,8 @@ jobs:
             dockerfile: deploy/docker/Dockerfile.ui
           - component: axonwall-controller
             dockerfile: deploy/docker/Dockerfile.controller
+          - component: permafrost-ui
+            dockerfile: deploy/docker/Dockerfile.permafrost-ui
           # Hunt S6-6: decknexus is deliberately NOT in this matrix.
           # Its source lives outside this repo (see
           # Dockerfile.decknexus), so building it here would fail or

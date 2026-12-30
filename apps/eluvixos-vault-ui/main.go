@@ -36,15 +36,33 @@ const (
 )
 
 type ServerConfig struct {
-	ListenAddr      string
-	ConfDir         string
-	DataDir         string
-	CertFile        string
-	KeyFile         string
-	S3ProbeAddr     string
-	PBSProbeAddr    string
-	InsecureHTTP    bool
-	RatchetExecutor func(req RatchetQueueRequest) (RatchetQueueResult, error)
+	ListenAddr             string
+	ConfDir                string
+	DataDir                string
+	CertFile               string
+	KeyFile                string
+	S3ProbeAddr            string
+	PBSProbeAddr           string
+	InsecureHTTP           bool
+	RatchetExecutor        func(req RatchetQueueRequest) (RatchetQueueResult, error)
+	Mode                   string
+	LDAPURL                string
+	LDAPBaseDN             string
+	LDAPUserDNTemplate     string
+	LDAPCAFile             string
+	LDAPInsecureSkipVerify bool
+	LDAPRequiredGroup      string
+	LDAPAdminGroups        string
+	LDAPAuthenticator      func(username, password string) (*LDAPUser, error)
+	BillamaAPIURL          string
+	BillamaPortalURL       string
+	BillamaAPIKey          string
+	BillamaEnforce         bool
+	S3AdminEndpoint        string
+	S3AdminAccessKey       string
+	S3AdminSecretKey       string
+	PublicS3URL            string
+	KeyPepper              string
 }
 
 type VaultStatusSnapshot struct {
@@ -205,7 +223,12 @@ const (
 )
 
 type sessionRecord struct {
-	expiresAt time.Time
+	expiresAt   time.Time
+	username    string
+	displayName string
+	email       string
+	groups      []string
+	isAdmin     bool
 }
 
 type failBucket struct {
@@ -240,6 +263,30 @@ func NewVaultUIServer(cfg ServerConfig) *VaultUIServer {
 	if cfg.PBSProbeAddr == "" {
 		cfg.PBSProbeAddr = "127.0.0.1:8007"
 	}
+	if cfg.Mode == "" {
+		cfg.Mode = "onprem"
+	}
+	if cfg.LDAPURL == "" {
+		cfg.LDAPURL = "ldap://freeipa.freeipa.svc.cluster.local:389"
+	}
+	if cfg.LDAPBaseDN == "" {
+		cfg.LDAPBaseDN = "cn=users,cn=accounts,dc=billama,dc=net"
+	}
+	if cfg.LDAPUserDNTemplate == "" {
+		cfg.LDAPUserDNTemplate = "uid=%s," + cfg.LDAPBaseDN
+	}
+	if cfg.LDAPAdminGroups == "" {
+		cfg.LDAPAdminGroups = "admins,permafrost-admins"
+	}
+	if cfg.BillamaAPIURL == "" {
+		cfg.BillamaAPIURL = "http://billama.billama.svc.cluster.local:3000"
+	}
+	if cfg.BillamaPortalURL == "" {
+		cfg.BillamaPortalURL = "https://portal.billama.net"
+	}
+	if cfg.PublicS3URL == "" {
+		cfg.PublicS3URL = "https://s3-permafrost.eluvix.com"
+	}
 	return &VaultUIServer{
 		cfg:       cfg,
 		sessions:  make(map[string]sessionRecord),
@@ -250,6 +297,7 @@ func NewVaultUIServer(cfg ServerConfig) *VaultUIServer {
 func (s *VaultUIServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/v1/vault/mode", s.handleMode)
 	mux.HandleFunc("/api/v1/vault/health", s.handleHealth)
 	mux.HandleFunc("/api/v1/vault/session", s.handleSession)
 	mux.HandleFunc("/api/v1/vault/status", s.handleStatus)
@@ -257,6 +305,12 @@ func (s *VaultUIServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/vault/day0-bootstrap", s.handleDay0Bootstrap)
 	mux.HandleFunc("/api/v1/vault/seal-day0", s.handleSealDay0)
 	mux.HandleFunc("/api/v1/vault/ratchet-retention", s.handleRatchetRetention)
+	mux.HandleFunc("/api/v1/baas/me", s.handleBaaSMe)
+	mux.HandleFunc("/api/v1/baas/provision", s.handleBaaSProvision)
+	mux.HandleFunc("/api/v1/baas/ratchet-retention", s.handleBaaSRatchet)
+	mux.HandleFunc("/api/v1/baas/seal-credentials", s.handleBaaSSeal)
+	mux.HandleFunc("/api/v1/baas/rotate-credentials", s.handleBaaSRotate)
+	mux.HandleFunc("/api/v1/baas/attestation", s.handleBaaSAttestation)
 	return s.withSecurityHeaders(mux)
 }
 
@@ -707,8 +761,9 @@ func (s *VaultUIServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"product":    "eluvix-permafrost",
+		"mode":       s.cfg.Mode,
 		"edition":    readTrimmedFile(filepath.Join(s.cfg.ConfDir, "edition"), "vault"),
-		"version":    readTrimmedFile(filepath.Join(s.cfg.ConfDir, "version"), "0.37.0"),
+		"version":    readTrimmedFile(filepath.Join(s.cfg.ConfDir, "version"), "0.39.0"),
 		"s3Up":       probeTCP(s.cfg.S3ProbeAddr, 500*time.Millisecond),
 		"sealedDay0": sealed,
 		"timestamp":  time.Now().UTC().Format(time.RFC3339),
@@ -718,6 +773,24 @@ func (s *VaultUIServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *VaultUIServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if s.isBaaSMode() {
+			if sess, ok := s.authenticateSessionRecord(r); ok && sess.username != "" {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"authenticated": true,
+					"role":          "tenant",
+					"mode":          "baas",
+					"user": map[string]any{
+						"uid":         sess.username,
+						"displayName": sess.displayName,
+						"email":       sess.email,
+						"isAdmin":     sess.isAdmin,
+					},
+				})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"authenticated": false, "role": "none", "mode": "baas"})
+			return
+		}
 		role, limited := s.authenticateRequest(r)
 		if limited {
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{"authenticated": false, "error": "rate limited"})
@@ -732,8 +805,13 @@ func (s *VaultUIServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"authenticated": role != roleNone,
 			"role":          roleName,
+			"mode":          "onprem",
 		})
 	case http.MethodPost:
+		if s.isBaaSMode() {
+			s.handleBaaSLogin(w, r)
+			return
+		}
 		if r.Header.Get("X-Permafrost-Request") != "1" {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "missing CSRF header X-Permafrost-Request"})
 			return
@@ -1189,6 +1267,23 @@ func main() {
 	flag.StringVar(&cfg.CertFile, "cert", envOrDefault("VAULT_UI_CERT", ""), "TLS certificate file (default <conf-dir>/certs/hub.crt)")
 	flag.StringVar(&cfg.KeyFile, "key", envOrDefault("VAULT_UI_KEY", ""), "TLS private key file (default <conf-dir>/certs/hub.key)")
 	flag.BoolVar(&cfg.InsecureHTTP, "insecure-http", os.Getenv("VAULT_UI_INSECURE_HTTP") == "1", "Serve plain HTTP (for loopback tests only)")
+	flag.StringVar(&cfg.Mode, "mode", envOrDefault("VAULT_UI_MODE", "onprem"), "UI mode: onprem or baas")
+	flag.StringVar(&cfg.LDAPURL, "ldap-url", envOrDefault("VAULT_LDAP_URL", "ldap://freeipa.freeipa.svc.cluster.local:389"), "FreeIPA LDAP/LDAPS URL for BaaS mode")
+	flag.StringVar(&cfg.LDAPBaseDN, "ldap-base-dn", envOrDefault("VAULT_LDAP_BASE_DN", "cn=users,cn=accounts,dc=billama,dc=net"), "FreeIPA user search base DN")
+	flag.StringVar(&cfg.LDAPUserDNTemplate, "ldap-user-dn-template", envOrDefault("VAULT_LDAP_USER_DN_TEMPLATE", ""), "FreeIPA user DN template (default uid=%s,<base-dn>)")
+	flag.StringVar(&cfg.LDAPCAFile, "ldap-ca-file", envOrDefault("VAULT_LDAP_CA_FILE", ""), "Optional PEM CA bundle for LDAPS")
+	cfg.LDAPInsecureSkipVerify = os.Getenv("VAULT_LDAP_INSECURE_SKIP_VERIFY") == "1"
+	flag.StringVar(&cfg.LDAPRequiredGroup, "ldap-required-group", envOrDefault("VAULT_LDAP_REQUIRED_GROUP", ""), "Optional FreeIPA group required for BaaS access")
+	flag.StringVar(&cfg.LDAPAdminGroups, "ldap-admin-groups", envOrDefault("VAULT_LDAP_ADMIN_GROUPS", "admins,permafrost-admins"), "Comma-separated FreeIPA admin groups")
+	flag.StringVar(&cfg.BillamaAPIURL, "billama-api-url", envOrDefault("VAULT_BILLAMA_API_URL", "http://billama.billama.svc.cluster.local:3000"), "Billama internal API base URL")
+	flag.StringVar(&cfg.BillamaPortalURL, "billama-portal-url", envOrDefault("VAULT_BILLAMA_PORTAL_URL", "https://portal.billama.net"), "Billama public billing portal URL")
+	cfg.BillamaAPIKey = strings.TrimSpace(os.Getenv("VAULT_BILLAMA_API_KEY"))
+	cfg.BillamaEnforce = os.Getenv("VAULT_BILLAMA_ENFORCE") != "0"
+	flag.StringVar(&cfg.S3AdminEndpoint, "s3-admin-endpoint", envOrDefault("VAULT_S3_ADMIN_ENDPOINT", ""), "SeaweedFS S3 admin endpoint for BaaS provisioning")
+	cfg.S3AdminAccessKey = strings.TrimSpace(os.Getenv("VAULT_S3_ADMIN_ACCESS_KEY"))
+	cfg.S3AdminSecretKey = strings.TrimSpace(os.Getenv("VAULT_S3_ADMIN_SECRET_KEY"))
+	flag.StringVar(&cfg.PublicS3URL, "public-s3-url", envOrDefault("VAULT_PUBLIC_S3_URL", "https://s3-permafrost.eluvix.com"), "Public S3 endpoint shown in BaaS snippets")
+	cfg.KeyPepper = strings.TrimSpace(os.Getenv("VAULT_KEY_PEPPER"))
 	flag.Parse()
 
 	ui := NewVaultUIServer(cfg)

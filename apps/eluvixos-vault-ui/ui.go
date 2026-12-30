@@ -269,9 +269,9 @@ const glassConsoleHTML = `<!DOCTYPE html>
   <div id="msgBanner" class="banner"></div>
 
   <section id="loginView" class="card login-box hidden">
-    <div class="eyebrow mono" style="margin-bottom:6px">Operator Authentication</div>
-    <div style="font-size:18px;font-weight:700;margin-bottom:8px">Unlock Permafrost Glass Console</div>
-    <p class="sub" style="margin-top:0">
+    <div class="eyebrow mono" style="margin-bottom:6px" id="loginEyebrow">Operator Authentication</div>
+    <div style="font-size:18px;font-weight:700;margin-bottom:8px" id="loginTitle">Unlock Permafrost Glass Console</div>
+    <p class="sub" style="margin-top:0" id="loginDesc">
       Sign in with the appliance initial administrator password (<span class="mono">/etc/eluvixos/initial-admin-password</span>)
       or <span class="mono">VAULT_UI_OPERATOR_TOKEN</span> from <span class="mono">/etc/eluvixos/vault-operator.env</span>.
     </p>
@@ -279,6 +279,107 @@ const glassConsoleHTML = `<!DOCTYPE html>
       <input id="loginSecret" type="password" placeholder="Operator password or token" autocomplete="current-password" required>
       <button class="primary" type="submit" style="justify-content:center">Unlock Glass Console</button>
     </form>
+  </section>
+
+  <section id="baasLoginView" class="card login-box hidden">
+    <div class="eyebrow mono" style="margin-bottom:6px">FreeIPA Single Sign-On</div>
+    <div style="font-size:18px;font-weight:700;margin-bottom:8px">Sign in to Permafrost BaaS</div>
+    <p class="sub" style="margin-top:0">
+      Authenticate with your <strong>Kaus FreeIPA</strong> directory credentials. Billing, credits, and invoices are managed in <a href="https://portal.billama.net" target="_blank" rel="noopener" style="color:var(--cyan)" id="baasLoginBillingLink">Billama</a>.
+    </p>
+    <form id="baasLoginForm" style="display:flex;flex-direction:column;gap:10px;margin-top:14px">
+      <input id="baasUser" type="text" placeholder="FreeIPA username (uid)" autocomplete="username" required style="background:#020617;border:1px solid var(--border);color:var(--text);padding:8px 11px;border-radius:8px;font-size:13px">
+      <input id="baasPass" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button class="primary" type="submit" style="justify-content:center">Sign in with FreeIPA</button>
+    </form>
+  </section>
+
+  <section id="baasDashboardView" class="hidden">
+    <div class="grid-4">
+      <div class="card" style="margin:0">
+        <div class="k mono">Tenant WORM Bucket</div>
+        <div class="v-lg mono" id="bCardMode">—</div>
+        <div class="sub" id="bCardBucketSub">—</div>
+      </div>
+      <div class="card" style="margin:0">
+        <div class="k mono">Storage Quota &amp; Usage</div>
+        <div class="v-lg mono" id="bCardQuota">—</div>
+        <div class="sub" id="bCardQuotaSub">—</div>
+      </div>
+      <div class="card" style="margin:0">
+        <div class="k mono">Plan &amp; Billama Billing</div>
+        <div class="v-lg mono" id="bCardPlan">—</div>
+        <div class="sub" id="bCardBillSub">—</div>
+      </div>
+      <div class="card" style="margin:0">
+        <div class="k mono">Credential Seal &amp; Identity</div>
+        <div class="v-lg mono" id="bCardSeal">—</div>
+        <div class="sub" id="bCardUserSub">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <div class="eyebrow mono">Billama Metered Plans</div>
+          <div style="font-size:15px;font-weight:700;margin-top:2px">Provision or Upgrade Your Sovereign WORM Vault</div>
+        </div>
+        <a class="btn" id="btnBillamaPortal" href="https://portal.billama.net" target="_blank" rel="noopener">Manage Billing in Billama ↗</a>
+      </div>
+      <div id="baasPlanGrid" class="grid-4" style="margin-top:14px;margin-bottom:0"></div>
+    </div>
+
+    <div class="grid-2" id="baasOpsGrid">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div>
+            <div class="eyebrow mono">Monotonic WORM Ratchet</div>
+            <div style="font-size:15px;font-weight:700;margin-top:2px">Retention Floor</div>
+          </div>
+          <span class="pill ok mono" id="bCurDaysPill">—</span>
+        </div>
+        <p class="sub">Retention increases are strictly one-way within your plan maximum. Decreases return HTTP 409.</p>
+        <form id="bRatchetForm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+          <input id="bRatchetDays" type="number" min="30" max="3650" required style="width:130px" class="mono">
+          <button type="submit" class="primary">Ratchet Upward</button>
+        </form>
+        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn" href="/api/v1/baas/attestation?download=1" target="_blank" rel="noopener">JSON Attestation</a>
+          <a class="btn" href="/api/v1/baas/attestation?format=html&amp;download=1" target="_blank" rel="noopener">Printable HTML Report</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="eyebrow mono">S3 Credentials Lifecycle</div>
+        <div style="font-size:15px;font-weight:700;margin:2px 0 8px">Access Key &amp; One-Time Secret</div>
+        <div class="kv-row"><span class="sub">Endpoint</span><span class="mono" id="bKvEndpoint">—</span></div>
+        <div class="kv-row"><span class="sub">WORM Bucket</span><span class="mono" id="bKvBucket">—</span></div>
+        <div class="kv-row"><span class="sub">PBS 4.2+ GC Bucket</span><span class="mono" id="bKvPbsBucket">—</span></div>
+        <div class="kv-row"><span class="sub">Access Key ID</span><span class="mono" id="bKvAK">—</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button type="button" id="bBtnSeal" class="danger hidden">Seal &amp; Zero Secret Key</button>
+          <button type="button" id="bBtnRotate">Rotate S3 Credentials</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card hidden" id="baasSnippetsCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <div class="eyebrow mono">Client Onboarding</div>
+          <div style="font-size:15px;font-weight:700;margin-top:2px">Ready-to-Paste Backup Snippets</div>
+        </div>
+        <button type="button" id="bBtnCopySnippet">Copy Active Snippet</button>
+      </div>
+      <div class="tabs" id="bSnippetTabs">
+        <button type="button" data-btab="proxmox_ve" class="active">Proxmox VE / PBS</button>
+        <button type="button" data-btab="truenas">TrueNAS Cloud Sync</button>
+        <button type="button" data-btab="veeam">Veeam v12+</button>
+        <button type="button" data-btab="kopia_restic">Kopia / Restic</button>
+        <button type="button" data-btab="velero_k8s">Velero K8s</button>
+      </div>
+      <pre id="bSnippetBox" class="mono"></pre>
+    </div>
   </section>
 
   <section id="dashboardView" class="hidden">
@@ -486,10 +587,189 @@ const glassConsoleHTML = `<!DOCTYPE html>
     await loadDashboard();
   });
 
-  document.getElementById('btnRefresh').addEventListener('click', function() { clearMsg(); loadDashboard(); });
+  let appMode = 'onprem';
+  let baasPlans = [];
+  let baasSnippets = {};
+  let activeBaaSTab = 'proxmox_ve';
+
+  async function initModeAndLoad() {
+    const m = await api('/api/v1/vault/mode');
+    if (m.ok && m.data && m.data.mode === 'baas') {
+      appMode = 'baas';
+      baasPlans = m.data.plans || [];
+      const bUrl = m.data.billamaPortalUrl || 'https://portal.billama.net';
+      document.getElementById('baasLoginBillingLink').href = bUrl;
+      document.getElementById('btnBillamaPortal').href = bUrl;
+      document.getElementById('hdrHost').textContent = '(permafrost.eluvix.com · BaaS)';
+      await loadBaaSDashboard();
+      return;
+    }
+    await loadDashboard();
+  }
+
+  function renderPlanCards(curPlanId, provisioned) {
+    const grid = document.getElementById('baasPlanGrid');
+    grid.innerHTML = '';
+    baasPlans.forEach(function(p) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.style.margin = '0';
+      card.style.borderColor = (p.id === curPlanId) ? 'var(--emerald)' : 'var(--border)';
+      const isCur = p.id === curPlanId;
+      const btnLabel = isCur ? 'Active / Renew Plan' : (provisioned ? 'Upgrade to ' + p.name : 'Activate ' + p.name);
+      card.innerHTML =
+        '<div class="k mono">' + p.id.toUpperCase() + ' · ' + p.quotaGiB + ' GiB</div>' +
+        '<div class="v-lg mono">$' + p.priceMonthlyUsd + '/mo</div>' +
+        '<div class="sub" style="min-height:42px">' + p.description + '</div>' +
+        '<button type="button" class="' + (isCur ? '' : 'primary') + '" style="margin-top:10px;width:100%;justify-content:center" data-plan="' + p.id + '">' + btnLabel + '</button>';
+      card.querySelector('button').addEventListener('click', async function() {
+        clearMsg();
+        const r = await api('/api/v1/baas/provision', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Permafrost-Request': '1' },
+          body: JSON.stringify({ planId: p.id, retentionDays: p.minRetentionDays })
+        });
+        if (!r.ok) {
+          showMsg(r.data.error || 'Provisioning failed', false);
+          return;
+        }
+        showMsg('Vault provisioned / updated on ' + p.name + '!', true);
+        await loadBaaSDashboard();
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  async function loadBaaSDashboard() {
+    document.getElementById('loginView').classList.add('hidden');
+    document.getElementById('dashboardView').classList.add('hidden');
+    const me = await api('/api/v1/baas/me');
+    if (me.status === 401) {
+      document.getElementById('baasLoginView').classList.remove('hidden');
+      document.getElementById('baasDashboardView').classList.add('hidden');
+      document.getElementById('hdrActions').classList.add('hidden');
+      return;
+    }
+    document.getElementById('baasLoginView').classList.add('hidden');
+    document.getElementById('baasDashboardView').classList.remove('hidden');
+    document.getElementById('hdrActions').classList.remove('hidden');
+
+    const d = me.data;
+    document.getElementById('bCardUserSub').textContent = (d.uid || '') + (d.email ? ' · ' + d.email : '');
+    if (d.provisioned) {
+      document.getElementById('bCardMode').textContent = d.retentionMode + ' · ' + d.retentionDays + 'd';
+      document.getElementById('bCardBucketSub').textContent = d.bucketName + (d.s3EndpointUp ? ' (UP)' : ' (S3 offline)');
+      document.getElementById('bCardQuota').textContent = fmtBytes(d.visibleBytes) + ' / ' + fmtBytes(d.quotaBytes);
+      document.getElementById('bCardQuotaSub').textContent = d.visibleObjects + ' visible objects';
+      document.getElementById('bCardPlan').textContent = (d.planName || d.planId || 'Active');
+      document.getElementById('bCardBillSub').textContent = 'Billama: ' + d.billingStatus + (d.lastBilledPeriod ? ' (' + d.lastBilledPeriod + ')' : '');
+      document.getElementById('bCardSeal').textContent = d.credentialsSealed ? 'SEALED' : 'UNSEALED';
+      document.getElementById('bCurDaysPill').textContent = 'Current: ' + d.retentionDays + 'd (max ' + d.maxRetentionDays + 'd)';
+      const rIn = document.getElementById('bRatchetDays');
+      rIn.min = String(d.retentionDays + 1);
+      rIn.max = String(d.maxRetentionDays);
+      rIn.value = String(Math.min(d.maxRetentionDays, d.retentionDays + 30));
+      document.getElementById('bKvEndpoint').textContent = d.publicS3Url || '—';
+      document.getElementById('bKvBucket').textContent = d.bucketName || '—';
+      document.getElementById('bKvPbsBucket').textContent = d.pbsBucketName || 'Upgrade to Pro/Enterprise';
+      document.getElementById('bKvAK').textContent = d.accessKeyId || '—';
+      document.getElementById('baasOpsGrid').classList.remove('hidden');
+      if (!d.credentialsSealed && d.snippets) {
+        baasSnippets = d.snippets;
+        document.getElementById('baasSnippetsCard').classList.remove('hidden');
+        document.getElementById('bBtnSeal').classList.remove('hidden');
+        document.getElementById('bSnippetBox').textContent = baasSnippets[activeBaaSTab] || '';
+      } else {
+        baasSnippets = {};
+        document.getElementById('baasSnippetsCard').classList.add('hidden');
+        document.getElementById('bBtnSeal').classList.add('hidden');
+      }
+    } else {
+      document.getElementById('bCardMode').textContent = 'NOT SET UP';
+      document.getElementById('bCardBucketSub').textContent = 'Select a plan below to create your WORM bucket';
+      document.getElementById('bCardQuota').textContent = '0 B';
+      document.getElementById('bCardQuotaSub').textContent = 'No active vault';
+      document.getElementById('bCardPlan').textContent = 'Unsubscribed';
+      document.getElementById('bCardBillSub').textContent = 'Billed via Billama';
+      document.getElementById('bCardSeal').textContent = '—';
+      document.getElementById('baasOpsGrid').classList.add('hidden');
+      document.getElementById('baasSnippetsCard').classList.add('hidden');
+    }
+    renderPlanCards(d.planId || '', d.provisioned);
+  }
+
+  document.getElementById('baasLoginForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    clearMsg();
+    const r = await api('/api/v1/vault/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Permafrost-Request': '1' },
+      body: JSON.stringify({
+        username: document.getElementById('baasUser').value,
+        password: document.getElementById('baasPass').value
+      })
+    });
+    if (!r.ok) {
+      showMsg(r.data.error || 'FreeIPA login failed', false);
+      return;
+    }
+    document.getElementById('baasPass').value = '';
+    await loadBaaSDashboard();
+  });
+
+  document.getElementById('bRatchetForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    clearMsg();
+    const days = Number(document.getElementById('bRatchetDays').value);
+    const r = await api('/api/v1/baas/ratchet-retention', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Permafrost-Request': '1' },
+      body: JSON.stringify({ retentionDays: days })
+    });
+    if (!r.ok) {
+      showMsg(r.data.error || 'Ratchet refused', false);
+      return;
+    }
+    showMsg('Retention ratcheted upward to ' + days + ' days.', true);
+    await loadBaaSDashboard();
+  });
+
+  document.getElementById('bBtnSeal').addEventListener('click', async function() {
+    if (!window.confirm('Seal and permanently remove the displayed secret key? You can rotate to a new key later.')) return;
+    const r = await api('/api/v1/baas/seal-credentials', { method: 'POST', headers: { 'X-Permafrost-Request': '1' } });
+    if (!r.ok) { showMsg(r.data.error || 'Failed to seal credentials', false); return; }
+    showMsg('Secret key sealed and removed from portal display.', true);
+    await loadBaaSDashboard();
+  });
+
+  document.getElementById('bBtnRotate').addEventListener('click', async function() {
+    const r = await api('/api/v1/baas/rotate-credentials', { method: 'POST', headers: { 'X-Permafrost-Request': '1' } });
+    if (!r.ok) { showMsg(r.data.error || 'Failed to rotate credentials', false); return; }
+    showMsg('New S3 credentials minted — copy your snippets then seal.', true);
+    await loadBaaSDashboard();
+  });
+
+  document.querySelectorAll('[data-btab]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      document.querySelectorAll('[data-btab]').forEach(function(b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      activeBaaSTab = btn.getAttribute('data-btab');
+      document.getElementById('bSnippetBox').textContent = baasSnippets[activeBaaSTab] || '';
+    });
+  });
+
+  document.getElementById('bBtnCopySnippet').addEventListener('click', async function() {
+    const txt = baasSnippets[activeBaaSTab] || '';
+    if (txt && navigator.clipboard) {
+      await navigator.clipboard.writeText(txt);
+      showMsg('Copied ' + activeBaaSTab + ' snippet.', true);
+    }
+  });
+
+  document.getElementById('btnRefresh').addEventListener('click', function() { clearMsg(); if (appMode === 'baas') { loadBaaSDashboard(); } else { loadDashboard(); } });
   document.getElementById('btnLogout').addEventListener('click', async function() {
     await api('/api/v1/vault/session', { method: 'DELETE', headers: { 'X-Permafrost-Request': '1' } });
-    loadDashboard();
+    if (appMode === 'baas') { loadBaaSDashboard(); } else { loadDashboard(); }
   });
 
   document.getElementById('ratchetForm').addEventListener('submit', async function(e) {
@@ -540,7 +820,7 @@ const glassConsoleHTML = `<!DOCTYPE html>
     await loadDashboard();
   });
 
-  loadDashboard();
+  initModeAndLoad();
 })();
 </script>
 </body>
