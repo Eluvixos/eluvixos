@@ -45,8 +45,13 @@ has()   { grep -qF "$1" "$2"; }
 hasnt() { ! grep -qF "$1" "$2"; }
 file_is() { [ "$(cat "$2" 2>/dev/null)" = "$1" ]; } # file_is <expected> <file>
 
+CREATED_FAKE_VAULT_UI=0
+
 cleanup() {
   rm -f "$SCRIPT" "${WT}/apps/eluvixos-console/bin/axonwall-console"
+  if [ "${CREATED_FAKE_VAULT_UI:-0}" = "1" ]; then
+    rm -f "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui"
+  fi
   rm -rf "${WT}/packaging/debian/build" "${WT}/packaging/debian/output" "${OUTDIR}/build-test-work"
 }
 trap cleanup EXIT
@@ -146,6 +151,13 @@ mkdir -p "${WT}/apps/eluvixos-console/bin"
 printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/eluvixos-console/bin/axonwall-console"
 chmod 755 "${WT}/apps/eluvixos-console/bin/axonwall-console"
 
+if [ ! -x "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui" ]; then
+  mkdir -p "${WT}/apps/eluvixos-vault-ui/bin"
+  printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui"
+  chmod 755 "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui"
+  CREATED_FAKE_VAULT_UI=1
+fi
+
 # --- builds ---------------------------------------------------------------
 VER="$(node -p "require('${WT}/package.json').version" 2>/dev/null || echo 0.11.67)"
 echo "package.json version: $VER"
@@ -230,6 +242,8 @@ if [ -f "$VAULT_DEB" ]; then
   check vault-deb "contains vault sysusers + tmpfiles" has './usr/lib/sysusers.d/axonwall-vault.conf' "${OUTDIR}/vault-contents.txt"
   check vault-deb "contains the shared updater + console" has './usr/local/bin/axonwall-update' "${OUTDIR}/vault-contents.txt"
   check vault-deb "contains console unit + hub-cert-renew pair" has './lib/systemd/system/axonwall-hub-cert-renew.timer' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "contains Permafrost Glass UI binary (:8443)" has './usr/sbin/axonwall-vault-ui' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "contains axonwall-vault-ui.service" has './lib/systemd/system/axonwall-vault-ui.service' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO axonwalld" hasnt './usr/sbin/axonwalld' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO headscale binary" hasnt './usr/sbin/headscale' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO litestream" hasnt './usr/sbin/litestream' "${OUTDIR}/vault-contents.txt"
