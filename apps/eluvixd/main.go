@@ -1215,24 +1215,29 @@ func reloadBundleServices(services []string) []error {
 	return errs
 }
 
-// mirrorBundleFile writes one bundle file into the A/B persistence
-// mirror. L5: every step of the mirror write used to discard its
-// error (open, write, chmod, close), so a bundle could be live in
-// /etc and reported successful while its mirror was stale or missing
-// — and the boot-time sync could not heal a file that never reached
-// the mirror. All failures are returned now; a symlinked mirror
-// entry is left alone, never followed.
+// mirrorBundleFile writes one bundle file atomically into the A/B persistence
+// mirror via temp file + rename. Atomic replacement avoids fs.protected_regular
+// EACCES errors when updating files owned by another UID (such as state.json
+// owned by axonwall-controller) inside sticky group-writable directories, and
+// ensures crash-safe updates. Symlinked mirror entries are never followed.
 func mirrorBundleFile(mirrorPath string, mode os.FileMode, content []byte, isSharedAxonwallCfg bool) error {
 	if fi, lerr := os.Lstat(mirrorPath); lerr == nil && (fi.Mode()&os.ModeSymlink) != 0 {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(mirrorPath), 0775); err != nil {
+	mirrorDir := filepath.Dir(mirrorPath)
+	if err := os.MkdirAll(mirrorDir, 0775); err != nil {
 		return fmt.Errorf("create mirror directory: %w", err)
 	}
-	pf, err := os.OpenFile(mirrorPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, mode)
+	pf, err := os.CreateTemp(mirrorDir, ".mirror-*.tmp")
 	if err != nil {
-		return fmt.Errorf("open mirror file: %w", err)
+		return fmt.Errorf("open mirror temp file: %w", err)
 	}
+	tmpPath := pf.Name()
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 	if _, err := pf.Write(content); err != nil {
 		_ = pf.Close()
 		return fmt.Errorf("write mirror file: %w", err)
@@ -1244,6 +1249,13 @@ func mirrorBundleFile(mirrorPath string, mode os.FileMode, content []byte, isSha
 	if err := pf.Close(); err != nil {
 		return fmt.Errorf("close mirror file: %w", err)
 	}
+	if fi, lerr := os.Lstat(mirrorPath); lerr == nil && (fi.Mode()&os.ModeSymlink) != 0 {
+		return nil
+	}
+	if err := os.Rename(tmpPath, mirrorPath); err != nil {
+		return fmt.Errorf("rename mirror file: %w", err)
+	}
+	tmpPath = ""
 	if isSharedAxonwallCfg {
 		ensureSharedConfigPerm(mirrorPath, mode)
 	}

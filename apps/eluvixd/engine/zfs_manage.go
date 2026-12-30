@@ -441,8 +441,12 @@ func (m *NasManager) GetZfsManagementOverview() ZfsManagementOverview {
 	if zfsBin, zerr := resolveZfsTool("zfs"); zerr == nil {
 		overview.Datasets = listLiveZfsDatasets(zfsBin)
 	}
-	overview.Snapshots = m.ListSnapshots()
-	overview.Disks = m.DiscoverDisks()
+	if snaps := m.ListSnapshots(); snaps != nil {
+		overview.Snapshots = snaps
+	}
+	if disks := m.DiscoverDisks(); disks != nil {
+		overview.Disks = disks
+	}
 	return overview
 }
 

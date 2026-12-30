@@ -90,6 +90,27 @@ func TestBatch9MirrorBundleFile(t *testing.T) {
 	if data, _ := os.ReadFile(target); string(data) != "original" {
 		t.Fatalf("symlinked mirror entry was followed; target = %q", string(data))
 	}
+
+	// Regression: updating an existing non-writable (0444) file inside a sticky
+	// group-writable directory (mirrors /var/lib/eluvixos/state.json under
+	// fs.protected_regular=2) must succeed via atomic temp file + rename.
+	stickyDir := filepath.Join(dir, "sticky")
+	if err := os.MkdirAll(stickyDir, 0775); err != nil {
+		t.Fatalf("mkdir sticky: %v", err)
+	}
+	if err := os.Chmod(stickyDir, os.ModeSticky|0775); err != nil {
+		t.Fatalf("chmod sticky: %v", err)
+	}
+	statePath := filepath.Join(stickyDir, "state.json")
+	if err := os.WriteFile(statePath, []byte(`{"old":true}`), 0444); err != nil {
+		t.Fatalf("write state.json: %v", err)
+	}
+	if err := mirrorBundleFile(statePath, 0660, []byte(`{"new":true}`), false); err != nil {
+		t.Fatalf("mirrorBundleFile must atomically replace existing file in sticky dir, got: %v", err)
+	}
+	if got, err := os.ReadFile(statePath); err != nil || string(got) != `{"new":true}` {
+		t.Fatalf("atomic mirror content = %q, err = %v", string(got), err)
+	}
 }
 
 // L6: a bundle naming a service that cannot be reloaded must say so

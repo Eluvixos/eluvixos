@@ -75,7 +75,7 @@ export default function SystemZfsPage() {
     try {
       const data = await getZfsManagementOverview();
       setOverview(data);
-      if (!dsName && data.activePools.length > 0) {
+      if (!dsName && (data.activePools?.length ?? 0) > 0) {
         setDsName(`${data.activePools[0]!.name}/data`);
       }
     } catch (err: any) {
@@ -174,11 +174,11 @@ export default function SystemZfsPage() {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
           <div className="text-[11px] uppercase tracking-wider text-slate-500">Active Pools</div>
-          <div className="text-2xl font-bold text-white mt-1">{overview?.activePools.length ?? '—'}</div>
+          <div className="text-2xl font-bold text-white mt-1">{overview?.activePools?.length ?? '—'}</div>
         </div>
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
           <div className="text-[11px] uppercase tracking-wider text-amber-400/80">Importable</div>
-          <div className="text-2xl font-bold text-amber-400 mt-1">{overview?.importablePools.length ?? '—'}</div>
+          <div className="text-2xl font-bold text-amber-400 mt-1">{overview?.importablePools?.length ?? '—'}</div>
         </div>
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
           <div className="text-[11px] uppercase tracking-wider text-slate-500">Total / Used</div>
@@ -189,11 +189,11 @@ export default function SystemZfsPage() {
         </div>
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
           <div className="text-[11px] uppercase tracking-wider text-slate-500">Datasets &amp; Zvols</div>
-          <div className="text-2xl font-bold text-white mt-1">{overview?.datasets.length ?? '—'}</div>
+          <div className="text-2xl font-bold text-white mt-1">{overview?.datasets?.length ?? '—'}</div>
         </div>
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
           <div className="text-[11px] uppercase tracking-wider text-slate-500">Snapshots</div>
-          <div className="text-2xl font-bold text-white mt-1">{overview?.snapshots.length ?? '—'}</div>
+          <div className="text-2xl font-bold text-white mt-1">{overview?.snapshots?.length ?? '—'}</div>
         </div>
       </div>
 
@@ -639,7 +639,7 @@ export default function SystemZfsPage() {
           {/* Snapshots Table */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
             <div className="px-4 py-3 border-b border-slate-800 text-xs font-bold text-white flex items-center gap-2">
-              <Layers className="w-4 h-4 text-cyan-400" /> Live Snapshots ({overview?.snapshots.length ?? 0})
+              <Layers className="w-4 h-4 text-cyan-400" /> Live Snapshots ({overview?.snapshots?.length ?? 0})
             </div>
             <table className="w-full text-left border-collapse text-xs font-mono">
               <thead>
