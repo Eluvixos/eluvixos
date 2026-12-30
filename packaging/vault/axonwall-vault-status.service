@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh Eluvix Permafrost Read-Only Status Snapshot
+After=seaweedfs.service
+ConditionPathExists=/etc/eluvixos/vault-admin.env
+ConditionKernelCommandLine=!axonwall_install=1
+ConditionKernelCommandLine=!axonwall.install=1
+ConditionKernelCommandLine=!axonwall.unattended=1
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/eluvixos/vault.env
+Environment=VAULT_S3_ENDPOINT=https://127.0.0.1:8333
+ExecStart=/usr/local/bin/axonwall-vault-status --write-json

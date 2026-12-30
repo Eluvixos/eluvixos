@@ -7,7 +7,8 @@
 # ZFS dataset (recordsize=1M, xattr=sa), syncs the appliance TLS certificate,
 # creates an append-only pve-writer@pbs!ingest API token (DatastoreBackup
 # ONLY -- no Datastore.Prune or Datastore.Modify), schedules Vault-local
-# prune/GC/verify jobs, and dynamically opens TCP 8007 via nftables.
+# prune/GC/verify jobs, dynamically opens TCP 8007 via nftables, and refreshes
+# unsealed Day-0 bootstrap snippets + status-snapshot.json.
 #
 # Usage:
 #   axonwall-vault-pbs --install-packages
@@ -21,6 +22,7 @@ set -u
 CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
 [ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
 
+DATA_DIR="${VAULT_DATA_DIR:-/var/lib/eluvixos/vault}"
 PBS_DATASTORE="${VAULT_PBS_DATASTORE:-vault}"
 PBS_DATA_DIR="${VAULT_PBS_DATA_DIR:-/var/lib/eluvixos/vault-pbs}"
 PBS_PROXY_DIR="${VAULT_PBS_PROXY_DIR:-/etc/proxmox-backup}"
@@ -32,6 +34,7 @@ CLIENT_ENV="$CONF_DIR/vault-pbs-client.env"
 PBS_USER="pve-writer@pbs"
 PBS_TOKEN_ID="ingest"
 PBS_AUTH_ID="${PBS_USER}!${PBS_TOKEN_ID}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 MODE=""
 while [ $# -gt 0 ]; do
@@ -78,6 +81,23 @@ persist_vault_env_key() {
 
 env_defines() {
     ( set +u; . "$1" 2>/dev/null; eval "test -n \"\${$2:-}\" -a -n \"\${$3:-}\"" )
+}
+
+refresh_ui_artifacts() {
+    for _prov_cand in "$SCRIPT_DIR/axonwall-vault-provision" /usr/local/bin/axonwall-vault-provision; do
+        if [ -f "$_prov_cand" ]; then
+            VAULT_CONF_DIR="$CONF_DIR" VAULT_DATA_DIR="$DATA_DIR" \
+                sh "$_prov_cand" --refresh-day0 >/dev/null 2>&1 || true
+            break
+        fi
+    done
+    for _st_cand in "$SCRIPT_DIR/axonwall-vault-status" /usr/local/bin/axonwall-vault-status; do
+        if [ -f "$_st_cand" ]; then
+            VAULT_CONF_DIR="$CONF_DIR" VAULT_DATA_DIR="$DATA_DIR" \
+                sh "$_st_cand" --write-json >/dev/null 2>&1 || true
+            break
+        fi
+    done
 }
 
 write_client_env() {
@@ -161,7 +181,6 @@ ensure_pbs_identity() {
         unset _secret _tok_json
         echo "minted append-only PBS client token: $CLIENT_ENV"
     else
-        # Preserve existing token secret while refreshing fingerprint and datastore name
         # shellcheck disable=SC1090
         . "$CLIENT_ENV"
         write_client_env "$VAULT_PBS_TOKEN_SECRET" "$_fpr" || return 1
@@ -291,7 +310,8 @@ ensure_pbs() {
     ensure_pbs_identity || return 1
     ensure_pbs_jobs || return 1
     open_pbs_firewall
-    verify_pbs
+    verify_pbs || return 1
+    refresh_ui_artifacts
 }
 
 disable_pbs() {
@@ -302,6 +322,7 @@ disable_pbs() {
     if [ "$NO_SYSTEMCTL" != "1" ] && command -v systemctl >/dev/null 2>&1; then
         systemctl stop proxmox-backup-proxy.service proxmox-backup.service 2>/dev/null || true
     fi
+    refresh_ui_artifacts
     echo "disabled embedded PBS (:8007) and closed pbs_ports firewall set"
 }
 

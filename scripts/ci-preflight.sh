@@ -53,6 +53,8 @@ SH_SCRIPTS=(
   packaging/vault/axonwall-vault-status
   packaging/vault/axonwall-vault-pbs
   packaging/vault/axonwall-vault-zfs-hold
+  packaging/vault/axonwall-vault-firewall
+  packaging/vault/axonwall-vault-ratchet
   packaging/debian/postinst
   packaging/alpine/overlay/usr/local/bin/axonwall-firstboot-alpine
 )
@@ -73,6 +75,7 @@ BASH_SCRIPTS=(
   scripts/build-plugins-bundle.sh
   scripts/ci-preflight.sh
   scripts/release-tagger.sh
+  scripts/test-vault-proxmox.sh
 )
 
 for b in "${BASH_SCRIPTS[@]}"; do

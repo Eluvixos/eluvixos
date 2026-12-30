@@ -239,6 +239,9 @@ chmod 0755 "${MOCK_BIN}/proxmox-backup-manager"
 cat > "${MOCK_BIN}/nft" <<EOF
 #!/bin/sh
 echo "nft \$*" >> "${STATE_LOG}"
+if [ "\$1" = "-f" ] && [ -f "\$2" ]; then
+  sed 's/^/nft /' "\$2" >> "${STATE_LOG}"
+fi
 if [ "\$1 \$2" = "list set" ]; then
   grep -q 'pbs_ports { 8007 }' "${STATE_LOG}" && echo "elements = { 8007 }"
 fi
@@ -287,7 +290,7 @@ EOF
 chmod 0755 "${MOCK_BIN}/zfs"
 
 echo "=== 1. Reject --pbs-bucket colliding with VAULT_BUCKET ==="
-if VAULT_CONF_DIR="${CONF_DIR}" VAULT_BUCKET=backups VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
+if VAULT_CONF_DIR="${CONF_DIR}" VAULT_DATA_DIR="${DATA_DIR}" VAULT_BUCKET=backups VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
   sh "${VAULT_DIR}/axonwall-vault-provision" --ensure --pbs-bucket backups >/dev/null 2>"${TMP}/collide.err"; then
   echo "FAIL: expected exit 2 on bucket collision" >&2
   exit 1
@@ -299,7 +302,7 @@ else
 fi
 
 echo "=== 2. Dual-bucket S3 provisioning (--pbs-bucket pbs-chunks) ==="
-VAULT_CONF_DIR="${CONF_DIR}" VAULT_BUCKET=backups VAULT_RETENTION_DAYS=30 \
+VAULT_CONF_DIR="${CONF_DIR}" VAULT_DATA_DIR="${DATA_DIR}" VAULT_BUCKET=backups VAULT_RETENTION_DAYS=30 \
   VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
   sh "${VAULT_DIR}/axonwall-vault-provision" --ensure --pbs-bucket pbs-chunks
 [ "$(stat -c '%a' "${CONF_DIR}/vault-pbs-s3.env")" = "600" ]
@@ -352,4 +355,78 @@ if echo "${STATUS_OUT}" | grep -q "mock-pbs-secret-value-12345"; then
   echo "FAIL: PBS token secret leaked into status output!" >&2
   exit 1
 fi
-echo "PASS: all Vault Proxmox Backup checks passed!"
+
+echo "=== 6. Permafrost Glass UI auth verifiers, Day-0 bootstrap & --write-json ==="
+[ -s "${CONF_DIR}/vault-ui-auth.env" ] && [ -s "${CONF_DIR}/vault-operator.env" ]
+[ "$(stat -c '%a' "${CONF_DIR}/vault-operator.env")" = "600" ]
+grep -qE '^VAULT_OPERATOR_TOKEN_SHA256=[0-9a-f]{64}$' "${CONF_DIR}/vault-ui-auth.env"
+grep -qE '^VAULT_ATTEST_TOKEN_SHA256=[0-9a-f]{64}$' "${CONF_DIR}/vault-ui-auth.env"
+if grep -q "VAULT_UI_OPERATOR_TOKEN=" "${CONF_DIR}/vault-ui-auth.env"; then
+  echo "FAIL: raw operator bearer token leaked into vault-ui-auth.env!" >&2
+  exit 1
+fi
+[ -s "${DATA_DIR}/day0-bootstrap.json" ]
+PATH="${MOCK_BIN}:${PATH}" VAULT_CONF_DIR="${CONF_DIR}" VAULT_DATA_DIR="${DATA_DIR}" \
+  VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
+  sh "${VAULT_DIR}/axonwall-vault-status" --write-json
+[ -s "${DATA_DIR}/status-snapshot.json" ]
+python3 - "${DATA_DIR}/status-snapshot.json" "${CONF_DIR}/vault-writer.env" "${CONF_DIR}/vault-admin.env" <<'PYEOF'
+import json, pathlib, sys
+status_raw = pathlib.Path(sys.argv[1]).read_text()
+doc = json.loads(status_raw)
+assert doc["product"] == "eluvix-permafrost", doc
+assert doc["wormBucket"]["name"] == "backups", doc
+assert doc["wormBucket"]["retentionDays"] == 30, doc
+assert doc["embeddedPbs"]["enabled"] is True, doc
+assert "mock-pbs-secret-value-12345" not in status_raw
+for env_file in sys.argv[2:]:
+    for line in pathlib.Path(env_file).read_text().splitlines():
+        if "SECRET_KEY=" in line:
+            sec = line.split("=", 1)[1].strip().strip('"')
+            assert sec and sec not in status_raw, "S3 secret leaked in status-snapshot.json"
+PYEOF
+echo "PASS: Permafrost auth verifiers, Day-0 bootstrap, and zero-secret status-snapshot.json verified"
+
+echo "=== 7. Subnet firewall helper locks IPv4 VLAN without leaving IPv6 open ==="
+printf 'VAULT_MGMT_SUBNETS="10.20.30.0/24"\nVAULT_INGEST_SUBNETS="10.40.0.0/16"\n' >> "${CONF_DIR}/vault.env"
+: > "${STATE_LOG}"
+PATH="${MOCK_BIN}:${PATH}" VAULT_CONF_DIR="${CONF_DIR}" \
+  sh "${VAULT_DIR}/axonwall-vault-firewall" --apply
+grep -q "nft flush set inet vault_filter mgmt_v4" "${STATE_LOG}"
+grep -q "nft add element inet vault_filter mgmt_v4 { 10.20.30.0/24 }" "${STATE_LOG}"
+grep -q "nft flush set inet vault_filter mgmt_v6" "${STATE_LOG}"
+if grep -q "add element inet vault_filter mgmt_v6" "${STATE_LOG}"; then
+  echo "FAIL: IPv4-only VAULT_MGMT_SUBNETS must leave mgmt_v6 empty rather than open!" >&2
+  exit 1
+fi
+grep -q "nft add element inet vault_filter ingest_v4 { 10.40.0.0/16 }" "${STATE_LOG}"
+if grep -q "add element inet vault_filter ingest_v6" "${STATE_LOG}"; then
+  echo "FAIL: IPv4-only VAULT_INGEST_SUBNETS must leave ingest_v6 empty!" >&2
+  exit 1
+fi
+echo "PASS: subnet firewall helper enforces strict IPv4/IPv6 set separation"
+
+echo "=== 8. Monotonic retention ratchet increases (30 -> 90 -> 120) and refuses decreases ==="
+PATH="${MOCK_BIN}:${PATH}" VAULT_CONF_DIR="${CONF_DIR}" VAULT_DATA_DIR="${DATA_DIR}" \
+  VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
+  sh "${VAULT_DIR}/axonwall-vault-ratchet" --days 90
+grep -qE '^VAULT_RETENTION_DAYS="?90"?$' "${CONF_DIR}/vault.env"
+
+if PATH="${MOCK_BIN}:${PATH}" VAULT_CONF_DIR="${CONF_DIR}" VAULT_DATA_DIR="${DATA_DIR}" \
+  VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
+  sh "${VAULT_DIR}/axonwall-vault-ratchet" --days 45 >/dev/null 2>"${TMP}/ratchet.err"; then
+  echo "FAIL: expected retention decrease 90 -> 45 to fail closed!" >&2
+  exit 1
+else
+  rc=$?
+  [ "$rc" -eq 2 ] || { echo "FAIL: expected exit 2 on ratchet decrease, got $rc" >&2; exit 1; }
+fi
+
+printf '{"requestId":"req-test-120","requestedDays":120,"requestedAt":"2026-12-29T20:00:00Z"}\n' > "${DATA_DIR}/ratchet-request.json"
+PATH="${MOCK_BIN}:${PATH}" VAULT_CONF_DIR="${CONF_DIR}" VAULT_DATA_DIR="${DATA_DIR}" \
+  VAULT_S3_ENDPOINT="http://127.0.0.1:${PORT}" \
+  sh "${VAULT_DIR}/axonwall-vault-ratchet" --process-queue
+[ ! -e "${DATA_DIR}/ratchet-request.json" ]
+grep -qE '^VAULT_RETENTION_DAYS="?120"?$' "${CONF_DIR}/vault.env"
+grep -q '"code": "OK"' "${DATA_DIR}/ratchet-result.json"
+echo "PASS: all Vault Proxmox Backup & Permafrost Control Plane checks passed!"

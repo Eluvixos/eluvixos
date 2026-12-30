@@ -20,6 +20,20 @@ export {
   pushEncryptedBundleToVault,
 };
 import {
+  ImmutableVaultRegistry,
+  assertSafeVaultTargetIp,
+  fetchPinnedVaultAttestation,
+  normalizeSha256Fingerprint,
+  normalizeVaultEndpointUrl,
+} from './immutable-vault-registry.js';
+export {
+  ImmutableVaultRegistry,
+  assertSafeVaultTargetIp,
+  fetchPinnedVaultAttestation,
+  normalizeSha256Fingerprint,
+  normalizeVaultEndpointUrl,
+};
+import {
   DEFAULT_ORG_ID,
   DEFAULT_SITE_ID,
   FLEET_ROLE_RANK,
@@ -2739,6 +2753,7 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
   const fleetCentralStore = new FleetCentralStore(
     path.join(controllerDirs.varDir, 'fleet-central.json')
   );
+  const immutableVaultRegistry = new ImmutableVaultRegistry(controllerDirs.varDir);
   const stagedRolloutEngine = new StagedRolloutEngine(fleetCentralStore, {
     dispatchRevision: async (dispatch) => {
       const sat = activeSatellites.get(dispatch.nodeId);
@@ -4044,6 +4059,150 @@ const fleetAuthFailureLimiter = createMcpAuthFailureLimiter();
           return sendJSON(404, { success: false, error: 'Unknown edge-vault endpoint' });
         } catch (err: any) {
           return sendJSON(500, { success: false, error: err?.message || String(err) });
+        }
+      })();
+      return;
+    }
+
+    // Spec 007: Read-Only Eluvix Permafrost Immutable Vault Registry & Pinned-TLS Attestation
+    if (
+      pathname === '/api/v1/fleet/immutable-vaults' ||
+      pathname === '/api/v1/fleet/immutable-vaults/poll'
+    ) {
+      const sendVaultJson = (code: number, obj: unknown) => {
+        if (!res.headersSent) {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(obj));
+        }
+      };
+      let reqUrl: URL;
+      try {
+        reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      } catch {
+        sendVaultJson(400, { error: 'Bad Request' });
+        return;
+      }
+      const qOrg = reqUrl.searchParams.get('org') || reqUrl.searchParams.get('orgId') || undefined;
+      const qSite = reqUrl.searchParams.get('site') || reqUrl.searchParams.get('siteId') || undefined;
+
+      const readVaultBody = (maxBytes = 65536): Promise<any> =>
+        new Promise((resolve, reject) => {
+          let raw = '';
+          let aborted = false;
+          req.on('data', (chunk: any) => {
+            if (aborted) return;
+            raw += chunk.toString();
+            if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+              aborted = true;
+              sendVaultJson(413, { error: 'Payload too large' });
+              req.destroy();
+              reject(new Error('payload_too_large'));
+            }
+          });
+          req.on('end', () => {
+            if (aborted) return;
+            try {
+              resolve(raw.trim() ? JSON.parse(raw) : {});
+            } catch {
+              sendVaultJson(400, { error: 'Invalid JSON' });
+              reject(new Error('invalid_json'));
+            }
+          });
+        });
+
+      void (async () => {
+        try {
+          if (pathname === '/api/v1/fleet/immutable-vaults' && req.method === 'GET') {
+            const principal = resolveFleetAuthPrincipal(req, res, 'viewer', qOrg, qSite);
+            if (!principal || !requireFleetPluginEnabled(res)) return;
+            const effOrg = qOrg ? normalizeOrgId(qOrg) : principal.orgId;
+            const vaults = immutableVaultRegistry.listTargets({
+              orgId: principal.isGlobalAdmin && !qOrg ? undefined : effOrg,
+              siteId: qSite,
+              allowedSiteIds:
+                !principal.isGlobalAdmin && principal.siteIds?.length ? principal.siteIds : undefined,
+            });
+            sendVaultJson(200, { vaults });
+            return;
+          }
+
+          if (pathname === '/api/v1/fleet/immutable-vaults' && req.method === 'POST') {
+            const body = await readVaultBody();
+            const orgId = normalizeOrgId(body?.orgId ?? body?.org ?? qOrg);
+            const siteId = normalizeSiteId(body?.siteId ?? body?.site ?? qSite);
+            const principal = resolveFleetAuthPrincipal(req, res, 'admin', orgId, siteId);
+            if (!principal || !requireFleetPluginEnabled(res)) return;
+            if (
+              !auditFleetAdminAction(req, res, 'fleet:immutable-vault-register', {
+                name: body?.name,
+                orgId,
+                siteId,
+                endpointUrl: body?.endpointUrl,
+              })
+            ) {
+              return;
+            }
+            const vault = immutableVaultRegistry.registerTarget({
+              id: typeof body?.id === 'string' ? body.id : undefined,
+              name: String(body?.name || ''),
+              orgId,
+              siteId,
+              endpointUrl: String(body?.endpointUrl || ''),
+              tlsFingerprintSha256: String(body?.tlsFingerprintSha256 || ''),
+              attestToken: String(body?.attestToken || ''),
+              createdBy: principal.id,
+            });
+            sendVaultJson(201, { success: true, vault });
+            return;
+          }
+
+          if (pathname === '/api/v1/fleet/immutable-vaults' && req.method === 'DELETE') {
+            const targetId = String(reqUrl.searchParams.get('id') || '').trim();
+            if (!targetId) {
+              sendVaultJson(400, { error: 'id query parameter is required' });
+              return;
+            }
+            const scope = immutableVaultRegistry.getTargetScope(targetId);
+            if (!scope) {
+              sendVaultJson(404, { error: `Immutable vault target "${targetId}" not found` });
+              return;
+            }
+            const principal = resolveFleetAuthPrincipal(req, res, 'admin', scope.orgId, scope.siteId);
+            if (!principal || !requireFleetPluginEnabled(res)) return;
+            if (!auditFleetAdminAction(req, res, 'fleet:immutable-vault-delete', { id: targetId })) {
+              return;
+            }
+            immutableVaultRegistry.removeTarget(targetId);
+            sendVaultJson(200, { success: true, removedId: targetId });
+            return;
+          }
+
+          if (pathname === '/api/v1/fleet/immutable-vaults/poll' && req.method === 'POST') {
+            const body = await readVaultBody();
+            const targetId = String(body?.id || '').trim();
+            if (!targetId) {
+              sendVaultJson(400, { error: 'id is required' });
+              return;
+            }
+            const scope = immutableVaultRegistry.getTargetScope(targetId);
+            if (!scope) {
+              sendVaultJson(404, { error: `Immutable vault target "${targetId}" not found` });
+              return;
+            }
+            const principal = resolveFleetAuthPrincipal(req, res, 'operator', scope.orgId, scope.siteId);
+            if (!principal || !requireFleetPluginEnabled(res)) return;
+            if (!auditFleetAdminAction(req, res, 'fleet:immutable-vault-poll', { id: targetId })) {
+              return;
+            }
+            const vault = await immutableVaultRegistry.pollTarget(targetId);
+            sendVaultJson(200, { success: true, vault });
+            return;
+          }
+
+          sendVaultJson(405, { error: 'Method Not Allowed' });
+        } catch (err: any) {
+          if (err?.message === 'payload_too_large' || err?.message === 'invalid_json') return;
+          sendVaultJson(400, { success: false, error: err?.message || String(err) });
         }
       })();
       return;

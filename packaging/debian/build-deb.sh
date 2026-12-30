@@ -87,8 +87,8 @@ case "${EDITION}" in
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
     PKG_RECOMMENDS="starship, zoxide, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
-    PKG_DESC="EluvixOS Vault Edition — Immutable S3 Backup Vault"
-    PKG_DESC_LONG=$' SeaweedFS-backed immutable backup vault with S3 Object Lock.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
+    PKG_DESC="EluvixOS Permafrost (Vault Edition) — Immutable WORM Backup Appliance"
+    PKG_DESC_LONG=$' SeaweedFS S3 Object-Lock + OpenZFS hold WORM backup appliance with\n read-only/monotonic-ratchet Permafrost Glass Console (:8443).\n No firewall daemon, Next.js console, or controller — NGFW is absent.'
     ;;
   k3s-storage)
     PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, iptables, bridge-utils, openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, ethtool, pciutils, tcpdump, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, zsh, zsh-autosuggestions, zsh-syntax-highlighting, vim, neovim, tmux, fzf, ripgrep, fd-find, bat, mtr-tiny, btop, htop, sysstat, iotop, iftop, slurm, net-tools, dnsutils, bind9-host, nmap, kubectl, mkcert, zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, etckeeper, git, rkhunter, chkrootkit, yara, unhide, lynis, debsums, bpftool, python3-drgn, linux-perf"
@@ -192,6 +192,16 @@ if [[ -f "${ROOT_DIR}/apps/eluvixos-console/bin/axonwall-console" ]]; then
 else
   echo "[!] ERROR: apps/eluvixos-console/bin/axonwall-console is missing; cannot build deb without the console TUI." >&2
   exit 1
+fi
+
+if [[ "${EDITION}" == "vault" ]]; then
+  if [[ -f "${ROOT_DIR}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui" ]]; then
+    cp "${ROOT_DIR}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui" "${WORK_DIR}/usr/sbin/axonwall-vault-ui"
+    chmod 755 "${WORK_DIR}/usr/sbin/axonwall-vault-ui"
+  else
+    echo "[!] ERROR: apps/eluvixos-vault-ui/bin/axonwall-vault-ui is missing; cannot build vault deb without Permafrost Glass UI." >&2
+    exit 1
+  fi
 fi
 
 # D-M9: the Axonwall Edge satellite binary and signed UKI are built & released
@@ -516,7 +526,7 @@ done
 # package without its firstboot/provision/verify tools installs
 # "successfully" and is only discovered broken at service start.
 if [[ "${EDITION}" == "vault" ]]; then
-  for vault_bin in axonwall-vault-firstboot axonwall-vault-provision axonwall-vault-status axonwall-vault-pbs axonwall-vault-zfs-hold; do
+  for vault_bin in axonwall-vault-firstboot axonwall-vault-provision axonwall-vault-status axonwall-vault-pbs axonwall-vault-zfs-hold axonwall-vault-firewall axonwall-vault-ratchet; do
     if [[ -f "${ROOT_DIR}/packaging/vault/${vault_bin}" ]]; then
       cp "${ROOT_DIR}/packaging/vault/${vault_bin}" "${WORK_DIR}/usr/local/bin/"
       chmod 755 "${WORK_DIR}/usr/local/bin/${vault_bin}"
@@ -543,6 +553,7 @@ ln -sf axonwall-zbm-theme "${WORK_DIR}/usr/local/bin/zbm-kcl"
 # Create eluvix* brand-primary symlinks strictly for binaries staged in this edition
 [[ -f "${WORK_DIR}/usr/sbin/axonwalld" ]] && ln -sf axonwalld "${WORK_DIR}/usr/sbin/eluvixd"
 [[ -f "${WORK_DIR}/usr/sbin/axonwall-console" ]] && ln -sf axonwall-console "${WORK_DIR}/usr/sbin/eluvixos-console"
+[[ -f "${WORK_DIR}/usr/sbin/axonwall-vault-ui" ]] && ln -sf axonwall-vault-ui "${WORK_DIR}/usr/sbin/eluvixos-vault-ui"
 [[ -f "${WORK_DIR}/usr/sbin/axonwall-satellite" ]] && ln -sf axonwall-satellite "${WORK_DIR}/usr/sbin/eluvixos-satellite"
 [[ -f "${WORK_DIR}/usr/local/bin/axonwallctl" ]] && ln -sf axonwallctl "${WORK_DIR}/usr/local/bin/eluvixctl"
 for _staged_bin in "${WORK_DIR}/usr/local/bin/"axonwall-*; do
@@ -771,7 +782,7 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/headscale.service" "${WORK_DIR}/lib/systemd/system/"
   cp "${SCRIPT_DIR}/k3s.service" "${WORK_DIR}/lib/systemd/system/"
 elif [[ "${EDITION}" == "vault" ]]; then
-  for _unit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer; do
+  for _unit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer axonwall-vault-ui.service axonwall-vault-ratchet.service axonwall-vault-ratchet.path axonwall-vault-status.service axonwall-vault-status.timer; do
     if [[ -f "${ROOT_DIR}/packaging/vault/${_unit}" ]]; then
       cp "${ROOT_DIR}/packaging/vault/${_unit}" "${WORK_DIR}/lib/systemd/system/"
     else
@@ -1010,8 +1021,12 @@ if [[ "${EDITION}" == "vault" || "${EDITION}" == "k3s-storage" ]]; then
     [[ -f "${WORK_DIR}/etc/eluvixos/.vault-edition" ]] || { echo "[!] ERROR: vault package is missing its .vault-edition marker." >&2; exit 1; }
     [[ -x "${WORK_DIR}/usr/sbin/weed" ]] || { echo "[!] ERROR: vault package is missing the weed binary." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/seaweedfs.service" ]] || { echo "[!] ERROR: vault package is missing seaweedfs.service." >&2; exit 1; }
+    [[ -x "${WORK_DIR}/usr/sbin/axonwall-vault-ui" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-ui." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-firstboot.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-firstboot.service." >&2; exit 1; }
     [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-provision.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-provision.service." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-ui.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-ui.service." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-ratchet.path" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-ratchet.path." >&2; exit 1; }
+    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-status.timer" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-status.timer." >&2; exit 1; }
   elif [[ "${EDITION}" == "k3s-storage" ]]; then
     [[ -f "${WORK_DIR}/etc/eluvixos/.k3s-edition" ]] || { echo "[!] ERROR: k3s-storage package is missing its .k3s-edition marker." >&2; exit 1; }
     [[ -x "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s" ]] || { echo "[!] ERROR: k3s-storage package is missing the k3s binary." >&2; exit 1; }

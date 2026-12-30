@@ -33,6 +33,7 @@ import {
   type VirtBackupScheduleItem,
 } from '@/server/virt';
 import type { WorkloadBackupJob } from '@eluvixos/lib/schemas';
+import { ImmutableVaultFleetPanel } from '@/components/ImmutableVaultFleetPanel';
 
 export default function WorkloadBackupsPage() {
   const [backups, setBackups] = useState<BackupItem[]>([]);
@@ -444,6 +445,9 @@ export default function WorkloadBackupsPage() {
           </table>
         </div>
       </div>
+
+      {/* Spec 007 Permafrost Immutable Vault Targets */}
+      <ImmutableVaultFleetPanel compact />
 
       {showSchedModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">

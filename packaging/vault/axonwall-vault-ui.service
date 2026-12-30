@@ -1,0 +1,37 @@
+[Unit]
+Description=Eluvix Permafrost Immutable Vault Glass Console (:8443)
+After=network-online.target nftables.service axonwall-vault-firstboot.service
+Wants=network-online.target
+Requires=nftables.service
+ConditionPathExists=/etc/eluvixos/certs/hub.crt
+ConditionPathExists=/etc/eluvixos/certs/hub.key
+ConditionKernelCommandLine=!axonwall_install=1
+ConditionKernelCommandLine=!axonwall.install=1
+ConditionKernelCommandLine=!axonwall.unattended=1
+
+[Service]
+Type=simple
+User=axonwall-vault
+Group=axonwall-vault
+EnvironmentFile=-/etc/eluvixos/vault.env
+ExecStart=/usr/sbin/axonwall-vault-ui -listen :8443 -conf-dir /etc/eluvixos -data-dir /var/lib/eluvixos/vault
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=8192
+LimitCORE=0
+
+# Zero-privilege sandboxing (holds zero S3/PBS admin secrets)
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/eluvixos/vault
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

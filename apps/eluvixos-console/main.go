@@ -2706,7 +2706,7 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 	case "k3s-storage":
 		loginTitle = "               EluvixOS K3s + ZFS Storage Host Console Login                    "
 	case "vault":
-		loginTitle = "                  EluvixOS Vault S3 Appliance Console Login                     "
+		loginTitle = "             EluvixOS Permafrost Vault Appliance Console Login                  "
 	case "beaver":
 		loginTitle = "                  EluvixOS Beaver Log Server Console Login                     "
 	}
@@ -2722,7 +2722,9 @@ func authenticateConsole(reader *bufio.Reader) (string, bool) {
 	case "k3s-storage":
 		fmt.Printf(" K3s API Endpoint (LAN): https://%s:6443  (SSH: port 22)\n", primaryIP)
 	case "vault":
-		fmt.Printf(" S3 Object-Lock Endpoint: https://%s:8333\n", primaryIP)
+		for _, line := range vaultLoginEndpointLines(primaryIP, "/etc/eluvixos") {
+			fmt.Println(line)
+		}
 	case "beaver":
 		fmt.Printf(" Log Ingest (TLS): %s:6514  Loki: https://logs.axonwall.local\n", primaryIP)
 	default:
@@ -2932,7 +2934,7 @@ func printHeader() {
 	case "k3s-storage":
 		fmt.Printf("       %sBarebones K3s + OpenZFS + OpenEBS ZFS-LocalPV Storage Host%s\n\n", colorBold, colorReset)
 	case "vault":
-		fmt.Printf("        %sHardened Immutable S3 Object-Lock Backup Appliance (Vault)%s\n\n", colorBold, colorReset)
+		fmt.Printf("        %sHardened Immutable WORM Backup Appliance (Eluvix Permafrost)%s\n\n", colorBold, colorReset)
 	case "beaver":
 		fmt.Printf("        %sBeaver Log Server (TLS Syslog + Loki + Immutable Archive)%s\n\n", colorBold, colorReset)
 	default:
@@ -2957,9 +2959,17 @@ func printHeader() {
 			colorGreen+colorBold, primaryIP, colorReset,
 			colorCyan+colorBold, colorReset)
 	case "vault":
-		fmt.Printf(" %sVault S3 Endpoint:%s %shttps://%s:8333%s\n",
+		fmt.Printf(" %sVault S3 Endpoint :%s %shttps://%s:8333%s\n",
 			colorBold, colorReset,
 			colorGreen+colorBold, primaryIP, colorReset)
+		fmt.Printf(" %sPermafrost Console:%s %shttps://%s:8443%s\n",
+			colorBold, colorReset,
+			colorCyan+colorBold, primaryIP, colorReset)
+		if isVaultPbsEnabled("/etc/eluvixos") {
+			fmt.Printf(" %sPBS Datastore API :%s %shttps://%s:8007%s\n",
+				colorBold, colorReset,
+				colorGreen+colorBold, primaryIP, colorReset)
+		}
 	default:
 		fmt.Printf(" %sWeb Console (LAN):%s %shttps://%s:2966%s\n",
 			colorBold, colorReset,
@@ -3038,7 +3048,7 @@ func printHeader() {
 	case "k3s-storage":
 		fmt.Println("  8) Restart K3s & OpenZFS Storage Services")
 	case "vault":
-		fmt.Println("  8) Restart Vault S3 & Storage Services")
+		fmt.Println("  8) Restart Permafrost Vault (S3, :8443 UI & PBS) Services")
 	case "beaver":
 		fmt.Println("  8) Restart Beaver Log Ingest & Loki Services")
 	default:
@@ -4507,8 +4517,8 @@ func actionRestartServices(reader *bufio.Reader) {
 		}
 		services = []string{k3sUnit}
 	case "vault":
-		fmt.Println("Restarting EluvixOS Vault S3 Storage services...")
-		services = []string{"seaweedfs"}
+		fmt.Println("Restarting EluvixOS Permafrost Vault services...")
+		services = vaultRestartUnits("/etc/eluvixos", defaultSystemdUnitExists)
 	case "beaver":
 		fmt.Println("Restarting Beaver log ingest (rsyslog) and k3s (Loki)...")
 		services = []string{"rsyslog", "k3s"}

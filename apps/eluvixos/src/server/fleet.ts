@@ -790,3 +790,112 @@ export async function invokeEdgeVaultAction(
     payload,
   );
 }
+
+export interface ImmutableVaultAttestationSummary {
+  healthy: boolean;
+  checkedAt: string;
+  applianceVersion?: string;
+  wormBucket?: string;
+  wormMode?: string;
+  retentionDays?: number;
+  s3EndpointUp?: boolean;
+  pbsS3Bucket?: string;
+  pbsEnabled?: boolean;
+  pbsDatastore?: string;
+  pbsAuthId?: string;
+  zfsPool?: string;
+  zfsHoldCount?: number;
+  zfsNewestSnapshot?: string;
+  day0Sealed?: boolean;
+  mgmtSubnets?: string;
+  ingestSubnets?: string;
+  attestationSha256?: string;
+  error?: string;
+}
+
+export interface ImmutableVaultTargetRecord {
+  id: string;
+  name: string;
+  orgId: string;
+  siteId: string;
+  endpointUrl: string;
+  tlsFingerprintSha256: string;
+  tokenHint: string;
+  createdAt: string;
+  createdBy: string;
+  lastPolledAt?: string;
+  lastAttestation?: ImmutableVaultAttestationSummary;
+}
+
+export async function listImmutableVaultsAction(filter?: {
+  org?: string;
+  site?: string;
+}): Promise<FleetApiEnvelope<{ vaults: ImmutableVaultTargetRecord[] }>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'readonly');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  const params = new URLSearchParams();
+  if (filter?.org) params.set('org', filter.org);
+  if (filter?.site) params.set('site', filter.site);
+  const qs = params.toString();
+  return await requestControllerJson<{ vaults: ImmutableVaultTargetRecord[] }>(
+    baseUrl,
+    token,
+    'GET',
+    `/api/v1/fleet/immutable-vaults${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function registerImmutableVaultAction(payload: {
+  id?: string;
+  name: string;
+  orgId?: string;
+  siteId?: string;
+  endpointUrl: string;
+  tlsFingerprintSha256: string;
+  attestToken: string;
+}): Promise<FleetApiEnvelope<{ success: boolean; vault: ImmutableVaultTargetRecord }>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<{ success: boolean; vault: ImmutableVaultTargetRecord }>(
+    baseUrl,
+    token,
+    'POST',
+    '/api/v1/fleet/immutable-vaults',
+    payload,
+  );
+}
+
+export async function deleteImmutableVaultAction(
+  id: string,
+): Promise<FleetApiEnvelope<{ success: boolean; removedId: string }>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'admin');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<{ success: boolean; removedId: string }>(
+    baseUrl,
+    token,
+    'DELETE',
+    `/api/v1/fleet/immutable-vaults?id=${encodeURIComponent(id)}`,
+  );
+}
+
+export async function pollImmutableVaultAction(
+  id: string,
+): Promise<FleetApiEnvelope<{ success: boolean; vault: ImmutableVaultTargetRecord }>> {
+  const session = await getSession();
+  assertActionPermitted(session, 'operator');
+  await assertPluginEnabled('fleet-controller');
+  const { baseUrl, token } = await resolveControllerConnection();
+  return await requestControllerJson<{ success: boolean; vault: ImmutableVaultTargetRecord }>(
+    baseUrl,
+    token,
+    'POST',
+    '/api/v1/fleet/immutable-vaults/poll',
+    { id },
+  );
+}

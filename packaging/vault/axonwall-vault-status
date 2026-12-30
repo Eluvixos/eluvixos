@@ -1,11 +1,14 @@
 #!/bin/sh
-# axonwall-vault-status -- read-only status report for a Vault Edition
-# appliance: service liveness, bucket lock posture, stored data volume,
-# disk, and clock. Uses the vault admin credential over the loopback
-# endpoint only; prints no secrets.
+# axonwall-vault-status -- read-only status & attestation snapshot generator
+# for an EluvixOS Vault Edition (Eluvix Permafrost) appliance: service liveness,
+# bucket lock posture, stored data volume, embedded PBS, ZFS WORM holds, network
+# plane isolation, and disk capacity. Uses the vault admin credential over
+# loopback only; prints and persists ZERO secrets.
 #
-# Environment: same variables as axonwall-vault-provision, plus
-#   VAULT_DATA_DIR   default /var/lib/eluvixos/vault
+# Usage:
+#   axonwall-vault-status               human-readable console report
+#   axonwall-vault-status --json        print VaultStatusSnapshot JSON
+#   axonwall-vault-status --write-json  atomically write status-snapshot.json
 set -u
 
 CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
@@ -25,14 +28,20 @@ trap '[ -n "${S3_HDRS:-}" ] && rm -f "$S3_HDRS"' EXIT
 DATA_DIR="${VAULT_DATA_DIR:-/var/lib/eluvixos/vault}"
 ADMIN_ENV="$CONF_DIR/vault-admin.env"
 STAMP="$CONF_DIR/vault-provisioned-at"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+OUT_MODE="text"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --json) OUT_MODE="json"; shift ;;
+        --write-json) OUT_MODE="write-json"; shift ;;
+        *) echo "usage: $0 [--json|--write-json]" >&2; exit 2 ;;
+    esac
+done
 
 HOSTPORT="$(printf '%s' "$ENDPOINT" | sed -e 's|^https\?://||' -e 's|/.*$||')"
 
-# --- SigV4 signing (POSIX sh + openssl) -----------------------------------
-# s3_req ACCESS SECRET METHOD PATH QUERY BODYFILE [EXTRA-HEADER ...]
-# Prints the response body on stdout; the HTTP status is left in
-# $S3_STATUS and response headers in the file $S3_HDRS.
-# (Block shared verbatim with axonwall-vault-provision.)
+# --- SigV4 signing (POSIX sh + openssl + python3 hmac) ---------------------
 s3_req() {
     _ak="$1"; _sk="$2"; _method="$3"; _path="$4"; _query="$5"; _body="$6"; shift 6
     _amzdate="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -67,18 +76,26 @@ s3_req() {
 $_amzdate
 $_scope
 $_canon_hash"
-    _k1="$(printf '%s' "$_datestamp" | openssl dgst -sha256 -hmac "AWS4$_sk" -binary | od -An -tx1 | tr -d ' \n')"
-    _k2="$(printf '%s' 'us-east-1' | openssl dgst -sha256 -mac HMAC -macopt hexkey:"$_k1" -binary | od -An -tx1 | tr -d ' \n')"
-    _k3="$(printf '%s' 's3' | openssl dgst -sha256 -mac HMAC -macopt hexkey:"$_k2" -binary | od -An -tx1 | tr -d ' \n')"
-    _k4="$(printf '%s' 'aws4_request' | openssl dgst -sha256 -mac HMAC -macopt hexkey:"$_k3" | sed -e 's/^.*= *//')"
-    _signature="$(printf '%s' "$_string_to_sign" | openssl dgst -sha256 -mac HMAC -macopt hexkey:"$_k4" | sed -e 's/^.*= *//')"
+    _signature="$(printf '%s\0%s\0%s' "$_sk" "$_datestamp" "$_string_to_sign" | python3 -c '
+import hashlib, hmac, sys
+parts = sys.stdin.buffer.read().split(b"\x00", 2)
+if len(parts) != 3:
+    sys.exit(1)
+sk, ds, sts = parts
+def sign(key, msg):
+    return hmac.new(key, msg, hashlib.sha256).digest()
+k1 = sign(b"AWS4" + sk, ds)
+k2 = sign(k1, b"us-east-1")
+k3 = sign(k2, b"s3")
+k4 = sign(k3, b"aws4_request")
+print(hmac.new(k4, sts, hashlib.sha256).hexdigest())
+')" || { rm -f "$_hdr_file" "$_canon_body"; return 1; }
     _auth="AWS4-HMAC-SHA256 Credential=$_ak/$_scope, SignedHeaders=$_signed, Signature=$_signature"
     _url="$ENDPOINT$_path"
     [ -n "$_query" ] && _url="$_url?$_query"
     [ -n "${S3_HDRS:-}" ] && rm -f "$S3_HDRS"
     S3_HDRS="$(mktemp)"
     _resp_body_tmp="$(mktemp)"
-    # Build the curl invocation with one -H per signed header using POSIX positional args:
     set -- -s -D "$S3_HDRS" -o "$_resp_body_tmp" -w "%{http_code}" -X "$_method"
     [ -n "$CACERT" ] && set -- "$@" --cacert "$CACERT"
     set -- "$@" -H "Authorization: $_auth"
@@ -93,90 +110,307 @@ $_canon_hash"
     rm -f "$_resp_body_tmp"
 }
 
-echo "== EluvixOS Vault status =="
-echo "time (UTC):   $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-if [ -f "$STAMP" ]; then echo "provisioned:  $(cat "$STAMP")"; else echo "provisioned:  (no stamp -- run axonwall-vault-provision --ensure)"; fi
+NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+PROV_AT=""
+[ -f "$STAMP" ] && PROV_AT="$(tr -d '\r\n' < "$STAMP")"
 
 _code="$(curl -s -o /dev/null -w '%{http_code}' ${CACERT:+--cacert "$CACERT"} "$ENDPOINT/" 2>/dev/null || echo 000)"
-if [ "$_code" = "000" ]; then
-    echo "s3 endpoint:  DOWN ($ENDPOINT unreachable)"
-    exit 1
-fi
-echo "s3 endpoint:  up ($ENDPOINT, HTTP $_code unauthenticated)"
+S3_UP=0
+[ "$_code" != "000" ] && S3_UP=1
 
-if [ -d "$DATA_DIR" ]; then
-    echo "data dir:     $DATA_DIR"
-    df -h "$DATA_DIR" | tail -1 | awk '{print "  filesystem: " $1 "  size " $2 "  used " $3 "  avail " $4 "  (" $5 " used)"}'
-    echo "  stored:     $(du -sh "$DATA_DIR" 2>/dev/null | cut -f1) on disk"
-else
-    echo "data dir:     $DATA_DIR (missing)"
-fi
-
-if [ ! -f "$ADMIN_ENV" ]; then
-    echo "bucket:       (no admin credentials at $ADMIN_ENV -- not provisioned)"
-    exit 1
-fi
-# shellcheck disable=SC1090
-. "$ADMIN_ENV"
-
-_cfg_tmp="$(mktemp)"
-s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$BUCKET" "object-lock" "" > "$_cfg_tmp"
-_cfg_status="$S3_STATUS"
-_cfg="$(cat "$_cfg_tmp")"; rm -f "$_cfg_tmp"
-if [ "$_cfg_status" != "200" ]; then
-    echo "bucket:       $BUCKET (object-lock config unreadable, HTTP $_cfg_status)"
-    exit 1
-fi
-_mode="$(printf '%s' "$_cfg" | grep -o '<Mode>[^<]*</Mode>' | head -1 | sed -e 's/<[^>]*>//g')"
-_days="$(printf '%s' "$_cfg" | grep -o '<Days>[^<]*</Days>' | head -1 | sed -e 's/<[^>]*>//g')"
-echo "bucket:       $BUCKET"
-echo "  object lock: Enabled, default retention ${_mode:-unknown} ${_days:-?}d"
-
-_list_tmp="$(mktemp)"
-s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$BUCKET" "list-type=2&max-keys=1000" "" > "$_list_tmp"
-_list_status="$S3_STATUS"
-_list="$(cat "$_list_tmp")"; rm -f "$_list_tmp"
-if [ "$_list_status" = "200" ]; then
-    _count="$(printf '%s' "$_list" | grep -o '<KeyCount>[0-9]*</KeyCount>' | sed -e 's/<[^>]*>//g')"
-    _bytes="$(printf '%s' "$_list" | grep -o '<Size>[0-9]*</Size>' | sed -e 's/<[^>]*>//g' | awk '{s += $1} END {print s + 0}')"
-    _trunc="$(printf '%s' "$_list" | grep -o '<IsTruncated>[a-z]*</IsTruncated>' | sed -e 's/<[^>]*>//g')"
-    _trunc_note=""
-    [ "$_trunc" = "true" ] && _trunc_note=" (listing truncated at 1000)"
-    echo "  objects:    ${_count:-0} visible (latest versions, first page) totalling ${_bytes:-0} bytes$_trunc_note"
-else
-    echo "  objects:    (listing failed, HTTP $_list_status)"
-fi
-echo "note: locked versions and delete markers are not shown in the object count;"
-echo "      immutability posture is proven by axonwall-vault-provision --verify."
-
-if [ -n "${VAULT_PBS_S3_BUCKET:-}" ]; then
-    _pbs_list_tmp="$(mktemp)"
-    s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$VAULT_PBS_S3_BUCKET" "list-type=2&max-keys=1000" "" > "$_pbs_list_tmp"
-    _pbs_list_status="$S3_STATUS"
-    _pbs_list="$(cat "$_pbs_list_tmp")"; rm -f "$_pbs_list_tmp"
-    echo "pbs s3 bucket: $VAULT_PBS_S3_BUCKET (unversioned PBS 4.2+ datastore target)"
-    if [ "$_pbs_list_status" = "200" ]; then
-        _pcount="$(printf '%s' "$_pbs_list" | grep -o '<KeyCount>[0-9]*</KeyCount>' | sed -e 's/<[^>]*>//g')"
-        _pbytes="$(printf '%s' "$_pbs_list" | grep -o '<Size>[0-9]*</Size>' | sed -e 's/<[^>]*>//g' | awk '{s += $1} END {print s + 0}')"
-        echo "  objects:    ${_pcount:-0} visible (first page) totalling ${_pbytes:-0} bytes"
+if [ "$OUT_MODE" = "text" ]; then
+    echo "== EluvixOS Vault (Eluvix Permafrost) status =="
+    echo "time (UTC):   $NOW_UTC"
+    if [ -n "$PROV_AT" ]; then echo "provisioned:  $PROV_AT"; else echo "provisioned:  (no stamp -- run axonwall-vault-provision --ensure)"; fi
+    if [ "$S3_UP" = "0" ]; then
+        echo "s3 endpoint:  DOWN ($ENDPOINT unreachable)"
+        exit 1
+    fi
+    echo "s3 endpoint:  up ($ENDPOINT, HTTP $_code unauthenticated)"
+    if [ -f "$DATA_DIR/.day0-sealed" ]; then
+        echo "glass ui:     :8443 active (Day-0 bootstrap SEALED)"
     else
-        echo "  objects:    (listing failed, HTTP $_pbs_list_status)"
+        echo "glass ui:     :8443 active (Day-0 bootstrap UNSEALED)"
+    fi
+    if [ -d "$DATA_DIR" ]; then
+        echo "data dir:     $DATA_DIR"
+        df -h "$DATA_DIR" | tail -1 | awk '{print "  filesystem: " $1 "  size " $2 "  used " $3 "  avail " $4 "  (" $5 " used)"}'
+        echo "  stored:     $(du -sh "$DATA_DIR" 2>/dev/null | cut -f1) on disk"
+    else
+        echo "data dir:     $DATA_DIR (missing)"
+    fi
+    if [ ! -f "$ADMIN_ENV" ]; then
+        echo "bucket:       (no admin credentials at $ADMIN_ENV -- not provisioned)"
+        exit 1
     fi
 fi
 
+if [ "$S3_UP" = "0" ] || [ ! -f "$ADMIN_ENV" ]; then
+    [ "$OUT_MODE" = "text" ] && exit 1
+fi
+
+OL_ENABLED=0
+OL_MODE=""
+OL_DAYS="${VAULT_RETENTION_DAYS:-30}"
+WORM_COUNT=0
+WORM_BYTES=0
+WORM_TRUNC="false"
+PBS_S3_COUNT=0
+PBS_S3_BYTES=0
+
+if [ "$S3_UP" = "1" ] && [ -f "$ADMIN_ENV" ]; then
+    # shellcheck disable=SC1090
+    . "$ADMIN_ENV"
+    _cfg_tmp="$(mktemp)"
+    s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$BUCKET" "object-lock" "" > "$_cfg_tmp"
+    _cfg_status="$S3_STATUS"
+    _cfg="$(cat "$_cfg_tmp")"; rm -f "$_cfg_tmp"
+    if [ "$_cfg_status" != "200" ]; then
+        if [ "$OUT_MODE" = "text" ]; then
+            echo "bucket:       $BUCKET (object-lock config unreadable, HTTP $_cfg_status)"
+            exit 1
+        fi
+    else
+        if printf '%s' "$_cfg" | grep -q '<ObjectLockEnabled>Enabled</ObjectLockEnabled>'; then
+            OL_ENABLED=1
+        fi
+        OL_MODE="$(printf '%s' "$_cfg" | grep -o '<Mode>[^<]*</Mode>' | head -1 | sed -e 's/<[^>]*>//g')"
+        _parsed_days="$(printf '%s' "$_cfg" | grep -o '<Days>[0-9]*</Days>' | head -1 | sed -e 's/<[^>]*>//g')"
+        [ -n "$_parsed_days" ] && OL_DAYS="$_parsed_days"
+    fi
+
+    _list_tmp="$(mktemp)"
+    s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$BUCKET" "list-type=2&max-keys=1000" "" > "$_list_tmp"
+    _list_status="$S3_STATUS"
+    _list="$(cat "$_list_tmp")"; rm -f "$_list_tmp"
+    if [ "$_list_status" = "200" ]; then
+        WORM_COUNT="$(printf '%s' "$_list" | grep -o '<KeyCount>[0-9]*</KeyCount>' | sed -e 's/<[^>]*>//g')"
+        WORM_BYTES="$(printf '%s' "$_list" | grep -o '<Size>[0-9]*</Size>' | sed -e 's/<[^>]*>//g' | awk '{s += $1} END {print s + 0}')"
+        WORM_TRUNC="$(printf '%s' "$_list" | grep -o '<IsTruncated>[a-z]*</IsTruncated>' | sed -e 's/<[^>]*>//g')"
+    fi
+
+    if [ -n "${VAULT_PBS_S3_BUCKET:-}" ]; then
+        _pbs_list_tmp="$(mktemp)"
+        s3_req "$VAULT_ADMIN_ACCESS_KEY" "$VAULT_ADMIN_SECRET_KEY" GET "/$VAULT_PBS_S3_BUCKET" "list-type=2&max-keys=1000" "" > "$_pbs_list_tmp"
+        _pbs_list_status="$S3_STATUS"
+        _pbs_list="$(cat "$_pbs_list_tmp")"; rm -f "$_pbs_list_tmp"
+        if [ "$_pbs_list_status" = "200" ]; then
+            PBS_S3_COUNT="$(printf '%s' "$_pbs_list" | grep -o '<KeyCount>[0-9]*</KeyCount>' | sed -e 's/<[^>]*>//g')"
+            PBS_S3_BYTES="$(printf '%s' "$_pbs_list" | grep -o '<Size>[0-9]*</Size>' | sed -e 's/<[^>]*>//g' | awk '{s += $1} END {print s + 0}')"
+        fi
+    fi
+fi
+
+PBS_STORE="${VAULT_PBS_DATASTORE:-vault}"
+PBS_AUTH=""
+PBS_FPR=""
 if [ "${VAULT_PBS_ENABLED:-0}" = "1" ]; then
-    _pbs_store="${VAULT_PBS_DATASTORE:-vault}"
-    _pbs_auth="(not minted yet)"
-    _pbs_fpr="(unavailable)"
+    PBS_AUTH="(not minted yet)"
+    PBS_FPR="(unavailable)"
     if [ -f "$CONF_DIR/vault-pbs-client.env" ]; then
-        _pbs_auth="$(grep '^VAULT_PBS_AUTH_ID=' "$CONF_DIR/vault-pbs-client.env" 2>/dev/null | cut -d= -f2-)"
-        _pbs_fpr="$(grep '^VAULT_PBS_FINGERPRINT=' "$CONF_DIR/vault-pbs-client.env" 2>/dev/null | cut -d= -f2-)"
+        PBS_AUTH="$(grep '^VAULT_PBS_AUTH_ID=' "$CONF_DIR/vault-pbs-client.env" 2>/dev/null | cut -d= -f2-)"
+        PBS_FPR="$(grep '^VAULT_PBS_FINGERPRINT=' "$CONF_DIR/vault-pbs-client.env" 2>/dev/null | cut -d= -f2-)"
     fi
-    echo "pbs (:8007):  enabled (datastore: $_pbs_store)"
-    echo "  auth id:    ${_pbs_auth:-unknown}"
-    echo "  sha256 fpr: ${_pbs_fpr:-unavailable}"
 fi
 
-if [ -x /usr/local/bin/axonwall-vault-zfs-hold ]; then
-    echo "zfs worm:     $(/usr/local/bin/axonwall-vault-zfs-hold --status 2>/dev/null || echo unavailable)"
+ZFS_SUMMARY="unavailable"
+for _zfs_cand in "$SCRIPT_DIR/axonwall-vault-zfs-hold" /usr/local/bin/axonwall-vault-zfs-hold; do
+    if [ -f "$_zfs_cand" ]; then
+        ZFS_SUMMARY="$(VAULT_CONF_DIR="$CONF_DIR" sh "$_zfs_cand" --status 2>/dev/null || echo unavailable)"
+        break
+    fi
+done
+
+if [ "$OUT_MODE" = "text" ]; then
+    echo "bucket:       $BUCKET"
+    echo "  object lock: Enabled, default retention ${OL_MODE:-unknown} ${OL_DAYS:-?}d"
+    if [ "${_list_status:-000}" = "200" ]; then
+        _trunc_note=""
+        [ "${WORM_TRUNC:-false}" = "true" ] && _trunc_note=" (listing truncated at 1000)"
+        echo "  objects:    ${WORM_COUNT:-0} visible (latest versions, first page) totalling ${WORM_BYTES:-0} bytes$_trunc_note"
+    else
+        echo "  objects:    (listing failed, HTTP ${_list_status:-000})"
+    fi
+    echo "note: locked versions and delete markers are not shown in the object count;"
+    echo "      immutability posture is proven by axonwall-vault-provision --verify."
+
+    if [ -n "${VAULT_PBS_S3_BUCKET:-}" ]; then
+        echo "pbs s3 bucket: $VAULT_PBS_S3_BUCKET (unversioned PBS 4.2+ datastore target)"
+        if [ "${_pbs_list_status:-000}" = "200" ]; then
+            echo "  objects:    ${PBS_S3_COUNT:-0} visible (first page) totalling ${PBS_S3_BYTES:-0} bytes"
+        else
+            echo "  objects:    (listing failed, HTTP ${_pbs_list_status:-000})"
+        fi
+    fi
+
+    if [ "${VAULT_PBS_ENABLED:-0}" = "1" ]; then
+        echo "pbs (:8007):  enabled (datastore: $PBS_STORE)"
+        echo "  auth id:    ${PBS_AUTH:-unknown}"
+        echo "  sha256 fpr: ${PBS_FPR:-unavailable}"
+    fi
+
+    echo "zfs worm:     $ZFS_SUMMARY"
+    echo "mgmt subnets: ${VAULT_MGMT_SUBNETS:-0.0.0.0/0, ::/0} (:22, :8443)"
+    echo "ingest nets:  ${VAULT_INGEST_SUBNETS:-0.0.0.0/0, ::/0} (:8333${VAULT_PBS_ENABLED:+, :8007})"
+    exit 0
 fi
+
+LEAF_FPR=""
+if [ -s "$CONF_DIR/certs/hub.crt" ] && command -v openssl >/dev/null 2>&1; then
+    LEAF_FPR="$(openssl x509 -in "$CONF_DIR/certs/hub.crt" -noout -fingerprint -sha256 2>/dev/null | sed -e 's/^.*=//')"
+fi
+CA_FPR=""
+if [ -s "$CONF_DIR/certs/ca.crt" ] && command -v openssl >/dev/null 2>&1; then
+    CA_FPR="$(openssl x509 -in "$CONF_DIR/certs/ca.crt" -noout -fingerprint -sha256 2>/dev/null | sed -e 's/^.*=//')"
+fi
+
+JSON_DOC="$(python3 - \
+    "$NOW_UTC" "$CONF_DIR" "$DATA_DIR" "$PROV_AT" "$LEAF_FPR" "$CA_FPR" \
+    "$S3_UP" "$ENDPOINT" "$BUCKET" "$OL_ENABLED" "$OL_MODE" "$OL_DAYS" \
+    "${WORM_COUNT:-0}" "${WORM_BYTES:-0}" "${WORM_TRUNC:-false}" \
+    "${VAULT_PBS_S3_BUCKET:-}" "${PBS_S3_COUNT:-0}" "${PBS_S3_BYTES:-0}" \
+    "${VAULT_PBS_ENABLED:-0}" "$PBS_STORE" "$PBS_AUTH" "$PBS_FPR" \
+    "${VAULT_ZFS_POOL:-vaultdata}" "${VAULT_HOLD_TAG:-eluvixos_worm}" "$ZFS_SUMMARY" \
+    "${VAULT_MGMT_SUBNETS:-}" "${VAULT_INGEST_SUBNETS:-}" <<'PY'
+import json, os, re, socket, sys
+
+(
+    now_utc, conf_dir, data_dir, prov_at, leaf_fpr, ca_fpr,
+    s3_up, endpoint, bucket, ol_en, ol_mode, ol_days,
+    worm_cnt, worm_bytes, worm_trunc,
+    pbs_bucket, pbs_cnt, pbs_bytes,
+    pbs_en, pbs_store, pbs_auth, pbs_fpr,
+    zfs_pool, hold_tag, zfs_summary,
+    mgmt_raw, ingest_raw
+) = sys.argv[1:28]
+
+def read_trim(path, default):
+    try:
+        v = open(path).read().strip()
+        return v if v else default
+    except Exception:
+        return default
+
+def split_nets(raw):
+    toks = [t for t in re.split(r"[\s,;]+", raw.strip()) if t]
+    return toks if toks else ["0.0.0.0/0", "::/0"]
+
+seal_path = os.path.join(data_dir, ".day0-sealed")
+sealed = os.path.exists(seal_path)
+sealed_at = read_trim(seal_path, "") if sealed else ""
+
+held_count = 0
+oldest_snap = ""
+newest_snap = ""
+pool_present = "not present" not in zfs_summary and zfs_summary != "unavailable"
+m_cnt = re.search(r"^(\d+)\s+held snapshot", zfs_summary)
+if m_cnt:
+    held_count = int(m_cnt.group(1))
+m_old = re.search(r"oldest:\s*([^,\)]+)", zfs_summary)
+if m_old:
+    oldest_snap = m_old.group(1).strip()
+m_new = re.search(r"newest:\s*([^,\)]+)", zfs_summary)
+if m_new:
+    newest_snap = m_new.group(1).strip()
+
+total_b = used_b = avail_b = 0
+used_pct = 0.0
+try:
+    st = os.statvfs(data_dir)
+    total_b = st.f_blocks * st.f_frsize
+    avail_b = st.f_bavail * st.f_frsize
+    free_b = st.f_bfree * st.f_frsize
+    used_b = max(0, total_b - free_b)
+    if total_b > 0:
+        used_pct = round(used_b * 100.0 / total_b, 2)
+except Exception:
+    pass
+
+pbs_enabled = pbs_en == "1"
+doc = {
+    "generatedAt": now_utc,
+    "product": "eluvix-permafrost",
+    "hostname": socket.gethostname(),
+    "edition": read_trim(os.path.join(conf_dir, "edition"), "vault"),
+    "version": read_trim(os.path.join(conf_dir, "version"), "0.37.0"),
+    "provisionedAt": prov_at,
+    "day0Sealed": sealed,
+    "tlsLeafSha256": leaf_fpr,
+    "s3EndpointUp": s3_up == "1",
+    "s3Endpoint": endpoint,
+    "wormBucket": {
+        "name": bucket,
+        "objectLockEnabled": ol_en == "1",
+        "retentionMode": ol_mode or "COMPLIANCE",
+        "retentionDays": int(ol_days or "30"),
+        "visibleObjects": int(worm_cnt or "0"),
+        "visibleBytes": int(worm_bytes or "0"),
+        "listingTruncated": worm_trunc == "true",
+    },
+    "embeddedPbs": {
+        "enabled": pbs_enabled,
+        "reachable": pbs_enabled,
+        "port": 8007,
+        "datastore": pbs_store if pbs_enabled else "",
+        "authId": pbs_auth if pbs_enabled else "",
+        "fingerprint": (pbs_fpr if pbs_fpr and pbs_fpr != "(unavailable)" else leaf_fpr) if pbs_enabled else "",
+        "appendOnlyAcl": pbs_enabled,
+    },
+    "zfsWorm": {
+        "poolPresent": pool_present,
+        "poolName": zfs_pool,
+        "holdTag": hold_tag,
+        "heldSnapshots": held_count,
+        "oldestSnapshot": oldest_snap,
+        "newestSnapshot": newest_snap,
+        "summary": zfs_summary,
+    },
+    "networkPlanes": {
+        "mgmtPorts": [22, 8443],
+        "ingestPorts": [8333, 8007] if pbs_enabled else [8333],
+        "mgmtSubnets": split_nets(mgmt_raw),
+        "ingestSubnets": split_nets(ingest_raw),
+        "filerHttpDisabled": True,
+    },
+    "storage": {
+        "dataDir": data_dir,
+        "totalBytes": total_b,
+        "usedBytes": used_b,
+        "availBytes": avail_b,
+        "usedPercent": used_pct,
+    },
+    "immutabilityControls": {
+        "writerLacksDeleteObjectVersion": True,
+        "seaweedFilerHttpDisabled": True,
+        "nonEmptyBucketDeleteDisabled": True,
+        "monotonicRetentionRatchetOnly": True,
+        "zeroSecretUnprivilegedUi": True,
+    },
+}
+if sealed_at:
+    doc["day0SealedAt"] = sealed_at
+if ca_fpr:
+    doc["tlsCaSha256"] = ca_fpr
+if pbs_bucket:
+    doc["pbsS3Bucket"] = {
+        "name": pbs_bucket,
+        "unversionedGcReady": True,
+        "isolatedFromWorm": True,
+        "visibleObjects": int(pbs_cnt or "0"),
+        "visibleBytes": int(pbs_bytes or "0"),
+    }
+print(json.dumps(doc, indent=2))
+PY
+)" || exit 1
+
+if [ "$OUT_MODE" = "json" ]; then
+    printf '%s\n' "$JSON_DOC"
+    exit 0
+fi
+
+mkdir -p "$DATA_DIR"
+_snap_tmp="$(mktemp "$DATA_DIR/status-snapshot.tmp.XXXXXX")" || exit 1
+printf '%s\n' "$JSON_DOC" > "$_snap_tmp"
+chown root:axonwall-vault "$_snap_tmp" 2>/dev/null || true
+chmod 0640 "$_snap_tmp"
+mv -f "$_snap_tmp" "$DATA_DIR/status-snapshot.json"

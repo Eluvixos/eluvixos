@@ -5,33 +5,6 @@
 # axonwall-vault-firstboot.service condition). The marker is removed by
 # axonwall-vault-provision.service once provisioning is proven, so a
 # failed run retries next boot. Every step here is idempotent.
-#
-#   1. TLS: provision the hub TLS PKI via axonwall-rotate-hub-cert
-#      --ensure (B-14: on-box appliance CA + CA-issued 825-day hub
-#      leaf; idempotent, never disturbs an operator CA). The inline
-#      self-signed generation remains as the fallback ONLY when no CA
-#      exists at all: minting a self-signed leaf while ca.crt exists
-#      would not chain to the CA and breaks S3 provisioning forever,
-#      so that case fails loudly instead (D-H3).
-#      Backup clients should pin /etc/eluvixos/certs/ca.crt (stable
-#      across leaf renewals), not the leaf.
-#   2. Credentials + S3 identity config via axonwall-vault-provision
-#      --write-config (generated once, never overwritten).
-#   3. Optional dedicated data device (VAULT_DATA_DEVICE in
-#      /etc/eluvixos/vault.env): create the 'vaultdata' ZFS pool mounted
-#      at /var/lib/eluvixos/vault. A device carrying an existing
-#      filesystem signature is REFUSED unless VAULT_DATA_DEVICE_FORCE=1;
-#      on refusal the vault falls back to the root filesystem (loudly).
-#   4. Hand off: seaweedfs.service is enabled in the image but gated on
-#      the config written in step 2 and ordered after this unit, and
-#      axonwall-vault-provision.service then creates the bucket and
-#      proves the immutability posture live. This script deliberately
-#      never calls systemctl: starting a unit from inside a service
-#      that has ordering edges with it deadlocks the boot transaction
-#      (found by the Phase 2 boot smoke).
-#
-# Operator knobs live in /etc/eluvixos/vault.env (VAULT_DATA_DEVICE,
-# VAULT_DATA_DEVICE_FORCE, VAULT_BUCKET, VAULT_RETENTION_DAYS).
 set -u
 
 CONF_DIR="/etc/eluvixos"
@@ -45,7 +18,7 @@ die() { echo "vault-firstboot: ERROR: $*" >&2; exit 1; }
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
 
 if command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null; then
-    plymouth display-message --text="Provisioning EluvixOS Vault Appliance..." 2>/dev/null || true
+    plymouth display-message --text="Provisioning Eluvix Permafrost Vault Appliance..." 2>/dev/null || true
 fi
 
 # --- 0. Appliance credentials verification ---
@@ -108,9 +81,6 @@ else
     fi
 fi
 
-# D-M9 (marker): this IS the vault firstboot, so its edition is known by
-# construction. Stamp the canonical edition file (creating it if the
-# installer/builder didn't, correcting it if it disagrees) and log it.
 _edition_now="$(tr -d ' \t\r\n' < "$CONF_DIR/edition" 2>/dev/null || true)"
 if [ "$_edition_now" != "vault" ]; then
   printf '%s\n' "vault" > "$CONF_DIR/edition"
@@ -124,18 +94,12 @@ if command -v axonwall-rotate-hub-cert >/dev/null 2>&1; then
     axonwall-rotate-hub-cert --ensure || true
 fi
 if [ ! -s "$CERT_DIR/hub.crt" ] || [ ! -s "$CERT_DIR/hub.key" ]; then
-    # Never mint a self-signed leaf when a CA exists: it would not chain
-    # to the operator/appliance CA, and the provision service verifies
-    # the S3 endpoint against ca.crt, so the non-chaining leaf breaks
-    # provisioning forever (the exact outcome the rotate tool's
-    # operator-CA refusal exists to prevent). Only fall back when no
-    # CA exists at all; otherwise fail loudly for operator repair.
     if [ -s "$CERT_DIR/ca.crt" ]; then
         die "hub leaf missing/unusable but $CERT_DIR/ca.crt exists; refusing to mint a non-chaining self-signed leaf (re-run axonwall-rotate-hub-cert --ensure once the CA/leaf issue is fixed)"
     fi
     SAN="DNS:$(hostname),DNS:axonwall.local,DNS:localhost,IP:127.0.0.1"
     for ip in $(hostname -I 2>/dev/null || true); do SAN="${SAN},IP:${ip}"; done
-    log "generating S3 endpoint certificate (SAN: $SAN)"
+    log "generating S3 & Glass UI certificate (SAN: $SAN)"
     openssl req -x509 -newkey rsa:2048 -nodes \
         -keyout "$CERT_DIR/hub.key" -out "$CERT_DIR/hub.crt" \
         -days 825 -subj "/CN=$(hostname)" \
@@ -147,23 +111,8 @@ chmod 0750 "$CONF_DIR" "$CERT_DIR" 2>/dev/null || true
 chmod 0640 "$CERT_DIR/hub.key"
 chmod 0644 "$CERT_DIR/hub.crt"
 
-# --- 2. Credentials + identity config --------------------------------------
-/usr/local/bin/axonwall-vault-provision --write-config \
-    || die "credential/config generation failed"
-# The service runs as axonwall-vault and must read its identity config;
-# the provision tool writes it root-only, so anchor the group here (the
-# tmpfiles 'z' entry keeps it anchored on later boots).
-chown root:axonwall-vault "$CONF_DIR/seaweedfs-s3.json" 2>/dev/null || true
-chmod 0640 "$CONF_DIR/seaweedfs-s3.json"
-
-# --- 3. Data device ----------------------------------------------------------
+# --- 2. Data device (mount ZFS pool before staging Day-0 bootstrap in DATA_DIR) ---
 if [ -n "${VAULT_DATA_DEVICE:-}" ] && [ -b "$VAULT_DATA_DEVICE" ]; then
-    # Import BEFORE the signature check: zpool list only sees imported
-    # pools, so checking list first and importing only in the
-    # already-imported branch could never import an unimported pool
-    # (the old else-branch import was dead code). The device-scoped
-    # attempt runs first; the plain name import covers a pool whose
-    # device path moved since creation.
     zpool import -d "$VAULT_DATA_DEVICE" vaultdata >/dev/null 2>&1 \
         || zpool import vaultdata >/dev/null 2>&1 || true
     if ! zpool list vaultdata >/dev/null 2>&1; then
@@ -187,9 +136,20 @@ mkdir -p "$DATA_DIR"
 chown axonwall-vault:axonwall-vault "$DATA_DIR" 2>/dev/null || true
 chmod 0750 "$DATA_DIR"
 
+# --- 3. Credentials + identity config + SHA-256 UI auth --------------------
+/usr/local/bin/axonwall-vault-provision --write-config \
+    || die "credential/config generation failed"
+chown root:axonwall-vault "$CONF_DIR/seaweedfs-s3.json" "$CONF_DIR/vault-ui-auth.env" 2>/dev/null || true
+chmod 0640 "$CONF_DIR/seaweedfs-s3.json" "$CONF_DIR/vault-ui-auth.env" 2>/dev/null || true
+if [ -f "$ENV_FILE" ]; then
+    chown root:axonwall-vault "$ENV_FILE" 2>/dev/null || true
+    chmod 0640 "$ENV_FILE" 2>/dev/null || true
+fi
+
+# --- 3b. Subnet plane isolation (VAULT_MGMT_SUBNETS / VAULT_INGEST_SUBNETS) --
+if [ -x /usr/local/bin/axonwall-vault-firewall ]; then
+    /usr/local/bin/axonwall-vault-firewall --apply || log "WARNING: failed to apply subnet plane rules"
+fi
+
 # --- 4. Hand off ---------------------------------------------------------------
-# Nothing to start from here: seaweedfs.service is enabled in the image,
-# ordered after this unit, and gated on the identity config written in
-# step 2; axonwall-vault-provision.service follows it and removes the
-# provisioning marker once the bucket posture is proven.
-log "identity and TLS ready; seaweedfs and bucket provisioning follow via systemd"
+log "identity, TLS, and Permafrost UI auth ready; seaweedfs and bucket provisioning follow via systemd"

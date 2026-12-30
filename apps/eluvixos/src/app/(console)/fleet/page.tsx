@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { MeshGraph } from './MeshGraph';
 import { FleetUkiPairModal } from '@/components/FleetUkiPairModal';
+import { ImmutableVaultFleetPanel } from '@/components/ImmutableVaultFleetPanel';
 import { getCurrentDesiredState } from '@/server/agent';
 import {
   blockFleetTargetAction,
@@ -1050,6 +1051,9 @@ function FleetPageContent() {
           </div>
         </div>
       )}
+
+      {/* Spec 007 Permafrost Read-Only Immutable Backup Vaults */}
+      <ImmutableVaultFleetPanel />
 
       {/* ZTP Enrollment Modal */}
       {isZtpModalOpen && (

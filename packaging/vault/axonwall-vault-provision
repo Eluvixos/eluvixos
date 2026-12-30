@@ -9,19 +9,10 @@
 #   3. the server flags and port posture set by the service unit
 #      (-s3.allowDeleteBucketNotEmpty=false, -filer.disableHttp=true,
 #      only the S3 port reachable by clients).
-# This tool owns layers 1 and 2. It generates the per-appliance credentials,
-# writes the SeaweedFS identity config, creates and verifies the bucket,
-# and then PROVES the posture with live probes before declaring success
-# (verify-before-install, the B-14 rule).
-#
-# The legacy coarse identity actions are NOT used for the writer: in
-# SeaweedFS 4.48 the "Write" action silently includes DeleteObjectVersion,
-# while retention-header PUTs (which Kopia needs) require the policy form.
-# The policy allowlist below is the exact set proven on the Phase 0 bench.
-#
-# Credentials are generated once and never rotated or overwritten by this
-# tool. The writer secret is the only credential that ever leaves the box
-# (the operator copies it to backup clients). Secrets are never printed.
+# This tool owns layers 1 and 2, plus mints the Permafrost (:8443) operator
+# and read-only attestation tokens (storing ONLY SHA-256 verifiers in
+# vault-ui-auth.env for the unprivileged UI daemon) and stages unsealed Day-0
+# client bootstrap snippets until sealed by the operator.
 #
 # Usage:
 #   axonwall-vault-provision --write-config   credentials + S3 identity
@@ -30,18 +21,13 @@
 #                                             verify the bucket (online)
 #   axonwall-vault-provision --verify         probes only; exit 1 on any
 #                                             posture failure
-#
-# Environment:
-#   VAULT_CONF_DIR        default /etc/eluvixos
-#   VAULT_BUCKET          default backups
-#   VAULT_RETENTION_DAYS  default 30 (bucket default COMPLIANCE retention)
-#   VAULT_S3_ENDPOINT     default http://127.0.0.1:8333 (loopback: the
-#                         admin credential never leaves the box)
-#   VAULT_S3_CACERT       CA bundle for https endpoints (optional)
+#   axonwall-vault-provision --refresh-day0   refresh SHA-256 UI auth +
+#                                             unsealed day0-bootstrap.json
 set -u
 
 CONF_DIR="${VAULT_CONF_DIR:-/etc/eluvixos}"
 [ -f "${CONF_DIR}/vault.env" ] && . "${CONF_DIR}/vault.env"
+DATA_DIR="${VAULT_DATA_DIR:-/var/lib/eluvixos/vault}"
 BUCKET="${VAULT_BUCKET:-backups}"
 PBS_BUCKET="${VAULT_PBS_S3_BUCKET:-}"
 PBS_BUCKET_FROM_CLI=0
@@ -57,6 +43,7 @@ if [ -z "$CACERT" ]; then
 fi
 S3_HDRS=""
 trap '[ -n "${S3_HDRS:-}" ] && rm -f "$S3_HDRS"' EXIT
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 if ! printf '%s\n' "$BUCKET" | grep -Eq '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'; then
     echo "invalid VAULT_BUCKET '$BUCKET': must be a valid S3 bucket name (3-63 lowercase alphanumerics, dots, or hyphens)" >&2
@@ -66,6 +53,8 @@ fi
 ADMIN_ENV="$CONF_DIR/vault-admin.env"
 WRITER_ENV="$CONF_DIR/vault-writer.env"
 PBS_S3_ENV="$CONF_DIR/vault-pbs-s3.env"
+OPERATOR_ENV="$CONF_DIR/vault-operator.env"
+UI_AUTH_ENV="$CONF_DIR/vault-ui-auth.env"
 S3_CONFIG="$CONF_DIR/seaweedfs-s3.json"
 STAMP="$CONF_DIR/vault-provisioned-at"
 POLICY_NAME="vault-writer"
@@ -79,6 +68,7 @@ while [ $# -gt 0 ]; do
         --write-config) MODE="write-config"; shift ;;
         --ensure) MODE="ensure"; shift ;;
         --verify) MODE="verify"; shift ;;
+        --refresh-day0) MODE="refresh-day0"; shift ;;
         --pbs-bucket=*)
             PBS_BUCKET="${1#--pbs-bucket=}"
             PBS_BUCKET_FROM_CLI=1
@@ -97,7 +87,7 @@ while [ $# -gt 0 ]; do
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$MODE" ] || { echo "usage: $0 --write-config|--ensure|--verify [--pbs-bucket [name]]" >&2; exit 2; }
+[ -n "$MODE" ] || { echo "usage: $0 --write-config|--ensure|--verify|--refresh-day0 [--pbs-bucket [name]]" >&2; exit 2; }
 
 if [ -n "$PBS_BUCKET" ]; then
     if ! printf '%s\n' "$PBS_BUCKET" | grep -Eq '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'; then
@@ -112,10 +102,7 @@ fi
 
 HOSTPORT="$(printf '%s' "$ENDPOINT" | sed -e 's|^https\?://||' -e 's|/.*$||')"
 
-# --- SigV4 signing (POSIX sh + openssl) -----------------------------------
-# s3_req ACCESS SECRET METHOD PATH QUERY BODYFILE [EXTRA-HEADER ...]
-# Prints the response body on stdout; the HTTP status is left in
-# $S3_STATUS and response headers in the file $S3_HDRS.
+# --- SigV4 signing (POSIX sh + openssl + python3) --------------------------
 s3_req() {
     _ak="$1"; _sk="$2"; _method="$3"; _path="$4"; _query="$5"; _body="$6"; shift 6
     _amzdate="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -175,7 +162,6 @@ print(hmac.new(k4, sts, hashlib.sha256).hexdigest())
     [ -n "${S3_HDRS:-}" ] && rm -f "$S3_HDRS"
     S3_HDRS="$(mktemp)"
     _resp_body_tmp="$(mktemp)"
-    # Build the curl invocation with one -H per signed header using POSIX positional args:
     set -- -s -D "$S3_HDRS" -o "$_resp_body_tmp" -w "%{http_code}" -X "$_method"
     [ -n "$CACERT" ] && set -- "$@" --cacert "$CACERT"
     set -- "$@" -H "Authorization: $_auth"
@@ -208,6 +194,8 @@ load_creds() {
 gen_access_key() { printf 'AXVW%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')"; }
 gen_pbs_access_key() { printf 'AXVP%s' "$(openssl rand -hex 8 | tr 'a-f' 'A-F')"; }
 gen_secret_key() { openssl rand -base64 30 | tr -d '\n'; }
+gen_operator_token() { printf 'elx_vop_%s' "$(openssl rand -hex 24)"; }
+gen_attest_token() { printf 'elx_vat_%s' "$(openssl rand -hex 24)"; }
 
 persist_vault_env_key() {
     _key="$1"
@@ -224,10 +212,6 @@ persist_vault_env_key() {
     mv -f "$_tmp" "$_ef"
 }
 
-# atomic_write DEST: write stdin to DEST via a temp file in the same
-# directory + rename, so a crash/power cut mid-write never leaves a torn
-# DEST behind (mktemp already creates the temp file 0600; the rename
-# keeps credentials and identity config at 0600 throughout).
 atomic_write() {
     _dest="$1"
     _tmp="$(mktemp "$_dest.tmp.XXXXXX")" || return 1
@@ -236,22 +220,137 @@ atomic_write() {
     mv -f "$_tmp" "$_dest"
 }
 
-# env_defines FILE VAR1 VAR2: 0 if FILE, when sourced, defines both vars
-# non-empty. A torn credential write (empty file, truncated line,
-# unbalanced quote) fails this, so write_config can treat it as absent
-# and regenerate instead of bricking provisioning forever.
 env_defines() {
     ( set +u; . "$1" 2>/dev/null; eval "test -n \"\${$2:-}\" -a -n \"\${$3:-}\"" )
+}
+
+write_ui_auth_and_day0() {
+    if [ -f "$OPERATOR_ENV" ] && ! env_defines "$OPERATOR_ENV" VAULT_UI_OPERATOR_TOKEN VAULT_ATTEST_TOKEN; then
+        echo "discarding incomplete operator credential file: $OPERATOR_ENV"
+        rm -f "$OPERATOR_ENV"
+    fi
+    if [ ! -f "$OPERATOR_ENV" ]; then
+        {
+            echo "VAULT_UI_OPERATOR_TOKEN=$(gen_operator_token)"
+            echo "VAULT_ATTEST_TOKEN=$(gen_attest_token)"
+        } | atomic_write "$OPERATOR_ENV" || return 1
+        echo "generated Permafrost UI operator & attestation tokens: $OPERATOR_ENV"
+    fi
+    chmod 0600 "$OPERATOR_ENV"
+
+    # Generate SHA-256-only verifier file readable by unprivileged axonwall-vault
+    _ui_tmp="$(mktemp "$UI_AUTH_ENV.tmp.XXXXXX")" || return 1
+    python3 - "$CONF_DIR" "$OPERATOR_ENV" "$UI_AUTH_ENV" > "$_ui_tmp" <<'PY' || { rm -f "$_ui_tmp"; return 1; }
+import hashlib, os, secrets, sys
+
+conf_dir, op_env_path, ui_auth_path = sys.argv[1:4]
+
+def parse_env(p):
+    out = {}
+    if not os.path.exists(p):
+        return out
+    for line in open(p):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+op_env = parse_env(op_env_path)
+prev_ui = parse_env(ui_auth_path)
+op_tok = op_env["VAULT_UI_OPERATOR_TOKEN"]
+att_tok = op_env["VAULT_ATTEST_TOKEN"]
+
+lines = [
+    f"VAULT_OPERATOR_TOKEN_SHA256={hashlib.sha256(op_tok.encode()).hexdigest()}",
+    f"VAULT_ATTEST_TOKEN_SHA256={hashlib.sha256(att_tok.encode()).hexdigest()}",
+]
+
+pw_changed = os.path.exists(os.path.join(conf_dir, ".password_changed")) or os.path.exists("/var/lib/eluvixos/.password_changed")
+init_pw_path = os.path.join(conf_dir, "initial-admin-password")
+if not pw_changed and os.path.exists(init_pw_path):
+    init_pw = open(init_pw_path).read().strip()
+    if init_pw:
+        salt = prev_ui.get("VAULT_INITIAL_PW_SALT") or secrets.token_hex(16)
+        salted = hashlib.sha256(f"{salt}:{init_pw}".encode()).hexdigest()
+        lines.append(f"VAULT_INITIAL_PW_SALT={salt}")
+        lines.append(f"VAULT_INITIAL_PW_SHA256={salted}")
+
+print("\n".join(lines))
+PY
+    chown root:axonwall-vault "$_ui_tmp" 2>/dev/null || true
+    chmod 0640 "$_ui_tmp"
+    mv -f "$_ui_tmp" "$UI_AUTH_ENV"
+
+    # Stage unsealed Day-0 bootstrap JSON strictly when .day0-sealed is absent
+    mkdir -p "$DATA_DIR"
+    chown axonwall-vault:axonwall-vault "$DATA_DIR" 2>/dev/null || true
+    chmod 0750 "$DATA_DIR" 2>/dev/null || true
+    if [ -f "$DATA_DIR/.day0-sealed" ]; then
+        rm -f "$DATA_DIR/day0-bootstrap.json"
+        return 0
+    fi
+    [ -f "$WRITER_ENV" ] || return 0
+    _d0_tmp="$(mktemp "$DATA_DIR/day0-bootstrap.tmp.XXXXXX")" || return 1
+    python3 - "$CONF_DIR" "$BUCKET" "$RETENTION_DAYS" "$PBS_BUCKET" > "$_d0_tmp" <<'PY' || { rm -f "$_d0_tmp"; return 1; }
+import datetime, json, os, sys
+
+conf_dir, default_bucket, default_days, default_pbs_bucket = sys.argv[1:5]
+
+def parse_env(p):
+    out = {}
+    if not os.path.exists(p):
+        return out
+    for line in open(p):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+venv = parse_env(os.path.join(conf_dir, "vault.env"))
+wenv = parse_env(os.path.join(conf_dir, "vault-writer.env"))
+ps3 = parse_env(os.path.join(conf_dir, "vault-pbs-s3.env"))
+pcli = parse_env(os.path.join(conf_dir, "vault-pbs-client.env"))
+openv = parse_env(os.path.join(conf_dir, "vault-operator.env"))
+
+bucket = venv.get("VAULT_BUCKET") or default_bucket or "backups"
+days = int(venv.get("VAULT_RETENTION_DAYS") or default_days or "30")
+pbs_bucket = venv.get("VAULT_PBS_S3_BUCKET") or default_pbs_bucket or ""
+pbs_enabled = venv.get("VAULT_PBS_ENABLED") == "1"
+
+doc = {
+    "bucket": bucket,
+    "retentionDays": days,
+    "writerAccessKey": wenv.get("VAULT_WRITER_ACCESS_KEY", ""),
+    "writerSecretKey": wenv.get("VAULT_WRITER_SECRET_KEY", ""),
+    "pbsEnabled": pbs_enabled,
+    "attestToken": openv.get("VAULT_ATTEST_TOKEN", ""),
+    "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+if pbs_bucket and ps3.get("VAULT_PBS_S3_ACCESS_KEY"):
+    doc["pbsS3Bucket"] = pbs_bucket
+    doc["pbsS3AccessKey"] = ps3.get("VAULT_PBS_S3_ACCESS_KEY", "")
+    doc["pbsS3SecretKey"] = ps3.get("VAULT_PBS_S3_SECRET_KEY", "")
+if pbs_enabled and pcli.get("VAULT_PBS_AUTH_ID"):
+    doc["pbsDatastore"] = pcli.get("VAULT_PBS_DATASTORE", venv.get("VAULT_PBS_DATASTORE", "vault"))
+    doc["pbsAuthId"] = pcli.get("VAULT_PBS_AUTH_ID", "")
+    doc["pbsTokenSecret"] = pcli.get("VAULT_PBS_TOKEN_SECRET", "")
+    doc["pbsFingerprint"] = pcli.get("VAULT_PBS_FINGERPRINT", "")
+
+print(json.dumps(doc, indent=2))
+PY
+    chown root:axonwall-vault "$_d0_tmp" 2>/dev/null || true
+    chmod 0640 "$_d0_tmp"
+    mv -f "$_d0_tmp" "$DATA_DIR/day0-bootstrap.json"
 }
 
 write_config() {
     mkdir -p "$CONF_DIR"
     chown root:axonwall-vault "$CONF_DIR" 2>/dev/null || true
     chmod 0750 "$CONF_DIR" 2>/dev/null || true
-    # A torn write leaves a file that merely exists; the old code skipped
-    # regeneration for any existing file, so one crash bricked every
-    # later boot. Discard empty/incomplete credential files and let the
-    # generation below recreate them.
     if [ -f "$ADMIN_ENV" ] && ! env_defines "$ADMIN_ENV" VAULT_ADMIN_ACCESS_KEY VAULT_ADMIN_SECRET_KEY; then
         echo "discarding incomplete credential file (torn write?): $ADMIN_ENV"
         rm -f "$ADMIN_ENV"
@@ -290,6 +389,7 @@ write_config() {
     fi
     chmod 0600 "$ADMIN_ENV" "$WRITER_ENV"
     [ -n "$PBS_BUCKET" ] && [ -f "$PBS_S3_ENV" ] && chmod 0600 "$PBS_S3_ENV"
+    write_ui_auth_and_day0 || return 1
     load_creds
     if [ -s "$S3_CONFIG" ]; then
         if grep -q "\"$VAULT_WRITER_ACCESS_KEY\"" "$S3_CONFIG" \
@@ -396,8 +496,6 @@ ensure_bucket() {
         echo "current config: $_cur" >&2
         return 1
     fi
-    # Lock enabled with no default rule yet (the state CreateBucket leaves),
-    # or no config at all: setting the rule completes provisioning.
     _cfg_body="$(mktemp)"
     {
         echo '<ObjectLockConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
@@ -502,6 +600,7 @@ verify_pbs_bucket_posture() {
 
 case "$MODE" in
     write-config) write_config ;;
+    refresh-day0) write_ui_auth_and_day0 ;;
     ensure)
         write_config || exit 1
         ensure_bucket || exit 1
@@ -512,6 +611,20 @@ case "$MODE" in
             /usr/local/bin/axonwall-vault-pbs --ensure || exit 1
         fi
         date -u +%Y-%m-%dT%H:%M:%SZ > "$STAMP"; chmod 0600 "$STAMP"
+        write_ui_auth_and_day0 || exit 1
+        for _fw_cand in "$SCRIPT_DIR/axonwall-vault-firewall" /usr/local/bin/axonwall-vault-firewall; do
+            if [ -f "$_fw_cand" ] && { [ -n "${VAULT_MGMT_SUBNETS:-}" ] || [ -n "${VAULT_INGEST_SUBNETS:-}" ]; }; then
+                VAULT_CONF_DIR="$CONF_DIR" sh "$_fw_cand" --apply >/dev/null 2>&1 || exit 1
+                break
+            fi
+        done
+        for _st_cand in "$SCRIPT_DIR/axonwall-vault-status" /usr/local/bin/axonwall-vault-status; do
+            if [ -f "$_st_cand" ]; then
+                VAULT_CONF_DIR="$CONF_DIR" VAULT_DATA_DIR="$DATA_DIR" VAULT_S3_ENDPOINT="$ENDPOINT" \
+                    sh "$_st_cand" --write-json >/dev/null 2>&1 || true
+                break
+            fi
+        done
         echo "vault provisioned: $STAMP"
         ;;
     verify)
