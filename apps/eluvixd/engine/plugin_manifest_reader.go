@@ -1,4 +1,4 @@
-//go:generate go run ../cmd/generate-plugin-manifests -manifests ../../../plugins/plugins -ref fa6f99268f75eaf3ebc8dbf38ea4d260871a290c -out plugin_manifests_generated.go
+//go:generate go run ../cmd/generate-plugin-manifests -manifests ../../../plugins/plugins -ref d2ceb3c88c69ededa87adbbd23220db397db20f6 -out plugin_manifests_generated.go
 
 // Plugin manifest reader (Batch 0, wired in Batch 1).
 //
