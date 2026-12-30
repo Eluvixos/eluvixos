@@ -1,10 +1,12 @@
-# EluvixOS Vault (`eluvixos-vault`) — Proxmox VE 8/9 Quickstart
+# Eluvix Permafrost (`eluvixos-vault`) — Proxmox VE 8/9 Quickstart
 
-This quickstart walks through deploying **EluvixOS Vault** (Spec `007-vault-proxmox-backup`) as an immutable backup target for **Proxmox VE 8 and 9** using:
+This quickstart walks through deploying **Eluvix Permafrost** (EluvixOS Vault Edition, Spec `007-vault-proxmox-backup`) as an immutable backup target for **Proxmox VE 8 and 9** using:
 
+- **Zero-privilege Permafrost Glass Console (`:8443`)** (`axonwall-vault-ui.service`) with Day-0 bootstrap snippets, one-way Day-0 sealing, and SHA-256 Fleet Central attestation.
 - **Embedded Proxmox Backup Server (PBS) listener (`:8007`)** with a least-privilege append-only API token (`pve-writer@pbs!ingest`).
 - **Dual-bucket SeaweedFS S3 (`:8333`)** isolating the COMPLIANCE Object-Lock WORM bucket (`backups`) from the unversioned GC-compatible PBS chunk bucket (`pbs-chunks`).
 - **Daily ZFS WORM snapshot holds** (`axonwall-vault-zfs-hold.timer`, tag `eluvixos_worm`).
+- **Monotonic WORM retention ratchet** (`axonwall-vault-ratchet`) and **dual-plane subnet isolation firewall** (`axonwall-vault-firewall`).
 
 ---
 
@@ -132,3 +134,22 @@ pvesm add pbs eluvix-vault \
    qmrestore eluvix-vault:backup/<BACKUP_ID> <TEMP_VMID> --storage local-zfs
    ```
 4. Confirm on the Vault host that `axonwall-vault-status` shows all three planes (`s3 endpoint`, `pbs s3 bucket`, `pbs (:8007)`) healthy.
+
+---
+
+## 7. Permafrost Glass Console (`:8443`), Day-0 Sealing & Plane Isolation
+
+1. Open `https://<VAULT_IP>:8443` (`axonwall-vault-ui.service`) from your management network to copy turnkey Proxmox VE, TrueNAS, PBS 4.2+, Kopia/Restic, and Fleet Central snippets.
+2. Once backup clients are attached, click **Seal Day-0** (`POST /api/v1/vault/seal-day0`) to permanently clear temporary bootstrap credentials from the Glass Console.
+3. Isolate management (`:22`, `:8443`) from backup ingest (`:8333`, `:8007`) VLANs in `/etc/eluvixos/vault.env`:
+   ```bash
+   VAULT_MGMT_SUBNETS="10.80.10.0/24"
+   VAULT_INGEST_SUBNETS="10.80.20.0/24"
+   axonwall-vault-firewall --apply
+   axonwall-vault-firewall --status
+   ```
+4. Raise `COMPLIANCE` retention monotonically (never downward):
+   ```bash
+   axonwall-vault-ratchet --days 90
+   ```
+5. Register the Vault in **EluvixOS Fleet Central** (`/fleet` or `/compute/backups` → **Immutable Vaults**) using `https://<VAULT_IP>:8443`, the leaf TLS SHA-256 fingerprint, and the read-only `attestToken`.

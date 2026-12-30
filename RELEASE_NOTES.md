@@ -1,8 +1,44 @@
-# Axonwall Release Notes
+# EluvixOS Release Notes
 
-All notable changes across **Axonwall** appliance editions (`axonwall` Converged NGFW, `minimal` Reduced Attack Surface, `vault` Immutable S3 Backup, and `k3s-storage` Barebones K3s + OpenZFS/OpenEBS), kernel pipelines, Ring-0 eBPF subsystems, and management consoles are documented in this file.
+All notable changes across **EluvixOS** appliance editions (`axonwall` Converged NGFW, `minimal` Reduced Attack Surface, `vault` / **Eluvix Permafrost** Immutable S3 & PBS Backup, and `k3s-storage` Barebones K3s + OpenZFS/OpenEBS), kernel pipelines, Ring-0 eBPF subsystems, and management consoles are documented in this file.
 
-Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signatures (`.sha256.sig`) are published on [GitHub Releases](https://github.com/Eluvixos/eluvixos/releases) and the [Axonwall Releases Portal](https://axonwall.com/releases).
+Official build artifacts, SHA-256 checksums, and detached RSA-4096 SHA-256 signatures (`.sha256.sig`) are published on [GitHub Releases](https://github.com/Eluvixos/eluvixos/releases) and the [EluvixOS Releases Portal](https://eluvix.com/releases).
+
+---
+
+## `v0.38.3` (2026-12-29) — Patch Release: Eluvix Permafrost `:8443` Glass Console, Retention Ratchet & Fleet Attestation
+
+Ships the zero-privilege **Eluvix Permafrost** (`eluvixos-vault`) Glass Console on `:8443`, monotonic WORM retention ratcheting, dual-plane subnet isolation firewalling, periodic status snapshots with console login banner integration, and Fleet Central pinned-TLS attestation across `/fleet` and `/compute/backups`, along with full documentation updates across `Eluvixos/docs`, `README.md`, and `PROXMOX_VAULT_QUICKSTART.md`.
+
+### Highlights
+
+- **Permafrost Glass Console (`:8443`, `apps/eluvixos-vault-ui`, `packaging/vault/axonwall-vault-ui.service`)**: Pure-Go stdlib HTTPS console running as `User=axonwall-vault` with an empty `CapabilityBoundingSet` and zero S3/PBS admin secrets in memory. Exposes `/api/v1/vault/{health,session,status,attestation,day0-bootstrap,seal-day0,ratchet-retention}` with `8h` `__Host-permafrost_sess` sessions, turnkey Day-0 client bootstrap snippets (Proxmox VE, TrueNAS, PBS 4.2+, Kopia/Restic, Fleet), and one-way Day-0 secret sealing.
+- **Monotonic WORM Retention Ratchet (`packaging/vault/axonwall-vault-ratchet`, `.path`, `.service`)**: Enforces strictly upward `COMPLIANCE` retention increases (`1–3650` days; refuses decreases with exit `2` / `MONOTONIC_VIOLATION` / `HTTP 409`), atomically syncing S3 Object Lock default retention, `/etc/eluvixos/vault.env`, embedded PBS `--keep-daily`, and `/var/lib/eluvixos/vault/status.json`.
+- **Dual-Plane Vault Firewall (`packaging/vault/axonwall-vault-firewall`, `nftables.conf`)**: Isolates Management & Attestation (`:22`, `:8443` via `VAULT_MGMT_SUBNETS`) from Backup Ingest (`:8333` S3, `:8007` PBS via `VAULT_INGEST_SUBNETS`), flushing the opposite address-family set empty so dual-stack traffic cannot bypass single-family VLAN locks.
+- **Fleet Central Immutable Vault Registry (`apps/eluvixos-controller`, `apps/eluvixos`)**: Added `/api/v1/fleet/immutable-vaults` (`GET`/`POST`/`DELETE`) and `/api/v1/fleet/immutable-vaults/poll` (`POST`) with pinned leaf TLS SHA-256 verification, SSRF/DNS-rebinding IP guards, masked `attestToken` hints, multi-tenant `orgId`/`siteId` scoping, and the `ImmutableVaultFleetPanel` on `/fleet` and `/compute/backups`.
+- **Status Timer & Console Banner (`axonwall-vault-status.{service,timer}`, `apps/eluvixos-console/vault_console.go`)**: Periodically refreshes non-secret `/var/lib/eluvixos/vault/status.json` and surfaces `:8333`, `:8443`, and `:8007` URLs on `eluvixos-console`.
+- **Documentation & Provenance**: Updated `Eluvixos/docs`, `README.md`, `RELEASE_NOTES.md`, and `docs/PROXMOX_VAULT_QUICKSTART.md` to cover Permafrost Vault `:8443`, `qemu-guest-agent`, `byobu`, `/system/smart` & `/system/zfs`, Node.js `24.24.0` LTS (`apt.eluvix.com`), `kernel.axonwall.com`, and commit-signed Tri-BOM attestation.
+
+---
+
+## `v0.38.2` (2026-12-29) — Patch Release: Byobu in `cli-workstation` & Plugin Store Timeout UX
+
+- Added `byobu` terminal multiplexer to the `cli-workstation` plugin (`v1.3.0`) across Debian, Alpine, and Arch.
+- Improved Plugin Store error handling for long-running `apt` installs with auto-refresh status guidance on timeout.
+
+---
+
+## `v0.38.1` (2026-12-29) — Patch Release: Wire `qemu-guest-agent` into Plugin Store
+
+- Wired the `qemu-guest-agent` plugin manifest into `@eluvixos/lib` and `eluvixd` embedded manifests so it appears in the Web Console Plugin Store.
+
+---
+
+## `v0.38.0` (2026-12-29) — Feature Release: `qemu-guest-agent`, ZFS Manager Updates & `eluvix.com` Security Page
+
+- Added `qemu-guest-agent` plugin to `Eluvixos/plugins` for Proxmox VE, KVM/QEMU, and libvirt VMs (`qemu-ga`, `fsfreeze`, IP/hostname reporting).
+- Added `eluvix.com` Security Consulting (`/security`) page and site-wide Dark/Light theme toggle.
+- Updated ZFS pool management console (`/system/zfs`) and `eluvixd` ZFS engine handlers.
 
 ---
 
