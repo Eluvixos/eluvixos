@@ -2,7 +2,7 @@
   "name": "vigilante_lib",
   "version": "0.1.0",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=24.5"
   },
   "type": "module",
   "main": "./src/index.js",

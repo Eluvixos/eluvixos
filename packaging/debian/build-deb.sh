@@ -98,7 +98,7 @@ case "${EDITION}" in
     PKG_DESC_LONG=$' Lean K3s + OpenZFS + OpenEBS storage host.\n No firewall daemon, web console, or controller — the NGFW payload\n is absent, not disabled.'
     ;;
   minimal)
-    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
+    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, conntrack, nodejs (>= 24.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="EluvixOS Minimal Edition — Zero-Role Control Plane Appliance"
@@ -107,14 +107,14 @@ case "${EDITION}" in
   beaver)
     # Beaver = full EluvixOS payload + rsyslog ingest; variant preset,
     # not a stripped edition.
-    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, rsyslog, rsyslog-gnutls, rsyslog-omhttp"
+    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 24.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip, rsyslog, rsyslog-gnutls, rsyslog-omhttp"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos, eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="EluvixOS Beaver Edition \u2014 Centralized Log Server"
     PKG_DESC_LONG=$' Full EluvixOS plus the Beaver log-server pack: TLS syslog ingest\n (rsyslog/syslog-ng) into Loki with immutable S3 archive posture.'
     ;;
   *)
-    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 20.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
+    PKG_DEPENDS="nftables (>= 1.1.0), iproute2, dbus, wireguard-tools, kea-dhcp4-server, unbound, dns-root-data, conntrack, nodejs (>= 24.0.0), openssh-server, openssh-client, libpam-modules, chrony, openssl, curl, wget, jq, ca-certificates, rsync, python3, sqlite3, ethtool, pciutils, kmod, procps, iputils-ping, nano, less, binutils, zstd, xz-utils, bzip2, unzip"
     PKG_RECOMMENDS="zfsutils-linux, zfs-initramfs, mdadm, gdisk, parted, smartmontools, xfsprogs, cryptsetup, tpm2-tools, cloud-init, cloud-guest-utils, plymouth, plymouth-label"
     PKG_CONFLICTS="eluvixos-minimal, eluvixos-vault, eluvixos-k3s-storage, eluvixos-beaver, axonwall, axonwall-minimal, axonwall-vault, axonwall-k3s-storage, axonwall-beaver"
     PKG_DESC="EluvixOS — Modern Linux Router, Storage & Lean Next-Gen Appliance"

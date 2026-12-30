@@ -2,7 +2,7 @@ Source: axonwall
 Section: net
 Priority: optional
 Maintainer: EluvixOS Core Team <ops@eluvix.com>
-Build-Depends: debhelper-compat (= 13), golang-go (>= 1.24), nodejs (>= 22), pnpm (>= 9)
+Build-Depends: debhelper-compat (= 13), golang-go (>= 1.24), nodejs (>= 24), pnpm (>= 9)
 Standards-Version: 4.6.2
 Homepage: https://github.com/Eluvixos/eluvixos
 
@@ -16,7 +16,7 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
  keepalived,
  conntrack,
  conntrackd,
- nodejs (>= 20.0.0),
+ nodejs (>= 24.0.0),
  openssh-server,
  openssh-client,
  slapd,

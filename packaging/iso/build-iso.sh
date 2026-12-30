@@ -1517,6 +1517,15 @@ if compgen -G "${SCRIPT_DIR}/../kernel/output/linux-image-*axonwall*.deb" >/dev/
   fi
 fi
 
+# Stage sovereign Node.js 24.24.0 LTS from apt.eluvix.com (Debian 13 ships Node 20.x)
+echo "[+] Staging Node.js 24.24.0 LTS .deb from apt.eluvix.com..."
+mkdir -p config/packages.chroot
+_node_deb="config/packages.chroot/nodejs_24.24.0-1eluvix1_amd64.deb"
+curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+  -o "${_node_deb}" \
+  "https://apt.eluvix.com/pool/nodejs-v24.24.0-1/nodejs_24.24.0-1eluvix1_amd64.deb"
+echo "4a45c813f2a02a6ad0b3a296a5ef409f1fdd5a3d8324d3b2e655391e5c109fe6  ${_node_deb}" | sha256sum -c -
+
 # 5. Build ISO (stage-by-stage so snapshot Valid-Until override covers lb installer too without leaking into squashfs)
 echo "[+] Executing lb bootstrap/chroot/installer/binary..."
 mkdir -p config/includes.chroot/etc/apt/apt.conf.d
