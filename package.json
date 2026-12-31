@@ -3,7 +3,7 @@
   "version": "0.40.0",
   "private": true,
   "license": "GPL-2.0-or-later",
-  "packageManager": "pnpm@12.9.1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=24 <27"
   },
@@ -27,12 +27,24 @@
   "resolutions": {
     "postcss": ">=8.5.23",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "body-parser": ">=2.4.0",
+    "fast-uri": ">=3.1.9",
+    "@hono/node-server": ">=2.1.6",
+    "hono": ">=4.13.26",
+    "cross-spawn": ">=7.1.1",
+    "es-toolkit": ">=1.53.1"
   },
   "overrides": {
     "postcss": ">=8.5.23",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "body-parser": ">=2.4.0",
+    "fast-uri": ">=3.1.9",
+    "@hono/node-server": ">=2.1.6",
+    "hono": ">=4.13.26",
+    "cross-spawn": ">=7.1.1",
+    "es-toolkit": ">=1.53.1"
   },
   "dependencies": {
     "postcss": "^8.5.35"

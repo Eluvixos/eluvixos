@@ -36,14 +36,6 @@ var officialPluginManifestJSON = []struct {
   "defaultEnabled": false,
   "dependencies": [],
   "description": "QEMU Guest Agent (qemu-ga on full hosts; built-in pure-Go Zero-Shell QGA inside Edge UKI PID 1) enabling clean hypervisor shutdown, filesystem freeze/thaw snapshots, and IP/host telemetry reporting on Proxmox VE, KVM/QEMU, and libvirt virtual machines.",
-  "edgeUki": {
-    "description": "Zero-Shell pure-Go QEMU Guest Agent built directly into Edge UKI PID 1 over virtio-serial (org.qemu.guest_agent.0; guest-exec* and guest-file-* hardened/disabled).",
-    "kconfig": [
-      "CONFIG_VIRTIO=y",
-      "CONFIG_VIRTIO_PCI=y",
-      "CONFIG_VIRTIO_CONSOLE=y"
-    ]
-  },
   "id": "qemu-guest-agent",
   "name": "QEMU Guest Agent",
   "packages": {
