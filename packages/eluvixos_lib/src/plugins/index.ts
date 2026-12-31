@@ -1772,6 +1772,25 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     cliBinaries: ['fclones'],
   },
   {
+    id: 'zfs-tools',
+    name: 'OpenZFS Snapshot, Replication & Usage Tools (Sanoid / Syncoid)',
+    version: '1.0.0',
+    category: 'extension',
+    defaultEnabled: false,
+    dependencies: ['core-nas'],
+    description:
+      'Extended OpenZFS operations suite on top of core-nas: policy-driven snapshots & health monitoring (sanoid), resilient incremental SSH replication (syncoid), snapshot search (findoid), and stream helpers (mbuffer, pv, lzop, zstd). Companion standalone CDDL zfsdu TUI (https://gitlab.datazone.de/kidev/zfsdu) can be added as a pinned external binary once published.',
+    author: 'Jim Salter / EluvixOS Core',
+    systemdUnits: ['sanoid.timer'],
+    privileges: ['storage.zfs'],
+    packages: {
+      debian: ['sanoid', 'mbuffer', 'pv', 'lzop', 'zstd'],
+      alpine: ['sanoid', 'mbuffer', 'pv', 'lzop', 'zstd'],
+      arch: ['sanoid', 'mbuffer', 'pv', 'lzop', 'zstd'],
+    },
+    cliBinaries: ['sanoid', 'syncoid', 'findoid', 'mbuffer', 'pv', 'lzop', 'zstd'],
+  },
+  {
     id: 'web-terminal',
     name: 'Browser Web Shell & PTY Console',
     version: '1.0.0',
