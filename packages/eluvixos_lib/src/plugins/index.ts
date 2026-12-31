@@ -161,10 +161,10 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
     category: 'core_role',
     description: 'Full OpenZFS pool/vdev manager (Stripe, Mirror, RAID-Z1/2/3, dRAID), datasets, zvols, automated snapshots, real-time HA ZFS replication, and SMB/NFSv4/iSCSI/S3 sharing.',
     author: 'EluvixOS Core',
-    systemdUnits: ['zfs-import.target', 'zfs-mount.service', 'smbd.service', 'nfs-server.service', 'iscsid.service'],
+    systemdUnits: ['zfs-import.target', 'zfs-mount.service', 'zfs-zed.service', 'smbd.service', 'nfs-server.service', 'iscsid.service'],
     privileges: ['storage.zfs', 'storage.shares', 'system.hardware'],
     packages: {
-      debian: ['zfsutils-linux', 'samba', 'nfs-kernel-server', 'open-iscsi'],
+      debian: ['zfsutils-linux', 'zfs-zed', 'samba', 'nfs-kernel-server', 'open-iscsi'],
       alpine: ['zfs', 'samba', 'nfs-utils', 'open-iscsi'],
       arch: ['zfs-utils', 'samba', 'nfs-utils', 'open-iscsi'],
     },

@@ -1182,6 +1182,7 @@ smartmontools
 linux-headers-amd64
 zfs-dkms
 zfsutils-linux
+zfs-zed
 zfs-initramfs
 cryptsetup
 systemd-cryptsetup
@@ -1305,6 +1306,7 @@ smartmontools
 linux-headers-amd64
 zfs-dkms
 zfsutils-linux
+zfs-zed
 zfs-initramfs
 cloud-init
 cloud-guest-utils
@@ -1404,6 +1406,7 @@ smartmontools
 linux-headers-amd64
 zfs-dkms
 zfsutils-linux
+zfs-zed
 zfs-initramfs
 cloud-init
 cloud-guest-utils
@@ -1494,6 +1497,7 @@ smartmontools
 linux-headers-amd64
 zfs-dkms
 zfsutils-linux
+zfs-zed
 zfs-initramfs
 cloud-init
 cloud-guest-utils

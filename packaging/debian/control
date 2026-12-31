@@ -91,6 +91,7 @@ Recommends:
  libvirt-clients,
  lxc,
  zfsutils-linux,
+ zfs-zed,
  zfs-initramfs,
  mdadm,
  gdisk,

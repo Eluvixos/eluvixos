@@ -5258,7 +5258,7 @@ func coreRoleOSPackages(osFamily, pluginID string) []string {
 		case "arch":
 			return []string{"zfs-utils", "samba", "nfs-utils", "open-iscsi"}
 		default:
-			return []string{"zfsutils-linux", "samba", "nfs-kernel-server", "open-iscsi"}
+			return []string{"zfsutils-linux", "zfs-zed", "samba", "nfs-kernel-server", "open-iscsi"}
 		}
 	case "core-k3s":
 		switch osFamily {
