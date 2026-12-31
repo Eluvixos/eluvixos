@@ -350,6 +350,44 @@ func TestRunLDAPModifyAddFallback(t *testing.T) {
 		}
 	})
 
+	t.Run("missing ldapPublicKey objectClass is added automatically and retried", func(t *testing.T) {
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "calls.log")
+		stateFile := filepath.Join(dir, "has_oc")
+		script := "#!/bin/sh\n" +
+			"BODY=$(cat)\n" +
+			"printf -- '---CALL---\\n%s\\n' \"$BODY\" >> " + logPath + "\n" +
+			"case \"$BODY\" in\n" +
+			"  *\"objectClass: ldapPublicKey\"*)\n" +
+			"    touch " + stateFile + "\n" +
+			"    exit 0\n" +
+			"    ;;\n" +
+			"  *\"sshPublicKey\"*)\n" +
+			"    if [ ! -f " + stateFile + " ]; then\n" +
+			"      echo \"ldap_modify: Object class violation (65) additional info: attribute 'sshPublicKey' not allowed\" >&2\n" +
+			"      exit 65\n" +
+			"    fi\n" +
+			"    exit 0\n" +
+			"    ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		binPath := filepath.Join(dir, "ldapmodify")
+		if err := os.WriteFile(binPath, []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if err := d.runLDAPModify("jvl", "dc=axonwall,dc=local", "replace: sshPublicKey\nsshPublicKey: ssh-ed25519 AAAAC3test"); err != nil {
+			t.Fatalf("expected auto-add of ldapPublicKey to succeed, got %v", err)
+		}
+		log := readLog(t, logPath)
+		if !strings.Contains(log, "add: objectClass\nobjectClass: ldapPublicKey") {
+			t.Fatalf("expected ldapPublicKey add call, got log:\n%s", log)
+		}
+		if strings.Count(log, "---CALL---") != 3 {
+			t.Fatalf("expected 3 calls (initial fail, add objectClass, retry), got log:\n%s", log)
+		}
+	})
+
 	t.Run("unlock of never-locked user is a no-op success", func(t *testing.T) {
 		logPath := installFakeLDAPModify(t)
 		err := d.runLDAPModify("alice", "dc=example,dc=com", "delete: pwdAccountLockedTime")

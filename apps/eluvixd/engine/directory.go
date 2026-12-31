@@ -1668,6 +1668,20 @@ func (d *DirectoryManager) runLDAPModify(username, baseDN, mod string) error {
 	if err == nil {
 		return nil
 	}
+	// Legacy entries created before ldapPublicKey was added to CreateUser lack
+	// the auxiliary objectClass required for sshPublicKey (error 65). Add it
+	// once and retry the original modify cleanly.
+	if strings.Contains(out, "sshPublicKey") && strings.Contains(out, "not allowed") &&
+		(strings.HasPrefix(mod, "replace: sshPublicKey") || strings.HasPrefix(mod, "add: sshPublicKey")) {
+		addOC := "add: objectClass\nobjectClass: ldapPublicKey"
+		if ocOut, ocErr := run(addOC); ocErr != nil && !strings.Contains(ocOut, "Type or value exists") {
+			return fmt.Errorf("failed to add ldapPublicKey objectClass for LDAP user %s: %s (%w)", username, ocOut, ocErr)
+		}
+		out, err = run(mod)
+		if err == nil {
+			return nil
+		}
+	}
 	if !strings.Contains(out, "No such attribute") {
 		return fmt.Errorf("failed to modify LDAP user %s: %s (%w)", username, out, err)
 	}
