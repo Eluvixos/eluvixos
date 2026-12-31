@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "lucide-react": "^1.96.0",
     "tailwind-merge": "^3.7.3"
   },
