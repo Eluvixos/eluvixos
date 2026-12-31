@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import {
   ProviderAgent,
+  buildHeartbeatCapabilities,
   canonicalJsonStringify,
   loadProviderAgentConfig,
+  probeLocalLastKvWorker,
   signProviderTelemetry,
   verifyProviderTelemetry,
 } from '../dist/provider-agent.mjs';
@@ -171,4 +173,71 @@ test('graceful SIGTERM stop aborts polling and emits DRAINING heartbeat', async 
 
   assert.equal(agent.getState(), 'DRAINING');
   assert.ok(states.includes('DRAINING'));
+});
+
+test('LastKV probe advertises lastkv-1l and ctx-256k only on healthy NVIDIA hosts', async () => {
+  assert.deepEqual(buildHeartbeatCapabilities('nvidia', true), ['lastkv-1l', 'ctx-256k']);
+  assert.deepEqual(buildHeartbeatCapabilities('nvidia', false), []);
+  assert.deepEqual(buildHeartbeatCapabilities('amd', true), []);
+  assert.deepEqual(buildHeartbeatCapabilities('cpu', true), []);
+
+  const okProbe = await probeLocalLastKvWorker(async (url) => {
+    assert.equal(String(url), 'http://127.0.0.1:8008/health');
+    return makeResponse({ ok: true });
+  });
+  assert.equal(okProbe, true);
+
+  const downProbe = await probeLocalLastKvWorker(async () => {
+    throw new Error('ECONNREFUSED');
+  });
+  assert.equal(downProbe, false);
+
+  const nvidiaHeartbeats = [];
+  const nvidiaAgent = new ProviderAgent({
+    config: loadProviderAgentConfig({
+      BILLAMA_API_URL: 'https://billama.test',
+      BILLAMA_NODE_ID: 'node-nv-1',
+      ELUVIX_GPU_VENDOR: 'nvidia',
+      ELUVIX_LASTKV_PORT: '8008',
+    }),
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      if (target === 'http://127.0.0.1:8008/health') return makeResponse({ ok: true });
+      if (target === 'https://billama.test/api/v1/nodes/heartbeat') {
+        nvidiaHeartbeats.push(JSON.parse(String(init.body)));
+        return makeResponse({ ok: true });
+      }
+      return makeResponse({ ok: true });
+    },
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  assert.equal(await nvidiaAgent.sendHeartbeat('IDLE_AVAILABLE'), true);
+  assert.deepEqual(nvidiaHeartbeats[0].capabilities, ['lastkv-1l', 'ctx-256k']);
+
+  const amdHeartbeats = [];
+  let amdProbed = false;
+  const amdAgent = new ProviderAgent({
+    config: loadProviderAgentConfig({
+      BILLAMA_API_URL: 'https://billama.test',
+      BILLAMA_NODE_ID: 'node-amd-1',
+      ELUVIX_GPU_VENDOR: 'amd',
+      ELUVIX_LASTKV_PORT: '8008',
+    }),
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      if (target === 'http://127.0.0.1:8008/health') {
+        amdProbed = true;
+        return makeResponse({ ok: true });
+      }
+      if (target === 'https://billama.test/api/v1/nodes/heartbeat') {
+        amdHeartbeats.push(JSON.parse(String(init.body)));
+        return makeResponse({ ok: true });
+      }
+      return makeResponse({ ok: true });
+    },
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  assert.equal(await amdAgent.sendHeartbeat('IDLE_AVAILABLE'), true);
+  assert.equal(amdProbed, false);
+  assert.deepEqual(amdHeartbeats[0].capabilities, []);
 });

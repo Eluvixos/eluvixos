@@ -11,6 +11,8 @@ export interface ProviderAgentConfig {
   telemetrySigningKey: string;
   routerHealthUrl: string;
   daemonStatusUrl: string;
+  lastKvPort: number;
+  gpuVendor: 'nvidia' | 'amd' | 'cpu';
   preemptActiveRequestsMax: number;
   preemptLoadThreshold: number;
   pollIntervalMs: number;
@@ -61,6 +63,13 @@ function parseRatio(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : fallback;
 }
 
+function parseGpuVendor(raw: string | undefined): 'nvidia' | 'amd' | 'cpu' {
+  const normalized = (raw || '').trim().toLowerCase();
+  if (normalized === 'nvidia') return 'nvidia';
+  if (normalized === 'amd') return 'amd';
+  return 'cpu';
+}
+
 export function loadProviderAgentConfig(env: NodeJS.ProcessEnv = process.env): ProviderAgentConfig {
   return {
     billamaApiUrl: (env.BILLAMA_API_URL || '').trim().replace(/\/+$/, ''),
@@ -69,12 +78,45 @@ export function loadProviderAgentConfig(env: NodeJS.ProcessEnv = process.env): P
     telemetrySigningKey: env.BILLAMA_TELEMETRY_SIGNING_KEY || '',
     routerHealthUrl: (env.ELUVIX_ROUTER_HEALTH_URL || 'http://127.0.0.1:3588/health').trim(),
     daemonStatusUrl: (env.ELUVIX_DAEMON_SOCKET_OR_URL || 'http://127.0.0.1:9440/api/v1/status').trim(),
+    lastKvPort: parsePositiveInt(env.ELUVIX_LASTKV_PORT, 8008),
+    gpuVendor: parseGpuVendor(env.ELUVIX_GPU_VENDOR),
     preemptActiveRequestsMax: parsePositiveInt(env.ELUVIX_PREEMPT_ACTIVE_REQUESTS_MAX, 1),
     preemptLoadThreshold: parseRatio(env.ELUVIX_PREEMPT_LOAD_THRESHOLD, 0.85),
     pollIntervalMs: parsePositiveInt(env.ELUVIX_POLL_INTERVAL_MS, 5000),
     resumeCooldownMs: parsePositiveInt(env.ELUVIX_RESUME_COOLDOWN_MS, 15000),
     requestTimeoutMs: parsePositiveInt(env.ELUVIX_REQUEST_TIMEOUT_MS, 3000),
   };
+}
+
+export async function probeLocalLastKvWorker(
+  fetchImpl: typeof fetch = globalThis.fetch,
+  port = 8008,
+  timeoutMs = 1500,
+): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function buildHeartbeatCapabilities(
+  gpuVendor: 'nvidia' | 'amd' | 'cpu',
+  lastKvHealthy: boolean,
+): string[] {
+  if (gpuVendor === 'nvidia' && lastKvHealthy) {
+    return ['lastkv-1l', 'ctx-256k'];
+  }
+  return [];
 }
 
 function sortJsonValue(value: unknown): unknown {
@@ -298,6 +340,16 @@ export class ProviderAgent {
       ? signProviderTelemetry(payload, this.config.telemetrySigningKey)
       : null;
 
+    const lastKvHealthy =
+      this.config.gpuVendor === 'nvidia'
+        ? await probeLocalLastKvWorker(
+            this.fetchImpl,
+            this.config.lastKvPort,
+            Math.min(this.config.requestTimeoutMs, 1500),
+          )
+        : false;
+    const capabilities = buildHeartbeatCapabilities(this.config.gpuVendor, lastKvHealthy);
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
     timer.unref?.();
@@ -317,6 +369,7 @@ export class ProviderAgent {
         headers,
         body: JSON.stringify({
           ...payload,
+          capabilities,
           ...(signed ? { telemetry: signed } : {}),
         }),
         signal: controller.signal,
