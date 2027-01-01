@@ -1,9 +1,0 @@
-[Unit]
-Description=Eluvix Permafrost Monotonic WORM Retention Ratchet Worker
-After=seaweedfs.service
-
-[Service]
-Type=oneshot
-EnvironmentFile=-/etc/eluvixos/vault.env
-Environment=VAULT_S3_ENDPOINT=https://127.0.0.1:8333
-ExecStart=/usr/local/bin/axonwall-vault-ratchet --process-queue
