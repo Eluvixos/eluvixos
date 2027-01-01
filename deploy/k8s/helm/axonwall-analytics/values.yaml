@@ -49,7 +49,7 @@ victoriametrics:
   image:
     repository: victoriametrics/victoria-metrics
     # Hunt S6-7: aligned to the compose pin (was v1.156.0).
-    tag: "v1.158.0"
+    tag: "v1.159.0"
     digest: "sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af"
   retentionPeriod: "90d"
   persistence:
@@ -141,7 +141,7 @@ librenms:
   enabled: false
   image:
     repository: librenms/librenms
-    tag: "26.12.0"
+    tag: "26.12.2"
     digest: "sha256:4f33023b6006ddada75e9f610f09b1eb26a19df7d92c35011ad815959e6bd45e"
   timezone: "UTC"
   db:
