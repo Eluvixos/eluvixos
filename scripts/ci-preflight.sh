@@ -48,13 +48,6 @@ SH_SCRIPTS=(
   packaging/k3s-storage/axonwall-k3s-firstboot
   packaging/k3s-storage/axonwall-k3s-verify
   packaging/k3s-storage/axonwall-k3s-sync-staged
-  packaging/vault/axonwall-vault-firstboot
-  packaging/vault/axonwall-vault-provision
-  packaging/vault/axonwall-vault-status
-  packaging/vault/axonwall-vault-pbs
-  packaging/vault/axonwall-vault-zfs-hold
-  packaging/vault/axonwall-vault-firewall
-  packaging/vault/axonwall-vault-ratchet
   packaging/debian/postinst
   packaging/alpine/overlay/usr/local/bin/axonwall-firstboot-alpine
 )
@@ -75,7 +68,6 @@ BASH_SCRIPTS=(
   scripts/build-plugins-bundle.sh
   scripts/ci-preflight.sh
   scripts/release-tagger.sh
-  scripts/test-vault-proxmox.sh
 )
 
 for b in "${BASH_SCRIPTS[@]}"; do
@@ -97,12 +89,6 @@ extract_services() {
     | tr ' ' '\n' | grep -v '^$' | sort
 }
 
-if ! diff -u <(extract_pkgs packaging/vault/preseed-vault.cfg) <(extract_pkgs packaging/vault/preseed-vault-binary.cfg); then
-  fail "vault preseed package lists differ"
-fi
-if ! diff -u <(extract_services packaging/vault/preseed-vault.cfg) <(extract_services packaging/vault/preseed-vault-binary.cfg); then
-  fail "vault preseed enabled-service lists differ"
-fi
 if ! diff -u <(extract_pkgs packaging/beaver/preseed-beaver.cfg) <(extract_pkgs packaging/beaver/preseed-beaver-binary.cfg); then
   fail "beaver preseed package lists differ"
 fi

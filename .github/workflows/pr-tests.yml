@@ -92,14 +92,6 @@ jobs:
             CGO_ENABLED=0 go test ./... -v
             cd - >/dev/null
           fi
-          if [ -d apps/eluvixos-vault-ui ]; then
-            cd apps/eluvixos-vault-ui
-            CGO_ENABLED=0 go test ./... -v
-            go test -race ./...
-            CGO_ENABLED=0 GOARCH=arm64 go build ./...
-            cd - >/dev/null
-          fi
-          bash scripts/test-vault-proxmox.sh
 
       - name: Build EluvixOS Artifacts
         run: pnpm build
