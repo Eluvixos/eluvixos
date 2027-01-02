@@ -39,3 +39,29 @@ ip -br addr; ip route            # LAN address + default route present
 
 Once reachable, upgrade in place; the learned MAC map then covers any
 future naming flip in either direction.
+
+## Static transitions (`dhcp` → `static`) on the same IP
+
+When switching a live interface from `type: dhcp` to `type: static` while
+keeping the same IPv4 address:
+
+- **Pre-`v0.41.0` caveat:** `stopDhcpClient()` exits `dhcpcd` without
+  releasing the lease (`dhcpcd -x`), leaving a `scope global dynamic`
+  address with a finite `valid_lft`. Earlier `eluvixd` versions only
+  compared the CIDR string in `bootAddrMatches()`, skipped
+  `ip addr replace`, and lost the IP when the lease expired.
+- **`v0.41.0` fix:** `bootAddrMatches()` ignores any `inet` line tagged
+  `dynamic`, so `applyBootInterfaces()` always runs `ip addr replace`
+  and promotes the address to `valid_lft forever preferred_lft forever`.
+
+Always verify after switching a live host:
+
+```sh
+ip -4 addr show dev <iface>   # expect: valid_lft forever preferred_lft forever
+ip route | grep ^default
+```
+
+If an older node rejects `eluvixctl apply` with
+`Error: existing set lacks interval flag` on `set_crowdsec_blacklists`,
+recreate `set_crowdsec_blacklists` (and `set_crowdsec_blacklists_v6`) in
+`table inet axonwall` with `flags interval, timeout;`.
