@@ -264,10 +264,9 @@ if [[ "${FLAVOR}" == "vault" ]]; then
   mkdir -p config/includes.chroot/etc/eluvixos/
   touch config/includes.chroot/etc/eluvixos/.vault-firstboot
   touch config/includes.chroot/etc/eluvixos/.vault-edition
-  # Static vault firewall ruleset + vault preseeds.
-  cp "${SCRIPT_DIR}/../vault/nftables.conf" config/includes.chroot/etc/nftables.conf
-  cp "${SCRIPT_DIR}/../vault/preseed-vault.cfg" config/includes.installer/preseed.cfg
-  cp "${SCRIPT_DIR}/../vault/preseed-vault-binary.cfg" config/includes.binary/preseed.cfg
+  # Vault firewall ruleset, preseeds, helpers, units, and UI are maintained in
+  # standalone github.com/Eluvixos/permafrost (installed via Depends: permafrost).
+  echo "[i] Vault Edition payload is provided by standalone Eluvixos/permafrost."
 elif [[ "${FLAVOR}" == "beaver" ]]; then
   echo "[+] Applying Beaver Log Server overlay (full stack + log pack seeded)..."
   # Beaver is a variant preset, not a stripped edition: the full
@@ -421,30 +420,9 @@ elif [[ "${FLAVOR}" == "k3s-storage" ]]; then
     chmod +x "config/includes.chroot/usr/local/bin/${kbin}"
   done
 else
-  # Vault Edition units, tools and identity files.
-  for _vunit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer axonwall-vault-ui.service axonwall-vault-ratchet.service axonwall-vault-ratchet.path axonwall-vault-status.service axonwall-vault-status.timer; do
-    cp "${SCRIPT_DIR}/../vault/${_vunit}" config/includes.chroot/etc/systemd/system/
-  done
-  ln -sf /etc/systemd/system/axonwall-vault-firstboot.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-vault-firstboot.service
-  ln -sf /etc/systemd/system/axonwall-vault-provision.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-vault-provision.service
-  ln -sf /etc/systemd/system/axonwall-vault-ui.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-vault-ui.service
-  ln -sf /etc/systemd/system/axonwall-vault-ratchet.path config/includes.chroot/etc/systemd/system/multi-user.target.wants/axonwall-vault-ratchet.path
-  mkdir -p config/includes.chroot/etc/systemd/system/timers.target.wants/
-  ln -sf /etc/systemd/system/axonwall-vault-zfs-hold.timer config/includes.chroot/etc/systemd/system/timers.target.wants/axonwall-vault-zfs-hold.timer
-  ln -sf /etc/systemd/system/axonwall-vault-status.timer config/includes.chroot/etc/systemd/system/timers.target.wants/axonwall-vault-status.timer
-  # seaweedfs is enabled but inert until firstboot writes its identity
-  # config: the unit carries ConditionPathExists on that config and is
-  # ordered after the firstboot unit.
-  ln -sf /etc/systemd/system/seaweedfs.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/seaweedfs.service
-  # The stock nftables.service applies /etc/nftables.conf (vault ruleset).
-  ln -sf /lib/systemd/system/nftables.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/nftables.service
-  mkdir -p config/includes.chroot/usr/lib/sysusers.d config/includes.chroot/usr/lib/tmpfiles.d
-  cp "${SCRIPT_DIR}/../vault/axonwall-vault.sysusers" config/includes.chroot/usr/lib/sysusers.d/axonwall-vault.conf
-  cp "${SCRIPT_DIR}/../vault/axonwall-vault.tmpfiles" config/includes.chroot/usr/lib/tmpfiles.d/axonwall-vault.conf
-  for _vbin in axonwall-vault-provision axonwall-vault-status axonwall-vault-firstboot axonwall-vault-pbs axonwall-vault-zfs-hold axonwall-vault-firewall axonwall-vault-ratchet; do
-    cp "${SCRIPT_DIR}/../vault/${_vbin}" config/includes.chroot/usr/local/bin/
-    chmod +x "config/includes.chroot/usr/local/bin/${_vbin}"
-  done
+  # Vault Edition units, tools, identity files, and SeaweedFS are provided by
+  # the standalone 'permafrost' package (github.com/Eluvixos/permafrost).
+  echo "[i] Vault Edition units/helpers come from standalone Eluvixos/permafrost."
 fi
 
 # Hub certificate renewal (B-14) ships in BOTH flavors: the vault's S3
@@ -718,34 +696,6 @@ if [[ ! -f config/includes.chroot/usr/share/eluvixos/vault/weed ]]; then
   chmod +x config/includes.chroot/usr/share/eluvixos/vault/weed
   rm -f "${WEED_TAR}"
 fi
-cp "${SCRIPT_DIR}/../vault/seaweedfs.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-firstboot.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-provision.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-zfs-hold.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-zfs-hold.timer" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-ui.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-ratchet.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-ratchet.path" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-status.service" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-status.timer" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault.sysusers" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault.tmpfiles" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-provision" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-status" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-firstboot" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-pbs" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-zfs-hold" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-firewall" \
-   "${SCRIPT_DIR}/../vault/axonwall-vault-ratchet" \
-   "${SCRIPT_DIR}/../vault/nftables.conf" \
-   config/includes.chroot/usr/share/eluvixos/vault/
-chmod +x config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-provision \
-         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-status \
-         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-firstboot \
-         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-pbs \
-         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-zfs-hold \
-         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-firewall \
-         config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-ratchet
   if [[ -f "${SCRIPT_DIR}/branding/splash-vault.png" ]]; then
     cp "${SCRIPT_DIR}/branding/splash-vault.png" config/includes.chroot/usr/share/eluvixos/vault/splash-vault.png
   fi
@@ -851,24 +801,7 @@ else
   exit 1
 fi
 
-if [[ "${FLAVOR}" == "vault" || "${FLAVOR}" == "axonwall" || "${FLAVOR}" == "beaver" ]]; then
-  if command -v go &>/dev/null; then
-    echo "[+] Compiling axonwall-vault-ui Permafrost Glass Console..."
-    (cd "${SCRIPT_DIR}/../../apps/eluvixos-vault-ui" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/axonwall-vault-ui .)
-  fi
-  if [[ ! -f "${SCRIPT_DIR}/../../apps/eluvixos-vault-ui/bin/axonwall-vault-ui" ]]; then
-    echo "[!] ERROR: apps/eluvixos-vault-ui/bin/axonwall-vault-ui is missing; cannot build ISO without Permafrost Glass Console." >&2
-    exit 1
-  fi
-  if [[ "${FLAVOR}" == "vault" ]]; then
-    cp "${SCRIPT_DIR}/../../apps/eluvixos-vault-ui/bin/axonwall-vault-ui" config/includes.chroot/usr/sbin/axonwall-vault-ui
-    chmod +x config/includes.chroot/usr/sbin/axonwall-vault-ui
-    ln -sf axonwall-vault-ui config/includes.chroot/usr/sbin/eluvixos-vault-ui
-  else
-    cp "${SCRIPT_DIR}/../../apps/eluvixos-vault-ui/bin/axonwall-vault-ui" config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-ui
-    chmod +x config/includes.chroot/usr/share/eluvixos/vault/axonwall-vault-ui
-  fi
-fi
+# Permafrost Glass Console is built & shipped from standalone github.com/Eluvixos/permafrost.
 
 # AXONWALL_VERSION is loaded from AXONWALL_UKI_VERSION above; bump SHA-256 pins in lockstep.
 AXONWALL_AMD64_SHA256="abb2a7f06712b0af6ac0bcdeccf8cc2e8206e21f32bbbd523ae78f55be7da32c"

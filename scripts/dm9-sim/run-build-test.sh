@@ -45,13 +45,8 @@ has()   { grep -qF "$1" "$2"; }
 hasnt() { ! grep -qF "$1" "$2"; }
 file_is() { [ "$(cat "$2" 2>/dev/null)" = "$1" ]; } # file_is <expected> <file>
 
-CREATED_FAKE_VAULT_UI=0
-
 cleanup() {
   rm -f "$SCRIPT" "${WT}/apps/eluvixos-console/bin/axonwall-console"
-  if [ "${CREATED_FAKE_VAULT_UI:-0}" = "1" ]; then
-    rm -f "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui"
-  fi
   rm -rf "${WT}/packaging/debian/build" "${WT}/packaging/debian/output" "${OUTDIR}/build-test-work"
 }
 trap cleanup EXIT
@@ -67,14 +62,12 @@ printf '#!/bin/sh\necho fake-k3s\n' > "$FIX/fake-k3s"; chmod 755 "$FIX/fake-k3s"
 printf '#!/bin/sh\necho fake-myelin\n' > "$FIX/fake-myelin"; chmod 755 "$FIX/fake-myelin"
 printf '#!/bin/sh\necho fake-axonwall\n' > "$FIX/fake-axonwall"; chmod 755 "$FIX/fake-axonwall"
 printf 'MZ-FAKE-UKI\n' > "$FIX/fake-axonwall-uki.efi"
-rm -rf "$FIX/lite-tmp" "$FIX/helm-tmp" "$FIX/weed-tmp"
-mkdir -p "$FIX/lite-tmp" "$FIX/helm-tmp/linux-amd64" "$FIX/weed-tmp"
+rm -rf "$FIX/lite-tmp" "$FIX/helm-tmp"
+mkdir -p "$FIX/lite-tmp" "$FIX/helm-tmp/linux-amd64"
 printf '#!/bin/sh\necho fake-litestream\n' > "$FIX/lite-tmp/litestream"; chmod 755 "$FIX/lite-tmp/litestream"
 printf '#!/bin/sh\necho fake-helm\n' > "$FIX/helm-tmp/linux-amd64/helm"; chmod 755 "$FIX/helm-tmp/linux-amd64/helm"
-printf '#!/bin/sh\necho fake-weed\n' > "$FIX/weed-tmp/weed"; chmod 755 "$FIX/weed-tmp/weed"
 tar -czf "$FIX/fake-litestream.tar.gz" -C "$FIX/lite-tmp" litestream
 tar -czf "$FIX/fake-helm.tar.gz" -C "$FIX/helm-tmp" linux-amd64/helm
-tar -czf "$FIX/fake-weed.tar.gz" -C "$FIX/weed-tmp" weed
 mkdir -p "$FIX/k9s-tmp"
 printf '#!/bin/sh\necho fake-k9s\n' > "$FIX/k9s-tmp/k9s"; chmod 755 "$FIX/k9s-tmp/k9s"
 tar -czf "$FIX/fake-k9s.tar.gz" -C "$FIX/k9s-tmp" k9s
@@ -83,7 +76,6 @@ L_SHA="$(sha256sum "$FIX/fake-litestream.tar.gz" | awk '{print $1}')"
 HE_SHA="$(sha256sum "$FIX/fake-helm.tar.gz" | awk '{print $1}')"
 K_SHA="$(sha256sum "$FIX/fake-kubectl" | awk '{print $1}')"
 K3_SHA="$(sha256sum "$FIX/fake-k3s" | awk '{print $1}')"
-W_SHA="$(sha256sum "$FIX/fake-weed.tar.gz" | awk '{print $1}')"
 K9_SHA="$(sha256sum "$FIX/fake-k9s.tar.gz" | awk '{print $1}')"
 M_SHA="$(sha256sum "$FIX/fake-myelin" | awk '{print $1}')"
 AX_SHA="$(sha256sum "$FIX/fake-axonwall" | awk '{print $1}')"
@@ -108,7 +100,6 @@ case "$url" in
   *helm-v*-linux-amd64.tar.gz) cp "$fix/fake-helm.tar.gz" "$out" ;;
   *dl.k8s.io*/kubectl) cp "$fix/fake-kubectl" "$out" ;;
   *k3s-io/k3s/releases/download*) cp "$fix/fake-k3s" "$out" ;;
-  *seaweedfs*linux_amd64.tar.gz) cp "$fix/fake-weed.tar.gz" "$out" ;;
   *k9s_Linux_amd64.tar.gz) cp "$fix/fake-k9s.tar.gz" "$out" ;;
   *axonwall/myelin/releases/download*) cp "$fix/fake-myelin" "$out" ;;
   *axonwall/axonwall/releases/download*/axonwall-linux-amd64) cp "$fix/fake-axonwall" "$out" ;;
@@ -126,7 +117,6 @@ sed -i -E "s/^(LITESTREAM_SHA256=\")[^\"]*(\")/\1${L_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(HELM_SHA256=\")[^\"]*(\")/\1${HE_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(KUBECTL_SHA256=\")[^\"]*(\")/\1${K_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K3S_SHA256=\")[^\"]*(\")/\1${K3_SHA}\2/" "$SCRIPT"
-sed -i -E "s/^(WEED_SHA256=\")[^\"]*(\")/\1${W_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(K9S_SHA256=\")[^\"]*(\")/\1${K9_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(MYELIN_SHA256=\")[^\"]*(\")/\1${M_SHA}\2/" "$SCRIPT"
 sed -i -E "s/^(AXONWALL_AMD64_SHA256=\")[^\"]*(\")/\1${AX_SHA}\2/" "$SCRIPT"
@@ -150,13 +140,6 @@ diff <(grep -v -e '_SHA256="' -e '^WORK_DIR=' -e '^OUTPUT_DIR=' "${WT}/packaging
 mkdir -p "${WT}/apps/eluvixos-console/bin"
 printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/eluvixos-console/bin/axonwall-console"
 chmod 755 "${WT}/apps/eluvixos-console/bin/axonwall-console"
-
-if [ ! -x "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui" ]; then
-  mkdir -p "${WT}/apps/eluvixos-vault-ui/bin"
-  printf '#!/bin/sh\nexit 0\n' > "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui"
-  chmod 755 "${WT}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui"
-  CREATED_FAKE_VAULT_UI=1
-fi
 
 # --- builds ---------------------------------------------------------------
 VER="$(node -p "require('${WT}/package.json').version" 2>/dev/null || echo 0.11.67)"
@@ -208,7 +191,7 @@ fi
 # --- assertions -----------------------------------------------------------
 check vault-build "vault build exits 0" has 'EXIT:0' "${OUTDIR}/build-out-vault.txt"
 check vault-build "vault .deb produced" test -f "$VAULT_DEB"
-check vault-build "vault build fetched weed, not headscale/k3s" has 'seaweedfs' "${OUTDIR}/build-log-vault.txt"
+check vault-build "vault build fetched no weed (provided by permafrost)" hasnt 'seaweedfs' "${OUTDIR}/build-log-vault.txt"
 check vault-build "vault build fetched no headscale" hasnt 'headscale' "${OUTDIR}/build-log-vault.txt"
 check vault-build "vault build fetched no k3s binary" hasnt 'k3s-io' "${OUTDIR}/build-log-vault.txt"
 check k3s-build "k3s-storage build (env AXONWALL_FLAVOR) exits 0" has 'EXIT:0' "${OUTDIR}/build-out-k3s.txt"
@@ -230,20 +213,15 @@ if [ -f "$VAULT_DEB" ]; then
   check vault-deb "control Depends has no nodejs (NGFW-only)" hasnt 'nodejs' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends has no slapd (NGFW-only)" hasnt 'slapd' "${OUTDIR}/vault-control.txt"
   check vault-deb "control Depends keeps zfsutils-linux" has 'zfsutils-linux' "${OUTDIR}/vault-control.txt"
-  check vault-deb "contains weed binary" has './usr/sbin/weed' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "control Depends includes standalone permafrost" has 'permafrost' "${OUTDIR}/vault-control.txt"
   check vault-deb "contains .vault-edition marker" has './etc/eluvixos/.vault-edition' "${OUTDIR}/vault-contents.txt"
   rm -rf "${OUTDIR}/vault-payload"
   dpkg-deb -x "$VAULT_DEB" "${OUTDIR}/vault-payload" 2>&1
   check vault-deb "contains the canonical edition file" has './etc/eluvixos/edition' "${OUTDIR}/vault-contents.txt"
   check vault-deb "edition file contains exactly 'vault'" file_is vault "${OUTDIR}/vault-payload/etc/eluvixos/edition"
-  check vault-deb "contains seaweedfs.service" has './lib/systemd/system/seaweedfs.service' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "contains vault firstboot + provision units" has './lib/systemd/system/axonwall-vault-provision.service' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "contains vault tools" has './usr/local/bin/axonwall-vault-provision' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "contains vault sysusers + tmpfiles" has './usr/lib/sysusers.d/axonwall-vault.conf' "${OUTDIR}/vault-contents.txt"
   check vault-deb "contains the shared updater + console" has './usr/local/bin/axonwall-update' "${OUTDIR}/vault-contents.txt"
   check vault-deb "contains console unit + hub-cert-renew pair" has './lib/systemd/system/axonwall-hub-cert-renew.timer' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "contains Permafrost Glass UI binary (:8443)" has './usr/sbin/axonwall-vault-ui' "${OUTDIR}/vault-contents.txt"
-  check vault-deb "contains axonwall-vault-ui.service" has './lib/systemd/system/axonwall-vault-ui.service' "${OUTDIR}/vault-contents.txt"
+  check vault-deb "NO embedded axonwall-vault-ui (provided by permafrost)" hasnt './usr/sbin/axonwall-vault-ui' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO axonwalld" hasnt './usr/sbin/axonwalld' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO headscale binary" hasnt './usr/sbin/headscale' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO litestream" hasnt './usr/sbin/litestream' "${OUTDIR}/vault-contents.txt"
@@ -254,7 +232,7 @@ if [ -f "$VAULT_DEB" ]; then
   check vault-deb "NO /opt/eluvixos tree" hasnt './opt/eluvixos/' "${OUTDIR}/vault-contents.txt"
   check vault-deb "NO NGFW units" hasnt './lib/systemd/system/axonwalld.service' "${OUTDIR}/vault-contents.txt"
   check vault-deb "postinst is the edition-aware one" has 'AXONWALL_EDITION' "${OUTDIR}/vault-control-dir/postinst"
-  check vault-deb "prerm lists the flavor units" has 'seaweedfs.service' "${OUTDIR}/vault-control-dir/prerm"
+  check vault-deb "prerm lists the shared units" has 'axonwall-console.service' "${OUTDIR}/vault-control-dir/prerm"
 fi
 
 if [ -f "$K3S_DEB" ]; then

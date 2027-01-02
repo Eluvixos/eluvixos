@@ -807,7 +807,9 @@ if [[ "${EDITION}" == "vault" ]]; then
   # Same ruleset as the Debian vault edition (one source:
   # packaging/vault/nftables.conf); Alpine's nftables service loads
   # /etc/nftables.nft.
-  cp "${REPO_ROOT}/packaging/vault/nftables.conf" "${OVL}/etc/nftables.nft"
+  # Vault firewall ruleset moved to standalone github.com/Eluvixos/permafrost.
+  echo "[!] ERROR: Alpine vault ISO target is disabled until wired to standalone github.com/Eluvixos/permafrost." >&2
+  exit 1
   # Shared sysctl tuning (also copied for the firewall flavor in the
   # else branch below).
   cp "${REPO_ROOT}/packaging/iso/config/includes.chroot/etc/sysctl.d/99-axonwall.conf" "${OVL}/etc/sysctl.d/"
@@ -981,17 +983,9 @@ fi
 chmod +x "${OVL}/usr/local/bin/axonwall"*
 
 if [[ "${EDITION}" == "vault" ]]; then
-  # Vault tooling: the shared Phase 1 tools, the Alpine firstboot
-  # script, and the OpenRC services (from packaging/vault, the same
-  # directory the Debian flavor installs its systemd units from).
-  cp "${REPO_ROOT}/packaging/vault/axonwall-vault-provision" "${OVL}/usr/local/bin/"
-  cp "${REPO_ROOT}/packaging/vault/axonwall-vault-status" "${OVL}/usr/local/bin/"
-  cp "${REPO_ROOT}/packaging/vault/axonwall-vault-firstboot-alpine" "${OVL}/usr/local/bin/"
-  cp "${REPO_ROOT}/packaging/vault/openrc/seaweedfs" "${OVL}/etc/init.d/seaweedfs"
-  cp "${REPO_ROOT}/packaging/vault/openrc/axonwall-vault-firstboot" "${OVL}/etc/init.d/"
-  cp "${REPO_ROOT}/packaging/vault/openrc/axonwall-vault-provision" "${OVL}/etc/init.d/"
-  chmod +x "${OVL}/usr/local/bin/axonwall-vault"* \
-           "${OVL}/etc/init.d/seaweedfs" "${OVL}/etc/init.d/axonwall-vault"*
+  # Vault tooling moved to standalone github.com/Eluvixos/permafrost.
+  echo "[!] ERROR: Alpine vault ISO target is disabled until wired to standalone github.com/Eluvixos/permafrost." >&2
+  exit 1
 fi
 
 # Version stamp

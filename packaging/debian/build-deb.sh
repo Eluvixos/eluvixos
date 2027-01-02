@@ -195,13 +195,7 @@ else
 fi
 
 if [[ "${EDITION}" == "vault" ]]; then
-  if [[ -f "${ROOT_DIR}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui" ]]; then
-    cp "${ROOT_DIR}/apps/eluvixos-vault-ui/bin/axonwall-vault-ui" "${WORK_DIR}/usr/sbin/axonwall-vault-ui"
-    chmod 755 "${WORK_DIR}/usr/sbin/axonwall-vault-ui"
-  else
-    echo "[!] ERROR: apps/eluvixos-vault-ui/bin/axonwall-vault-ui is missing; cannot build vault deb without Permafrost Glass UI." >&2
-    exit 1
-  fi
+  echo "[i] Vault Edition relies on standalone 'permafrost' package (Depends: permafrost) for UI binary, helpers, systemd units, and SeaweedFS."
 fi
 
 # D-M9: the Axonwall Edge satellite binary and signed UKI are built & released
@@ -427,16 +421,7 @@ WEED_VERSION="4.48"
 # linux binaries. A failed download or checksum mismatch fails the
 # build (set -e): this binary IS the vault, so shipping without it --
 # or with an unverified copy -- is not an option.
-WEED_SHA256="4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
-if [[ ! -f "${WORK_DIR}/usr/sbin/weed" ]]; then
-  echo "[+] Downloading SeaweedFS v${WEED_VERSION} binary..."
-  WEED_TAR="$(mktemp -t seaweedfs-XXXXXX.tar.gz)"
-  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${WEED_TAR}" "https://github.com/seaweedfs/seaweedfs/releases/download/${WEED_VERSION}/linux_amd64.tar.gz"
-  echo "${WEED_SHA256}  ${WEED_TAR}" | sha256sum -c -
-  tar -xzf "${WEED_TAR}" -C "${WORK_DIR}/usr/sbin/" weed
-  chmod 755 "${WORK_DIR}/usr/sbin/weed"
-  rm -f "${WEED_TAR}"
-fi
+# SeaweedFS & Vault helpers/units are provided by the standalone 'permafrost' package.
 fi
 
 # K9s ships pre-staged only in k3s-storage; standard axonwall downloads it on demand with core-k3s.
@@ -526,16 +511,7 @@ done
 # package without its firstboot/provision/verify tools installs
 # "successfully" and is only discovered broken at service start.
 if [[ "${EDITION}" == "vault" ]]; then
-  for vault_bin in axonwall-vault-firstboot axonwall-vault-provision axonwall-vault-status axonwall-vault-pbs axonwall-vault-zfs-hold axonwall-vault-firewall axonwall-vault-ratchet; do
-    if [[ -f "${ROOT_DIR}/packaging/vault/${vault_bin}" ]]; then
-      cp "${ROOT_DIR}/packaging/vault/${vault_bin}" "${WORK_DIR}/usr/local/bin/"
-      chmod 755 "${WORK_DIR}/usr/local/bin/${vault_bin}"
-      ln -sf "${vault_bin}" "${WORK_DIR}/usr/local/bin/${vault_bin/axonwall-/eluvixos-}"
-    else
-      echo "[!] ERROR: packaging/vault/${vault_bin} is missing; cannot build vault deb without it." >&2
-      exit 1
-    fi
-  done
+  echo "[i] Vault helper binaries are packaged by standalone 'permafrost'."
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
   for k3s_bin in axonwall-k3s-firstboot axonwall-k3s-verify axonwall-k3s-status axonwall-k3s-sync-staged axonwall-k3s-pair; do
     if [[ -f "${ROOT_DIR}/packaging/k3s-storage/${k3s_bin}" ]]; then
@@ -553,7 +529,6 @@ ln -sf axonwall-zbm-theme "${WORK_DIR}/usr/local/bin/zbm-kcl"
 # Create eluvix* brand-primary symlinks strictly for binaries staged in this edition
 [[ -f "${WORK_DIR}/usr/sbin/axonwalld" ]] && ln -sf axonwalld "${WORK_DIR}/usr/sbin/eluvixd"
 [[ -f "${WORK_DIR}/usr/sbin/axonwall-console" ]] && ln -sf axonwall-console "${WORK_DIR}/usr/sbin/eluvixos-console"
-[[ -f "${WORK_DIR}/usr/sbin/axonwall-vault-ui" ]] && ln -sf axonwall-vault-ui "${WORK_DIR}/usr/sbin/eluvixos-vault-ui"
 [[ -f "${WORK_DIR}/usr/sbin/axonwall-satellite" ]] && ln -sf axonwall-satellite "${WORK_DIR}/usr/sbin/eluvixos-satellite"
 [[ -f "${WORK_DIR}/usr/local/bin/axonwallctl" ]] && ln -sf axonwallctl "${WORK_DIR}/usr/local/bin/eluvixctl"
 for _staged_bin in "${WORK_DIR}/usr/local/bin/"axonwall-*; do
@@ -782,14 +757,7 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" ]]; then
   cp "${SCRIPT_DIR}/headscale.service" "${WORK_DIR}/lib/systemd/system/"
   cp "${SCRIPT_DIR}/k3s.service" "${WORK_DIR}/lib/systemd/system/"
 elif [[ "${EDITION}" == "vault" ]]; then
-  for _unit in seaweedfs.service axonwall-vault-firstboot.service axonwall-vault-provision.service axonwall-vault-zfs-hold.service axonwall-vault-zfs-hold.timer axonwall-vault-ui.service axonwall-vault-ratchet.service axonwall-vault-ratchet.path axonwall-vault-status.service axonwall-vault-status.timer; do
-    if [[ -f "${ROOT_DIR}/packaging/vault/${_unit}" ]]; then
-      cp "${ROOT_DIR}/packaging/vault/${_unit}" "${WORK_DIR}/lib/systemd/system/"
-    else
-      echo "[!] ERROR: packaging/vault/${_unit} is missing; cannot build vault deb without it." >&2
-      exit 1
-    fi
-  done
+  echo "[i] Vault systemd units are packaged by standalone 'permafrost'."
 elif [[ "${EDITION}" == "k3s-storage" ]]; then
   for _unit in k3s.service k3s-agent.service axonwall-k3s-firstboot.service axonwall-k3s-verify.service; do
     if [[ -f "${ROOT_DIR}/packaging/k3s-storage/${_unit}" ]]; then
@@ -863,18 +831,7 @@ if [[ "${EDITION}" == "axonwall" || "${EDITION}" == "beaver" || "${EDITION}" == 
     fi
   fi
 fi
-# D-M9: the vault ships its own sysusers/tmpfiles (the axonwall-vault
-# user + /var/lib/eluvixos/vault), mirroring build-iso.sh.
-if [[ "${EDITION}" == "vault" ]]; then
-  for _vault_sys in sysusers tmpfiles; do
-    if [[ -f "${ROOT_DIR}/packaging/vault/axonwall-vault.${_vault_sys}" ]]; then
-      cp "${ROOT_DIR}/packaging/vault/axonwall-vault.${_vault_sys}" "${WORK_DIR}/usr/lib/${_vault_sys}.d/axonwall-vault.conf"
-    else
-      echo "[!] ERROR: packaging/vault/axonwall-vault.${_vault_sys} is missing; cannot build vault deb without it." >&2
-      exit 1
-    fi
-  done
-fi
+# Vault sysusers/tmpfiles are packaged by standalone 'permafrost'.
 # D-M9: k3s-storage configs. zfs-operator.yaml is consumed by
 # axonwall-k3s-firstboot from /usr/share/eluvixos/k3s/; the sysctl and
 # modules-load configs are the k3s-storage flavor's (build-iso.sh).
@@ -1019,14 +976,7 @@ if [[ "${EDITION}" == "vault" || "${EDITION}" == "k3s-storage" ]]; then
   fi
   if [[ "${EDITION}" == "vault" ]]; then
     [[ -f "${WORK_DIR}/etc/eluvixos/.vault-edition" ]] || { echo "[!] ERROR: vault package is missing its .vault-edition marker." >&2; exit 1; }
-    [[ -x "${WORK_DIR}/usr/sbin/weed" ]] || { echo "[!] ERROR: vault package is missing the weed binary." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/lib/systemd/system/seaweedfs.service" ]] || { echo "[!] ERROR: vault package is missing seaweedfs.service." >&2; exit 1; }
-    [[ -x "${WORK_DIR}/usr/sbin/axonwall-vault-ui" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-ui." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-firstboot.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-firstboot.service." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-provision.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-provision.service." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-ui.service" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-ui.service." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-ratchet.path" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-ratchet.path." >&2; exit 1; }
-    [[ -f "${WORK_DIR}/lib/systemd/system/axonwall-vault-status.timer" ]] || { echo "[!] ERROR: vault package is missing axonwall-vault-status.timer." >&2; exit 1; }
+    [[ "${PKG_DEPENDS}" == *"permafrost"* ]] || { echo "[!] ERROR: vault metapackage must declare Depends: permafrost." >&2; exit 1; }
   elif [[ "${EDITION}" == "k3s-storage" ]]; then
     [[ -f "${WORK_DIR}/etc/eluvixos/.k3s-edition" ]] || { echo "[!] ERROR: k3s-storage package is missing its .k3s-edition marker." >&2; exit 1; }
     [[ -x "${WORK_DIR}/var/lib/eluvixos/core-k3s/bin/k3s" ]] || { echo "[!] ERROR: k3s-storage package is missing the k3s binary." >&2; exit 1; }
