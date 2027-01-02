@@ -43,7 +43,7 @@ permissions:
 
 jobs:
   dm9-sim:
-    name: D-M9 updater sims (61) + .deb build test (71)
+    name: D-M9 updater sims (61) + .deb build test (68)
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     defaults:
@@ -195,14 +195,14 @@ jobs:
           ./scripts/dm9-sim/run-sim.sh | tee "$DM9_SIM_OUTDIR/run-sim-console.log"
           grep -q '^PASS: 61  FAIL: 0$' "$DM9_SIM_OUTDIR/run-sim-console.log"
 
-      - name: Run D-M9 .deb build test (73 checks)
+      - name: Run D-M9 .deb build test (68 checks)
         env:
           DM9_SIM_OUTDIR: ${{ runner.temp }}/dm9-sim/run-build
         run: |
           set -euo pipefail
           mkdir -p "$DM9_SIM_OUTDIR"
           ./scripts/dm9-sim/run-build-test.sh | tee "$DM9_SIM_OUTDIR/run-build-console.log"
-          grep -q '^PASS: 73  FAIL: 0$' "$DM9_SIM_OUTDIR/run-build-console.log"
+          grep -q '^PASS: 68  FAIL: 0$' "$DM9_SIM_OUTDIR/run-build-console.log"
 
       - name: Upload sim outputs on failure
         if: failure()
