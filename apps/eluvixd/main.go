@@ -3697,15 +3697,29 @@ func loadAllBootInterfaces(config map[string]string) []bootIfaceSpec {
 // address it meant to remove. Secondary addresses are therefore never
 // returned here, so a VIP survives an unrelated bundle apply.
 // bootAddrMatches reports whether `ip addr show` output already
-// contains the exact CIDR in wantCIDR. L10: the old check also
-// matched any prefix length for the same IP ("inet 192.168.1.1/"),
-// so a prefix change (/24 -> /25) was silently accepted and the
-// kernel kept the old prefix while the config said the new one. A
-// bare IP without a prefix still matches any prefix for that IP.
+// contains the exact CIDR in wantCIDR as a permanent (non-dynamic)
+// address. L10: the old check also matched any prefix length for the
+// same IP ("inet 192.168.1.1/"), so a prefix change (/24 -> /25) was
+// silently accepted and the kernel kept the old prefix while the
+// config said the new one. A bare IP without a prefix still matches
+// any prefix for that IP. Dynamic DHCP leases are rejected so a live
+// dhcp -> static switch on the same IP always runs `ip addr replace`
+// to promote the address to valid_lft forever instead of dropping when
+// the stopped DHCP client's lease expires.
 func bootAddrMatches(addrShowOut, wantCIDR string) bool {
 	for _, line := range strings.Split(addrShowOut, "\n") {
 		fields := strings.Fields(strings.TrimSpace(line))
 		if len(fields) < 2 || fields[0] != "inet" {
+			continue
+		}
+		isDynamic := false
+		for _, tok := range fields[2:] {
+			if tok == "dynamic" {
+				isDynamic = true
+				break
+			}
+		}
+		if isDynamic {
 			continue
 		}
 		if fields[1] == wantCIDR {

@@ -180,4 +180,17 @@ func TestBatch9BootAddrMatchesExactPrefix(t *testing.T) {
 	if bootAddrMatches(out10, "192.168.1.1/24") {
 		t.Fatal("192.168.1.10/24 must not satisfy a configured 192.168.1.1/24")
 	}
+	// A dynamic DHCP lease must not satisfy a static configuration, so
+	// switching dhcp -> static on the same IP promotes it to valid_lft forever.
+	outDyn := "3: enp2s0f1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500\n    inet 10.11.5.100/24 brd 10.11.5.255 scope global dynamic noprefixroute enp2s0f1\n       valid_lft 5685sec preferred_lft 2085sec\n"
+	if bootAddrMatches(outDyn, "10.11.5.100/24") {
+		t.Fatal("dynamic DHCP lease 10.11.5.100/24 must not satisfy a static 10.11.5.100/24 config")
+	}
+	if bootAddrMatches(outDyn, "10.11.5.100") {
+		t.Fatal("dynamic DHCP lease 10.11.5.100/24 must not satisfy a bare static 10.11.5.100 config")
+	}
+	outStatic := "3: enp2s0f1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500\n    inet 10.11.5.100/24 brd 10.11.5.255 scope global noprefixroute enp2s0f1\n       valid_lft forever preferred_lft forever\n"
+	if !bootAddrMatches(outStatic, "10.11.5.100/24") {
+		t.Fatal("permanent static 10.11.5.100/24 must satisfy 10.11.5.100/24")
+	}
 }
